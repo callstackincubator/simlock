@@ -7,7 +7,8 @@
   §2 (a settle starts only when the worker is quiet) and its Consequence
   "a worker that is never quiet never settles in the background";
   [ADR 0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) §1
-  (the quiet rule) and its Consequence that repeats ADR 0090's.
+  (the quiet rule), its 15-minute cap after ready, and its Consequence
+  that repeats ADR 0090's.
 
 ## Context
 
@@ -32,6 +33,17 @@ Settling that seed by hand took 2 to 2.5 minutes. On iOS, ADR 0090
 measured a smaller gain: a settled copy still does about a minute of
 first-boot work, and an iOS settle runs longer. The early settle was not
 measured on iOS.
+
+A settle ends when its copy goes idle, or 15 minutes after the copy is
+ready (ADR 0107). A copy of the API 37 image was seen to stay at about
+one core whether it was settled or not
+(`e2e/slow-seed-settle.test.ts`), so its settle can run to that limit.
+
+A settle's emulator is on the same adb server as the leased ones. With
+two emulators on a server, `adb shell` with no `-s` fails with "more
+than one device/emulator". An early settle puts a second emulator there
+during a lease, also for an agent that is alone on the worker. A phone's
+grant already carries `ANDROID_SERIAL`; an emulator's does not.
 
 ## Decision
 
@@ -85,14 +97,38 @@ flowchart TD
   G -- yes --> H[Settle it]
 ```
 
+### 3. A settle that starts while the worker is not quiet saves after 5 minutes
+
+A background settle chosen while the quiet rule does not hold saves its
+copy at the latest 5 minutes after the copy is ready, idle or not. It
+ends with the outcome `cap`, as a settle at 15 minutes does, and its
+seed counts as settled. A background settle that starts on a quiet
+worker, and every settle `simlock seed` starts, keep the 15 minutes. A
+`simlock seed` call that joins a running settle takes that settle's
+answer (ADR 0090), so it can get a seed saved after 5 minutes.
+
+### 4. An emulator's grant names its device
+
+The environment of an emulator's lease carries `ANDROID_SERIAL`, the
+emulator's address, beside `ANDROID_ADB_SERVER_PORT`, as a phone's does.
+A plain `adb` or Gradle's `installDebug` with that environment reaches
+the leased emulator and no other. The environment a driver gives for all
+its virtual devices at once (`virtualLeaseEnvironment`) names no device,
+as before.
+
 ## Consequences
 
 - On a busy Android worker, a new seed is settled about 2 to 3 minutes
   after its first lease is granted, instead of never. Leases after that
-  copy a settled seed.
+  copy a settled seed. An image that never goes idle takes 5 minutes, and
+  its seed is saved with whatever first-boot work was still left.
 - The first lease's device shares the CPU with the settle's device for
   those minutes, and one device slot is taken. A lease that arrives then
-  may wait up to the length of a settle, once per new seed.
+  may wait up to the length of a settle, once per new seed: usually 2 to
+  3 minutes, at most the copy's boot, 5 minutes and the save.
+- `simlock adb shell` with neither the grant's environment nor `-s` fails
+  while a settle runs beside the lease, as it does today when another
+  lease's emulator is online.
 - A worker whose queue never empties still never settles in the
   background. Its operator runs `simlock seed`.
 - An upgrade settles the Android quick seeds that already have leases,
@@ -113,6 +149,12 @@ flowchart TD
   the settle would never finish.
 - **Take a free slot even while leases wait.** Rejected: a waiting lease
   would wait for a settle it did not ask for.
+- **Keep the 15-minute cap for an early settle.** Rejected: an image that
+  never goes idle would hold a slot of a busy worker for a quarter of an
+  hour.
+- **Only tell agents to pass `-s`.** Rejected: the grant already carries
+  what `adb` reads by itself on a phone's lease, and an agent that is
+  alone on a worker has no reason to expect a second emulator.
 - **A config key to turn the early settle off.** Rejected: nothing yet
   calls for one; `simlock seed` and the existing gates cover the cases
   found.
