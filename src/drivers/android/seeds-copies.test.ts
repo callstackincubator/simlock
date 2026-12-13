@@ -1261,6 +1261,10 @@ describe("Seeds", () => {
         .catch((error: unknown) => error);
       await new Promise((resolve) => setImmediate(resolve));
 
+      await waiting.filesystem.writeFileAtomic(
+        `${sdk}/system-images/android-34/google_apis/arm64-v8a/source.properties`,
+        "Pkg.Revision=2\n",
+      );
       controller.abort(reason);
       held.release();
 
@@ -1268,9 +1272,9 @@ describe("Seeds", () => {
       expect(await aborted, "aborted while it waits for the lock").toBe(reason);
       expect(filesystem.copies, "only the other call copied").toHaveLength(1);
       expect(
-        waiting.runner.calls.filter((call) => call.args.includes("-version")),
-        "the aborted call, which had the lock only after the abort, judged no seed stale",
-      ).toHaveLength(1);
+        await waiting.filesystem.exists(seedHome),
+        "the aborted call, which had the lock only after the abort, judged no seed stale and destroyed none",
+      ).toBe(true);
     });
 
     it("returns the device when a caller aborts after the copy of the finished seed began", async () => {
