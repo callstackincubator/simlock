@@ -53,9 +53,9 @@ sequenceDiagram
 ## Decision
 
 1. **The iOS driver keeps one boot line per worker.** Every simulator
-   boot it runs takes a place in the line just before `simctl boot`, first
-   come first served, and gives it back when its readiness steps end, or
-   when it fails. A lease's boot, a recovery reboot, a seed's throwaway
+   boot it runs joins the line just before `simctl boot` and waits for its
+   turn, first come first served. It gives the turn back when its readiness
+   steps end, or when it fails. A lease's boot, a recovery reboot, a seed's throwaway
    boot and a settle's boot all join it, in every mode: each costs the
    same CPU whoever asked for it.
 2. **The line admits `ios.simulator.maxConcurrentBoots` boots at once,
@@ -66,8 +66,8 @@ sequenceDiagram
    do not change. A lease waiting in the line reports `booting`, as a
    booting lease does today, and capacity counts it as a boot under way.
 4. **Waiting does not spend the boot's time limit.** `ios.full.bootTimeoutMs`
-   and `ios.slim.bootTimeoutMs` start counting when the boot takes its
-   place.
+   and `ios.slim.bootTimeoutMs` start counting when the boot's turn
+   starts, not when it joins the line.
 5. **Android is unchanged.** Nothing was measured there.
 
 The key, the release points, the cases and the tests are in the
