@@ -88,8 +88,8 @@ is refused.
 ## Alternatives considered
 
 - **Keep today's rule and document it.** Rejected by the maintainer: an
-  agent that asked for a phone gets one with no keyboard because someone
-  installed a test image.
+  agent that asked for a phone gets one with a black screen because
+  someone installed a test image.
 - **Prefer ATD whenever it is installed.** Rejected by the maintainer:
   it silently changes every untagged lease on such a worker, and
   `android.defaultImageTag` already lets an operator choose this.
