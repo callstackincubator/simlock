@@ -62,6 +62,18 @@ class BusyFolderFilesystem extends MemoryFilesystem {
   }
 }
 
+/** why: a log the emulator wrote and the daemon cannot read back (permissions, a removed folder) is the one case a snapshot diagnostic must not turn into a failed boot (#2292). */
+class UnreadableLogFilesystem extends MemoryFilesystem {
+  override async readFile(path: string): Promise<string> {
+    if (path.endsWith("emulator.log")) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), {
+        code: "EACCES",
+      });
+    }
+    return super.readFile(path);
+  }
+}
+
 const live = process.env.SIMLOCK_LIVE_ANDROID === "1" ? it : it.skip;
 
 live(
@@ -336,11 +348,11 @@ describe("AndroidDriver image fit", () => {
       expect(ready.address).toBe("emulator-5586");
     });
 
-    it("reports a copy whose boot snapshot does not load by its device id, only when it took over 12 s, and never wipes it", async () => {
-      for (const { readyAfterMs, reported } of [
-        { readyAfterMs: 12_000, reported: false },
-        { readyAfterMs: 12_001, reported: true },
-      ]) {
+    it("reports a copy's boot as a cold boot, by its device id, when the emulator's log says the snapshot did not load and never when it says it loaded or cannot be read, however long the boot took, and never wipes it", async () => {
+      // why: the lines emulator 36.5.11 wrote, the first in a copy's log and the second when a snapshot did not fit its AVD (#1205, F20).
+      const loaded = "INFO         | Successfully loaded snapshot 'simlock_boot' using 842 ms";
+      const failed = "WARNING      | Failed to load snapshot 'simlock_boot'";
+      const reportedFor = async (logLine: string | undefined, readyAfterMs: number) => {
         const clock = new FakeClock();
         const diagnostics: AndroidDriverDiagnostic[] = [];
         const harness = await seedHarness(
@@ -350,7 +362,11 @@ describe("AndroidDriver image fit", () => {
             ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 1),
             markWriteExpectation("emulator-5586", "three"),
           ],
-          { clock, onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+          {
+            clock,
+            ...(logLine === undefined ? { filesystem: new UnreadableLogFilesystem() } : {}),
+            onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+          },
         );
         const device = await harness.driver.provision(harness.spec);
 
@@ -360,14 +376,37 @@ describe("AndroidDriver image fit", () => {
             harness.runner.calls.filter((call) => call.args.includes("sys.boot_completed")),
           ).toHaveLength(3),
         );
+        if (logLine !== undefined) {
+          await harness.filesystem.writeFileInPlace(
+            join(copyHome, "simlock.avd", "emulator.log"),
+            `INFO         | Loading snapshot 'simlock_boot'...\n${logLine}\n`,
+            { mode: 0o600 },
+          );
+        }
         clock.advance(readyAfterMs);
         await ready;
 
-        expect(diagnostics).toEqual(
-          reported ? [{ deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs }] : [],
-        );
         expect(harness.runner.calls.flatMap((call) => call.args)).not.toContain("-wipe-data");
-      }
+        return diagnostics;
+      };
+
+      expect({
+        "loaded, ready after 4 s": await reportedFor(loaded, 4_000),
+        "loaded, ready after 16 s": await reportedFor(loaded, 16_000),
+        "log unreadable, ready after 16 s": await reportedFor(undefined, 16_000),
+        "not loaded, ready after 8 s": await reportedFor(failed, 8_000),
+        "not loaded, ready after 16 s": await reportedFor(failed, 16_000),
+      }).toEqual({
+        "loaded, ready after 4 s": [],
+        "loaded, ready after 16 s": [],
+        "log unreadable, ready after 16 s": [],
+        "not loaded, ready after 8 s": [
+          { deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs: 8_000 },
+        ],
+        "not loaded, ready after 16 s": [
+          { deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs: 16_000 },
+        ],
+      });
     });
 
     describe("saveSource", () => {
