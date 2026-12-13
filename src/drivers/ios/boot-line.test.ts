@@ -20,9 +20,9 @@ import {
 describe("the iOS boot line", () => {
   const prepareFull = { mode: "full", purpose: "prepare" } as const;
 
-  function deviceNamed(index: number): DriverDevice {
+  function deviceNamed(index: number, runtimeId: string = driverData.runtimeId): DriverDevice {
     const udid = `00000000-0000-0000-0000-00000000000${String(index)}`;
-    const data = { ...driverData, name: `simlock-device-${String(index)}`, udid };
+    const data = { ...driverData, name: `simlock-device-${String(index)}`, runtimeId, udid };
     return { address: udid, deviceId: udid, driverData: data };
   }
 
@@ -60,10 +60,63 @@ describe("the iOS boot line", () => {
       idGenerator: { generate: () => "device-1" },
       launchdOverridesRoot: overridesRoot,
       processRunner: runner,
+      config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] } },
     });
   }
 
-  it("makeReady on several iOS devices at once boots them one at a time, in the order the calls reached the line, and each call resolves with its device", async () => {
+  const full = { options: prepareFull, runtimeId: driverData.runtimeId } as const;
+  const slim = {
+    options: { mode: "slim", purpose: "prepare" },
+    runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
+  } as const;
+  const recover = {
+    options: { mode: "full", purpose: "recover" },
+    runtimeId: driverData.runtimeId,
+  } as const;
+  const bootOf = (index: number) => [
+    `boot ${String(index)}`,
+    `bootstatus ${String(index)}`,
+    `listapps ${String(index)}`,
+  ];
+
+  it.each([
+    { title: "two full prepares", calls: [full, full], expected: [...bootOf(1), ...bootOf(2)] },
+    {
+      title: "two slim prepares",
+      calls: [slim, slim],
+      expected: [...bootOf(1), "spawn 1", ...bootOf(2), "spawn 2"],
+    },
+    {
+      title: "three at once",
+      calls: [full, full, full],
+      expected: [...bootOf(1), ...bootOf(2), ...bootOf(3)],
+    },
+    {
+      title: "a recover and a prepare",
+      calls: [recover, full],
+      expected: [...bootOf(1), ...bootOf(2)],
+    },
+  ])(
+    "makeReady on several iOS devices at once boots them one at a time, in the order the calls reached the line, and each call resolves with its device: $title",
+    async ({ calls, expected }) => {
+      const devices = calls.map((call, index) => deviceNamed(index + 1, call.runtimeId));
+      const clock = new FakeClock();
+      const runner = recordingRunner();
+      const driver = await lineDriver(runner, clock);
+
+      const ready = Promise.all(
+        devices.map((device, index) => driver.makeReady(device, calls[index]!.options)),
+      );
+      await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
+
+      expect((await ready).map((device) => device.deviceId)).toEqual(
+        devices.map((device) => device.deviceId),
+      );
+      expect(runner.verbs.filter((verb) => !verb.startsWith("rename"))).toEqual(expected);
+    },
+  );
+
+  it("makeReady renames the next device while the one before it boots, since a rename is outside the line", async () => {
     const [a, b] = [deviceNamed(1), deviceNamed(2)] as const;
     const clock = new FakeClock();
     const runner = recordingRunner();
@@ -72,17 +125,6 @@ describe("the iOS boot line", () => {
     const ready = Promise.all([driver.makeReady(a, prepareFull), driver.makeReady(b, prepareFull)]);
     await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
 
-    expect(await ready).toEqual([
-      { ...a, mode: "full" },
-      { ...b, mode: "full" },
-    ]);
-    expect(runner.verbs.filter((verb) => !verb.startsWith("rename"))).toEqual([
-      "boot 1",
-      "bootstatus 1",
-      "listapps 1",
-      "boot 2",
-      "bootstatus 2",
-      "listapps 2",
-    ]);
+    expect(runner.verbs.indexOf("rename 2")).toBeLessThan(runner.verbs.indexOf("listapps 1"));
   });
 });
