@@ -13,6 +13,14 @@ import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { IosSimctlDriver } from "./index.js";
+import {
+  listFixture,
+  listInvocation,
+  plantLanguageSettings,
+  plantSeedClone,
+  spec,
+  throwawaySeedSteps,
+} from "./test-index.js";
 import { memorySourceDatabase } from "./testing.js";
 import {
   deviceRoot,
@@ -80,6 +88,8 @@ describe("the iOS boot line", () => {
   ) {
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
+    await plantSeedClone(filesystem);
+    await plantLanguageSettings(filesystem);
     return await IosSimctlDriver.create({
       database: await memorySourceDatabase(),
       driverConfig: { deviceRoot },
@@ -318,5 +328,34 @@ describe("the iOS boot line", () => {
     expect(at("boot 3"), "c waits for one of them to end its last readiness step").toBeGreaterThan(
       Math.min(at("listapps 1"), at("listapps 2")),
     );
+  });
+
+  it("a seed's throwaway boot takes its turn in the same line, so a lease boots after the throwaway's last readiness step", async () => {
+    const a = deviceNamed(1);
+    const clock = new FakeClock();
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const runner = recordingRunner([
+      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+      ...throwawaySeedSteps().map((step) =>
+        step.match.args.includes("listapps") ? { ...step, onSpawn: () => held } : step,
+      ),
+    ]);
+    const driver = await lineDriver(runner, clock);
+
+    const seed = driver.ensureSeed?.(spec);
+    await vi.waitFor(() => expect(runner.verbs).toContain("boot b"));
+    const lease = driver.makeReady(a, prepareFull);
+    await flushMicrotasks221();
+    expect(runner.verbs, "the lease waits while the throwaway holds the line").not.toContain(
+      "boot 1",
+    );
+
+    release();
+    await advanceUntil(clock, Promise.all([seed, lease]), { withinMs: 10_000, stepMs: 1_000 });
+
+    expect(runner.verbs.indexOf("boot 1")).toBeGreaterThan(runner.verbs.indexOf("listapps b"));
   });
 });
