@@ -6,11 +6,13 @@
   (request [#2298](https://github.com/callstackincubator/simlock/issues/2298))
 - **Narrows:** [ADR 0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md)
   §4: with no `--image-tag`, an automated test device image neither sets
-  the level nor is picked within it.
-- **Depends on:** [ADR 0078](0078-an-android-worker-tries-its-default-image-tag-first-and-falls-back-to-none.md)
-  (a worker's default tag is tried first, as if the lease named it), and
-  [ADR 0114](0114-a-component-is-named-by-its-class-and-a-lease-downloads-the-one-its-model-needs.md)
-  §2 (with no tag named, only a class's default tags count as installed).
+  the level nor is picked within it, nor counts as the level's component.
+  [ADR 0078](0078-an-android-worker-tries-its-default-image-tag-first-and-falls-back-to-none.md)
+  §3: a worker's default tag can now decide whether it can serve an
+  untagged lease, when only an ATD image would.
+- **Depends on:** ADR 0078 §2 (a worker's default tag is tried first, as if
+  the lease named it). ADR 0114 (proposed) §2 states §3 here for every
+  tag that is not a class's default.
 
 ## Context
 
@@ -56,34 +58,43 @@ as installed for that lease. A lease that names the tag, and a worker
 whose `android.defaultImageTag` names it (ADR 0078 tries it as if the
 lease named it), gets an ATD image as before.
 
-### 2. The same rule wherever an untagged request is matched
+### 2. The driver says which levels need a tag, and everyone else reads it
 
-The driver resolves the spec and picks the image. Leasing picks a level
-for a class or a range from the catalog, and a gateway routes on the
-catalog. All three apply §1, so a gateway does not send a lease to a
-worker that would refuse it. A catalog entry that lists no images (an
-older worker, iOS) is read as before.
+Only the Android driver knows which images are ATD and which models an
+image fits. Its catalog entry says, per model, which levels only an ATD
+image serves. Leasing picks a level for a class or a range without those
+levels, the catalog's class defaults and the warm pool's learned kinds
+skip them, and a gateway does not route an untagged lease to a worker for
+them. Nobody but the driver reads the word `atd`. A catalog that does not
+carry the list (an older worker, iOS) is read as before.
+
+A gateway first matches an untagged lease as it came, then as if it named
+the worker's default tag. Without the second step, a worker with only ATD
+images and an ATD default tag would serve every untagged lease itself and
+get none from its gateway.
 
 ### 3. A level with only ATD images is missing for an untagged lease
 
 At an exact level that has only ATD images, an untagged lease is refused
-as a missing runtime and may download the level's `google_apis` image
-under the usual download rules. That needs ADR 0114 §2, which stops the
-installer from taking an ATD image for the level's component. With no
-exact level, the lease gets the newest level that has an image for it, or
-is refused.
+as a missing runtime, and may download the level's `google_apis` image
+under the usual download rules. So the installer does not count an ATD
+image as the level's component: `simlock component install android 36`
+installs `google_apis` beside it. With no exact level, the lease gets the
+newest level that has an image for it, or is refused. A refusal that only
+an ATD image would have met says to name the tag.
 
 ## Consequences
 
 - Installing an ATD image no longer changes what untagged leases get.
 - A worker with only ATD images serves only leases that name the tag, or
   every lease when its default tag is the ATD tag.
-- The catalog's default Android runtime is the newest level an untagged
-  lease can get, so it can be older than the newest level listed.
+- The catalog's default Android runtime stays the newest level installed,
+  so it can be newer than the level an untagged lease gets. It already
+  ignores the worker's default tag.
+- One new catalog field: the protocol is bumped.
 - An idle device made from an ATD image under the old rule, with no tag,
-  can still be granted to an untagged lease until it is gone. The seed it
-  came from is judged stale at the next provision, because the image the
-  spec picks is now another, and made again.
+  can still be granted to an untagged lease until it is gone. Seeds are
+  kept by image, so the seed it came from stays and serves tagged leases.
 
 ## Alternatives considered
 
@@ -93,6 +104,12 @@ is refused.
 - **Prefer ATD whenever it is installed.** Rejected by the maintainer:
   it silently changes every untagged lease on such a worker, and
   `android.defaultImageTag` already lets an operator choose this.
+- **Leasing and the gateway work it out from the catalog's image list.**
+  Rejected: the list does not say which model an image fits. A level with
+  an ATD and a Play Store image looks served to a model that takes no
+  Play Store image, and the driver would then refuse the lease.
+- **The catalog's default runtime becomes what an untagged lease gets.**
+  Rejected by the maintainer: it is documented as the newest installed.
 - **A fixed list of ATD tags.** Rejected: Google adds tag variants (`google_apis_playstore_ps16k`
   beside `google_apis_playstore`), and a list would let a new ATD tag in
   by accident.
