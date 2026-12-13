@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+
+import { nextSettle, type SettleView } from "./policy.js";
+
+const minute = 60_000;
+
+const view = (over: Partial<SettleView> = {}): SettleView => ({
+  bootedAt: [],
+  candidates: [{ early: true, leases: 1, platform: "android", sourceId: "seed" }],
+  diskFreeBytes: 10,
+  freeBytesThreshold: 10,
+  leaseWaiting: false,
+  now: 10 * minute,
+  operator: [],
+  pressure: "none",
+  running: false,
+  underWay: 0,
+  ...over,
+});
+
+// why: pure logic of ADR 0119 and ADR 0107 with many cases; the settler's own tests prove it wired, through the rig.
+describe("nextSettle", () => {
+  it("holds a background settle while a lease request waits, after busy, and not an operator's", () => {
+    expect(nextSettle(view()), "the same view with no request waiting").toMatchObject({
+      kind: "settle",
+      sourceId: "seed",
+    });
+    expect(nextSettle(view({ leaseWaiting: true }))).toEqual({
+      kind: "wait",
+      reason: "lease-waiting",
+    });
+    expect(nextSettle(view({ leaseWaiting: true, underWay: 1 })), "busy comes first").toEqual({
+      kind: "wait",
+      reason: "busy",
+    });
+    expect(
+      nextSettle(
+        view({
+          leaseWaiting: true,
+          operator: [{ platform: "android", specKey: "android|Pixel 9|36|" }],
+        }),
+      ),
+      "an operator's call is not held",
+    ).toMatchObject({ kind: "settle", operator: true });
+  });
+});

@@ -409,6 +409,7 @@ class SeedSettlerImpl implements SeedSettler {
         specKey,
         ...(sourceId === undefined ? {} : { sourceId }),
       })),
+      leaseWaiting: false,
       pressure: this.#pressureStep(),
       running: this.#running !== undefined,
       underWay: this.#underWay,

@@ -28,6 +28,8 @@ export interface SettleView {
   readonly operator: readonly OperatorWait[];
   readonly running: boolean;
   readonly underWay: number;
+  /** why: ADR 0119 §2: a lease request for a virtual device is open, so it goes before any background settle. */
+  readonly leaseWaiting: boolean;
   /** why: the later of the moment boot activity last dropped to zero and the moment a virtual device last left the registry. */
   readonly lastActivityAt?: number;
   /** why: when each virtual device that exists now booted, for the devices the settler saw boot. */
@@ -44,6 +46,7 @@ export type SettleDecision =
       readonly reason:
         | "settle-running"
         | "busy"
+        | "lease-waiting"
         | "quiet"
         | "memory-pressure"
         | "disk-pressure"
