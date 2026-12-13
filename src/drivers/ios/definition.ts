@@ -4,6 +4,7 @@ import {
   booleanValue,
   invalidValue,
   objectValidator,
+  positiveInteger,
   positiveNumber,
   stringArray,
   type Validator,
@@ -78,7 +79,7 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
   defaults: {
     slim: { bootTimeoutMs: 600_000 },
     full: { bootTimeoutMs: 300_000 },
-    simulator: { audio: true, createTimeoutMs: 30_000, headless: true },
+    simulator: { audio: true, createTimeoutMs: 30_000, headless: true, maxConcurrentBoots: 1 },
     sandbox: { enabled: false, reversePorts: DEFAULT_REVERSE_PORTS },
   },
   // why: ADR 0083 §1: the two lists are checked on the merged config, because the file and the overrides are validated one layer at a time.
@@ -101,6 +102,7 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
       audio: booleanValue,
       createTimeoutMs: positiveNumber,
       headless: booleanValue,
+      maxConcurrentBoots: positiveInteger,
     }),
     sandbox: objectValidator({ enabled: booleanValue, reversePorts }),
   },
