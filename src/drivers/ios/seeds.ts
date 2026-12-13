@@ -20,6 +20,7 @@ import { SeedTurns } from "./seed-turns.js";
 import { Simctl } from "./simctl.js";
 import type { DeviceHubPreferences } from "./devicehub.js";
 import { DeviceMarks } from "./marks.js";
+import type { BootLine } from "./boot-line.js";
 import type { SlimBoot } from "./slim-boot.js";
 import type { SimulatorBoot } from "./simulator-boot.js";
 import type { ResolvedIosSpec } from "./catalog.js";
@@ -85,6 +86,7 @@ interface SavedSettle {
 
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
+  readonly bootLine: BootLine;
   readonly clock: Clock;
   /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
   readonly createTimeoutMs: number;
@@ -109,6 +111,7 @@ interface SeedsOptions {
 /** why: the part of IosSimctlDriver (ADR 0063) that makes, keeps and deletes the seeds every provision copies (ADR 0061), and lists them as sources. */
 export class Seeds {
   readonly #boot: SimulatorBoot;
+  readonly #bootLine: BootLine;
   readonly #clock: Clock;
   readonly #createTimeoutMs: number;
   readonly #slimBoot: SlimBoot;
@@ -135,6 +138,7 @@ export class Seeds {
 
   constructor(options: SeedsOptions) {
     this.#boot = options.boot;
+    this.#bootLine = options.bootLine;
     this.#clock = options.clock;
     this.#createTimeoutMs = options.createTimeoutMs;
     this.#slimBoot = options.slimBoot;
@@ -671,7 +675,9 @@ export class Seeds {
 
   async #bootThrowaway(throwaway: string, sourceId: string): Promise<void> {
     try {
-      await this.#boot.bootAndWait(throwaway, sourceId, this.#fullBootTimeoutMs);
+      await this.#bootLine.take(() =>
+        this.#boot.bootAndWait(throwaway, sourceId, this.#fullBootTimeoutMs),
+      );
     } catch (error: unknown) {
       // why: a seed that ran out of boot time is a boot timeout, as an Android seed's is.
       if (error instanceof BootTimeoutError) throw error;
