@@ -277,6 +277,8 @@ export interface DriverSettleResult {
 }
 
 export interface Driver {
+  /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
+  readonly settlesSeedsEarly?: boolean;
   /** why: a ready virtual device the driver cannot tell is still alive from its record (an Android emulator adb dropped) is confirmed with `makeReady` purpose `confirm` before it is granted. */
   readonly confirmReadyBeforeGrant?: boolean;
   /** why: a driver that can show a lease's label as its simulator's name offers this, so a warm device is named without a boot; it never rejects for a rename that fails. */
