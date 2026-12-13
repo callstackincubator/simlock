@@ -49,8 +49,9 @@ other settings is either stale (refused) or cold-booted.
 5. **A trial boot gives the answer.** With no answer yet, the next seed
    make starts its first boot under `-gpu host`. The host GPU is usable
    when that boot is ready, the emulator's log says it selected the host
-   for GLES, and no adapter it names is a software renderer. Otherwise
-   the make starts again under `auto`, and "not usable" is recorded once
+   for GLES, and no adapter it names is a software renderer. When it
+   exits, runs out of time, or the log says otherwise, the make starts
+   again under `auto`, and "not usable" is recorded once
    that first boot is ready: when both fail, the GPU is not the cause and
    nothing is recorded. One answer serves the whole host. It is kept for
    the emulator version and the `headless` value it was found under.
