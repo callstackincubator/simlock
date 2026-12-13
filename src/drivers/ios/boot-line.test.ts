@@ -3,8 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { DriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeProcessTable } from "../../ports/supervision/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../ports/process/testing.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -14,7 +19,19 @@ import {
   instanceId,
   overridesRoot,
   plantManagedDevice,
+  simctlArgs,
 } from "./test-slim.js";
+import {
+  catalogListed,
+  checkCall,
+  done,
+  lsofCalls,
+  plantBootFiles,
+  plantProcesses,
+  platformCalls,
+  startSandboxed,
+  xcodeContents,
+} from "./test-jail.js";
 
 // why: B1 to B5 of #2317 drive the whole driver, so a boot's turn is proved by the `simctl` calls it makes; this file holds the line's tests.
 describe("the iOS boot line", () => {
@@ -26,20 +43,27 @@ describe("the iOS boot line", () => {
     return { address: udid, deviceId: udid, driverData: data };
   }
 
-  /** why: answers every call and records its verbs, so the order `simctl` saw is the test's evidence and an unscripted call is never an error. */
-  function recordingRunner(): ProcessRunner & { readonly verbs: string[] } {
+  /** why: answers every call, with the scripted answer for an argv a case names, and records the `simctl` verbs, so the order `simctl` saw is the test's evidence and an unscripted call is never an error. */
+  function recordingRunner(
+    script: readonly ScriptedProcessExpectation[] = [],
+  ): ProcessRunner & { readonly verbs: string[] } {
     const verbs: string[] = [];
+    const key = (command: string, args: readonly (string | RegExp)[]) =>
+      [command, ...args.map(String)].join(" ");
     return {
       verbs,
       run: () => Promise.reject(new Error("the driver runs commands through spawn")),
       spawn(command, args, options) {
-        const [verb, udid] = args.slice(3);
-        verbs.push(`${String(verb)} ${String(udid).slice(-1)}`);
-        return new ScriptedProcessRunner([{ match: { command, args: [...args] } }]).spawn(
-          command,
-          args,
-          options,
+        if (command === "xcrun") {
+          const [verb, udid] = args.slice(3);
+          verbs.push(`${String(verb)} ${String(udid).slice(-1)}`);
+        }
+        const scripted = script.find(
+          (entry) => key(String(entry.match.command), entry.match.args) === key(command, args),
         );
+        return new ScriptedProcessRunner([
+          { ...scripted, match: { command, args: [...args] } },
+        ]).spawn(command, args, options);
       },
       spawnStreaming: () => {
         throw new Error("the driver streams nothing here");
@@ -127,4 +151,99 @@ describe("the iOS boot line", () => {
 
     expect(runner.verbs.indexOf("rename 2")).toBeLessThan(runner.verbs.indexOf("listapps 1"));
   });
+
+  const simctlCommand = (...args: string[]) => ({ command: "xcrun", args: simctlArgs(...args) });
+  const udid1 = deviceNamed(1).deviceId;
+  const refused = { code: 1, stderr: "Unable to boot device", stdout: "" };
+
+  /** why: the sandboxed driver of `index-sandbox-boot.test.ts`, with a's simulator planted; b is planted but its sandbox is not checked, so b fails after its boot and only b's boot starting is asserted. */
+  async function sandboxedDriver(runner: ProcessRunner, clock: FakeClock) {
+    const filesystem = new MemoryFilesystem();
+    await plantBootFiles(filesystem);
+    await filesystem.mkdirp(`${deviceRoot}/${deviceNamed(2).deviceId}/data`);
+    const table = new FakeProcessTable();
+    plantProcesses(table);
+    return await startSandboxed(runner, { clock, processTable: table }, filesystem);
+  }
+
+  const sandboxScript = [
+    ...platformCalls(),
+    catalogListed(),
+    {
+      match: { command: "xcode-select", args: ["-p"] },
+      result: done(`${xcodeContents}/Developer\n`),
+    },
+    lsofCalls(500),
+    checkCall(1, "simlock-jail: not sandboxed: 501\n"),
+  ];
+
+  it.each([
+    {
+      title: "a boot that hangs to the full time limit",
+      calls: [full, full],
+      script: [{ match: simctlCommand("boot", udid1), hangs: true }],
+      failure: BootTimeoutError,
+      sandboxed: false,
+    },
+    {
+      title: "a boot that exits non-zero",
+      calls: [full, full],
+      script: [{ match: simctlCommand("boot", udid1), result: refused }],
+      failure: DriverCrashError,
+      sandboxed: false,
+    },
+    {
+      title: "a slim readback that hangs",
+      calls: [slim, slim],
+      script: [
+        {
+          match: simctlCommand("spawn", udid1, "launchctl", "print-disabled", "system"),
+          hangs: true,
+        },
+      ],
+      failure: undefined,
+      sandboxed: false,
+    },
+    {
+      title: "a sandboxed boot whose check fails, after its shutdown",
+      calls: [full, full],
+      script: sandboxScript,
+      failure: DriverCrashError,
+      sandboxed: true,
+    },
+  ])(
+    "a boot in the line that fails fails its call as today, and the next waiting boot then starts: $title",
+    async ({ calls, failure, sandboxed, script }) => {
+      const [a, b] = calls.map((call, index) => deviceNamed(index + 1, call.runtimeId)) as [
+        DriverDevice,
+        DriverDevice,
+      ];
+      const clock = new FakeClock();
+      const runner = recordingRunner(script);
+      const driver = await (sandboxed ? sandboxedDriver : lineDriver)(runner, clock);
+
+      const first = driver.makeReady(a, calls[0]!.options).then(
+        (device) => ({ device }),
+        (error: unknown) => ({ error }),
+      );
+      const second = driver.makeReady(b, calls[1]!.options).then(
+        (device) => device.deviceId,
+        () => "failed",
+      );
+      await advanceUntil(clock, Promise.all([first, second]), {
+        withinMs: 700_000,
+        stepMs: 10_000,
+      });
+
+      const outcome = await first;
+      if (failure === undefined) {
+        expect(outcome).toMatchObject({ device: { mode: "slim" } });
+      } else {
+        expect((outcome as { error?: unknown }).error).toBeInstanceOf(failure);
+      }
+      expect(await second).toBe(sandboxed ? "failed" : b.deviceId);
+      const lastOfA = runner.verbs.findLastIndex((verb) => verb.endsWith(" 1"));
+      expect(runner.verbs.indexOf("boot 2")).toBeGreaterThan(lastOfA);
+    },
+  );
 });
