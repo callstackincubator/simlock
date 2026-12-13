@@ -504,4 +504,45 @@ describe("the iOS boot line", () => {
       );
     },
   );
+
+  it.each([{ line: "started" }, { line: "ended" }])(
+    "a log sink that throws on the $line line does not keep the turn: the next boots still run",
+    async ({ line }) => {
+      const devices = [1, 2, 3].map((index) => deviceNamed(index));
+      const clock = new FakeClock();
+      let thrown = false;
+      const logger = new RecordingLogger();
+      logger.debug = (message: string) => {
+        if (!thrown && message.startsWith("ios boot line:") && message.includes(` turn ${line} `)) {
+          thrown = true;
+          throw new Error("the sink is gone");
+        }
+      };
+      const runner = recordingRunner();
+      const driver = await lineDriver(
+        runner,
+        clock,
+        {
+          simulator: {
+            audio: true,
+            createTimeoutMs: 30_000,
+            headless: true,
+            maxConcurrentBoots: 1,
+          },
+        },
+        { logger },
+      );
+
+      const ready = Promise.allSettled(
+        devices.map((device) => driver.makeReady(device, prepareFull)),
+      );
+      await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
+      await ready;
+
+      expect(thrown, "the sink threw once").toBe(true);
+      expect(runner.verbs).toEqual(
+        expect.arrayContaining(["boot 2", "listapps 2", "boot 3", "listapps 3"]),
+      );
+    },
+  );
 });

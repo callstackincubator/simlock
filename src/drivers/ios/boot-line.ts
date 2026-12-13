@@ -29,19 +29,28 @@ export class BootLine {
       await new Promise<void>((resolve) => this.#waiting.push(resolve));
     }
     const started = this.#clock.now();
-    this.#logger?.debug(
-      `ios boot line: ${udid} turn started after ${String(started - arrived)} ms waiting`,
-    );
     try {
+      this.#log(
+        `ios boot line: ${udid} turn started after ${String(started - arrived)} ms waiting`,
+      );
       return await run();
     } finally {
-      this.#logger?.debug(
+      this.#log(
         `ios boot line: ${udid} turn ended after ${String(this.#clock.now() - started)} ms`,
       );
       const next = this.#waiting.shift();
       // why: the turn passes to the next boot in line without being counted free in between.
       if (next === undefined) this.#running -= 1;
       else next();
+    }
+  }
+
+  /** why: a sink that throws must never keep a turn, so a log line is best effort. */
+  #log(message: string): void {
+    try {
+      this.#logger?.debug(message);
+    } catch {
+      // why: nothing to do; the turn goes on and passes to the next boot.
     }
   }
 }
