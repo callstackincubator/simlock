@@ -213,7 +213,8 @@ export async function createHarness(
       options.catalogReader === undefined
         ? catalog
         : {
-            listCatalog: (platform) => options.catalogReader!.listCatalog(platform),
+            listCatalog: (platform, listing) =>
+              options.catalogReader!.listCatalog(platform, listing),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,

@@ -222,9 +222,9 @@ export class SimulatorCatalog {
     return resolved;
   }
 
-  async listCatalog(): Promise<DriverCatalogEntry> {
-    // why: a listing is always read from the host, since leasing refuses a request from it and a runtime Xcode installed must not be refused; the resolves after it use that read.
-    const catalog = await this.#readCatalog();
+  async listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
+    const catalog =
+      (options?.fresh === true ? undefined : this.#keptCatalog()) ?? (await this.#readCatalog());
     const installedRuntimes = catalog.runtimes.filter((runtime) => runtime.isAvailable);
     const models = catalog.deviceTypes.map((deviceType) => deviceType.name);
     return {

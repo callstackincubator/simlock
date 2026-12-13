@@ -85,15 +85,23 @@ describe("IosSimctlDriver catalog reads", () => {
     expect(reads(), "a runtime the kept answer does not list").toBe(3);
   });
 
-  it("lists the host's catalog on every call, so a runtime Xcode installed shows at once", async () => {
-    const { driver, host, reads } = await hostDriver(false);
-    const lists186 = async () => (await driver.listCatalog()).runtimes.includes("18.6");
+  it("answers two listings and a resolve within 60 s from one simctl read, and a fresh listing reads the host again", async () => {
+    const { clock, driver, host, reads } = await hostDriver(false);
+    const lists186 = async (options?: { readonly fresh?: boolean }) =>
+      (await driver.listCatalog(options)).runtimes.includes("18.6");
     expect(await lists186()).toBe(false);
-
+    await driver.resolveSpec(newest);
     host.has186 = true;
 
-    expect(await lists186()).toBe(true);
+    expect(await lists186(), "within 60 s").toBe(false);
+    expect(reads()).toBe(1);
+    expect(await lists186({ fresh: true }), "fresh").toBe(true);
     expect(reads()).toBe(2);
+    expect(await lists186(), "kept after a fresh read").toBe(true);
+    expect(reads()).toBe(2);
+    clock.advance(60_000);
+    await lists186();
+    expect(reads(), "at 60 s").toBe(3);
   });
 
   const aborted = AbortSignal.abort();

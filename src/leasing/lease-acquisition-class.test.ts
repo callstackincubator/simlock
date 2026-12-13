@@ -368,6 +368,50 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       ).rejects.toMatchObject({ model: "iPhone 16", name: "UnknownModelError" });
     });
 
+    it("grants a class lease and a range lease naming an OS installed after the driver's kept listing, reading again only before a refusal", async () => {
+      // why: a driver may answer `listCatalog` from a kept read, as the iOS driver does for 60 s; only a `fresh` listing sees an OS Xcode installed since.
+      class KeptListing extends FakeDriver {
+        #kept: Awaited<ReturnType<FakeDriver["listCatalog"]>> | undefined;
+        listings = 0;
+        override async listCatalog(options?: { readonly fresh?: boolean }) {
+          this.listings += 1;
+          if (options?.fresh === true || this.#kept === undefined) {
+            this.#kept = await super.listCatalog();
+          }
+          return this.#kept;
+        }
+      }
+      const driver = new KeptListing({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        platform: "ios",
+      });
+      const harness = await classHarness(driver);
+      await expect(
+        harness.coordinator.request({ ...phone, osVersion: "<=18" }, owner("agent")),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+      await driver.installComponent("18.4", {
+        onProgress: () => undefined,
+        signal: new AbortController().signal,
+      });
+
+      const granted = [
+        await harness.coordinator.request({ ...phone, osVersion: "<=18" }, owner("class")),
+        await harness.coordinator.request(
+          { model: "iPhone 16", osVersion: "<=18", platform: "ios" },
+          owner("range"),
+        ),
+      ];
+
+      expect(granted.map((lease) => lease.device.spec.osVersion)).toEqual(["18.4", "18.4"]);
+      expect(
+        driver.listings,
+        "two reads for each of two refusals, one for the grant that is not refused",
+      ).toBe(2 + 2 + 1);
+    });
+
     it("never installs for a range even when the driver then reports a downloadable runtime missing", async () => {
       class Racing extends FakeDriver {
         override async resolveSpec(): Promise<VirtualSpec> {

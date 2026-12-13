@@ -357,7 +357,7 @@ simlock catalog [--platform <ios|android>] [--json]
 | `--platform <ios or android>` | Show one platform only. | Both |
 | `--json` | Print one JSON line in place of the text view. | Off |
 
-On iOS, `catalog` reads the host each time. A lease reuses that read, or its own, for a minute, and reads again before it refuses an OS the read lacks. A runtime removed in Xcode, not through Simlock, can still be picked by a lease for up to a minute.
+On iOS, a runtime installed through Xcode, not Simlock, can take up to a minute to show in `catalog`; a lease that would refuse an OS reads again first, so it is not refused. A runtime removed in Xcode can still be picked by a lease for up to a minute. A runtime installed or removed through Simlock shows at once.
 
 ## simlock mcp
 

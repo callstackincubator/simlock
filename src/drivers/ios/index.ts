@@ -731,8 +731,8 @@ export class IosSimctlDriver implements Driver {
     return { devices, processes };
   }
 
-  listCatalog(): Promise<DriverCatalogEntry> {
-    return this.#catalog.listCatalog();
+  listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
+    return this.#catalog.listCatalog(options);
   }
 
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number {

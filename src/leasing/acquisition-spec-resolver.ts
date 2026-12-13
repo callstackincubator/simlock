@@ -243,7 +243,32 @@ export class AcquisitionSpecResolver {
     range?: OsRange,
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
-    const entry = (await this.options.catalog.listCatalog(request.platform))[0];
+    return this.#fromListing(request.platform, (entry) =>
+      this.#classTarget(entry, deviceClass, request, mode, range),
+    );
+  }
+
+  /** why: a driver may answer a listing from a kept read, and a runtime installed since must not refuse a request, so a refusal reached from a listing is tried once more from a fresh one. A request that is not refused reads no more. */
+  async #fromListing(
+    platform: Platform,
+    build: (entry: DriverCatalogEntry | undefined) => ResolvedTarget,
+  ): Promise<ResolvedTarget> {
+    try {
+      return build((await this.options.catalog.listCatalog(platform))[0]);
+    } catch (error: unknown) {
+      if (!(error instanceof RuntimeMissingError || error instanceof UnknownModelError))
+        throw error;
+      return build((await this.options.catalog.listCatalog(platform, { fresh: true }))[0]);
+    }
+  }
+
+  #classTarget(
+    entry: DriverCatalogEntry | undefined,
+    deviceClass: DeviceClass,
+    request: DeviceRequest,
+    mode: DeviceMode,
+    range: OsRange | undefined,
+  ): ResolvedTarget {
     if (entry === undefined) throw new UnknownModelError(request.platform, undefined, deviceClass);
     const candidates = classCandidates(
       entry,
@@ -278,18 +303,20 @@ export class AcquisitionSpecResolver {
     range: OsRange,
   ): Promise<ResolvedTarget> {
     if (request.model === undefined) return this.#resolveClass(request, mode, range);
-    const entry = (await this.options.catalog.listCatalog(request.platform))[0];
-    if (entry === undefined) throw new UnknownModelError(request.platform, request.model);
-    const listed = findCatalogModel(entry, request.model);
-    if (listed === undefined) throw new UnknownModelError(request.platform, request.model);
-    return this.#rangedTarget(
-      entry,
-      listed,
-      { kind: "model", model: listed },
-      request,
-      mode,
-      range,
-    );
+    const model = request.model;
+    return this.#fromListing(request.platform, (entry) => {
+      if (entry === undefined) throw new UnknownModelError(request.platform, model);
+      const listed = findCatalogModel(entry, model);
+      if (listed === undefined) throw new UnknownModelError(request.platform, model);
+      return this.#rangedTarget(
+        entry,
+        listed,
+        { kind: "model", model: listed },
+        request,
+        mode,
+        range,
+      );
+    });
   }
 
   #rangedTarget(
