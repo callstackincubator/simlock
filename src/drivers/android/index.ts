@@ -561,7 +561,10 @@ export class AndroidDriver implements Driver {
     if (isPhysicalDriverDevice(device)) {
       return { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
     }
-    return this.virtualLeaseEnvironment();
+    // why: ADR 0119 §4: a settle's emulator shares the adb server with the leased one, so a plain `adb` needs the serial; an emulator with no address yet has none to give.
+    return device.address === ""
+      ? this.virtualLeaseEnvironment()
+      : { ...this.virtualLeaseEnvironment(), ANDROID_SERIAL: device.address };
   }
 
   readonly passthroughTools = ANDROID_PASSTHROUGH_TOOLS;
