@@ -893,7 +893,8 @@ export class Seeds {
 
   /** why: `simctl delete` leaves the simulator's CoreSimulator log folder behind, so every deletion removes it; a failed removal is logged and never fails a delete that already succeeded. */
   async deleteLogFolder(udid: string): Promise<void> {
-    if (this.#logsRoot === undefined) return;
+    // why: safety: the UDID is joined onto the logs root and deleted, so a value that is not a UDID (an empty one names the root itself, `../..` its grandparent) removes nothing.
+    if (this.#logsRoot === undefined || !UDID_PATTERN.test(udid)) return;
     const path = join(this.#logsRoot, udid);
     try {
       await this.#filesystem.rm(path);
