@@ -45,6 +45,7 @@ import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
+import { BootLine } from "./boot-line.js";
 import { SeedTurns } from "./seed-turns.js";
 import { COMMAND_TIMEOUT_MS, Simctl } from "./simctl.js";
 import { DeviceMarks } from "./marks.js";
@@ -152,6 +153,7 @@ export class IosSimctlDriver implements Driver {
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
+  readonly #bootLine = new BootLine(1);
   readonly #jailBoot: JailBoot | undefined;
   readonly #jailGrants: JailGrants | undefined;
   readonly #simlockHome: string;
@@ -497,17 +499,19 @@ export class IosSimctlDriver implements Driver {
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     const databases =
       options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
-    await this.#boot.bootAndWait(
-      data.udid,
-      device.deviceId,
-      bootstatusTimeoutMs,
-      undefined,
-      jailed?.environment,
-    );
-    await this.#afterJailedBoot(data.udid, jailed, options.purpose);
-    await this.#appDatabase.after(data.udid, data.runtimeId, databases);
-    await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
-    return this.#slimBoot.settle(device, data, plan, write);
+    return this.#bootLine.take(async () => {
+      await this.#boot.bootAndWait(
+        data.udid,
+        device.deviceId,
+        bootstatusTimeoutMs,
+        undefined,
+        jailed?.environment,
+      );
+      await this.#afterJailedBoot(data.udid, jailed, options.purpose);
+      await this.#appDatabase.after(data.udid, data.runtimeId, databases);
+      await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
+      return this.#slimBoot.settle(device, data, plan, write);
+    });
   }
 
   slimTurnsOff(needs: readonly string[]): boolean {
