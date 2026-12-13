@@ -776,7 +776,8 @@ describe("AndroidDriver", () => {
       });
       const ready = harness.driver.makeReady(harness.device);
       await advanceUntil(clock, ready, {
-        stepMs: finishesAfterMs < 5_000 ? 10 : 100,
+        // why: only the lateness of a boot under 7 s is read; the longer ones read the gap between probes, which 1 s steps keep.
+        stepMs: finishesAfterMs < 5_000 ? 10 : finishesAfterMs < 7_000 ? 100 : 1_000,
         withinMs: finishesAfterMs + 2_000,
       });
       await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
