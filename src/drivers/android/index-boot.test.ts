@@ -775,9 +775,15 @@ describe("AndroidDriver", () => {
           : scripted(command, args, options);
       });
       const ready = harness.driver.makeReady(harness.device);
+      // why: only the lateness of a boot under 7 s and the gaps between probes after 5 s and after 60 s are read, each at 100 ms or finer; the stretch before the first gap read is crossed in 1 s steps.
+      const gapsReadFromMs =
+        finishesAfterMs < 7_000 ? 0 : finishesAfterMs < 60_000 ? 5_000 : 60_000;
+      await advanceUntil(clock, () => clock.now() - startedAt >= gapsReadFromMs - 1_000, {
+        stepMs: 1_000,
+        withinMs: gapsReadFromMs + 1_000,
+      });
       await advanceUntil(clock, ready, {
-        // why: only the lateness of a boot under 7 s is read; the longer ones read the gap between probes, which 1 s steps keep.
-        stepMs: finishesAfterMs < 5_000 ? 10 : finishesAfterMs < 7_000 ? 100 : 1_000,
+        stepMs: finishesAfterMs < 5_000 ? 10 : 100,
         withinMs: finishesAfterMs + 2_000,
       });
       await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
