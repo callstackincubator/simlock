@@ -20,6 +20,7 @@ import {
   EmulatorExitingRunner,
   makingASeedFrom,
   makingTheSeed,
+  makingTheSeedAgain,
   installedImage,
   pixelDevices,
   processResult,
@@ -291,8 +292,7 @@ describe("Seeds", () => {
       const later = await reopened(harness, [
         processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
         processResult(binaries.emulator, ["-version"], newer),
-        ...makingTheSeed(newHome, newer),
-        processResult(binaries.emulator, ["-version"], newer),
+        ...makingTheSeed(newHome, newer).slice(1),
       ]);
 
       await later.seeds.provision(harness.spec);
@@ -1155,14 +1155,7 @@ describe("Seeds", () => {
 
       for (const waiter of ["provision", "ensureSeed"] as const) {
         const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
-        const harness = await seedHarness(
-          [
-            ...makingTheSeed(),
-            // why: the waiting call finds the made seed and checks it is not stale.
-            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-          ],
-          { filesystem },
-        );
+        const harness = await seedHarness(makingTheSeed(), { filesystem });
         const held = filesystem.holdMake();
         const controller = new AbortController();
         const maker = settled(harness.seeds.provision(harness.spec, { signal: controller.signal }));
@@ -1199,7 +1192,7 @@ describe("Seeds", () => {
       ]);
       expect(creations(sameSignal), "one make only").toBe(1);
 
-      const later = await seedHarness([...hangsAtSync, ...makingTheSeed(secondHome)], {
+      const later = await seedHarness([...hangsAtSync, ...makingTheSeedAgain(secondHome)], {
         ids: ["one", "two", "three", "four", "five"],
       });
       await writeSeedFiles(later.filesystem, secondHome);
@@ -1214,7 +1207,6 @@ describe("Seeds", () => {
 
       const stageAtSecond = seedStages(secondHome);
       const hangsAtSecondHome = [
-        stageAtSecond.version,
         stageAtSecond.create,
         stageAtSecond.devices,
         ...stageAtSecond.firstBoot,
@@ -1247,11 +1239,6 @@ describe("Seeds", () => {
 
     it("rejects with the signal's reason and makes and copies nothing when the signal is aborted before a make of its own runs", async () => {
       const reason = new Error("stop");
-      const staleCheck = processResult(
-        binaries.emulator,
-        ["-version"],
-        "Android emulator version 36.1.9",
-      );
       const before = await seedHarness([]);
       const early = new AbortController();
       early.abort(reason);
@@ -1264,7 +1251,7 @@ describe("Seeds", () => {
       expect(before.runner.calls, "aborted before the call").toHaveLength(callsBefore);
 
       const filesystem = new HeldMakeFilesystem(Number.MAX_SAFE_INTEGER);
-      const waiting = await seedHarness([...makingTheSeed(), staleCheck], { filesystem });
+      const waiting = await seedHarness(makingTheSeed(), { filesystem });
       const held = filesystem.holdMake();
       const making = waiting.seeds.provision(waiting.spec);
       await held.started;
@@ -1274,6 +1261,10 @@ describe("Seeds", () => {
         .catch((error: unknown) => error);
       await new Promise((resolve) => setImmediate(resolve));
 
+      await waiting.filesystem.writeFileAtomic(
+        `${sdk}/system-images/android-34/google_apis/arm64-v8a/source.properties`,
+        "Pkg.Revision=2\n",
+      );
       controller.abort(reason);
       held.release();
 
@@ -1281,9 +1272,9 @@ describe("Seeds", () => {
       expect(await aborted, "aborted while it waits for the lock").toBe(reason);
       expect(filesystem.copies, "only the other call copied").toHaveLength(1);
       expect(
-        waiting.runner.calls.filter((call) => call.args.includes("-version")),
-        "the aborted call, which had the lock only after the abort, judged no seed stale",
-      ).toHaveLength(1);
+        await waiting.filesystem.exists(seedHome),
+        "the aborted call, which had the lock only after the abort, judged no seed stale and destroyed none",
+      ).toBe(true);
     });
 
     it("returns the device when a caller aborts after the copy of the finished seed began", async () => {
@@ -1456,15 +1447,7 @@ describe("Seeds", () => {
       const seedBytes = 4_112;
       const provisionWith = async (freeBytes: number, failFirstCopies = 0) => {
         const filesystem = new CopyRecordingFilesystem(freeBytes, failFirstCopies);
-        const harness = await seedHarness(
-          [
-            ...makingTheSeed(),
-            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-            processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-          ],
-          { filesystem },
-        );
+        const harness = await seedHarness([...makingTheSeed()], { filesystem });
         await filesystem.mkdirp(`${seedHome}/simlock.avd/snapshots/simlock_boot`);
         await filesystem.writeFileAtomic(
           `${seedHome}/simlock.avd/snapshots/simlock_boot/ram.bin`,
@@ -1535,7 +1518,7 @@ describe("Seeds", () => {
         ...makingTheSeed(),
         processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
         // why: the other kind's make never gets past its first boot: its emulator never says it booted.
-        ...makingASeedFrom(makingHome).slice(0, 3),
+        ...makingASeedFrom(makingHome).slice(1, 3),
         {
           hangs: true,
           match: {
@@ -1550,7 +1533,6 @@ describe("Seeds", () => {
             command: binaries.adb,
           },
         },
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
       ]);
       await harness.seeds.provision(harness.spec);
       await installedImage(
@@ -1605,7 +1587,6 @@ describe("Seeds", () => {
       const orphanHome = join(sources, "seed_orphan");
       const harness = await seedHarness([
         ...makingTheSeed(),
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
         processResult(binaries.adb, ["devices"], `List of devices attached\n${serial}\tdevice\n`),
         seedStages().probe,

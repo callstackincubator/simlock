@@ -206,6 +206,15 @@ export function makingTheSeed(
   ];
 }
 
+/** why: a make after another in one driver run: the emulator's version was read by the first, and is kept while the launcher file stays the same. */
+export function makingTheSeedAgain(
+  home = defaultSeedHome,
+  emulatorVersion = "Android emulator version 36.1.9",
+  flags: readonly string[] = [],
+): ScriptedProcessExpectation[] {
+  return makingTheSeed(home, emulatorVersion, flags).slice(1);
+}
+
 export async function writeSeedFiles(
   filesystem: MemoryFilesystem,
   home: string,
