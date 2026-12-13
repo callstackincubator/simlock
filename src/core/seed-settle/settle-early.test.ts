@@ -165,6 +165,42 @@ describe("seed settler: an early settle", () => {
     expect(first.android.listCalls, "5 min after the last listing").toBe(3);
     expect(first.ios.listCalls, "an iOS driver is never listed while not quiet").toBe(0);
 
+    const broken = await busy();
+    broken.android.listSources = async () => {
+      throw new Error("the emulator would not list");
+    };
+    await broken.advance(minute);
+    expect(broken.android.listCalls, "the first listing failed").toBe(1);
+    broken.pressure.reading(none);
+    leaseReservation(broken).release();
+    await flush();
+    expect(broken.android.listCalls, "a memory reading after a failed listing").toBe(1);
+
+    const late = await busy();
+    late.ios.sources = [quick("ios-seed", 2)];
+    late.android.listSources = async () => {
+      throw new Error("the emulator would not list");
+    };
+    await late.advance(minute);
+    delete late.android.listSources;
+    await late.advance(4 * minute);
+    expect(
+      late.ios.settles.map((call) => call.sourceId),
+      "an iOS seed settles at the quiet time after a failed listing",
+    ).toEqual(["ios-seed"]);
+
+    const moving = await busy();
+    const slow = deferred<ReturnType<typeof quick>[]>();
+    moving.android.listSources = () => slow.promise;
+    await moving.advance(minute);
+    await bootDevice(moving);
+    slow.resolve([]);
+    delete moving.android.listSources;
+    await flush();
+    moving.pressure.reading(none);
+    await flush();
+    expect(moving.android.listCalls, "a device that booted while the listing ran").toBe(2);
+
     const ended = await busy();
     const seen = seedEvents(ended);
     const end = deferred<ReturnType<typeof settledResult>>();
@@ -274,7 +310,7 @@ describe("seed settler: an early settle", () => {
     ).resolves.toMatchObject({ outcome: "settled" });
 
     const listing = await settlerRig();
-    const listed = deferred<never[]>();
+    const listed = deferred<ReturnType<typeof quick>[]>();
     listing.android.sources = [quick("pixel-seed", 1, pixel)];
     listing.android.listSources = () => listed.promise;
     await listing.started();
@@ -282,10 +318,12 @@ describe("seed settler: an early settle", () => {
     await bootDevice(listing);
     await listing.advance(minute);
     await open(listing);
-    listed.resolve([]);
+    const listingClaims = vi.spyOn(listing.harness.installer, "claimProvision");
+    listed.resolve([quick("pixel-seed", 1, pixel)]);
     delete listing.android.listSources;
     await flush();
     expect(listing.android.settles, "a request created while the listing was pending").toEqual([]);
+    expect(listingClaims, "no component claim").not.toHaveBeenCalled();
     expect(reserved(listing), "no reservation held").toBe(0);
 
     const locked = await settlerRig();
@@ -293,6 +331,7 @@ describe("seed settler: an early settle", () => {
     await locked.started();
     await locked.advance(4 * minute);
     await bootDevice(locked);
+    const lockedClaims = vi.spyOn(locked.harness.installer, "claimProvision");
     const gate = deferred<void>();
     const held = locked.decisions.run(async () => {
       await gate.promise;
@@ -306,6 +345,7 @@ describe("seed settler: an early settle", () => {
       locked.android.settles,
       "a request created under the lock the settle waited for",
     ).toEqual([]);
+    expect(lockedClaims, "no component claim").not.toHaveBeenCalled();
     expect(reserved(locked), "no reservation held").toBe(0);
   });
 

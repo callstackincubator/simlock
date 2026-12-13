@@ -114,7 +114,9 @@ class SeedSettlerImpl implements SeedSettler {
   #earlyKept: readonly (SettleCandidate & { readonly target: Target })[] = [];
   #wasWaiting = false;
   #earlyListedAt = 0;
-  #earlyListingDue = true;
+  /** why: a mark counts a change that can make an early candidate; a listing records the count it began under, so a mark made while it ran still shows. */
+  #earlyMarks = 0;
+  #earlyListedMarks = -1;
   readonly #cleanups: (() => void)[] = [];
 
   constructor(private readonly options: SeedSettlerOptions) {
@@ -168,7 +170,7 @@ class SeedSettlerImpl implements SeedSettler {
     } finally {
       this.#holds -= 1;
       this.#earlyKept = [];
-      this.#earlyListingDue = true;
+      this.#earlyMarks += 1;
       if (this.#holds === 0) this.#requestCheck();
     }
   }
@@ -257,7 +259,7 @@ class SeedSettlerImpl implements SeedSettler {
         this.#bootedAt.set(id, now);
       }
     }
-    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#earlyListingDue = true;
+    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#earlyMarks += 1;
     const gone = [...this.#devices.keys()].filter((id) => !present.has(id));
     for (const id of gone) this.#bootedAt.delete(id);
     this.#devices = present;
@@ -375,9 +377,10 @@ class SeedSettlerImpl implements SeedSettler {
     }
     if (gate.reason !== "quiet" && gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
     const quiet = gate.reason === "no-candidate";
-    const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
     const candidates = await this.#listForCheck(quiet);
-    if (candidates === undefined) return CHECK_INTERVAL_MS;
+    // why: a listing can take long, so the wait to the quiet time is measured after it.
+    const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
+    if (candidates === undefined) return Math.min(CHECK_INTERVAL_MS, idle);
     const decision = await this.#decide(candidates);
     if (decision.kind !== "settle") return idle;
     const chosen = candidates.find(
@@ -462,10 +465,17 @@ class SeedSettlerImpl implements SeedSettler {
   /** why: ADR 0119: a listing runs `emulator -version` and walks the system images, so a busy worker lists only when something that can make a candidate changed, or 5 minutes passed. */
   async #earlyCandidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
     const now = this.options.clock.now();
-    if (this.#earlyListingDue || now - this.#earlyListedAt >= CHECK_INTERVAL_MS) {
-      this.#earlyKept = await this.#candidates(true);
-      this.#earlyListedAt = now;
-      this.#earlyListingDue = false;
+    if (
+      this.#earlyMarks !== this.#earlyListedMarks ||
+      now - this.#earlyListedAt >= CHECK_INTERVAL_MS
+    ) {
+      const marks = this.#earlyMarks;
+      try {
+        this.#earlyKept = await this.#candidates(true);
+      } finally {
+        this.#earlyListedAt = now;
+        this.#earlyListedMarks = marks;
+      }
     }
     return this.#earlyKept;
   }
@@ -578,7 +588,7 @@ class SeedSettlerImpl implements SeedSettler {
     } finally {
       held.release();
       this.#running = undefined;
-      this.#earlyListingDue = true;
+      this.#earlyMarks += 1;
       this.#requestCheck();
     }
   }
