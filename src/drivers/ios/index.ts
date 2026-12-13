@@ -141,6 +141,7 @@ export class IosSimctlDriver implements Driver {
   readonly #marks: DeviceMarks;
   readonly #slimBoot: SlimBoot;
   readonly #catalog: SimulatorCatalog;
+  readonly #simulatorNames = new Map<string, string>();
   readonly #components: RuntimeComponents;
   readonly #seeds: Seeds;
   readonly #appDatabase: AppDatabaseWatch;
@@ -225,6 +226,7 @@ export class IosSimctlDriver implements Driver {
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
     this.#catalog = new SimulatorCatalog({
+      clock: options.clock,
       simctl: this.#simctl,
       slim: this.#slim,
       slimByDefault: this.#slimByDefault,
@@ -425,7 +427,9 @@ export class IosSimctlDriver implements Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult> {
-    return this.#components.installComponent(component, options);
+    return this.#components
+      .installComponent(component, options)
+      .finally(() => this.#catalog.forgetCatalog());
   }
 
   listComponents(): Promise<readonly DriverComponent[]> {
@@ -441,8 +445,12 @@ export class IosSimctlDriver implements Driver {
       platform: this.platform,
       receipt,
       remove: async (listed) => {
-        await this.#seeds.destroySeedsOf(listed.image.runtimeIdentifier);
-        return this.#components.removeImage(listed, options.signal);
+        try {
+          await this.#seeds.destroySeedsOf(listed.image.runtimeIdentifier);
+          return await this.#components.removeImage(listed, options.signal);
+        } finally {
+          this.#catalog.forgetCatalog();
+        }
       },
     });
   }
@@ -470,7 +478,10 @@ export class IosSimctlDriver implements Driver {
   ): Promise<DriverDevice> {
     requireIosPlatform(spec.platform);
     const resolved = await this.#catalog.resolvedSpec(spec);
-    return this.#seeds.provision(resolved, options);
+    const device = await this.#seeds.provision(resolved, options);
+    const data = iosDriverData(device);
+    this.#simulatorNames.set(data.udid, data.name);
+    return device;
   }
 
   async makeReady(
@@ -560,6 +571,7 @@ export class IosSimctlDriver implements Driver {
    * that fails or hangs is logged only: the lease must not wait on a cosmetic name.
    */
   async #rename(udid: string, name: string): Promise<void> {
+    if (this.#simulatorNames.get(udid) === name) return;
     const args = ["rename", udid, name];
     const warn = (reason: string): void =>
       this.#logger?.warn(`could not rename ${udid} to ${name}: ${reason}`);
@@ -569,10 +581,14 @@ export class IosSimctlDriver implements Driver {
         warn(`timed out after ${String(RENAME_TIMEOUT_MS)}ms`);
       } else if (outcome.result.code !== 0) {
         warn(outcome.result.stderr.trim());
+      } else {
+        this.#simulatorNames.set(udid, name);
+        return;
       }
     } catch (error: unknown) {
       warn(errorMessage(error));
     }
+    this.#simulatorNames.delete(udid);
   }
 
   async reclaim(

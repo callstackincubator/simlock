@@ -8,6 +8,7 @@ import {
   type VirtualSpec,
 } from "../../driver-api/index.js";
 
+import type { Clock } from "../../ports/clock/index.js";
 import { Simctl } from "./simctl.js";
 
 import { supportsPersistentSlim, type SlimOptions } from "./slim-boot.js";
@@ -55,7 +56,10 @@ function specKey(spec: VirtualSpec): string {
   return `${spec.model.toLocaleLowerCase()}\u0000${spec.osVersion}`;
 }
 
+const KEPT_CATALOG_MS = 60_000;
+
 interface SimulatorCatalogOptions {
+  readonly clock: Clock;
   readonly simctl: Simctl;
   readonly slim: SlimOptions | undefined;
   readonly slimByDefault: boolean;
@@ -63,12 +67,15 @@ interface SimulatorCatalogOptions {
 
 /** why: the part of IosSimctlDriver (ADR 0063) that resolves a requested model and OS version to an installed runtime and device type, lists the catalog, and reports the slim advisories. */
 export class SimulatorCatalog {
+  readonly #clock: Clock;
+  #kept: { readonly catalog: SimctlCatalog; readonly until: number } | undefined;
   readonly #resolvedSpecs = new Map<string, ResolvedIosSpec>();
   readonly #simctl: Simctl;
   readonly #slim: SlimOptions | undefined;
   readonly #slimByDefault: boolean;
 
   constructor(options: SimulatorCatalogOptions) {
+    this.#clock = options.clock;
     this.#simctl = options.simctl;
     this.#slim = options.slim;
     this.#slimByDefault = options.slimByDefault;
@@ -80,19 +87,46 @@ export class SimulatorCatalog {
       throw new UnsupportedRequestOptionError("ios", "imageTag");
     }
     checkExcept(request.except ?? [], resolveSlimCategories(this.#slim?.categories));
-    const catalog = await this.#simctl.loadCatalog();
+    const kept = this.#keptCatalog();
+    let spec: VirtualSpec;
+    try {
+      spec = this.#resolveIn(request, kept ?? (await this.#readCatalog()));
+    } catch (error: unknown) {
+      // why: a runtime Xcode installed since the answer was kept must not be refused, so a refusal is read again first.
+      if (kept === undefined) throw error;
+      spec = this.#resolveIn(request, await this.#readCatalog());
+    }
+    // why: The resolution cache (`specKey`) ignores the mode, so the mode is applied here, outside it.
+    return request.mode === "slim" && this.#canSlim(spec) ? { ...spec, mode: "slim" } : spec;
+  }
+
+  #resolveIn(request: ExactDeviceRequest, catalog: SimctlCatalog): VirtualSpec {
     const deviceType = findDeviceType(catalog, request.model);
 
     if (deviceType === undefined) {
       throw new IosUnknownModelError(request.model);
     }
 
-    const spec =
-      request.osVersion === undefined
-        ? this.#resolveDefaultRuntime(deviceType, catalog)
-        : this.#resolveExactRuntime(deviceType, request.osVersion, catalog);
-    // why: The resolution cache (`specKey`) ignores the mode, so the mode is applied here, outside it.
-    return request.mode === "slim" && this.#canSlim(spec) ? { ...spec, mode: "slim" } : spec;
+    return request.osVersion === undefined
+      ? this.#resolveDefaultRuntime(deviceType, catalog)
+      : this.#resolveExactRuntime(deviceType, request.osVersion, catalog);
+  }
+
+  #keptCatalog(): SimctlCatalog | undefined {
+    return this.#kept !== undefined && this.#clock.now() < this.#kept.until
+      ? this.#kept.catalog
+      : undefined;
+  }
+
+  async #readCatalog(): Promise<SimctlCatalog> {
+    const catalog = await this.#simctl.loadCatalog();
+    this.#kept = { catalog, until: this.#clock.now() + KEPT_CATALOG_MS };
+    return catalog;
+  }
+
+  /** why: a runtime installed or removed through Simlock changes the catalog at once; the next read is of the host. */
+  forgetCatalog(): void {
+    this.#kept = undefined;
   }
 
   #canSlim(spec: VirtualSpec): boolean {
@@ -183,7 +217,7 @@ export class SimulatorCatalog {
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
-    const catalog = await this.#simctl.loadCatalog();
+    const catalog = this.#keptCatalog() ?? (await this.#readCatalog());
     const installedRuntimes = catalog.runtimes.filter((runtime) => runtime.isAvailable);
     const models = catalog.deviceTypes.map((deviceType) => deviceType.name);
     return {

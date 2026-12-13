@@ -357,6 +357,8 @@ simlock catalog [--platform <ios|android>] [--json]
 | `--platform <ios or android>` | Show one platform only. | Both |
 | `--json` | Print one JSON line in place of the text view. | Off |
 
+On iOS the catalog is read from the host once a minute. A runtime installed through Xcode, not through Simlock, can take up to a minute to show; a lease that names an OS the catalog lacks reads it again before it is refused.
+
 ## simlock mcp
 
 Start Simlock's MCP server on stdin and stdout, for an agent to call. Its tools: [MCP tools](/simlock/docs/reference/mcp-tools). Setup: [Give your agent the MCP server](/simlock/docs/getting-started/mcp-server).
