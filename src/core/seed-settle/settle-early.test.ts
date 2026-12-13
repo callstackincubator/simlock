@@ -73,7 +73,11 @@ describe("seed settler: an early settle", () => {
     const seen = seedEvents(ended);
     const end = deferred<ReturnType<typeof settledResult>>();
     ended.android.sources = [quick("pixel-seed", 1, pixel)];
-    ended.android.settleSeed = () => end.promise;
+    ended.android.settleSeed = async () => {
+      const result = await end.promise;
+      ended.android.sources = [];
+      return result;
+    };
     await ended.advance(minute);
     expect(ended.android.listCalls, "one listing found the seed").toBe(1);
     end.resolve(settledResult("pixel-seed"));
@@ -83,6 +87,7 @@ describe("seed settler: an early settle", () => {
 
     const refused = await busy();
     refused.android.sources = [quick("pixel-seed", 1, pixel)];
+    refused.android.settleSeed = () => new Promise(() => undefined);
     vi.spyOn(refused.capacity, "tryReserveProvisioning").mockReturnValueOnce({
       ok: false,
       reason: "ram-budget",

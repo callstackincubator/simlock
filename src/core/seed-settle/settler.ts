@@ -102,6 +102,10 @@ class SeedSettlerImpl implements SeedSettler {
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
   readonly #failedUntil = new Map<string, number>();
+  /** why: ADR 0119: while the worker is not quiet, the early drivers' seeds the last listing found; between listings the settler decides on them. */
+  #earlyKept: readonly (SettleCandidate & { readonly target: Target })[] = [];
+  #earlyListedAt = 0;
+  #earlyListingDue = true;
   readonly #cleanups: (() => void)[] = [];
 
   constructor(private readonly options: SeedSettlerOptions) {
@@ -154,6 +158,8 @@ class SeedSettlerImpl implements SeedSettler {
       return await work();
     } finally {
       this.#holds -= 1;
+      this.#earlyKept = [];
+      this.#earlyListingDue = true;
       if (this.#holds === 0) this.#requestCheck();
     }
   }
@@ -241,6 +247,9 @@ class SeedSettlerImpl implements SeedSettler {
       if (RUNNING.has(state) && !RUNNING_BEFORE.has(this.#devices.get(id))) {
         this.#bootedAt.set(id, now);
       }
+    }
+    for (const id of present.keys()) {
+      if (!this.#devices.has(id)) this.#earlyListingDue = true;
     }
     let left = false;
     for (const id of this.#devices.keys()) {
@@ -339,7 +348,7 @@ class SeedSettlerImpl implements SeedSettler {
     const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
     let candidates: readonly (SettleCandidate & { readonly target: Target })[];
     try {
-      candidates = await this.#candidates(!quiet);
+      candidates = quiet ? await this.#candidates(false) : await this.#earlyCandidates();
     } catch (error: unknown) {
       this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
       return CHECK_INTERVAL_MS;
@@ -407,6 +416,17 @@ class SeedSettlerImpl implements SeedSettler {
     });
     if (decision.kind === "wait") this.#reportWaiting(decision.reason);
     return decision;
+  }
+
+  /** why: ADR 0119: a listing runs `emulator -version` and walks the system images, so a busy worker lists only when something that can make a candidate changed, or 5 minutes passed. */
+  async #earlyCandidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
+    const now = this.options.clock.now();
+    if (this.#earlyListingDue || now - this.#earlyListedAt >= CHECK_INTERVAL_MS) {
+      this.#earlyKept = await this.#candidates(true);
+      this.#earlyListedAt = now;
+      this.#earlyListingDue = false;
+    }
+    return this.#earlyKept;
   }
 
   async #candidates(
@@ -516,6 +536,7 @@ class SeedSettlerImpl implements SeedSettler {
     } finally {
       held.release();
       this.#running = undefined;
+      this.#earlyListingDue = true;
       this.#requestCheck();
     }
   }
