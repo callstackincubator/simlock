@@ -32,6 +32,8 @@ export interface IosDriverConfig {
     readonly createTimeoutMs: number;
     /** why: `false` shows each simulator Simlock boots in DeviceHub or Simulator.app; it needs `drivers.ios.deviceSet: default`. */
     readonly headless: boolean;
+    /** why: ADR 0117: this many simulator boots run together; the rest wait their turn, first come first served. Optional so a caller that writes a whole section stays valid. */
+    readonly maxConcurrentBoots?: number;
   };
   readonly sandbox: {
     /** why: ADR 0103 §1: a worker sandboxes every simulator it leases only when its operator turns this on. */

@@ -297,4 +297,26 @@ describe("the iOS boot line", () => {
       expect(await second).toBeInstanceOf(BootTimeoutError);
     },
   );
+
+  it("ios.simulator.maxConcurrentBoots lets that many boots run together and the next one waits", async () => {
+    const devices = [1, 2, 3].map((index) => deviceNamed(index));
+    const clock = new FakeClock();
+    const runner = recordingRunner();
+    const driver = await lineDriver(runner, clock, {
+      simulator: { audio: true, createTimeoutMs: 30_000, headless: true, maxConcurrentBoots: 2 },
+    });
+
+    const ready = Promise.all(devices.map((device) => driver.makeReady(device, prepareFull)));
+    await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
+    await ready;
+
+    const at = (verb: string) => runner.verbs.indexOf(verb);
+    expect(at("boot 2"), "a and b boot before either's bootstatus").toBeLessThan(
+      at("bootstatus 1"),
+    );
+    expect(at("boot 2")).toBeLessThan(at("bootstatus 2"));
+    expect(at("boot 3"), "c waits for one of them to end its last readiness step").toBeGreaterThan(
+      Math.min(at("listapps 1"), at("listapps 2")),
+    );
+  });
 });
