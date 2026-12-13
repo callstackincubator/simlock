@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DriverDevice } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
@@ -10,6 +10,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
+import { promiseState } from "../../test-support/promise-state.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -18,6 +19,7 @@ import {
   driverData,
   instanceId,
   overridesRoot,
+  flushMicrotasks221,
   plantManagedDevice,
   simctlArgs,
 } from "./test-slim.js";
@@ -71,7 +73,11 @@ describe("the iOS boot line", () => {
     };
   }
 
-  async function lineDriver(runner: ProcessRunner, clock: FakeClock) {
+  async function lineDriver(
+    runner: ProcessRunner,
+    clock: FakeClock,
+    config: NonNullable<Parameters<typeof IosSimctlDriver.create>[0]["config"]> = {},
+  ) {
     const filesystem = new MemoryFilesystem();
     await plantManagedDevice(filesystem);
     return await IosSimctlDriver.create({
@@ -84,7 +90,7 @@ describe("the iOS boot line", () => {
       idGenerator: { generate: () => "device-1" },
       launchdOverridesRoot: overridesRoot,
       processRunner: runner,
-      config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] } },
+      config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] }, ...config },
     });
   }
 
@@ -244,6 +250,51 @@ describe("the iOS boot line", () => {
       expect(await second).toBe(sandboxed ? "failed" : b.deviceId);
       const lastOfA = runner.verbs.findLastIndex((verb) => verb.endsWith(" 1"));
       expect(runner.verbs.indexOf("boot 2")).toBeGreaterThan(lastOfA);
+    },
+  );
+
+  it.each([
+    {
+      title: "ios.full.bootTimeoutMs",
+      call: full,
+      config: { full: { bootTimeoutMs: 300_000 } },
+      limitMs: 300_000,
+    },
+    {
+      title: "ios.slim.bootTimeoutMs",
+      call: slim,
+      config: { slim: { bootTimeoutMs: 250_000, categories: ["widgets"] } },
+      limitMs: 250_000,
+    },
+  ])(
+    "a boot that waited in the line gets its whole time limit from when its turn starts: $title",
+    async ({ call, config, limitMs }) => {
+      const [a, b] = [deviceNamed(1, call.runtimeId), deviceNamed(2, call.runtimeId)] as const;
+      const clock = new FakeClock();
+      const waited = 200_000;
+      const runner = recordingRunner([
+        { match: simctlCommand("listapps", a.deviceId), onSpawn: () => clock.advance(waited) },
+        { match: simctlCommand("boot", b.deviceId), hangs: true },
+      ]);
+      const driver = await lineDriver(runner, clock, config);
+
+      const first = driver.makeReady(a, call.options);
+      const second = driver.makeReady(b, call.options).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      await vi.waitFor(() => expect(runner.verbs).toContain("boot 2"));
+      await first;
+      const turnStart = clock.now();
+      expect(turnStart, "a held the line for 200 s of the clock").toBe(waited);
+      const secondState = promiseState(second);
+
+      clock.advance(limitMs - 1);
+      await flushMicrotasks221();
+      expect(secondState.state, "just before its own limit, b still waits").toBe("pending");
+
+      clock.advance(1);
+      expect(await second).toBeInstanceOf(BootTimeoutError);
     },
   );
 });
