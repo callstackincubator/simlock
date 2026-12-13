@@ -80,6 +80,7 @@ export function nextSettle(view: SettleView): SettleDecision {
     };
   }
   if (view.underWay > 0) return { kind: "wait", reason: "busy" };
+  if (view.leaseWaiting) return { kind: "wait", reason: "lease-waiting" };
   const quiet = quietAt(view) <= view.now;
   let best: SettleCandidate | undefined;
   for (const candidate of view.candidates) {
