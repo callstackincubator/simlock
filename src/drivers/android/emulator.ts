@@ -74,6 +74,7 @@ export class Emulator {
   readonly #flags: readonly string[];
   readonly #registrar: AdbRegistrar;
   #acceptsCrashReportMode: Promise<readonly string[]> | undefined;
+  #version: { readonly answer: Promise<string>; readonly binary: string } | undefined;
 
   constructor(options: EmulatorOptions) {
     this.#options = options;
@@ -82,6 +83,23 @@ export class Emulator {
       serverPort: options.adbServerPort,
       tcp: options.tcpProbe,
     });
+  }
+
+  /**
+   * why: `emulator -version` starts the binary, and its answer changes only when the launcher file does, so it is kept per the launcher's identity, size and modification time, taken before the run so a replacement during it is seen at the next call. A run that fails is not kept.
+   */
+  async version(): Promise<string> {
+    const { adbTools, emulator, filesystem } = this.#options;
+    const { identity, modifiedAtMs, size } = await filesystem.stat(emulator);
+    const binary = `${identity}:${size}:${modifiedAtMs}`;
+    if (this.#version?.binary !== binary) {
+      const kept = { answer: adbTools.emulatorVersion(), binary };
+      this.#version = kept;
+      kept.answer.catch(() => {
+        if (this.#version === kept) this.#version = undefined;
+      });
+    }
+    return this.#version.answer;
   }
 
   /**
