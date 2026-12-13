@@ -147,4 +147,4 @@ the status is stale.
 | [0112](0112-a-macos-service-runs-node-through-usr-bin-env.md) | A macOS service runs Node through `/usr/bin/env` | Accepted; narrows 0041 §3 on macOS |
 | [0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md) | A gateway may install a missing runtime for a lease request before routing it | Accepted; supersedes part of 0010 §7, narrows 0010 §3, §6, §9 and 0009 §3, §4 |
 | [0116](0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) | A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner | Accepted |
-| [0118](0118-an-android-lease-that-names-no-image-tag-never-gets-an-automated-test-device-image.md) | An Android lease that names no image tag never gets an automated test device image | Proposed; narrows 0025 §4 and 0078 §3 |
+| [0118](0118-an-android-lease-that-names-no-image-tag-never-gets-an-automated-test-device-image.md) | An Android lease that names no image tag never gets an automated test device image | Accepted — not yet implemented; narrows 0025 §4 and 0078 §3 |

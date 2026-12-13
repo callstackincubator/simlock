@@ -1,6 +1,6 @@
 # 0118. An Android lease that names no image tag never gets an automated test device image
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-13
 - **Issue:** [#2305](https://github.com/callstackincubator/simlock/issues/2305)
   (request [#2298](https://github.com/callstackincubator/simlock/issues/2298))
