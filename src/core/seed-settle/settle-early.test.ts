@@ -189,6 +189,38 @@ describe("seed settler: an early settle", () => {
       "an iOS seed settles at the quiet time after a failed listing",
     ).toEqual(["ios-seed"]);
 
+    const lateList = await busy();
+    lateList.ios.sources = [quick("ios-seed", 2)];
+    const crawl = deferred<ReturnType<typeof quick>[]>();
+    lateList.android.listSources = () => crawl.promise;
+    await lateList.advance(minute);
+    await lateList.advance(50_000);
+    crawl.resolve([]);
+    await flush();
+    await lateList.advance(3 * minute + 10_000);
+    expect(
+      lateList.ios.settles.map((call) => call.sourceId),
+      "an iOS seed settles at the quiet time, though a listing took 50 seconds",
+    ).toEqual(["ios-seed"]);
+
+    const stale = await busy();
+    stale.android.sources = [quick("pixel-seed", 1, pixel)];
+    stale.android.settleSeed = async () => {
+      // why: a settle started on a stale list would end this way again and again; this one then waits, so that fails an assertion, not the heap.
+      if (stale.android.settles.length > 1) return new Promise(() => undefined);
+      stale.android.listSources = async () => {
+        throw new Error("the emulator would not list");
+      };
+      throw new Error("the emulator did not boot");
+    };
+    await stale.advance(minute);
+    expect(stale.android.settles, "the first settle failed").toHaveLength(1);
+    await stale.advance(minute);
+    stale.pressure.reading(none);
+    leaseReservation(stale).release();
+    await flush();
+    expect(stale.android.settles, "a check after the relist failed").toHaveLength(1);
+
     const moving = await busy();
     const slow = deferred<ReturnType<typeof quick>[]>();
     moving.android.listSources = () => slow.promise;
@@ -218,6 +250,17 @@ describe("seed settler: an early settle", () => {
     await flush();
     expect(ended.android.listCalls, "a settle's end").toBe(2);
     expect(seen.map(({ event }) => event)).toEqual(["seed.settle-started", "seed.settle-ended"]);
+
+    const nukedDuring = await busy();
+    const nukeSeenDuring = seedEvents(nukedDuring);
+    const crawling = deferred<ReturnType<typeof quick>[]>();
+    nukedDuring.android.listSources = () => crawling.promise;
+    await nukedDuring.advance(minute);
+    await nukedDuring.settler.holdWhile(async () => undefined);
+    crawling.resolve([quick("pixel-seed", 1, pixel)]);
+    delete nukedDuring.android.listSources;
+    await flush();
+    expect(nukeSeenDuring, "a nuke ended while the listing ran").toEqual([]);
 
     const refused = await busy();
     refused.android.sources = [quick("pixel-seed", 1, pixel)];

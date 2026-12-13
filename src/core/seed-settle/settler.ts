@@ -117,6 +117,8 @@ class SeedSettlerImpl implements SeedSettler {
   /** why: a mark counts a change that can make an early candidate; a listing records the count it began under, so a mark made while it ran still shows. */
   #earlyMarks = 0;
   #earlyListedMarks = -1;
+  /** why: a nuke clears the kept list; a listing that began before it ends holds seeds the nuke may have deleted, so it keeps nothing. */
+  #earlyHolds = 0;
   readonly #cleanups: (() => void)[] = [];
 
   constructor(private readonly options: SeedSettlerOptions) {
@@ -160,6 +162,7 @@ class SeedSettlerImpl implements SeedSettler {
 
   async holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result> {
     this.#holds += 1;
+    this.#earlyHolds += 1;
     try {
       const running = this.#running;
       if (running !== undefined && (platform === undefined || running.platform === platform)) {
@@ -169,6 +172,7 @@ class SeedSettlerImpl implements SeedSettler {
       return await work();
     } finally {
       this.#holds -= 1;
+      this.#earlyHolds += 1;
       this.#earlyKept = [];
       this.#earlyMarks += 1;
       if (this.#holds === 0) this.#requestCheck();
@@ -470,8 +474,12 @@ class SeedSettlerImpl implements SeedSettler {
       now - this.#earlyListedAt >= CHECK_INTERVAL_MS
     ) {
       const marks = this.#earlyMarks;
+      const holds = this.#earlyHolds;
+      // why: a failed listing leaves nothing kept, not the list from before the settle that asked for it.
+      this.#earlyKept = [];
       try {
-        this.#earlyKept = await this.#candidates(true);
+        const found = await this.#candidates(true);
+        if (holds === this.#earlyHolds) this.#earlyKept = found;
       } finally {
         this.#earlyListedAt = now;
         this.#earlyListedMarks = marks;
