@@ -146,6 +146,22 @@ describe("IosSimctlDriver catalog reads", () => {
     expect(reads(), "a resolve after the change").toBe(before + 1);
   });
 
+  it("reads the host again after findComponent finds a runtime a kept catalog does not list", async () => {
+    const { driver, host, reads } = await hostDriver(false);
+    await driver.resolveSpec(newest);
+    host.has186 = true;
+    await expect(driver.findComponent("18.5")).resolves.toBeUndefined();
+    let before = reads();
+    await driver.resolveSpec(newest);
+    expect(reads(), "nothing found: the kept read stands").toBe(before);
+
+    await expect(driver.findComponent("18.6")).resolves.toMatchObject({ version: "18.6" });
+    before = reads();
+    await driver.resolveSpec(newest);
+
+    expect(reads(), "a runtime found").toBe(before + 1);
+  });
+
   it("does not keep a read that began before an install ended", async () => {
     const { driver, host, reads, runner } = await hostDriver(false);
     let release = () => {};

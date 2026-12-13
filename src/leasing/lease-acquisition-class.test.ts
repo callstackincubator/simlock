@@ -412,6 +412,61 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       ).toBe(2 + 2 + 1);
     });
 
+    it("refuses a slim class or range request an older kept listing answered with a full spec only after reading the listing again, and grants it once a slimmable OS is installed", async () => {
+      // why: the iOS driver keeps its listing for 60 s, so the newest OS it lists can be older than the host's; a refusal made from it is not the host's answer.
+      class KeptListing extends FakeDriver {
+        #kept: Awaited<ReturnType<FakeDriver["listCatalog"]>> | undefined;
+        listings = 0;
+        override async listCatalog(options?: { readonly fresh?: boolean }) {
+          this.listings += 1;
+          if (options?.fresh === true || this.#kept === undefined) {
+            this.#kept = await super.listCatalog();
+          }
+          return this.#kept;
+        }
+      }
+      const driver = new KeptListing({
+        availableOsVersions: ["18.4"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        platform: "ios",
+        slimmableOsVersions: ["18.5"],
+      });
+      const harness = await createHarness({
+        defaultModes: { ios: "slim" },
+        drivers: [driver],
+        maxDevices: 3,
+        maxRunning: 3,
+        preferences: iosPreferences,
+        servedModes: { ios: ["slim"] },
+      });
+      const requests = {
+        class: { ...phone, osVersion: ">=18" },
+        range: { model: "iPhone 16", osVersion: ">=18", platform: "ios" },
+      } as const;
+      await expect(
+        harness.coordinator.request(requests.class, owner("before")),
+      ).rejects.toMatchObject({ name: "ModeUnavailableError" });
+      expect(driver.listings, "the refusal read the kept listing, then a fresh one").toBe(2);
+      await driver.installComponent("18.5", {
+        onProgress: () => undefined,
+        signal: new AbortController().signal,
+      });
+
+      const granted = [
+        await harness.coordinator.request(requests.class, owner("class")),
+        await harness.coordinator.request(requests.range, owner("range")),
+      ];
+
+      expect(granted.map((lease) => [lease.device.spec.osVersion, lease.device.spec.mode])).toEqual(
+        [
+          ["18.5", "slim"],
+          ["18.5", "slim"],
+        ],
+      );
+    });
+
     it("never installs for a range even when the driver then reports a downloadable runtime missing", async () => {
       class Racing extends FakeDriver {
         override async resolveSpec(): Promise<VirtualSpec> {

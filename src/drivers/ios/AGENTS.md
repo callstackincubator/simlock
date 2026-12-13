@@ -15,10 +15,10 @@ The device set:
 
 Resolve and boot:
 
-- A slim spec is returned only for a slim request the driver will slim; only the registry records a device's mode.
+- A slim spec is returned only for a slim request the driver will slim; the registry alone records a device's mode.
 - `RuntimeMissingError` is only for what a download can fix; an OS outside the device type's range, an installed runtime not paired with the type, and anything below iOS 16 are refused instead.
-- A boot is `simctl rename` (prepare only: label or stored name; skipped when it has that name), `simctl boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer is ready.
-- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped` (logged only). All as written: `slim`, and `onSlimmed` is `device.slimmed`. No label written off and no kept category: `full`, no readback.
+- A boot is `simctl rename` (prepare only: label, else stored name), `simctl boot`, `bootstatus -b`, then `listapps`, on one deadline: bootstatus can end before the installer is ready.
+- Slim (ADR 0060), on `prepare` of a slim spec only: the managed labels are merged into `disabled.plist` before the boot (other entries kept; a failed write is logged), then `launchctl print-disabled system` is read back. A label not as written is `full`; a failed readback is `slim`; both call `onSlimSkipped`, logged only. All as written and written: `slim`, and `onSlimmed` is `device.slimmed`. No label written off and no kept category: `full`, no readback.
 - Named services (ADR 0083): `exclude` beats `include` beats a category; `simlock-managed.json` records the names, so one dropped from both is written back on. An older baseline keeps a dropped name off: `include` it.
 - Slim `except` (ADR 0066), needs (ADR 0105): the labels of an excepted category, and of a need this worker turns off, are written `false` last, beating `exclude`; one not read back enabled: `KeptCategoriesError`. A met need is not kept. Unknown `except` name: `BAD_REQUEST`.
 - A recovery boot writes no slim overrides, reads none back. DeviceHub clipboard isolation is set and read back before preparation and recovery boots; a failure warns.
@@ -57,12 +57,12 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator; `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
-- **The overrides file is undocumented:** if Apple ignores it, the readback is `full`.
-- **A cold slim lease takes a full cold boot;** give MCP clients a longer timeout.
+- **The overrides file is undocumented:** if Apple ignores it, the readback grants `full`.
+- **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its next `makeReady`.
 - **A screen stream can freeze after a reboot:** reopen the Screen tab.
 - **An iPhone's rotation has not run on hardware**; a Duo's panel switch is.
 - **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording keeps the panel picked at open.
 - **A SIGKILLed capture cannot stop its CoreDevice stream**.
 - **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
-- **Untested on an iPhone:** DeviceHub or Xcode showing the device during a stream, the holder's `devicectl` then, `stop()` ending it.
+- **Untested on an iPhone:** DeviceHub or Xcode showing the device during a stream, the holder's `devicectl` then, and `stop()` ending it.

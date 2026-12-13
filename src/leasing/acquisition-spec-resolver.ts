@@ -53,6 +53,12 @@ export type AcquisitionSpecResolverOptions = Pick<
   | "servedModes"
 >;
 
+interface ResolvedSpec {
+  readonly spec: VirtualSpec;
+  readonly requirement: DeviceRequirement;
+  readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
+}
+
 /** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
 export class AcquisitionSpecResolver {
   constructor(private readonly options: AcquisitionSpecResolverOptions) {}
@@ -72,11 +78,7 @@ export class AcquisitionSpecResolver {
     options: LeaseRequestOptions,
     onProgress: (progress: DownloadingProgress) => void,
     requireServed = true,
-  ): Promise<{
-    readonly spec: VirtualSpec;
-    readonly requirement: DeviceRequirement;
-    readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
-  }> {
+  ): Promise<ResolvedSpec> {
     // why: before the baseline branch, any catalog read, download or wait: a phones-only platform makes no virtual device (ADR 0084 §2).
     if (!this.options.catalog.virtualDevices(request.platform)) {
       throw new VirtualDevicesOffError(request);
@@ -109,6 +111,7 @@ export class AcquisitionSpecResolver {
     return this.options.defaultImageTags[request.platform];
   }
 
+  /** why: a spec chosen from a kept listing may be an older OS than the host has now, so a mode refusal on a request settled from the listing is tried once more from a fresh one, like the refusals #fromListing retries. */
   async #resolveAttempt(
     driver: Driver,
     request: DeviceRequest,
@@ -116,18 +119,39 @@ export class AcquisitionSpecResolver {
     onProgress: (progress: DownloadingProgress) => void,
     defaultTag: boolean,
     requireServed: boolean,
-  ): Promise<{
-    readonly spec: VirtualSpec;
-    readonly requirement: DeviceRequirement;
-    readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
-  }> {
+  ): Promise<ResolvedSpec> {
+    const attempt = (fresh: boolean) =>
+      this.#attemptOnce(driver, request, options, onProgress, defaultTag, requireServed, fresh);
+    try {
+      return await attempt(false);
+    } catch (error: unknown) {
+      if (
+        !(error instanceof ModeUnavailableError) ||
+        !this.#readsListing(request, requestedRange(request))
+      ) {
+        throw error;
+      }
+      return attempt(true);
+    }
+  }
+
+  async #attemptOnce(
+    driver: Driver,
+    request: DeviceRequest,
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    defaultTag: boolean,
+    requireServed: boolean,
+    fresh: boolean,
+  ): Promise<ResolvedSpec> {
     const mode = request.mode ?? this.defaultMode(request.platform);
     this.#requireMode(request, mode, requireServed);
     const range = requestedRange(request);
     const target =
       range === undefined
-        ? (this.#exactTarget(request, mode) ?? (await this.#resolveClass(request, mode)))
-        : await this.#resolveRanged(request, mode, range);
+        ? (this.#exactTarget(request, mode) ??
+          (await this.#resolveClass(request, mode, undefined, fresh)))
+        : await this.#resolveRanged(request, mode, range, fresh);
     // why: A range was settled against the catalog above, so it never installs (ADR 0015 §5).
     const exact = defaultTag ? { ...target.exact, defaultTag: true as const } : target.exact;
     const resolved = await this.#resolveOrInstall(onProgress, driver, exact, {
@@ -141,6 +165,11 @@ export class AcquisitionSpecResolver {
       requirement: target.requirement ?? exactRequirement(spec),
       spec,
     };
+  }
+
+  /** why: a request names its model exactly only when it has a model and no OS range; any other request is settled from the driver's listing. */
+  #readsListing(request: DeviceRequest, range: OsRange | undefined): boolean {
+    return range !== undefined || request.model === undefined;
   }
 
   /** why: the mode checks that run before the spec is resolved, so a refused request downloads nothing; a seed is made in a mode no lease is asked for, so it skips the served check. */
@@ -240,11 +269,14 @@ export class AcquisitionSpecResolver {
   async #resolveClass(
     request: DeviceRequest,
     mode: DeviceMode,
-    range?: OsRange,
+    range: OsRange | undefined,
+    fresh: boolean,
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
-    return this.#fromListing(request.platform, (entry) =>
-      this.#classTarget(entry, deviceClass, request, mode, range),
+    return this.#fromListing(
+      request.platform,
+      (entry) => this.#classTarget(entry, deviceClass, request, mode, range),
+      fresh,
     );
   }
 
@@ -252,7 +284,9 @@ export class AcquisitionSpecResolver {
   async #fromListing(
     platform: Platform,
     build: (entry: DriverCatalogEntry | undefined) => ResolvedTarget,
+    fresh: boolean,
   ): Promise<ResolvedTarget> {
+    if (fresh) return build((await this.options.catalog.listCatalog(platform, { fresh }))[0]);
     try {
       return build((await this.options.catalog.listCatalog(platform))[0]);
     } catch (error: unknown) {
@@ -301,22 +335,27 @@ export class AcquisitionSpecResolver {
     request: DeviceRequest,
     mode: DeviceMode,
     range: OsRange,
+    fresh: boolean,
   ): Promise<ResolvedTarget> {
-    if (request.model === undefined) return this.#resolveClass(request, mode, range);
+    if (request.model === undefined) return this.#resolveClass(request, mode, range, fresh);
     const model = request.model;
-    return this.#fromListing(request.platform, (entry) => {
-      if (entry === undefined) throw new UnknownModelError(request.platform, model);
-      const listed = findCatalogModel(entry, model);
-      if (listed === undefined) throw new UnknownModelError(request.platform, model);
-      return this.#rangedTarget(
-        entry,
-        listed,
-        { kind: "model", model: listed },
-        request,
-        mode,
-        range,
-      );
-    });
+    return this.#fromListing(
+      request.platform,
+      (entry) => {
+        if (entry === undefined) throw new UnknownModelError(request.platform, model);
+        const listed = findCatalogModel(entry, model);
+        if (listed === undefined) throw new UnknownModelError(request.platform, model);
+        return this.#rangedTarget(
+          entry,
+          listed,
+          { kind: "model", model: listed },
+          request,
+          mode,
+          range,
+        );
+      },
+      fresh,
+    );
   }
 
   #rangedTarget(

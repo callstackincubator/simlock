@@ -16,13 +16,13 @@ How one lease request becomes one concrete device, virtual or physical.
 | Served modes | `ios.modes` (both) | A worker refuses a lease, target or learned kind of an unlisted iOS mode, `MODE_UNAVAILABLE` |
 | Operator preference lists | `ios.defaultModels`, `android.defaultModels` | Merged once at start |
 | Built-in preference lists | `Driver.defaultModels` of each driver | Merged once at start, after the operator's |
-| Catalog | `DriverCatalog.listCatalog` → `Driver.listCatalog` | Per class or range request; built on every read (Android keeps only its `avdmanager list device` answer, below) |
+| Catalog | `DriverCatalog.listCatalog` → `Driver.listCatalog` | Per class or range request; iOS keeps its `simctl list` read for 60 s, until an install or removal through Simlock or a `findComponent` that finds a runtime, and a request about to be refused lists again with `fresh` (`drivers/ios/catalog.ts`, `leasing/acquisition-spec-resolver.ts`); Android keeps only its `avdmanager list device` answer, below |
 | Android profile library (16) | `drivers/android/profiles/` | Static |
 | Android SDK profiles | `avdmanager list device`, kept in `AvdmanagerDeviceList` | Asked by each catalog, each resolve of a model the library lacks, each library provision (seed); run again only when the sdklib jar, the tools' `source.properties`, the user's devices.xml, an image's or add-on's devices.xml, or an `extras/<vendor>/<item>` extra's devices.xml or `source.properties` changed size or modified time, appeared or went, or an image was installed or removed; 30 s limit |
 | Android devices.xml | `$ANDROID_USER_HOME/devices.xml`, else `.android/devices.xml` | Each catalog; a resolve no earlier source answered |
 | Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` holding a `package.xml` or a `source.properties` (a folder with neither, as an interrupted download leaves, is no image) | Each resolve, catalog, provision |
 | Android fit rule | `drivers/android/image-fit.ts` `fits` | With every image read |
-| iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog |
+| iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog, unless kept (Catalog row) |
 | Existing devices | registry snapshot | Each plan |
 | Enrolled physical devices | registry snapshot; presence from `Driver.listPresentPhysical` | Each physical plan; presence before each grant |
 | Warm targets | `warmPool.targets` (`core/warm-pool/config.ts`), and the kinds the pool learned from leases (`core/warm-pool/learned.ts`, `state.db`) | Every warm-pool pass, downloads off |
