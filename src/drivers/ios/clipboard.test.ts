@@ -150,7 +150,10 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
       instanceId,
       processRunner: answersEveryCall,
       simlockHome: "/home/.simlock",
-      logger: { warn: (message: string) => warnings.push(message) } as never,
+      logger: {
+        debug: () => undefined,
+        warn: (message: string) => warnings.push(message),
+      } as never,
     });
     const device = { address: udid, deviceId: udid, driverData };
     const staged = (command: string) => [
@@ -303,7 +306,10 @@ describe("IosSimctlDriver DeviceHub clipboard sync left on", () => {
           },
         },
         simlockHome: "/home/.simlock",
-        logger: { warn: (message: string) => warnings.push(message) } as never,
+        logger: {
+          debug: () => undefined,
+          warn: (message: string) => warnings.push(message),
+        } as never,
       });
       const device = { address: udid, deviceId: udid, driverData };
       const hubWarnings = () => warnings.filter((message) => message.includes("DeviceHub"));
