@@ -5,6 +5,7 @@ import {
   type SettlerRig,
   bootDevice,
   deferred,
+  expectSettled,
   flush,
   iphoneSpec,
   leaseReservation,
@@ -251,5 +252,24 @@ describe("seed settler: an early settle", () => {
       "a request created under the lock the settle waited for",
     ).toEqual([]);
     expect(reserved(locked), "no reservation held").toBe(0);
+  });
+
+  it("keeps an iOS quick seed waiting for the quiet rule and picks only among Android candidates while the worker is not quiet; when quiet, the most-leased seed goes first on either platform", async () => {
+    const busy = await settlerRig();
+    busy.ios.sources = [quick("ios-seed", 5)];
+    busy.android.sources = [quick("pixel-seed", 1, pixel)];
+    await busy.started();
+    await busy.advance(4 * minute);
+    await bootDevice(busy);
+    await busy.advance(minute);
+    expectSettled(busy, ["pixel-seed"], "a device booted a minute ago");
+
+    const quiet = await settlerRig();
+    quiet.ios.sources = [quick("ios-seed", 5)];
+    quiet.android.sources = [quick("pixel-seed", 1, pixel)];
+    quiet.ios.settleSeed = () => new Promise(() => undefined);
+    await quiet.started();
+    await quiet.advance(5 * minute);
+    expectSettled(quiet, ["ios-seed"], "a quiet worker: the most leased first");
   });
 });
