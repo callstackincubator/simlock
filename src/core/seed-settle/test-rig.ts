@@ -59,7 +59,11 @@ export const newDevicesPaused = { readingAt: 0, step: "new-devices-paused" } as 
 interface DriverRig {
   sources: DriverSource[];
   /** why: each call to `settleSeed` with the signal the settler gave it. */
-  readonly settles: { readonly sourceId: string; readonly signal: AbortSignal }[];
+  readonly settles: {
+    readonly sourceId: string;
+    readonly signal: AbortSignal;
+    readonly options: { readonly capAfterReadyMs?: number };
+  }[];
   settleSeed?: (sourceId: string, signal: AbortSignal) => Promise<DriverSettleResult>;
   listSources?: () => Promise<readonly DriverSource[]>;
   listCalls: number;
@@ -117,8 +121,9 @@ export async function settlerRig(options: RigOptions = {}) {
             const sourceId = `${spec.model}-seed`;
             return { leases: 0, settled: false, sourceId };
           },
-          settleSeed: async (sourceId, { signal }) => {
-            rig.settles.push({ signal, sourceId });
+          settleSeed: async (sourceId, settleOptions) => {
+            const { signal } = settleOptions;
+            rig.settles.push({ options: settleOptions, signal, sourceId });
             if (rig.settleSeed !== undefined) return rig.settleSeed(sourceId, signal);
             // why: a driver that settles replaces the quick seed, so the same seed is never listed again.
             rig.sources = rig.sources.filter((source) => source.id !== sourceId);

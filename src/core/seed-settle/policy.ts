@@ -56,6 +56,8 @@ export type SettleDecision =
       readonly kind: "settle";
       readonly platform: Platform;
       readonly operator: boolean;
+      /** why: ADR 0119 §3: chosen while the quiet rule did not hold, so the driver saves after `EARLY_SETTLE_CAP_MS`. */
+      readonly early: boolean;
       readonly sourceId?: string;
       readonly specKey?: string;
     };
@@ -73,6 +75,7 @@ export function nextSettle(view: SettleView): SettleDecision {
   if (operator !== undefined) {
     return {
       kind: "settle",
+      early: false,
       operator: true,
       platform: operator.platform,
       specKey: operator.specKey,
@@ -89,7 +92,13 @@ export function nextSettle(view: SettleView): SettleDecision {
     if (best === undefined || candidate.leases > best.leases) best = candidate;
   }
   if (best === undefined) return { kind: "wait", reason: quiet ? "no-candidate" : "quiet" };
-  return { kind: "settle", operator: false, platform: best.platform, sourceId: best.sourceId };
+  return {
+    kind: "settle",
+    early: false,
+    operator: false,
+    platform: best.platform,
+    sourceId: best.sourceId,
+  };
 }
 
 /** why: ADR 0107 §1: the earliest moment the quiet rule passes, so the settler arms its next check for it. */

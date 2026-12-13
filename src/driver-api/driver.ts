@@ -335,7 +335,7 @@ export interface Driver {
    */
   settleSeed?(
     sourceId: string,
-    options: { readonly signal: AbortSignal },
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult>;
   /** why: ADR 0090 §4: the kind's fresh ready seed, made as a provision would if it is missing or stale. */
   ensureSeed?(spec: VirtualSpec): Promise<{

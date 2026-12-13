@@ -43,4 +43,15 @@ describe("nextSettle", () => {
       "an operator's call is not held",
     ).toMatchObject({ kind: "settle", operator: true });
   });
+
+  it("marks a background settle chosen while the worker is not quiet as early, and a quiet one or an operator's as not", () => {
+    const busy = { bootedAt: [9 * minute] };
+    expect(nextSettle(view(busy))).toMatchObject({ early: true, kind: "settle" });
+    expect(nextSettle(view())).toMatchObject({ early: false, kind: "settle" });
+    expect(
+      nextSettle(
+        view({ ...busy, operator: [{ platform: "android", specKey: "android|Pixel 9|36|" }] }),
+      ),
+    ).toMatchObject({ early: false, operator: true });
+  });
 });
