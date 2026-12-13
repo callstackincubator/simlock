@@ -147,3 +147,4 @@ the status is stale.
 | [0112](0112-a-macos-service-runs-node-through-usr-bin-env.md) | A macOS service runs Node through `/usr/bin/env` | Accepted; narrows 0041 §3 on macOS |
 | [0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md) | A gateway may install a missing runtime for a lease request before routing it | Accepted; supersedes part of 0010 §7, narrows 0010 §3, §6, §9 and 0009 §3, §4 |
 | [0116](0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) | A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner | Accepted |
+| [0120](0120-an-android-source-keeps-the-graphics-it-was-made-under-and-the-host-gpu-is-the-default-where-a-trial-boot-finds-it.md) | An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it | Proposed; narrows 0061 §3 |
