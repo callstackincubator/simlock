@@ -810,6 +810,16 @@ describe("AndroidDriver", () => {
       stillBootingUntil6900: within700Ms,
     });
 
+    const unreachableAfter5s = (await bootUntil(9_010, unreachable)).askedAfterMs.filter(
+      (askedAt) => askedAt >= 5_000,
+    );
+    expect(
+      unreachableAfter5s
+        .slice(1)
+        .map((askedAt, index) => askedAt - (unreachableAfter5s[index] ?? 0)),
+      "ms between two probes of a boot older than 5 s that adb cannot reach",
+    ).toEqual([2_000, 2_000, 2_000]);
+
     for (const before of [unreachable, stillBooting]) {
       const afterAMinute = (await bootUntil(70_000, before)).askedAfterMs.filter(
         (askedAt) => askedAt >= 60_000,
