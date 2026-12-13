@@ -170,7 +170,7 @@ describe("the rules text", () => {
     ["the rules text", AGENT_INSTRUCTIONS],
     ["the MCP server instructions", MCP_SERVER_INSTRUCTIONS],
   ])(
-    "%s holds one rule to lease from a baseline the operator named, to install only a different build, with no --device or --os beside it, and to lease without it when it is refused",
+    "%s holds one rule to lease from a baseline the operator named, to install only a different build, to pass neither --device nor --os with it, and to lease without it when it is refused",
     (_name, text) => {
       const rules = (sectionsOf(text).get("## Rules for every agent") ?? "")
         .split("\n")
@@ -182,13 +182,12 @@ describe("the rules text", () => {
         "`--baseline <name>`",
         "`baseline`",
         "`--device-baseline <name>`",
+        "pass no `--device` or `--os` with it",
         "different build",
         "lease without it",
       ]) {
         expect(rule, required).toContain(required);
       }
-      expect(rule).not.toContain("--device ");
-      expect(rule).not.toContain("--os");
     },
   );
 

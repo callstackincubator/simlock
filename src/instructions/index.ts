@@ -12,7 +12,7 @@ const RULES_FOR_EVERY_AGENT = `## Rules for every agent
 - Never pass \`--allow-download\` unless a person told you to. It can download many gigabytes.
 - Never run \`simlock release --all\` or \`simlock nuke\`. They take devices away from every agent.
 - Check that Simlock is set up for you with \`simlock whoami\`.
-- When the operator names a baseline, lease from it, with nothing else to say which device: \`--baseline <name>\` (\`simlock lease\`), \`baseline\` (\`lease_simulator\`) or \`--device-baseline <name>\` (\`agent-device open\`). The app is already installed: install only a different build. When the baseline is refused, lease without it and install.`;
+- When the operator names a baseline, lease from it and pass no \`--device\` or \`--os\` with it: \`--baseline <name>\` (\`simlock lease\`), \`baseline\` (\`lease_simulator\`) or \`--device-baseline <name>\` (\`agent-device open\`). The app is already installed: install only a different build. When the baseline is refused, lease without it and install.`;
 
 const AGENT_DEVICE = `## agent-device
 
