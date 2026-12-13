@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
+import type { ProcessHandle } from "../../ports/process/index.js";
 import type { IosSimctlDriver } from "./index.js";
 import {
   AnsweringRunner,
@@ -17,11 +18,33 @@ const images = {
   without186: imagesListed([]).result.stdout,
 };
 
+/** why: holds back the answer of the next `simctl list` read, so a test can end an install while that read is in flight. */
+class GatedRunner extends AnsweringRunner {
+  gate: Promise<void> | undefined;
+
+  override spawn(
+    command: string,
+    args: readonly string[],
+    options?: Parameters<AnsweringRunner["spawn"]>[2],
+  ): ProcessHandle {
+    const handle = super.spawn(command, args, options);
+    const gate = args.join(" ") === listInvocation.args.join(" ") ? this.gate : undefined;
+    if (gate === undefined) return handle;
+    this.gate = undefined;
+    return Object.assign(Object.create(handle) as ProcessHandle, {
+      wait: async () => {
+        await gate;
+        return handle.wait();
+      },
+    });
+  }
+}
+
 /** why: one host whose installed runtimes a test changes: `simctl list`, `simctl runtime list`, the download and the delete all answer from `has186`. */
 async function hostDriver(has186: boolean) {
   const host = { has186 };
   const clock = new FakeClock();
-  const runner = new AnsweringRunner((args) => {
+  const runner = new GatedRunner((args) => {
     const line = args.join(" ");
     if (line === listInvocation.args.join(" ")) {
       return host.has186 ? listFixtureAfterDownload : listFixture;
@@ -34,7 +57,7 @@ async function hostDriver(has186: boolean) {
   const driver = await createDriver(runner, clock);
   const reads = () =>
     runner.calls.filter((call) => call.args.join(" ") === listInvocation.args.join(" ")).length;
-  return { clock, driver, host, reads };
+  return { clock, driver, host, reads, runner };
 }
 
 const newest = { model: "iPhone 16", platform: "ios" } as const;
@@ -42,12 +65,11 @@ const exact186 = { ...newest, osVersion: "18.6" } as const;
 const signal = new AbortController().signal;
 
 describe("IosSimctlDriver catalog reads", () => {
-  it("answers a catalog listing and the resolves of the next 60 s from one simctl read, and reads again after 60 s or before it refuses a request", async () => {
+  it("answers the resolves of the next 60 s from one simctl read, and reads again after 60 s or before it refuses a request", async () => {
     const { clock, driver, host, reads } = await hostDriver(false);
 
     await driver.listCatalog();
     await expect(driver.resolveSpec(newest)).resolves.toMatchObject({ osVersion: "26.5" });
-    await driver.listCatalog();
     expect(reads(), "a class lease lists the catalog, then resolves").toBe(1);
 
     clock.advance(59_999);
@@ -63,6 +85,18 @@ describe("IosSimctlDriver catalog reads", () => {
     expect(reads(), "a runtime the kept answer does not list").toBe(3);
   });
 
+  it("lists the host's catalog on every call, so a runtime Xcode installed shows at once", async () => {
+    const { driver, host, reads } = await hostDriver(false);
+    const lists186 = async () => (await driver.listCatalog()).runtimes.includes("18.6");
+    expect(await lists186()).toBe(false);
+
+    host.has186 = true;
+
+    expect(await lists186()).toBe(true);
+    expect(reads()).toBe(2);
+  });
+
+  const aborted = AbortSignal.abort();
   it.each([
     {
       name: "installs a runtime",
@@ -71,20 +105,54 @@ describe("IosSimctlDriver catalog reads", () => {
         driver.installComponent("18.6", { onProgress: () => undefined, signal }),
     },
     {
+      name: "fails to install a runtime",
+      has186: false,
+      act: (driver: IosSimctlDriver) =>
+        driver.installComponent("18.6", { onProgress: () => undefined, signal: aborted }),
+    },
+    {
       name: "removes a runtime",
       has186: true,
       act: (driver: IosSimctlDriver) =>
         driver.removeComponent({ build: installed.build, image: installed.id }, { signal }),
     },
+    {
+      name: "fails to remove a runtime",
+      has186: true,
+      act: (driver: IosSimctlDriver) =>
+        driver.removeComponent(
+          { build: installed.build, image: installed.id },
+          { signal: aborted },
+        ),
+    },
   ])("drops the kept catalog when it $name", async ({ act, has186 }) => {
     const { driver, reads } = await hostDriver(has186);
-    const lists186 = async () => (await driver.listCatalog()).runtimes.includes("18.6");
-    expect(await lists186()).toBe(has186);
-    expect(await lists186()).toBe(has186);
-    expect(reads(), "two listings before the change").toBe(1);
+    await driver.resolveSpec(newest);
+    await driver.resolveSpec(newest);
+    expect(reads(), "two resolves before the change").toBe(1);
 
-    await act(driver);
+    await act(driver).catch(() => undefined);
+    const before = reads();
+    await driver.resolveSpec(newest);
 
-    expect(await lists186()).toBe(!has186);
+    expect(reads(), "a resolve after the change").toBe(before + 1);
+  });
+
+  it("does not keep a read that began before an install ended", async () => {
+    const { driver, host, reads, runner } = await hostDriver(false);
+    let release = () => {};
+    runner.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inFlight = driver.resolveSpec(newest);
+
+    host.has186 = true;
+    await driver.installComponent("18.6", { onProgress: () => undefined, signal });
+    release();
+    await inFlight;
+    const before = reads();
+    await driver.resolveSpec(newest);
+
+    expect(reads(), "a resolve after the stale read ended").toBe(before + 1);
   });
 });

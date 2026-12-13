@@ -68,6 +68,7 @@ interface SimulatorCatalogOptions {
 /** why: the part of IosSimctlDriver (ADR 0063) that resolves a requested model and OS version to an installed runtime and device type, lists the catalog, and reports the slim advisories. */
 export class SimulatorCatalog {
   readonly #clock: Clock;
+  #generation = 0;
   #kept: { readonly catalog: SimctlCatalog; readonly until: number } | undefined;
   readonly #resolvedSpecs = new Map<string, ResolvedIosSpec>();
   readonly #simctl: Simctl;
@@ -119,13 +120,18 @@ export class SimulatorCatalog {
   }
 
   async #readCatalog(): Promise<SimctlCatalog> {
+    const generation = this.#generation;
     const catalog = await this.#simctl.loadCatalog();
-    this.#kept = { catalog, until: this.#clock.now() + KEPT_CATALOG_MS };
+    // why: a read begun before `forgetCatalog` describes the host from before the install or removal, so it is not kept.
+    if (generation === this.#generation) {
+      this.#kept = { catalog, until: this.#clock.now() + KEPT_CATALOG_MS };
+    }
     return catalog;
   }
 
   /** why: a runtime installed or removed through Simlock changes the catalog at once; the next read is of the host. */
   forgetCatalog(): void {
+    this.#generation += 1;
     this.#kept = undefined;
   }
 
@@ -217,7 +223,8 @@ export class SimulatorCatalog {
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
-    const catalog = this.#keptCatalog() ?? (await this.#readCatalog());
+    // why: a listing is always read from the host, since leasing refuses a request from it and a runtime Xcode installed must not be refused; the resolves after it use that read.
+    const catalog = await this.#readCatalog();
     const installedRuntimes = catalog.runtimes.filter((runtime) => runtime.isAvailable);
     const models = catalog.deviceTypes.map((deviceType) => deviceType.name);
     return {
