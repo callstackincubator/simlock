@@ -147,4 +147,4 @@ the status is stale.
 | [0112](0112-a-macos-service-runs-node-through-usr-bin-env.md) | A macOS service runs Node through `/usr/bin/env` | Accepted; narrows 0041 §3 on macOS |
 | [0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md) | A gateway may install a missing runtime for a lease request before routing it | Accepted; supersedes part of 0010 §7, narrows 0010 §3, §6, §9 and 0009 §3, §4 |
 | [0116](0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) | A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner | Accepted |
-| [0117](0117-the-ios-driver-boots-its-simulators-one-at-a-time-first-come-first-served.md) | The iOS driver boots its simulators one at a time, first come first served | Proposed; narrows 0101's Consequences for iOS simulator boots |
+| [0117](0117-the-ios-driver-boots-its-simulators-one-at-a-time-first-come-first-served.md) | The iOS driver boots its simulators one at a time, first come first served | Accepted — not yet implemented; narrows 0101's Consequences for iOS simulator boots |

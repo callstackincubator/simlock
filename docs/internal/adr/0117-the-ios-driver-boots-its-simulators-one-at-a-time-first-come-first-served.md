@@ -1,7 +1,8 @@
 # 0117. The iOS driver boots its simulators one at a time, first come first served
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-13
+- **Accepted:** by the maintainer on 2026-12-13
 - **Issue:** [#2304](https://github.com/callstackincubator/simlock/issues/2304)
   (from request [#2289](https://github.com/callstackincubator/simlock/issues/2289))
 - **Narrows:** [ADR 0101](0101-the-warm-pool-is-off-by-default-and-deprecated-and-leasing-serves-every-waiting-request.md)
