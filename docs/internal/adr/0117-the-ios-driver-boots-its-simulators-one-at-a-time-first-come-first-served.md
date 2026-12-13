@@ -1,6 +1,6 @@
 # 0117. The iOS driver boots its simulators one at a time, first come first served
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Accepted:** by the maintainer on 2026-12-13
 - **Issue:** [#2304](https://github.com/callstackincubator/simlock/issues/2304)
