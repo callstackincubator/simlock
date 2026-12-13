@@ -1,7 +1,8 @@
 # 0120. An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-13
+- **Accepted:** by the maintainer on 2026-12-13
 - **Issue:** [#2309](https://github.com/callstackincubator/simlock/issues/2309) (request [#2296](https://github.com/callstackincubator/simlock/issues/2296)); shared with [#2308](https://github.com/callstackincubator/simlock/issues/2308)
 - **Narrows:** [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md)
   §3 (a source whose launch graphics differ from the driver's is no longer
