@@ -758,7 +758,7 @@ describe("AndroidDriver", () => {
     await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
   });
 
-  it("is ready within 100 ms of its boot finishing, 2.0 to 2.3 s after the start, whether adb could not reach it until then or it answered that it was still booting, and one still booting after a minute is asked every 2 s", async () => {
+  it("is ready within 100 ms of its boot finishing, 2.0 to 2.3 s after the start, whether adb could not reach it until then or it answered that it was still booting, and one still booting between 5 and 7 s after the start is ready within a tenth of its age, and one still booting after a minute is asked every 2 s", async () => {
     const unreachable = { code: 1, stderr: "adb: device offline", stdout: "" };
     const stillBooting = { code: 0, stderr: "", stdout: "\n" };
     const bootUntil = async (finishesAfterMs: number, before: ProcessResult) => {
@@ -795,6 +795,19 @@ describe("AndroidDriver", () => {
       unreachableUntil2290: within100Ms,
       stillBootingUntil2010: within100Ms,
       stillBootingUntil2290: within100Ms,
+    });
+
+    const lateByMsAfter5s = {
+      stillBootingUntil5010: (await bootUntil(5_010, stillBooting)).lateByMs,
+      stillBootingUntil6900: (await bootUntil(6_900, stillBooting)).lateByMs,
+    };
+    const within700Ms = expect.toSatisfy((late: number) => late >= 0 && late <= 700);
+    expect(
+      lateByMsAfter5s,
+      "ms between a boot of 5 to 7 s finishing and the device being ready",
+    ).toEqual({
+      stillBootingUntil5010: within700Ms,
+      stillBootingUntil6900: within700Ms,
     });
 
     for (const before of [unreachable, stillBooting]) {

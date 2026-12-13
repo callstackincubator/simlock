@@ -24,6 +24,10 @@ import { emulatorHelpLists } from "./sdk-paths.js";
 // threshold from this number, so a low estimate flags healthy boots on a slower machine.
 export const COLD_BOOT_ESTIMATE_MS = 70_000;
 const PORT_POLL_INTERVAL_MS = 2_000;
+// why: a snapshot boot is ready 2.0 to 2.3 s after the start, so a probe every 2 s often waits a whole extra interval (#2287).
+const EARLY_POLL_INTERVAL_MS = 100;
+// why: kept under REGISTRATION_RETRY_AFTER_MS so a 100 ms probe never also re-announces the emulator.
+const EARLY_POLL_WINDOW_MS = 5_000;
 // why: how long an emulator that was asked to stop may take to exit, whatever the boot deadline is.
 const EMULATOR_EXIT_TIMEOUT_MS = 180_000;
 // why: how long the process Node holds for an emulator may outlive the emulator once adb stopped listing it (see `shutdown`); the `emulator -kill` helpers sleep 20 s.
@@ -213,7 +217,10 @@ export class Emulator {
           await this.register(data.port);
         }
         await adbTools.delay(
-          Math.min(PORT_POLL_INTERVAL_MS, limitMs - (clock.now() - startedAt)),
+          Math.min(
+            bootPollIntervalMs(clock.now() - startedAt, PORT_POLL_INTERVAL_MS),
+            limitMs - (clock.now() - startedAt),
+          ),
           signal,
         );
         continue;
@@ -223,7 +230,13 @@ export class Emulator {
       }
 
       await adbTools.delay(
-        Math.min(PORT_POLL_INTERVAL_MS, limitMs - (clock.now() - startedAt)),
+        Math.min(
+          bootPollIntervalMs(
+            clock.now() - startedAt,
+            Math.min(PORT_POLL_INTERVAL_MS, (clock.now() - startedAt) / 10),
+          ),
+          limitMs - (clock.now() - startedAt),
+        ),
         signal,
       );
     }
@@ -464,6 +477,10 @@ export class Emulator {
       }
     }
   }
+}
+
+function bootPollIntervalMs(ageMs: number, afterWindowMs: number): number {
+  return ageMs < EARLY_POLL_WINDOW_MS ? EARLY_POLL_INTERVAL_MS : afterWindowMs;
 }
 
 function emulatorLaunchFlags(
