@@ -180,7 +180,7 @@ export class AndroidDriver implements Driver {
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
   // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   readonly confirmReadyBeforeGrant = true;
-  readonly settlesSeedsEarly: boolean = false;
+  readonly settlesSeedsEarly = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
   readonly #adbServerPort: number;
