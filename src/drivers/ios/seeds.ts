@@ -224,7 +224,7 @@ export class Seeds {
       const sizeBytes = await this.#sizeOf(cloneUdid);
       this.#sources.markReady(sourceId, sizeBytes, record);
       // why: ADR 0076: the lease is destroyed next, and `simctl delete` leaves its log folder behind for the baseline's copies to inherit.
-      await this.#deleteLogFolder(data.udid);
+      await this.deleteLogFolder(data.udid);
       return { sourceId, ...(sizeBytes === undefined ? {} : { sizeBytes }) };
     } catch (error: unknown) {
       const clone = cloneUdid;
@@ -887,10 +887,11 @@ export class Seeds {
     if (shutdownFirst) await this.#simctl.bestEffortShutdown(udid);
     await this.#deleteIn(udid, undefined);
     if (!this.#ownsDeviceSet) await this.#deviceHub.removePasteboardPreference(udid);
-    await this.#deleteLogFolder(udid);
+    await this.deleteLogFolder(udid);
   }
 
-  async #deleteLogFolder(udid: string): Promise<void> {
+  /** why: `simctl delete` leaves the simulator's CoreSimulator log folder behind, so every deletion removes it; a failed removal is logged and never fails a delete that already succeeded. */
+  async deleteLogFolder(udid: string): Promise<void> {
     if (this.#logsRoot === undefined) return;
     const path = join(this.#logsRoot, udid);
     try {
