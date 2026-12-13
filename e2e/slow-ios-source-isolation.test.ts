@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { withDaemon, withinBudget } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 import { sweepStaleDeviceSets } from "./helpers/ios-device-set.js";
-import { DEVICE_READY_MS } from "./helpers/wait.js";
+import { DEVICE_READY_MS, waitFor } from "./helpers/wait.js";
 
 interface Grant {
   readonly deviceSet: string;
@@ -102,19 +102,34 @@ async function expectOwnLogs(grant: Grant, strangers: readonly string[]): Promis
   for (const stranger of strangers) expect(target.toUpperCase()).not.toContain(stranger);
 }
 
+async function foldersNamedAfter(names: readonly string[], deviceSet: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const root of [deviceSet, LOG_ROOT]) {
+    const entries = existsSync(root) ? await readdir(root) : [];
+    for (const entry of entries) {
+      if (names.includes(entry.toUpperCase())) found.push(join(root, entry));
+    }
+  }
+  return found;
+}
+
+// why: a release returns before the background shutdown, delete and log-folder removal finish, so the folders go a moment later.
 async function expectNoFolderNamedAfter(
   names: readonly string[],
   deviceSet: string,
 ): Promise<void> {
-  for (const root of [deviceSet, LOG_ROOT]) {
-    const entries = existsSync(root) ? await readdir(root) : [];
-    for (const name of names) {
-      expect(
-        entries.filter((entry) => entry.toUpperCase() === name),
-        `${root} holds a folder named after ${name}`,
-      ).toEqual([]);
-    }
-  }
+  let remaining: string[] = [];
+  await waitFor(
+    async () => {
+      remaining = await foldersNamedAfter(names, deviceSet);
+      return remaining.length === 0;
+    },
+    {
+      timeout: 60_000,
+      label: () =>
+        `folders named after a released or stranger UDID remain: ${remaining.join(", ")}`,
+    },
+  );
 }
 
 /** why: CoreSimulator names a simulator's log folder after its UDID, in the case simctl printed it, so entries compare in upper case. */
