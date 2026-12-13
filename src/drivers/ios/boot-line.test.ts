@@ -479,19 +479,23 @@ describe("the iOS boot line", () => {
       const [a, b] = [deviceNamed(1), deviceNamed(2)] as const;
       const clock = new FakeClock();
       const logger = new RecordingLogger();
-      const runner = recordingRunner([
-        {
-          match: simctlCommand("boot", a.deviceId),
-          onSpawn: () => clock.advance(7_000),
-          ...(result === undefined ? {} : { result }),
-        },
-      ]);
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const runner = recordingRunner(
+        result === undefined ? [] : [{ match: simctlCommand("boot", a.deviceId), result }],
+        (args) => (args.includes("boot") && args.includes(a.deviceId) ? held : undefined),
+      );
       const driver = await lineDriver(runner, clock, {}, { logger });
 
       const ready = Promise.allSettled([
         driver.makeReady(a, prepareFull),
         driver.makeReady(b, prepareFull),
       ]);
+      await flushMicrotasks221();
+      clock.advance(7_000);
+      release();
       await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
       await ready;
 

@@ -169,7 +169,11 @@ export class IosSimctlDriver implements Driver {
       bytes: IOS_RUNTIME_MIN_FREE_BYTES,
       path: options.coreSimulatorRoot ?? ".",
     };
-    this.#bootLine = new BootLine(options.config?.simulator?.maxConcurrentBoots ?? 1);
+    this.#bootLine = new BootLine({
+      clock: options.clock,
+      limit: options.config?.simulator?.maxConcurrentBoots ?? 1,
+      logger: options.logger,
+    });
     this.#processRunner = options.processRunner;
     this.#simctl = new Simctl({
       clock: options.clock,
@@ -501,7 +505,7 @@ export class IosSimctlDriver implements Driver {
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     const databases =
       options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
-    return this.#bootLine.take(async () => {
+    return this.#bootLine.take(data.udid, async () => {
       await this.#boot.bootAndWait(
         data.udid,
         device.deviceId,

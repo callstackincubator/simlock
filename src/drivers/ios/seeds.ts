@@ -347,7 +347,7 @@ export class Seeds {
     });
     // why: ADR 0048: in Xcode's set a booted simulator keeps the clipboard sync it booted with, as a throwaway's does.
     if (!this.#ownsDeviceSet) await this.#deviceHub.disablePasteboardSync(copy);
-    await this.#bootLine.take(() =>
+    await this.#bootLine.take(copy, () =>
       this.#boot.bootAndWait(copy, settleId, this.#fullBootTimeoutMs),
     );
     const readyAt = this.#clock.now();
@@ -677,7 +677,7 @@ export class Seeds {
 
   async #bootThrowaway(throwaway: string, sourceId: string): Promise<void> {
     try {
-      await this.#bootLine.take(() =>
+      await this.#bootLine.take(throwaway, () =>
         this.#boot.bootAndWait(throwaway, sourceId, this.#fullBootTimeoutMs),
       );
     } catch (error: unknown) {
