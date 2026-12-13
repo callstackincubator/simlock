@@ -500,7 +500,7 @@ export function reconnectWhileWaiting<T>(options: {
 }
 
 export interface SlimHintClient {
-  getCatalog(): Promise<{
+  getCatalog(input: { readonly platform: "ios" }): Promise<{
     readonly platforms: readonly {
       readonly platform: string;
       readonly slimCategories?: readonly string[] | undefined;
@@ -534,7 +534,7 @@ export async function slimLeaseHint(input: {
     catalog = await awaitWithin(
       input.clock,
       SLIM_HINT_TIMEOUT_MS,
-      input.client.getCatalog(),
+      input.client.getCatalog({ platform: "ios" }),
       "Timed out reading the catalog for the slim hint",
     );
   } catch {
