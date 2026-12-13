@@ -87,12 +87,7 @@ export function nextSettle(view: SettleView): SettleDecision {
   if (view.underWay > 0) return { kind: "wait", reason: "busy" };
   if (view.leaseWaiting) return { kind: "wait", reason: "lease-waiting" };
   const quiet = quietAt(view) <= view.now;
-  let best: SettleCandidate | undefined;
-  for (const candidate of view.candidates) {
-    if (candidate.failedUntil !== undefined && candidate.failedUntil > view.now) continue;
-    if (!quiet && !candidate.early) continue;
-    if (best === undefined || candidate.leases > best.leases) best = candidate;
-  }
+  const best = mostLeased(view, quiet);
   if (best === undefined) return { kind: "wait", reason: quiet ? "no-candidate" : "quiet" };
   return {
     kind: "settle",
@@ -101,6 +96,17 @@ export function nextSettle(view: SettleView): SettleDecision {
     platform: best.platform,
     sourceId: best.sourceId,
   };
+}
+
+/** why: the candidate with the most leases that is out of its failure delay; while the worker is not quiet only an early one counts (ADR 0119 §1). */
+function mostLeased(view: SettleView, quiet: boolean): SettleCandidate | undefined {
+  let best: SettleCandidate | undefined;
+  for (const candidate of view.candidates) {
+    if (candidate.failedUntil !== undefined && candidate.failedUntil > view.now) continue;
+    if (!quiet && !candidate.early) continue;
+    if (best === undefined || candidate.leases > best.leases) best = candidate;
+  }
+  return best;
 }
 
 /** why: ADR 0107 §1: the earliest moment the quiet rule passes, so the settler arms its next check for it. */

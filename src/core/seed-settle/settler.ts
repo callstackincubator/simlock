@@ -257,24 +257,23 @@ class SeedSettlerImpl implements SeedSettler {
         this.#bootedAt.set(id, now);
       }
     }
-    for (const id of present.keys()) {
-      if (!this.#devices.has(id)) this.#earlyListingDue = true;
-    }
-    let left = false;
-    for (const id of this.#devices.keys()) {
-      if (present.has(id)) continue;
-      this.#bootedAt.delete(id);
-      left = true;
-    }
+    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#earlyListingDue = true;
+    const gone = [...this.#devices.keys()].filter((id) => !present.has(id));
+    for (const id of gone) this.#bootedAt.delete(id);
     this.#devices = present;
-    const waiting = this.#leaseWaiting();
-    const requestsEnded = this.#wasWaiting && !waiting;
-    this.#wasWaiting = waiting;
-    if (requestsEnded) this.#requestCheck();
-    if (left) {
+    if (this.#requestsEnded()) this.#requestCheck();
+    if (gone.length > 0) {
       this.#lastActivityAt = now;
       this.#requestCheck();
     }
+  }
+
+  /** why: ADR 0119 §2: the last open virtual request just ended, so a background settle may start at once. */
+  #requestsEnded(): boolean {
+    const waiting = this.#leaseWaiting();
+    const ended = this.#wasWaiting && !waiting;
+    this.#wasWaiting = waiting;
+    return ended;
   }
 
   /** why: ADR 0119 §2: a request for a physical device never needs a slot, so only a virtual one holds a background settle. */
@@ -377,13 +376,8 @@ class SeedSettlerImpl implements SeedSettler {
     if (gate.reason !== "quiet" && gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
     const quiet = gate.reason === "no-candidate";
     const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
-    let candidates: readonly (SettleCandidate & { readonly target: Target })[];
-    try {
-      candidates = quiet ? await this.#candidates(false) : await this.#earlyCandidates();
-    } catch (error: unknown) {
-      this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
-      return CHECK_INTERVAL_MS;
-    }
+    const candidates = await this.#listForCheck(quiet);
+    if (candidates === undefined) return CHECK_INTERVAL_MS;
     const decision = await this.#decide(candidates);
     if (decision.kind !== "settle") return idle;
     const chosen = candidates.find(
@@ -396,6 +390,17 @@ class SeedSettlerImpl implements SeedSettler {
       );
     }
     return idle;
+  }
+
+  async #listForCheck(
+    quiet: boolean,
+  ): Promise<readonly (SettleCandidate & { readonly target: Target })[] | undefined> {
+    try {
+      return quiet ? await this.#candidates(false) : await this.#earlyCandidates();
+    } catch (error: unknown) {
+      this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
+      return undefined;
+    }
   }
 
   #reportWaiting(reason: string): void {
@@ -633,12 +638,7 @@ class SeedSettlerImpl implements SeedSettler {
     });
     let result;
     try {
-      result = await driver.settleSeed(sourceId, {
-        signal: running.controller.signal,
-        ...(target.capAfterReadyMs === undefined
-          ? {}
-          : { capAfterReadyMs: target.capAfterReadyMs }),
-      });
+      result = await driver.settleSeed(sourceId, settleOptionsOf(target, running));
     } catch (error: unknown) {
       const ended =
         running.abortReason === undefined
@@ -739,6 +739,14 @@ function presentDevices(
   return new Map(
     devices.filter((device) => device.state !== "deleted").map(({ id, state }) => [id, state]),
   );
+}
+
+function settleOptionsOf(target: Target, running: Running) {
+  const { capAfterReadyMs } = target;
+  return {
+    signal: running.controller.signal,
+    ...(capAfterReadyMs === undefined ? {} : { capAfterReadyMs }),
+  };
 }
 
 function isQuickSeed(source: DriverSource): boolean {
