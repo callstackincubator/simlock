@@ -16,6 +16,7 @@ import {
   seedEvents,
   settledResult,
   settlerRig,
+  warmingPaused,
 } from "./test-rig.js";
 
 const pixel = { model: "Pixel 9", osVersion: "36" };
@@ -76,6 +77,56 @@ describe("seed settler: an early settle", () => {
       event: "seed.settle-started",
       payload: { leases: 1, platform: "android", sourceId: "pixel-seed", trigger: "background" },
     });
+
+    const deleted = await settlerRig();
+    deleted.android.sources = [quick("pixel-seed", 1, pixel)];
+    await deleted.started();
+    await deleted.advance(minute);
+    const gone = await bootDevice(deleted);
+    await deleted.advance(minute);
+    await deleted.harness.registry.markDeviceMissing(gone, "test");
+    await flush();
+    expect(deleted.android.settles, "a device deleted a moment ago").toHaveLength(1);
+
+    const booting = await settlerRig();
+    booting.android.sources = [quick("pixel-seed", 1, pixel)];
+    await booting.started();
+    const reservation = leaseReservation(booting);
+    await booting.advance(5 * minute);
+    expect(booting.android.settles, "a boot under way").toEqual([]);
+    reservation.release();
+    await flush();
+    expect(booting.android.settles, "released, with no minute's wait").toHaveLength(1);
+
+    const pressed = await settlerRig({ pressure: warmingPaused });
+    pressed.android.sources = [quick("pixel-seed", 1, pixel)];
+    await pressed.started();
+    await pressed.advance(4 * minute);
+    await bootDevice(pressed);
+    await pressed.advance(minute);
+    expect(pressed.android.settles, "memory pressure warming-paused").toEqual([]);
+
+    const failed = await settlerRig();
+    failed.android.sources = [quick("pixel-seed", 1, pixel)];
+    failed.android.settleSeed = async () => {
+      throw new Error("the emulator did not boot");
+    };
+    await failed.started();
+    await failed.advance(4 * minute);
+    await bootDevice(failed);
+    await failed.advance(minute);
+    expect(failed.android.settles, "the first settle failed").toHaveLength(1);
+    for (let step = 0; step < 11; step += 1) await failed.advance(5 * minute);
+    await failed.advance(4 * minute);
+    delete failed.android.settleSeed;
+    const listedBefore = failed.android.listCalls;
+    await bootDevice(failed);
+    leaseReservation(failed).release();
+    await flush();
+    expect(failed.android.settles, "a minute before its hour is over").toHaveLength(1);
+    await failed.advance(minute);
+    expect(failed.android.settles, "settled at the end of the delay").toHaveLength(2);
+    expect(failed.android.listCalls - listedBefore, "one listing, for the new device").toBe(1);
   });
 
   it("lists the early drivers' seeds while the worker is not quiet only after start, a new device, a settle's or a nuke's end, or 5 minutes, and decides on the last listing in between", async () => {
