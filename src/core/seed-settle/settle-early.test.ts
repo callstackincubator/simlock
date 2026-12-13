@@ -19,13 +19,41 @@ import {
 
 const pixel = { model: "Pixel 9", osVersion: "36" };
 const virtual = { model: "iPhone 17", osVersion: "26.5", platform: "ios" } as const;
-const grant = { device: { id: "dev_none" }, lease: { id: "lse_none" } } as never;
 const failure = { code: "NO_CAPACITY", message: "No device capacity is currently available" };
-const outcomes = {
-  cancelled: { state: "cancelled" },
-  failed: { failure, state: "failed" },
-  granted: { grant, state: "granted" },
-} as const;
+
+/** why: the grant the registry stores for a request a lease answered, on a device the test booted. */
+const grantOn = async (rig: SettlerRig) => {
+  const device = rig.harness.registry.snapshot.devices.find(({ id }) => id !== undefined);
+  if (device === undefined) throw new Error("the test booted no device");
+  return {
+    device,
+    environment: {},
+    lease: {
+      deviceId: device.id,
+      grantedAt: 0,
+      id: "lse_1",
+      idChosenByRequester: false,
+      lastRenewedAt: 0,
+      ownerId: "a",
+      requesterId: "a",
+      ttlDeadline: 900_000,
+      ttlMs: 900_000,
+    },
+    timing: {
+      estimatedBootMs: 0,
+      estimatedProvisionMs: 0,
+      estimatedReadyMs: 0,
+      estimatedReclaimMs: 0,
+    },
+  };
+};
+const outcomes = ["cancelled", "failed", "granted"] as const;
+const outcomeOf = async (rig: SettlerRig, state: (typeof outcomes)[number]) =>
+  state === "granted"
+    ? ({ grant: await grantOn(rig), state } as const)
+    : state === "failed"
+      ? ({ failure, state } as const)
+      : ({ state } as const);
 
 const open = (rig: SettlerRig, request: DeviceRequest = virtual) =>
   rig.harness.registry.createLeaseRequest({ ownerId: "a", request, requesterId: "a" });
@@ -141,26 +169,29 @@ describe("seed settler: an early settle", () => {
     const second = await open(waiting);
     await waiting.advance(5 * minute);
     expect(waiting.ios.settles, "a quiet worker with two requests open").toEqual([]);
-    await waiting.harness.registry.settleLeaseRequest(first.id, outcomes.cancelled);
+    await waiting.harness.registry.settleLeaseRequest(first.id, { state: "cancelled" });
     await flush();
     expect(waiting.ios.settles, "one of two is still open").toEqual([]);
-    await waiting.harness.registry.settleLeaseRequest(second.id, outcomes.cancelled);
+    await waiting.harness.registry.settleLeaseRequest(second.id, { state: "cancelled" });
     await flush();
     expect(
       waiting.ios.settles.map((call) => call.sourceId),
       "settled when the last one ended, before the 5-minute timer",
     ).toEqual(["seed"]);
 
-    for (const outcome of Object.values(outcomes)) {
+    for (const state of outcomes) {
       const ended = await settlerRig();
-      ended.ios.sources = [quick("seed", 2)];
+      ended.android.sources = [quick("pixel-seed", 1, pixel)];
       await ended.started();
+      await bootDevice(ended);
       const request = await open(ended);
       await ended.advance(minute);
-      expect(ended.ios.settles, `an open request, ${outcome.state} next`).toEqual([]);
-      await ended.harness.registry.settleLeaseRequest(request.id, outcome);
+      expect(ended.android.settles, `an open request, ${state} next`).toEqual([]);
+      await ended.harness.registry.settleLeaseRequest(request.id, await outcomeOf(ended, state));
       await flush();
-      expect(ended.ios.settles, `a request ${outcome.state}`).toHaveLength(1);
+      expect(ended.android.settles, `a request ${state}, before the 5-minute timer`).toHaveLength(
+        1,
+      );
     }
 
     const physical = await settlerRig();

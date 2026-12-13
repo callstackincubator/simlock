@@ -6,7 +6,7 @@ import type { CapacityCoordinator } from "../capacity/index.js";
 import type { ComponentInstaller } from "../component-installer.js";
 import type { MemoryPressureReader } from "../core-ports.js";
 import type { Platform, VirtualDevice, VirtualSpec, Driver } from "../../driver-api/index.js";
-import type { SerializedDecision } from "../domain/index.js";
+import type { LeaseRequestRecord, SerializedDecision } from "../domain/index.js";
 
 /** why: the verbs of a driver the settler calls; a driver without `settleSeed` is never listed. */
 export type SettlerDriver = Pick<
@@ -21,6 +21,7 @@ export interface SeedSettlerOptions {
   readonly decisions: Pick<SerializedDecision, "run">;
   readonly registry: {
     readonly snapshot: { readonly virtualDevices: readonly VirtualDevice[] };
+    leaseRequests(): readonly Pick<LeaseRequestRecord, "state" | "request">[];
     onCommit(listener: () => void): void;
   };
   readonly components: Pick<ComponentInstaller, "claimProvision">;

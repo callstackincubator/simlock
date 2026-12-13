@@ -104,6 +104,7 @@ class SeedSettlerImpl implements SeedSettler {
   readonly #failedUntil = new Map<string, number>();
   /** why: ADR 0119: while the worker is not quiet, the early drivers' seeds the last listing found; between listings the settler decides on them. */
   #earlyKept: readonly (SettleCandidate & { readonly target: Target })[] = [];
+  #wasWaiting = false;
   #earlyListedAt = 0;
   #earlyListingDue = true;
   readonly #cleanups: (() => void)[] = [];
@@ -258,10 +259,21 @@ class SeedSettlerImpl implements SeedSettler {
       left = true;
     }
     this.#devices = present;
+    const waiting = this.#leaseWaiting();
+    const requestsEnded = this.#wasWaiting && !waiting;
+    this.#wasWaiting = waiting;
+    if (requestsEnded) this.#requestCheck();
     if (left) {
       this.#lastActivityAt = now;
       this.#requestCheck();
     }
+  }
+
+  /** why: ADR 0119 §2: a request for a physical device never needs a slot, so only a virtual one holds a background settle. */
+  #leaseWaiting(): boolean {
+    return this.options.registry
+      .leaseRequests()
+      .some((record) => record.state === "open" && record.request.physical !== true);
   }
 
   #quietView(): { readonly lastActivityAt?: number; readonly bootedAt: readonly number[] } {
@@ -409,7 +421,7 @@ class SeedSettlerImpl implements SeedSettler {
         specKey,
         ...(sourceId === undefined ? {} : { sourceId }),
       })),
-      leaseWaiting: false,
+      leaseWaiting: this.#leaseWaiting(),
       pressure: this.#pressureStep(),
       running: this.#running !== undefined,
       underWay: this.#underWay,
@@ -486,6 +498,7 @@ class SeedSettlerImpl implements SeedSettler {
 
   async #begin(target: Target): Promise<boolean> {
     const held = await this.options.decisions.run((): Held | undefined => {
+      if (target.operator === undefined && this.#leaseWaiting()) return undefined;
       let releaseClaim: () => void;
       try {
         releaseClaim = this.options.components.claimProvision({
