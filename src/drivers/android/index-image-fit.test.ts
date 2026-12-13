@@ -337,11 +337,11 @@ describe("AndroidDriver image fit", () => {
       expect(ready.address).toBe("emulator-5586");
     });
 
-    it("reports a copy's boot as a cold boot, by its device id, when the emulator's log says the snapshot did not load and never when it says it loaded, however long the boot took, and never wipes it", async () => {
+    it("reports a copy's boot as a cold boot, by its device id, when the emulator's log says the snapshot did not load and never when it says it loaded or cannot be read, however long the boot took, and never wipes it", async () => {
       // why: the lines emulator 36.5.11 wrote, the first in a copy's log and the second when a snapshot did not fit its AVD (#1205, F20).
       const loaded = "INFO         | Successfully loaded snapshot 'simlock_boot' using 842 ms";
       const failed = "WARNING      | Failed to load snapshot 'simlock_boot'";
-      const reportedFor = async (logLine: string, readyAfterMs: number) => {
+      const reportedFor = async (logLine: string | undefined, readyAfterMs: number) => {
         const clock = new FakeClock();
         const diagnostics: AndroidDriverDiagnostic[] = [];
         const harness = await seedHarness(
@@ -361,11 +361,13 @@ describe("AndroidDriver image fit", () => {
             harness.runner.calls.filter((call) => call.args.includes("sys.boot_completed")),
           ).toHaveLength(3),
         );
-        await harness.filesystem.writeFileInPlace(
-          join(copyHome, "simlock.avd", "emulator.log"),
-          `INFO         | Loading snapshot 'simlock_boot'...\n${logLine}\n`,
-          { mode: 0o600 },
-        );
+        if (logLine !== undefined) {
+          await harness.filesystem.writeFileInPlace(
+            join(copyHome, "simlock.avd", "emulator.log"),
+            `INFO         | Loading snapshot 'simlock_boot'...\n${logLine}\n`,
+            { mode: 0o600 },
+          );
+        }
         clock.advance(readyAfterMs);
         await ready;
 
@@ -376,11 +378,13 @@ describe("AndroidDriver image fit", () => {
       expect({
         "loaded, ready after 4 s": await reportedFor(loaded, 4_000),
         "loaded, ready after 16 s": await reportedFor(loaded, 16_000),
+        "no log to read, ready after 16 s": await reportedFor(undefined, 16_000),
         "not loaded, ready after 8 s": await reportedFor(failed, 8_000),
         "not loaded, ready after 16 s": await reportedFor(failed, 16_000),
       }).toEqual({
         "loaded, ready after 4 s": [],
         "loaded, ready after 16 s": [],
+        "no log to read, ready after 16 s": [],
         "not loaded, ready after 8 s": [
           { deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs: 8_000 },
         ],
