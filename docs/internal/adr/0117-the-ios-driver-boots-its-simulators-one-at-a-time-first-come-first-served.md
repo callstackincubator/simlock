@@ -18,7 +18,8 @@ off (the default, ADR 0101) leasing adds no limit of its own.
 Bringing a slim simulator up to a launched app costs about 70 CPU-seconds.
 On a 10-core Mac two boots at once cost nothing extra; a third makes all
 three about five times slower. So in a burst every lease waits for the
-whole burst, and the first one is served no earlier than the last.
+whole burst: with four at once the first device comes after 15 s, and the
+first app is up only a few seconds before the last.
 
 The request measured a first-come-first-served gate in iOS `makeReady`,
 taken just before `simctl boot` and given back after the slim readback,
@@ -26,10 +27,10 @@ with the copy and its file rewrite outside it. Four slim leases at once,
 daemon as the macOS service runs it, three or more trials per arm, arms
 taken in turn (the runs are in #2289's body and its E27 comment):
 
-| Limit | First granted | Mean to a launched app | Last launched |
-| ----- | ------------- | ---------------------- | ------------- |
-| none  | 15.1 s        | 36.3 s                 | 38.3 s        |
-| 1     | 5.7 s         | 31.0 s                 | 38.3 s        |
+| Limit | First granted | Last granted | Mean to a launched app | Last launched |
+| ----- | ------------- | ------------ | ---------------------- | ------------- |
+| none  | 15.1 s        | 31.4 s       | 36.3 s                 | 38.3 s        |
+| 1     | 5.7 s         | 33.1 s       | 31.0 s                 | 38.3 s        |
 
 A limit of two gained nothing. Giving the slot back when `bootstatus -b`
 returns was worse than holding it to the grant. A faster file rewrite
@@ -75,12 +76,17 @@ feature's design tables (#2304).
 
 ## Consequences
 
-- In a burst of four the first lease is granted about 10 s sooner, and
-  the last app is launched at the same time (38.3 s both ways); the
-  machine is as busy as before. In a burst of three the last app came
-  0.6 s later, within the spread of the runs.
+- In a burst of four the first lease is granted about 9 s sooner and the
+  last one about 2 s later; the last app is launched at the same time.
+  In a burst of three the last app came 0.6 s later. The machine is as
+  busy as before.
 - A lease that arrives just after another waits for that boot to end
   before its own starts: about 5 s for a slim boot on the measured Mac.
+- The first lease of a new kind makes its seed, whose first boot took 25 s
+  and 36 s in earlier measurements (ADRs 0060 and 0061). Leases of other
+  kinds wait behind it, where they boot beside it today. A settle's boot
+  does the same; it is always full, and a copy's full boot took 7.2 s
+  (ADR 0061).
 - A waiting lease's `booting` estimate leaves out the boots ahead of it.
 - A daemon stop waits for every boot in the line, one after another,
   since leasing waits for every boot under way before it stops.
