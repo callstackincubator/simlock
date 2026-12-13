@@ -338,17 +338,19 @@ describe("seed settler: an early settle", () => {
 
     const quiet = await settlerRig();
     quiet.android.sources = [quick("pixel-seed", 1, pixel)];
-    quiet.ios.sources = [quick("ios-seed", 1)];
     await quiet.started();
     await quiet.advance(5 * minute);
-    await quiet.advance(5 * minute);
-    expect(
-      [...quiet.android.settles, ...quiet.ios.settles].map((call) => call.options),
-      "a quiet worker: no limit on either platform",
-    ).toEqual([
-      expect.not.objectContaining({ capAfterReadyMs: expect.anything() }),
-      expect.not.objectContaining({ capAfterReadyMs: expect.anything() }),
-    ]);
+    expect(quiet.android.settles, "a quiet worker settled it").toHaveLength(1);
+    expect(quiet.android.settles[0]?.options, "a quiet worker").not.toHaveProperty(
+      "capAfterReadyMs",
+    );
+
+    const ios = await settlerRig();
+    ios.ios.sources = [quick("ios-seed", 1)];
+    await ios.started();
+    await ios.advance(5 * minute);
+    expect(ios.ios.settles, "an iOS seed settled").toHaveLength(1);
+    expect(ios.ios.settles[0]?.options, "an iOS seed").not.toHaveProperty("capAfterReadyMs");
 
     const operator = await settlerRig();
     await operator.started();

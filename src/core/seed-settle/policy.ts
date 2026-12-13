@@ -5,6 +5,8 @@ export const CHECK_INTERVAL_MS = 5 * 60_000;
 const QUIET_AFTER_ACTIVITY_MS = 60_000;
 /** why: ADR 0107 §1: a device that booted this recently is still settling itself, and a settle beside it would compete with it. */
 const QUIET_AFTER_BOOT_MS = 5 * 60_000;
+/** why: ADR 0119 §3: an early settle beside leases saves its copy this long after it is ready, idle or not, so an image that never goes idle does not hold a slot for 15 minutes. */
+export const EARLY_SETTLE_CAP_MS = 5 * 60_000;
 
 export interface SettleCandidate {
   readonly platform: Platform;
@@ -94,7 +96,7 @@ export function nextSettle(view: SettleView): SettleDecision {
   if (best === undefined) return { kind: "wait", reason: quiet ? "no-candidate" : "quiet" };
   return {
     kind: "settle",
-    early: false,
+    early: !quiet,
     operator: false,
     platform: best.platform,
     sourceId: best.sourceId,

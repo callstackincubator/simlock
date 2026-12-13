@@ -11,7 +11,13 @@ import {
 } from "../../driver-api/index.js";
 import { SeedSettleFailedError, SeedSettlerStoppedError } from "../errors/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
-import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
+import {
+  CHECK_INTERVAL_MS,
+  EARLY_SETTLE_CAP_MS,
+  nextSettle,
+  quietAt,
+  type SettleCandidate,
+} from "./policy.js";
 import type {
   SeedSettleProgress,
   SeedSettleResult,
@@ -65,6 +71,8 @@ interface Target {
   /** why: the plain leases copied from the quick seed, as its driver listed them. */
   readonly leases?: number;
   readonly operator?: OperatorEntry;
+  /** why: ADR 0119 §3: set only for an early settle; the driver saves the copy that long after it is ready. */
+  readonly capAfterReadyMs?: number;
 }
 
 interface Running {
@@ -382,7 +390,11 @@ class SeedSettlerImpl implements SeedSettler {
       (candidate) =>
         candidate.platform === decision.platform && candidate.sourceId === decision.sourceId,
     );
-    if (chosen !== undefined) await this.#begin(chosen.target);
+    if (chosen !== undefined) {
+      await this.#begin(
+        decision.early ? { ...chosen.target, capAfterReadyMs: EARLY_SETTLE_CAP_MS } : chosen.target,
+      );
+    }
     return idle;
   }
 
@@ -621,7 +633,12 @@ class SeedSettlerImpl implements SeedSettler {
     });
     let result;
     try {
-      result = await driver.settleSeed(sourceId, { signal: running.controller.signal });
+      result = await driver.settleSeed(sourceId, {
+        signal: running.controller.signal,
+        ...(target.capAfterReadyMs === undefined
+          ? {}
+          : { capAfterReadyMs: target.capAfterReadyMs }),
+      });
     } catch (error: unknown) {
       const ended =
         running.abortReason === undefined
