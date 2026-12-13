@@ -22,11 +22,13 @@ import {
   plantLanguageSettings,
   plantLaunchServices,
   plantSeedClone,
+  RecordingLogger,
   seedUdid,
   spec,
   throwawaySeedSteps,
   throwawayUdid,
 } from "./test-index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { memorySourceDatabase, plantReadySeed } from "./testing.js";
 import {
@@ -112,6 +114,7 @@ describe("the iOS boot line", () => {
       readonly database?: SqliteDatabase;
       readonly filesystem?: MemoryFilesystem;
       readonly processTable?: FakeProcessTable;
+      readonly logger?: Logger;
     } = {},
   ) {
     const filesystem = extra.filesystem ?? new MemoryFilesystem();
@@ -128,6 +131,7 @@ describe("the iOS boot line", () => {
       idGenerator: { generate: () => "device-1" },
       launchdOverridesRoot: overridesRoot,
       ...(extra.processTable === undefined ? {} : { processTable: extra.processTable }),
+      ...(extra.logger === undefined ? {} : { logger: extra.logger }),
       processRunner: runner,
       config: { slim: { bootTimeoutMs: 600_000, categories: ["widgets"] }, ...config },
     });
@@ -458,4 +462,42 @@ describe("the iOS boot line", () => {
     expect(runner.verbs.indexOf("boot 1")).toBeGreaterThan(runner.verbs.indexOf("listapps c"));
     expect(runner.verbs.indexOf("boot 1")).toBeLessThan(runner.verbs.indexOf("shutdown c"));
   });
+
+  const lineLogs = (waitedMs: number) => [
+    `ios boot line: ${deviceNamed(1).deviceId} turn started after 0 ms waiting`,
+    `ios boot line: ${deviceNamed(1).deviceId} turn ended after 7000 ms`,
+    `ios boot line: ${deviceNamed(2).deviceId} turn started after ${String(waitedMs)} ms waiting`,
+    `ios boot line: ${deviceNamed(2).deviceId} turn ended after 0 ms`,
+  ];
+
+  it.each([
+    { title: "two prepares at once", result: undefined },
+    { title: "a failed boot still logs its end", result: refused },
+  ])(
+    "the driver logs, at debug, each turn a boot takes and gives back: $title",
+    async ({ result }) => {
+      const [a, b] = [deviceNamed(1), deviceNamed(2)] as const;
+      const clock = new FakeClock();
+      const logger = new RecordingLogger();
+      const runner = recordingRunner([
+        {
+          match: simctlCommand("boot", a.deviceId),
+          onSpawn: () => clock.advance(7_000),
+          ...(result === undefined ? {} : { result }),
+        },
+      ]);
+      const driver = await lineDriver(runner, clock, {}, { logger });
+
+      const ready = Promise.allSettled([
+        driver.makeReady(a, prepareFull),
+        driver.makeReady(b, prepareFull),
+      ]);
+      await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
+      await ready;
+
+      expect(logger.debugs.filter((line) => line.startsWith("ios boot line:"))).toEqual(
+        lineLogs(7_000),
+      );
+    },
+  );
 });
