@@ -1,6 +1,6 @@
 # 0119. An Android quick seed is settled after its first lease, not when the worker is quiet
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-13
 - **Issue:** [#2307](https://github.com/callstackincubator/simlock/issues/2307) (request [#2295](https://github.com/callstackincubator/simlock/issues/2295))
 - **Narrows:** [ADR 0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md)
