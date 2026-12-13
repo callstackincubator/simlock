@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
 import { DriverCrashError, BootTimeoutError } from "../../driver-api/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
@@ -30,6 +31,7 @@ import {
   launchServicesFiles,
   listFixture,
   listInvocation,
+  logsRoot,
   plantLaunchServices,
   scopedRunners,
   plantLanguageSettings,
@@ -941,7 +943,7 @@ describe("IosSimctlDriver", () => {
     });
   });
 
-  it("deleting a baseline's simulator removes its launchd overrides folder, through destroySource, the leftover sweep and a failed save, and a failed delete keeps it", async () => {
+  it("deleting a baseline's simulator removes its launchd overrides folder and its log folder, through destroySource, the leftover sweep and a failed save, and a failed delete keeps it", async () => {
     const baselineUdid = "00000000-0000-0000-0000-0000000000bb";
     const kind = { deviceTypeId: driverData.deviceTypeId, kind: "baseline" as const };
     const cases = [
@@ -1024,7 +1026,10 @@ describe("IosSimctlDriver", () => {
         },
       },
     ];
-    const outcomes: Record<string, { deleted: boolean; folderKept: boolean }> = {};
+    const outcomes: Record<
+      string,
+      { deleted: boolean; folderKept: boolean; logFolderKept: boolean }
+    > = {};
     for (const { name, plant, steps, act } of cases) {
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
@@ -1034,8 +1039,19 @@ describe("IosSimctlDriver", () => {
       const from = plant === undefined ? driverData.udid : baselineUdid;
       await filesystem.mkdirp(overridesFolder(from));
       await filesystem.writeFileAtomic(overridesPath(from), overridesPlist({ "a.b": true }));
+      await filesystem.mkdirp(join(logsRoot, baselineUdid));
       const runner = new ScriptedProcessRunner(steps);
-      const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+      const driver = await createDriver(
+        runner,
+        new FakeClock(),
+        filesystem,
+        database,
+        undefined,
+        undefined,
+        {
+          logsRoot,
+        },
+      );
 
       await act(driver, database);
 
@@ -1044,13 +1060,22 @@ describe("IosSimctlDriver", () => {
           (call) => call.args.at(-2) === "delete" && call.args.at(-1) === baselineUdid,
         ),
         folderKept: await filesystem.exists(overridesFolder(baselineUdid)),
+        logFolderKept: await filesystem.exists(join(logsRoot, baselineUdid)),
       };
     }
     expect(outcomes).toEqual({
-      destroySource: { deleted: true, folderKept: false },
-      "the sweep of another process's making row": { deleted: true, folderKept: false },
-      "a save that fails after the clone": { deleted: true, folderKept: false },
-      "destroySource whose delete fails": { deleted: true, folderKept: true },
+      destroySource: { deleted: true, folderKept: false, logFolderKept: false },
+      "the sweep of another process's making row": {
+        deleted: true,
+        folderKept: false,
+        logFolderKept: false,
+      },
+      "a save that fails after the clone": {
+        deleted: true,
+        folderKept: false,
+        logFolderKept: false,
+      },
+      "destroySource whose delete fails": { deleted: true, folderKept: true, logFolderKept: true },
     });
   });
 
