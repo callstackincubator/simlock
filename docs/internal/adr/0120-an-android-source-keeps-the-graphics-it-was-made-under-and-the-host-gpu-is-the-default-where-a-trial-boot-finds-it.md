@@ -17,8 +17,8 @@ Headless, under `android.emulator.gpu: auto`, the emulator renders in
 software, and one emulator whose screen changes keeps about eight cores
 busy on an M1 Pro; on the host GPU it takes under one (#2296). The
 emulator's own `auto` checks the host GPU only when it has a window, and
-the `auto-no-window` mode its source names is refused by emulator 36.5.11
-("Selected GPU option 'auto-no-window' is not valid, switching to 'auto'
+the `auto-no-window` mode its source names is refused by emulators
+36.5.11 and 37.3.10 ("Selected GPU option 'auto-no-window' is not valid, switching to 'auto'
 mode"). A snapshot loads only under the renderer it was saved with.
 
 Today a source's hash takes `headless` and `gpu` only when they differ
@@ -29,37 +29,43 @@ other settings is either stale (refused) or cold-booted.
 
 ## Decision
 
-1. **A source records its graphics.** Every Android source row records
-   the `headless` and resolved `gpu` it was made under. Every boot of a
-   copy of it, and of the source itself during a settle, uses those, not
-   the driver's current ones. A source made before this decision has the
-   graphics its hash was made under, read once from the hash.
-2. **A seed is remade when its graphics differ from what the driver
-   wants now; a baseline is not.** A seed whose recorded graphics differ
-   from the driver's wanted graphics is stale. A baseline keeps booting
-   under its own graphics, since only its owner can remake it.
-3. **`host-if-usable` is the default GPU mode.** It is Simlock's own
-   value, never passed to the emulator. The driver resolves it per host:
-   `host` while the host's answer is "usable", else `auto`. `host` set by
-   an operator means host with no fallback; `auto` keeps meaning the
-   emulator's own choice.
-4. **A trial boot gives the answer.** With no answer for the current
-   emulator version, the next seed make boots its first boot under
-   `-gpu host`. The host is usable when that boot is ready and the
-   emulator's log names `gles_mode_selected:host`. Anything else (an
-   exit, a timeout, another mode, no such line) records "not usable" with
-   the reason, and the make starts again under `auto`. The answer is kept
-   until the emulator version changes.
+1. **A source records its graphics, and each copy carries the record.**
+   The `headless` and `gpu` a source was made under are written into its
+   AVD's `config.ini` under Simlock's own keys, so copying the AVD copies
+   them. Every emulator start reads them from the AVD it boots, not from
+   the driver's configuration. The stale-check hash always names them.
+2. **A source made before this decision** has no record. Its graphics are
+   the ones its stored hash was made under: a hash that names none means
+   the defaults of that time, a window and `gpu: auto`, never today's
+   defaults.
+3. **A seed is remade when its graphics differ from what the driver wants
+   now; a baseline is not.** A baseline keeps booting under its own
+   graphics, since only its owner can make it again. A baseline saved now
+   takes the graphics the driver wants now.
+4. **`host-if-usable` is the default GPU mode.** It is Simlock's own
+   value, never passed to the emulator: `host` where a trial boot found
+   the host GPU usable, else `auto`. `host` set by an operator means host
+   with no fallback; `auto` keeps meaning the emulator's own choice.
+5. **A trial boot gives the answer.** With no answer yet, the next seed
+   make starts its first boot under `-gpu host`. The host GPU is usable
+   when that boot is ready, the emulator's log says it selected the host
+   for GLES, and no adapter it names is a software renderer. Otherwise
+   the make starts again under `auto`, and "not usable" is recorded once
+   that first boot is ready: when both fail, the GPU is not the cause and
+   nothing is recorded. One answer serves the whole host. It is kept for
+   the emulator version and the `headless` value it was found under.
 
 ```mermaid
 flowchart TD
-  M[seed make, gpu = host-if-usable] --> A{answer for this emulator version?}
+  M[seed make, gpu = host-if-usable] --> A{answer for this emulator<br/>version and headless?}
   A -- usable --> H[make under -gpu host]
   A -- not usable --> U[make under auto]
   A -- none --> T[first boot under -gpu host]
-  T --> C{ready and log says gles_mode_selected:host?}
-  C -- yes --> R1[record usable] --> H2[finish the make under host]
-  C -- no --> R2[record not usable + reason] --> U
+  T --> C{ready, and the log<br/>names the host GPU?}
+  C -- yes --> R1[record usable, finish the make]
+  C -- no --> R2[make again under auto] --> D{first boot ready?}
+  D -- yes --> R3[record not usable and why]
+  D -- no --> R4[the make fails, nothing recorded]
 ```
 
 ## Consequences
@@ -68,15 +74,23 @@ flowchart TD
   feature's GPU); shipped in one release, each seed is remade once.
 - A baseline saved under software rendering stays usable and renders in
   software until its owner saves it again.
-- A host with no usable GPU pays one failed boot per emulator version.
-- The trial rests on a log line of emulator 36.5.11 on macOS; a release
-  that changes it reads as "not usable", which is today's behaviour.
+- A host with no usable GPU pays one extra boot per emulator version, up
+  to the boot timeout when that boot hangs.
+- The trial reads two log lines, seen on macOS with emulators 36.5.11 and
+  37.3.10. A release that changes them reads as "not usable": emulators
+  draw as they do today, and `doctor` warns.
+- An image that cannot boot on a host GPU found usable with another image
+  fails its leases until the operator sets `android.emulator.gpu auto`.
 
 ## Rejected
 
-- **Let the emulator decide (`-gpu auto-no-window`)**: refused by 36.5.11.
+- **Let the emulator decide (`-gpu auto-no-window`)**: refused by 36.5.11 and 37.3.10.
 - **A static check of the OS, `/dev/dri` or the display driver**: it
   guesses about hosts nobody measured, and skips the emulator's own check.
+- **One answer per image**: a host with no GPU would pay the extra boot,
+  and possibly the timeout, again for every image.
+- **A column on the source row**: a copy and a saved baseline would each
+  need it handed over; the AVD folder already travels with them.
 - **Keep the default `auto` and document `host`**: every operator who
   misses the page keeps about eight cores per busy emulator.
 - **Mark old baselines stale**: every user loses their Android baselines
