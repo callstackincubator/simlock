@@ -1,4 +1,4 @@
-# 0117. An Android quick seed is settled after its first lease, not when the worker is quiet
+# 0119. An Android quick seed is settled after its first lease, not when the worker is quiet
 
 - **Status:** Proposed
 - **Date:** 2026-12-13
