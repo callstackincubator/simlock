@@ -95,6 +95,8 @@ async function runToEnd(
 const cases: readonly {
   readonly announcedAtMs: number | undefined;
   readonly busyUntilMs: number;
+  /** why: ADR 0119 §3: the limit core gave the settle; absent is the driver's own 15 minutes. */
+  readonly capAfterReadyMs?: number;
   readonly reason: "idle" | "cap";
   readonly name: string;
   readonly network: number | undefined;
@@ -189,6 +191,24 @@ const cases: readonly {
     network: 100,
     settledAfterMs: 900_000,
   },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: Number.POSITIVE_INFINITY,
+    capAfterReadyMs: 300_000,
+    reason: "cap",
+    name: "never idle with a limit of 300 s: saved at 300 s",
+    network: 100,
+    settledAfterMs: 300_000,
+  },
+  {
+    announcedAtMs: undefined,
+    busyUntilMs: 60_000,
+    capAfterReadyMs: 300_000,
+    reason: "idle",
+    name: "idle at 80 s with a limit of 300 s: saved at 80 s",
+    network: 100,
+    settledAfterMs: 80_000,
+  },
 ];
 
 /** why: the settle of a source, as core asks for it. */
@@ -218,6 +238,9 @@ describe("AndroidDriver settleSeed", () => {
 
       const settle = world.driver.settleSeed?.("seed_two", {
         signal: new AbortController().signal,
+        ...(scenario.capAfterReadyMs === undefined
+          ? {}
+          : { capAfterReadyMs: scenario.capAfterReadyMs }),
       });
       if (settle === undefined) throw new Error("the driver offers no settleSeed");
       await runToEnd(settle, world, scenario.busyUntilMs, (nowMs) => {
