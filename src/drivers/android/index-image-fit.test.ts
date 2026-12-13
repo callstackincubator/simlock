@@ -62,6 +62,18 @@ class BusyFolderFilesystem extends MemoryFilesystem {
   }
 }
 
+/** why: a log the emulator wrote and the daemon cannot read back (permissions, a removed folder) is the one case a snapshot diagnostic must not turn into a failed boot (#2292). */
+class UnreadableLogFilesystem extends MemoryFilesystem {
+  override async readFile(path: string): Promise<string> {
+    if (path.endsWith("emulator.log")) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), {
+        code: "EACCES",
+      });
+    }
+    return super.readFile(path);
+  }
+}
+
 const live = process.env.SIMLOCK_LIVE_ANDROID === "1" ? it : it.skip;
 
 live(
@@ -290,7 +302,6 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
         ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true),
         markWriteExpectation("emulator-5586", "three"),
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
       ]);
 
       const device = await harness.driver.provision(harness.spec);
@@ -337,11 +348,11 @@ describe("AndroidDriver image fit", () => {
       expect(ready.address).toBe("emulator-5586");
     });
 
-    it("reports a copy whose boot snapshot does not load by its device id, only when it took over 12 s, and never wipes it", async () => {
-      for (const { readyAfterMs, reported } of [
-        { readyAfterMs: 12_000, reported: false },
-        { readyAfterMs: 12_001, reported: true },
-      ]) {
+    it("reports a copy's boot as a cold boot, by its device id, when the emulator's log says the snapshot did not load and never when it says it loaded or cannot be read, however long the boot took, and never wipes it", async () => {
+      // why: the lines emulator 36.5.11 wrote, the first in a copy's log and the second when a snapshot did not fit its AVD (#1205, F20).
+      const loaded = "INFO         | Successfully loaded snapshot 'simlock_boot' using 842 ms";
+      const failed = "WARNING      | Failed to load snapshot 'simlock_boot'";
+      const reportedFor = async (logLine: string | undefined, readyAfterMs: number) => {
         const clock = new FakeClock();
         const diagnostics: AndroidDriverDiagnostic[] = [];
         const harness = await seedHarness(
@@ -351,7 +362,11 @@ describe("AndroidDriver image fit", () => {
             ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 1),
             markWriteExpectation("emulator-5586", "three"),
           ],
-          { clock, onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+          {
+            clock,
+            ...(logLine === undefined ? { filesystem: new UnreadableLogFilesystem() } : {}),
+            onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+          },
         );
         const device = await harness.driver.provision(harness.spec);
 
@@ -361,14 +376,37 @@ describe("AndroidDriver image fit", () => {
             harness.runner.calls.filter((call) => call.args.includes("sys.boot_completed")),
           ).toHaveLength(3),
         );
+        if (logLine !== undefined) {
+          await harness.filesystem.writeFileInPlace(
+            join(copyHome, "simlock.avd", "emulator.log"),
+            `INFO         | Loading snapshot 'simlock_boot'...\n${logLine}\n`,
+            { mode: 0o600 },
+          );
+        }
         clock.advance(readyAfterMs);
         await ready;
 
-        expect(diagnostics).toEqual(
-          reported ? [{ deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs }] : [],
-        );
         expect(harness.runner.calls.flatMap((call) => call.args)).not.toContain("-wipe-data");
-      }
+        return diagnostics;
+      };
+
+      expect({
+        "loaded, ready after 4 s": await reportedFor(loaded, 4_000),
+        "loaded, ready after 16 s": await reportedFor(loaded, 16_000),
+        "log unreadable, ready after 16 s": await reportedFor(undefined, 16_000),
+        "not loaded, ready after 8 s": await reportedFor(failed, 8_000),
+        "not loaded, ready after 16 s": await reportedFor(failed, 16_000),
+      }).toEqual({
+        "loaded, ready after 4 s": [],
+        "loaded, ready after 16 s": [],
+        "log unreadable, ready after 16 s": [],
+        "not loaded, ready after 8 s": [
+          { deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs: 8_000 },
+        ],
+        "not loaded, ready after 16 s": [
+          { deviceId: "simlock_one", kind: "snapshot-cold-boot", readyAfterMs: 16_000 },
+        ],
+      });
     });
 
     describe("saveSource", () => {
@@ -388,7 +426,6 @@ describe("AndroidDriver image fit", () => {
           stage.list,
           stage.probe,
           stage.kill,
-          processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
         ];
       };
       const leasing = (hangs: boolean) => [
@@ -402,23 +439,20 @@ describe("AndroidDriver image fit", () => {
         ["-s", serial, "emu", "avd", "path"],
         `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
       );
+      // why: a driver reopened after a restart has read nothing yet, so its first save or listing runs `emulator -version`.
+      const emulatorVersion = () =>
+        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
       const savingSteps = [
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
         probe,
         adbShell("sync"),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
 
-      it("provisions a device named after a baseline source as a copy of that source's folder with no seed made and only the emulator's version read, and refuses a source whose system image is gone", async () => {
-        const version = () =>
-          processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
-        const harness = await seedHarness(
-          [...leasing(true), ...savingSteps, ...sourceBoot(), version(), version()],
-          {
-            config,
-            ids: [...ids, "five", "six"],
-          },
-        );
+      it("provisions a device named after a baseline source as a copy of that source's folder with no seed made and no command run, and refuses a source whose system image is gone", async () => {
+        const harness = await seedHarness([...leasing(true), ...savingSteps, ...sourceBoot()], {
+          config,
+          ids: [...ids, "five", "six"],
+        });
         const ready = await harness.driver.makeReady(await harness.driver.provision(harness.spec));
         await harness.driver.saveSource({ ...ready, physical: false as const });
         await harness.filesystem.writeFileAtomic(
@@ -435,9 +469,9 @@ describe("AndroidDriver image fit", () => {
             join(avdDirectory, "simlock_five", "simlock.avd", "marker.txt"),
           ),
         ).resolves.toBe("saved");
-        expect(harness.runner.calls).toHaveLength(callsBefore + 1);
+        expect(harness.runner.calls).toHaveLength(callsBefore);
 
-        const coresChanged = await reopened(harness, [version(), version()], {
+        const coresChanged = await reopened(harness, [emulatorVersion()], {
           emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: false, cores: 2 },
         });
         const listed = await coresChanged.driver.listSources();
@@ -611,6 +645,7 @@ describe("AndroidDriver image fit", () => {
         const adopted = await reopened(
           restarted,
           [
+            emulatorVersion(),
             ...savingSteps,
             processResult(
               binaries.adb,
@@ -655,6 +690,7 @@ describe("AndroidDriver image fit", () => {
           const restarted = await reopened(
             harness,
             [
+              emulatorVersion(),
               ...savingSteps,
               processResult(
                 binaries.adb,
@@ -663,7 +699,6 @@ describe("AndroidDriver image fit", () => {
               ),
               processResult(binaries.adb, ["devices"], "List of devices attached\n"),
               ...sourceBoot(),
-              processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
             ],
             {
               clock,
@@ -721,15 +756,9 @@ describe("AndroidDriver image fit", () => {
       const serial = "emulator-5586";
       const config =
         "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n";
-      const version = processResult(
-        binaries.emulator,
-        ["-version"],
-        "Android emulator version 36.1.9",
-      );
       const probe = (path = join(copyHome, "simlock.avd")) =>
         processResult(binaries.adb, ["-s", serial, "emu", "avd", "path"], `${path}\r\nOK\r\n`);
       const poweredOff = [
-        version,
         probe(),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
@@ -739,7 +768,7 @@ describe("AndroidDriver image fit", () => {
       it("deletes the source's folder and row and throws when the ownership check fails, the copy fails or the boot snapshot is not saved, leaving the device as it was", async () => {
         const cases = [
           {
-            expectations: [version, probe(join(avdDirectory, "other.avd"))],
+            expectations: [probe(join(avdDirectory, "other.avd"))],
             message: "emulator-5586 is not its emulator",
             sent: false,
           },
