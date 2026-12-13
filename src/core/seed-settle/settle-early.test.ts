@@ -118,7 +118,7 @@ describe("seed settler: an early settle", () => {
     expect(failed.android.settles, "the first settle failed").toHaveLength(1);
     for (let step = 0; step < 11; step += 1) await failed.advance(5 * minute);
     await failed.advance(4 * minute);
-    delete failed.android.settleSeed;
+    failed.android.settleSeed = () => new Promise(() => undefined);
     const listedBefore = failed.android.listCalls;
     await bootDevice(failed);
     leaseReservation(failed).release();

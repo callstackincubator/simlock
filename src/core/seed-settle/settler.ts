@@ -349,7 +349,18 @@ class SeedSettlerImpl implements SeedSettler {
     })();
   }
 
+  /** why: ADR 0119: a kept early candidate becomes eligible when its failure delay ends, with no listing or device change to wake a check, so the next check is armed no later than that. */
   async #check(): Promise<number> {
+    const delay = await this.#decideCheck();
+    const now = this.options.clock.now();
+    let next = delay;
+    for (const { failedUntil } of this.#earlyKept) {
+      if (failedUntil !== undefined && failedUntil > now) next = Math.min(next, failedUntil - now);
+    }
+    return next;
+  }
+
+  async #decideCheck(): Promise<number> {
     const gate = await this.#decide([]);
     if (gate.kind === "settle") {
       await this.#beginOperator(gate.specKey);
