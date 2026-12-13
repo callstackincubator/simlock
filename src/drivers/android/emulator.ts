@@ -187,6 +187,17 @@ export class Emulator {
     }
   }
 
+  /** why: an unreadable log counts as loaded, since a diagnostic about a snapshot must never fail a boot that succeeded. */
+  async #snapshotLoaded(logPath: string): Promise<boolean> {
+    try {
+      return (await this.#options.filesystem.readFile(logPath)).includes(
+        "Successfully loaded snapshot '",
+      );
+    } catch {
+      return true;
+    }
+  }
+
   async waitForReadiness(
     data: AndroidDriverData,
     startedAt: number,
@@ -365,7 +376,7 @@ export class Emulator {
     waiting = false;
 
     const readyAfterMs = this.#options.clock.now() - startedAt;
-    if (fromSnapshot && readyAfterMs > SNAPSHOT_BOOT_ESTIMATE_MS * 3) {
+    if (fromSnapshot && !(await this.#snapshotLoaded(logPath))) {
       this.#options.onDiagnostic?.({
         deviceId: deviceIdOf(data),
         kind: "snapshot-cold-boot",
