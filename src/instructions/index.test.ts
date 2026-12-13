@@ -48,6 +48,9 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`simlock release --all`",
     "`simlock nuke`",
     "`simlock whoami`",
+    "`--baseline <name>`",
+    "`baseline`",
+    "`--device-baseline <name>`",
   ],
   "## agent-device": [
     "`AGENT_DEVICE_DAEMON_AUTH_TOKEN`",
@@ -162,6 +165,31 @@ describe("the rules text", () => {
       sessionBulletIsConditional: false,
     });
   });
+
+  it.each([
+    ["the rules text", AGENT_INSTRUCTIONS],
+    ["the MCP server instructions", MCP_SERVER_INSTRUCTIONS],
+  ])(
+    "%s holds one rule to lease from a baseline the operator named, to install only a different build, to pass neither --device nor --os with it, and to lease without it when it is refused",
+    (_name, text) => {
+      const rules = (sectionsOf(text).get("## Rules for every agent") ?? "")
+        .split("\n")
+        .filter((line) => line.includes("--baseline <name>"));
+
+      expect(rules).toHaveLength(1);
+      const rule = rules[0] ?? "";
+      for (const required of [
+        "`--baseline <name>`",
+        "`baseline`",
+        "`--device-baseline <name>`",
+        "pass no `--device` or `--os` with it",
+        "different build",
+        "lease without it",
+      ]) {
+        expect(rule, required).toContain(required);
+      }
+    },
+  );
 
   it.each([
     ["the rules text", AGENT_INSTRUCTIONS],

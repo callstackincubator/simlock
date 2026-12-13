@@ -45,6 +45,7 @@ import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
+import { BootLine } from "./boot-line.js";
 import { SeedTurns } from "./seed-turns.js";
 import { COMMAND_TIMEOUT_MS, Simctl } from "./simctl.js";
 import { DeviceMarks } from "./marks.js";
@@ -152,6 +153,7 @@ export class IosSimctlDriver implements Driver {
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
+  readonly #bootLine: BootLine;
   readonly #jailBoot: JailBoot | undefined;
   readonly #jailGrants: JailGrants | undefined;
   readonly #simlockHome: string;
@@ -167,6 +169,11 @@ export class IosSimctlDriver implements Driver {
       bytes: IOS_RUNTIME_MIN_FREE_BYTES,
       path: options.coreSimulatorRoot ?? ".",
     };
+    this.#bootLine = new BootLine({
+      clock: options.clock,
+      limit: options.config?.simulator?.maxConcurrentBoots ?? 1,
+      logger: options.logger,
+    });
     this.#processRunner = options.processRunner;
     this.#simctl = new Simctl({
       clock: options.clock,
@@ -242,6 +249,7 @@ export class IosSimctlDriver implements Driver {
     });
     this.#seeds = new Seeds({
       boot: this.#boot,
+      bootLine: this.#bootLine,
       clock: options.clock,
       createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
@@ -497,17 +505,19 @@ export class IosSimctlDriver implements Driver {
     const jailed = await this.#jailBoot?.prepare(data.udid, data.runtimeId);
     const databases =
       options.purpose === "prepare" ? await this.#appDatabase.before(data.udid) : undefined;
-    await this.#boot.bootAndWait(
-      data.udid,
-      device.deviceId,
-      bootstatusTimeoutMs,
-      undefined,
-      jailed?.environment,
-    );
-    await this.#afterJailedBoot(data.udid, jailed, options.purpose);
-    await this.#appDatabase.after(data.udid, data.runtimeId, databases);
-    await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
-    return this.#slimBoot.settle(device, data, plan, write);
+    return this.#bootLine.take(data.udid, async () => {
+      await this.#boot.bootAndWait(
+        data.udid,
+        device.deviceId,
+        bootstatusTimeoutMs,
+        undefined,
+        jailed?.environment,
+      );
+      await this.#afterJailedBoot(data.udid, jailed, options.purpose);
+      await this.#appDatabase.after(data.udid, data.runtimeId, databases);
+      await runAfterBoot(this.#afterBoot, data.udid, device.deviceId);
+      return this.#slimBoot.settle(device, data, plan, write);
+    });
   }
 
   slimTurnsOff(needs: readonly string[]): boolean {

@@ -177,7 +177,7 @@ export class Seeds {
     if (rows.length === 0) return orphans;
     const [images, emulatorVersion] = await Promise.all([
       this.#systemImages.installedImages(),
-      this.#adbTools.emulatorVersion(),
+      this.#emulator.version(),
     ]);
     const listed: DriverSource[] = [];
     for (const row of rows) {
@@ -312,7 +312,7 @@ export class Seeds {
       const kind = await this.#kindOfDevice(data, state, device.deviceId);
       const sourceId = `baseline_${this.#idGenerator.generate()}`;
       const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
-      const emulatorVersion = await this.#adbTools.emulatorVersion();
+      const emulatorVersion = await this.#emulator.version();
       this.#sources.insertMaking({
         avdName: SEED_AVD_NAME,
         createdAt: this.#clock.now(),
@@ -780,7 +780,7 @@ export class Seeds {
       const reason = await this.#staleReasonOf(
         ready,
         await this.#systemImages.installedImages(),
-        await this.#adbTools.emulatorVersion(),
+        await this.#emulator.version(),
       );
       if (reason === undefined) return ready;
       await this.#removeSeed(ready);
@@ -874,7 +874,7 @@ export class Seeds {
     const reason = await this.#staleReasonOf(
       row,
       await this.#systemImages.installedImages(),
-      await this.#adbTools.emulatorVersion(),
+      await this.#emulator.version(),
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     const deviceId = `simlock_${this.#idGenerator.generate()}`;
@@ -943,9 +943,7 @@ export class Seeds {
         : await this.#endingWithReason(signal, () => this.#catalog.defaultAvdmanagerDeviceId());
     // why: a device list that succeeded as the signal aborted must not start the next command.
     signal.throwIfAborted();
-    const emulatorVersion = await this.#endingWithReason(signal, () =>
-      this.#adbTools.emulatorVersion(),
-    );
+    const emulatorVersion = await this.#endingWithReason(signal, () => this.#emulator.version());
     this.#sources.insertMaking({
       avdName: SEED_AVD_NAME,
       createdAt: this.#clock.now(),
