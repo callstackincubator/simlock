@@ -412,6 +412,11 @@ describe("AndroidDriver settleSeed", () => {
     }
   });
 
+  it("settles seeds early, so core's early settle reaches it", async () => {
+    const world = await quickSeedWorld();
+    expect(world.driver.settlesSeedsEarly).toBe(true);
+  });
+
   it("refuses a source that is no ready quick seed", async () => {
     const refused = await quickSeedWorld();
     await runToEnd(startSettle(refused, "seed_two"), refused, 60_000, () => undefined);
