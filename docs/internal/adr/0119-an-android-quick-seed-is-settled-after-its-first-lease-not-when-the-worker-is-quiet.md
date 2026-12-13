@@ -62,7 +62,7 @@ goes first, as before.
 A background settle, on either platform, starts only when no lease
 request for a virtual device is open on the worker. A settle takes a
 device slot for minutes. A lease that is waiting goes first. A request
-for a phone does not count: it never needs a slot. A lease that arrives
+for a physical device does not count: it never needs a slot. A lease that arrives
 after a settle has started waits for a slot, as today (ADR 0090 §2: a
 lease does not stop a settle).
 
@@ -75,10 +75,14 @@ flowchart TD
   B -- no --> C{Boot or creation under way, or a virtual lease request open?}
   C -- yes --> W
   C -- no --> D{Worker quiet?}
-  D -- yes --> E[Settle the seed with the most leases]
-  D -- no --> F{Android quick seed with a lease?}
-  F -- yes --> G[Settle it]
+  D -- yes --> E{A leased quick seed, not in its failure delay?}
+  D -- no --> F{An Android one, not in its failure delay?}
+  E -- no --> W
   F -- no --> W
+  E -- yes, most leases first --> G{Reservation granted?}
+  F -- yes, most leases first --> G
+  G -- no --> W
+  G -- yes --> H[Settle it]
 ```
 
 ## Consequences
