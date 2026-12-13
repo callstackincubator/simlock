@@ -758,6 +758,56 @@ describe("AndroidDriver", () => {
     await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
   });
 
+  it("is ready within 100 ms of its boot finishing, 2.0 to 2.3 s after the start, whether adb could not reach it until then or it answered that it was still booting, and one still booting after a minute is asked every 2 s", async () => {
+    const unreachable = { code: 1, stderr: "adb: device offline", stdout: "" };
+    const stillBooting = { code: 0, stderr: "", stdout: "\n" };
+    const bootUntil = async (finishesAfterMs: number, before: ProcessResult) => {
+      const harness = await provisionedHarness();
+      const { clock, runner } = harness;
+      const startedAt = clock.now();
+      const askedAfterMs: number[] = [];
+      const scripted = runner.run.bind(runner);
+      vi.spyOn(runner, "run").mockImplementation((command, args, options) => {
+        if (args.at(-1) !== "sys.boot_completed") return scripted(command, args, options);
+        askedAfterMs.push(clock.now() - startedAt);
+        return clock.now() - startedAt < finishesAfterMs
+          ? Promise.resolve(before)
+          : scripted(command, args, options);
+      });
+      const ready = harness.driver.makeReady(harness.device);
+      await advanceUntil(clock, ready, {
+        stepMs: finishesAfterMs < 5_000 ? 10 : 100,
+        withinMs: finishesAfterMs + 2_000,
+      });
+      await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
+      return { askedAfterMs, lateByMs: clock.now() - startedAt - finishesAfterMs };
+    };
+
+    const lateByMs = {
+      unreachableUntil2010: (await bootUntil(2_010, unreachable)).lateByMs,
+      unreachableUntil2290: (await bootUntil(2_290, unreachable)).lateByMs,
+      stillBootingUntil2010: (await bootUntil(2_010, stillBooting)).lateByMs,
+      stillBootingUntil2290: (await bootUntil(2_290, stillBooting)).lateByMs,
+    };
+    const within100Ms = expect.toSatisfy((late: number) => late >= 0 && late <= 100);
+    expect(lateByMs, "ms between the boot finishing and the device being ready").toEqual({
+      unreachableUntil2010: within100Ms,
+      unreachableUntil2290: within100Ms,
+      stillBootingUntil2010: within100Ms,
+      stillBootingUntil2290: within100Ms,
+    });
+
+    for (const before of [unreachable, stillBooting]) {
+      const afterAMinute = (await bootUntil(70_000, before)).askedAfterMs.filter(
+        (askedAt) => askedAt >= 60_000,
+      );
+      expect(
+        afterAMinute.slice(1).map((askedAt, index) => askedAt - (afterAMinute[index] ?? 0)),
+        "ms between two probes of a boot older than a minute",
+      ).toEqual([2_000, 2_000, 2_000, 2_000, 2_000]);
+    }
+  });
+
   it("is not ready until `pm path android` exits 0 and prints a package", async () => {
     const harness = await provisionedHarness({
       unsettledPmAnswers: [
