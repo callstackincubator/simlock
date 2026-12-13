@@ -16,8 +16,9 @@
 
 Google ships automated test device (ATD) system images, tagged `aosp_atd`
 and `google_atd`. They leave out the launcher, the status bar, the
-Settings app, the on-screen keyboard and the browser, and they turn off
-hardware rendering. In exchange an emulator uses about half the CPU and
+Settings app and the browser, and they turn off hardware rendering, so a
+lease's screenshots are black ([Google's page](https://developer.android.com/studio/test/managed-devices);
+tried in #2305). In exchange an emulator uses about half the CPU and
 1 GB less memory (#2298). A test that needs none of what they leave out
 should use them, and asks for one with `--image-tag aosp_atd`.
 
@@ -27,8 +28,8 @@ host's CPU, else any image for the host's CPU (ADR 0025 §4). An ATD image
 counts as any image. So when an operator installs `aosp_atd` at a level
 that has no `google_apis` image, every untagged lease at that level, and
 every untagged lease with no `--os` when the level is the newest, gets a
-device with no launcher and no keyboard. Nothing in the request asked for
-that.
+device with no launcher and no usable screen. Nothing in the request
+asked for that.
 
 ```mermaid
 flowchart LR
