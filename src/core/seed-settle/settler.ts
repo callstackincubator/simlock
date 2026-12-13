@@ -334,25 +334,24 @@ class SeedSettlerImpl implements SeedSettler {
       await this.#beginOperator(gate.specKey);
       return CHECK_INTERVAL_MS;
     }
-    if (gate.reason === "quiet") {
-      return quietAt(this.#quietView()) - this.options.clock.now();
-    }
-    if (gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
+    if (gate.reason !== "quiet" && gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
+    const quiet = gate.reason === "no-candidate";
+    const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
     let candidates: readonly (SettleCandidate & { readonly target: Target })[];
     try {
-      candidates = await this.#candidates();
+      candidates = await this.#candidates(!quiet);
     } catch (error: unknown) {
       this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
       return CHECK_INTERVAL_MS;
     }
     const decision = await this.#decide(candidates);
-    if (decision.kind !== "settle") return CHECK_INTERVAL_MS;
+    if (decision.kind !== "settle") return idle;
     const chosen = candidates.find(
       (candidate) =>
         candidate.platform === decision.platform && candidate.sourceId === decision.sourceId,
     );
     if (chosen !== undefined) await this.#begin(chosen.target);
-    return CHECK_INTERVAL_MS;
+    return idle;
   }
 
   #reportWaiting(reason: string): void {
@@ -410,12 +409,16 @@ class SeedSettlerImpl implements SeedSettler {
     return decision;
   }
 
-  async #candidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
+  async #candidates(
+    earlyOnly: boolean,
+  ): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
     const lists = await Promise.all(
       this.options.drivers.map(async (driver) => {
         if (driver.settleSeed === undefined) return [];
+        if (earlyOnly && driver.settlesSeedsEarly !== true) return [];
         const sources = await this.#listBounded(driver);
         return sources.filter(isQuickSeed).map((source) => ({
+          early: driver.settlesSeedsEarly === true,
           leases: source.leases ?? 0,
           platform: driver.platform,
           sourceId: source.id,

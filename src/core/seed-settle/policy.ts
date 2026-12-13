@@ -10,6 +10,8 @@ export interface SettleCandidate {
   readonly platform: Platform;
   readonly sourceId: string;
   readonly leases: number;
+  /** why: ADR 0119 §1: its driver settles early, so the quiet rule does not hold it back. */
+  readonly early: boolean;
   /** why: a failed settle keeps its seed out of the background until this time. */
   readonly failedUntil?: number;
 }
@@ -75,13 +77,14 @@ export function nextSettle(view: SettleView): SettleDecision {
     };
   }
   if (view.underWay > 0) return { kind: "wait", reason: "busy" };
-  if (quietAt(view) > view.now) return { kind: "wait", reason: "quiet" };
+  const quiet = quietAt(view) <= view.now;
   let best: SettleCandidate | undefined;
   for (const candidate of view.candidates) {
     if (candidate.failedUntil !== undefined && candidate.failedUntil > view.now) continue;
+    if (!quiet && !candidate.early) continue;
     if (best === undefined || candidate.leases > best.leases) best = candidate;
   }
-  if (best === undefined) return { kind: "wait", reason: "no-candidate" };
+  if (best === undefined) return { kind: "wait", reason: quiet ? "no-candidate" : "quiet" };
   return { kind: "settle", operator: false, platform: best.platform, sourceId: best.sourceId };
 }
 
