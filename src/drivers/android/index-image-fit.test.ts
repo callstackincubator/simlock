@@ -290,7 +290,6 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.adb, ["devices"], "List of devices attached\n"),
         ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true),
         markWriteExpectation("emulator-5586", "three"),
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
       ]);
 
       const device = await harness.driver.provision(harness.spec);
@@ -388,7 +387,6 @@ describe("AndroidDriver image fit", () => {
           stage.list,
           stage.probe,
           stage.kill,
-          processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
         ];
       };
       const leasing = (hangs: boolean) => [
@@ -402,23 +400,20 @@ describe("AndroidDriver image fit", () => {
         ["-s", serial, "emu", "avd", "path"],
         `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
       );
+      // why: a driver reopened after a restart has read nothing yet, so its first save or listing runs `emulator -version`.
+      const emulatorVersion = () =>
+        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
       const savingSteps = [
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
         probe,
         adbShell("sync"),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
       ];
 
-      it("provisions a device named after a baseline source as a copy of that source's folder with no seed made and only the emulator's version read, and refuses a source whose system image is gone", async () => {
-        const version = () =>
-          processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9");
-        const harness = await seedHarness(
-          [...leasing(true), ...savingSteps, ...sourceBoot(), version(), version()],
-          {
-            config,
-            ids: [...ids, "five", "six"],
-          },
-        );
+      it("provisions a device named after a baseline source as a copy of that source's folder with no seed made and no command run, and refuses a source whose system image is gone", async () => {
+        const harness = await seedHarness([...leasing(true), ...savingSteps, ...sourceBoot()], {
+          config,
+          ids: [...ids, "five", "six"],
+        });
         const ready = await harness.driver.makeReady(await harness.driver.provision(harness.spec));
         await harness.driver.saveSource({ ...ready, physical: false as const });
         await harness.filesystem.writeFileAtomic(
@@ -435,9 +430,9 @@ describe("AndroidDriver image fit", () => {
             join(avdDirectory, "simlock_five", "simlock.avd", "marker.txt"),
           ),
         ).resolves.toBe("saved");
-        expect(harness.runner.calls).toHaveLength(callsBefore + 1);
+        expect(harness.runner.calls).toHaveLength(callsBefore);
 
-        const coresChanged = await reopened(harness, [version(), version()], {
+        const coresChanged = await reopened(harness, [emulatorVersion()], {
           emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: false, cores: 2 },
         });
         const listed = await coresChanged.driver.listSources();
@@ -611,6 +606,7 @@ describe("AndroidDriver image fit", () => {
         const adopted = await reopened(
           restarted,
           [
+            emulatorVersion(),
             ...savingSteps,
             processResult(
               binaries.adb,
@@ -655,6 +651,7 @@ describe("AndroidDriver image fit", () => {
           const restarted = await reopened(
             harness,
             [
+              emulatorVersion(),
               ...savingSteps,
               processResult(
                 binaries.adb,
@@ -663,7 +660,6 @@ describe("AndroidDriver image fit", () => {
               ),
               processResult(binaries.adb, ["devices"], "List of devices attached\n"),
               ...sourceBoot(),
-              processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
             ],
             {
               clock,
@@ -721,15 +717,9 @@ describe("AndroidDriver image fit", () => {
       const serial = "emulator-5586";
       const config =
         "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n";
-      const version = processResult(
-        binaries.emulator,
-        ["-version"],
-        "Android emulator version 36.1.9",
-      );
       const probe = (path = join(copyHome, "simlock.avd")) =>
         processResult(binaries.adb, ["-s", serial, "emu", "avd", "path"], `${path}\r\nOK\r\n`);
       const poweredOff = [
-        version,
         probe(),
         processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
         processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
@@ -739,7 +729,7 @@ describe("AndroidDriver image fit", () => {
       it("deletes the source's folder and row and throws when the ownership check fails, the copy fails or the boot snapshot is not saved, leaving the device as it was", async () => {
         const cases = [
           {
-            expectations: [version, probe(join(avdDirectory, "other.avd"))],
+            expectations: [probe(join(avdDirectory, "other.avd"))],
             message: "emulator-5586 is not its emulator",
             sent: false,
           },
