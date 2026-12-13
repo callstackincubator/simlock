@@ -20,6 +20,7 @@ import {
   plantSeedClone,
   spec,
   throwawaySeedSteps,
+  throwawayUdid,
 } from "./test-index.js";
 import { memorySourceDatabase } from "./testing.js";
 import {
@@ -56,6 +57,7 @@ describe("the iOS boot line", () => {
   /** why: answers every call, with the scripted answer for an argv a case names, and records the `simctl` verbs, so the order `simctl` saw is the test's evidence and an unscripted call is never an error. */
   function recordingRunner(
     script: readonly ScriptedProcessExpectation[] = [],
+    holds: (args: readonly string[]) => Promise<void> | undefined = () => undefined,
   ): ProcessRunner & { readonly verbs: string[] } {
     const verbs: string[] = [];
     const key = (command: string, args: readonly (string | RegExp)[]) =>
@@ -71,9 +73,22 @@ describe("the iOS boot line", () => {
         const scripted = script.find(
           (entry) => key(String(entry.match.command), entry.match.args) === key(command, args),
         );
-        return new ScriptedProcessRunner([
+        const handle = new ScriptedProcessRunner([
           { ...scripted, match: { command, args: [...args] } },
         ]).spawn(command, args, options);
+        const hold = holds(args);
+        if (hold === undefined) return handle;
+        return {
+          pid: handle.pid,
+          stdout: handle.stdout,
+          stderr: handle.stderr,
+          kill: (signal) => handle.kill(signal),
+          unref: () => handle.unref(),
+          wait: async () => {
+            await hold;
+            return await handle.wait();
+          },
+        };
       },
       spawnStreaming: () => {
         throw new Error("the driver streams nothing here");
@@ -337,12 +352,13 @@ describe("the iOS boot line", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const runner = recordingRunner([
-      { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
-      ...throwawaySeedSteps().map((step) =>
-        step.match.args.includes("listapps") ? { ...step, onSpawn: () => held } : step,
-      ),
-    ]);
+    const runner = recordingRunner(
+      [
+        { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
+        ...throwawaySeedSteps(),
+      ],
+      (args) => (args.includes("listapps") && args.includes(throwawayUdid) ? held : undefined),
+    );
     const driver = await lineDriver(runner, clock);
 
     const seed = driver.ensureSeed?.(spec);
