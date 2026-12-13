@@ -153,7 +153,7 @@ export class IosSimctlDriver implements Driver {
   readonly #afterBoot: AfterBoot;
   readonly #slimByDefault: boolean;
   readonly #seedTurns = new SeedTurns();
-  readonly #bootLine = new BootLine(1);
+  readonly #bootLine: BootLine;
   readonly #jailBoot: JailBoot | undefined;
   readonly #jailGrants: JailGrants | undefined;
   readonly #simlockHome: string;
@@ -169,6 +169,7 @@ export class IosSimctlDriver implements Driver {
       bytes: IOS_RUNTIME_MIN_FREE_BYTES,
       path: options.coreSimulatorRoot ?? ".",
     };
+    this.#bootLine = new BootLine(options.config?.simulator?.maxConcurrentBoots ?? 1);
     this.#processRunner = options.processRunner;
     this.#simctl = new Simctl({
       clock: options.clock,
