@@ -801,13 +801,14 @@ describe("AndroidDriver", () => {
       stillBootingUntil5010: (await bootUntil(5_010, stillBooting)).lateByMs,
       stillBootingUntil6900: (await bootUntil(6_900, stillBooting)).lateByMs,
     };
-    const within700Ms = expect.toSatisfy((late: number) => late >= 0 && late <= 700);
+    const withinATenthOfItsAge = (finishesAfterMs: number) =>
+      expect.toSatisfy((late: number) => late >= 0 && late <= finishesAfterMs / 10 + 100);
     expect(
       lateByMsAfter5s,
       "ms between a boot of 5 to 7 s finishing and the device being ready",
     ).toEqual({
-      stillBootingUntil5010: within700Ms,
-      stillBootingUntil6900: within700Ms,
+      stillBootingUntil5010: withinATenthOfItsAge(5_010),
+      stillBootingUntil6900: withinATenthOfItsAge(6_900),
     });
 
     const unreachableAfter5s = (await bootUntil(9_010, unreachable)).askedAfterMs.filter(
