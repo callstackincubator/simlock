@@ -43,6 +43,11 @@ describe("local-paths.mjs", () => {
       "\\\\box\\share\\a.log fails at src/b.ts",
       "a.log fails at src/b.ts",
     ],
+    [
+      "with a dot folder",
+      "/home/./jane/a.log /home/./jane C:\\Users\\.\\Jane Doe\\b.log",
+      "a.log ~ b.log",
+    ],
     ["on a WSL drive", "/mnt/d/home/jane/x.log", "x.log"],
     ["a user's name of four words", "C:\\Users\\Maria del Carmen Lopez\\a.log", "a.log"],
     [
