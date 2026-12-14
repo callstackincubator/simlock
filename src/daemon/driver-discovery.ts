@@ -30,6 +30,7 @@ import {
   createAndroidPlatformDriver,
   type AndroidBackendFactory,
   type BackendStarter,
+  type RedroidPrerequisitesOptions,
   type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
@@ -190,6 +191,17 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     backendRejections,
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
+      redroid: listedAndroidBackends(options.androidVirtualDevices).includes("redroid")
+        ? {
+            baseEnv: process.env,
+            docker: {
+              context: options.redroidSettings?.context,
+              host: options.redroidSettings?.host,
+            },
+            hostPlatform: options.hostPlatform,
+            processRunner: options.processRunner,
+          }
+        : undefined,
       env: process.env,
       filesystem: options.filesystem,
       homeDirectory: homedir(),
@@ -207,6 +219,7 @@ function platformPrerequisiteChecks(options: {
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
+  readonly redroid: RedroidPrerequisitesOptions | undefined;
 }): readonly PrerequisiteCheck[] {
   const checks: PrerequisiteCheck[] = [];
   if (options.hostPlatform === "darwin") {
@@ -218,6 +231,7 @@ function platformPrerequisiteChecks(options: {
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
       processRunner: options.processRunner,
+      ...(options.redroid === undefined ? {} : { redroid: options.redroid }),
     }),
   );
   return checks;
@@ -431,6 +445,7 @@ async function discoverAndroidDriver(
       driver: createAndroidPlatformDriver({
         backends: [],
         drainedNotRunning: started.unknownDrained,
+        logger: logger.child("android"),
         phones,
         supervisor: started.supervisor,
       }),

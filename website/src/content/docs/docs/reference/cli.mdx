@@ -583,6 +583,8 @@ The report also lists, under `sources`, the copies on disk that new devices are 
 
 On a worker whose login service names a Node or `main.js` that is gone, the report holds a `service-broken` finding and stderr gets `Service broken: <name> (<manager>) names missing <path>. Run `simlock daemon install` again.` (`<path>, <path>` for two).
 
+On a worker that lists `redroid` in `android.virtualDevices`, doctor also checks the Docker engine and its binder, and reports each `redroid-` finding with its fix: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
+
 A gateway refuses `doctor` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2): run it on each worker.
 
 ## simlock cleanup
@@ -709,7 +711,7 @@ When the pool has learned no kind that matches, it prints the kind it was asked 
 
 ## simlock component
 
-Install, list and remove iOS simulator runtimes and Android system images. See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
+Install, list and remove iOS simulator runtimes, Android system images and, on a worker that runs Redroid, its images (`redroid-<API level>`). See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
 
 ```text
 simlock component install <ios|android> <version> [--worker <id>... | --all-workers]
@@ -723,7 +725,7 @@ Install one runtime or system image. Needs the admin role. Progress goes to stde
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4` or `android 35`. Required. | — |
+| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4`, `android 35` or `android redroid-34`. Required. | — |
 | `--worker <id>` | On a gateway: install on this worker. Repeat for more workers. | — |
 | `--all-workers` | On a gateway: install on every worker. Cannot be combined with `--worker`. | — |
 
@@ -743,11 +745,11 @@ Remove a runtime or system image that Simlock installed. Needs the admin role.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The component to remove. Required. | — |
+| `<ios or android> <version>` | The component to remove, such as `android redroid-34`. Required. | — |
 | `--dry-run` | Report what would be removed, without removing it or asking. | Off |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
 
-Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
+Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). On a worker that runs Redroid, removing an image such as `android redroid-34` fails with `CAPABILITY_MISSING` naming `redroid` while its engine is not running, does not answer or fails in a way Simlock does not recognise (the message gives Docker's first line): start the engine or fix what Docker says and run it again. A worker that does not run Redroid removes none: it answers `COMPONENT_NOT_OWNED`, or `BAD_REQUEST` for an image Simlock installed there earlier. A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock baseline
 

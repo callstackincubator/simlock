@@ -15,15 +15,19 @@ import {
 } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
-import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
+import type { ProcessRunner } from "../../../ports/process/index.js";
 import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import type { RedroidDriverData } from "./device-data.js";
-import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
-import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import { createRedroidComponents } from "./components.js";
+import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from "./docker.js";
+import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
-export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
+export { REDROID_IMAGE_TAGS };
+export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
+export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
+import { missingRedroidImage } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -117,33 +121,6 @@ export const REDROID_SAVE_REFUSAL =
 
 function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
-}
-
-/** why: ADR 0102 §7: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
-async function verifyEngine(docker: Docker): Promise<void> {
-  let info;
-  try {
-    info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
-  } catch (error: unknown) {
-    if (error instanceof ProcessSpawnError) {
-      throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
-    }
-    throw error;
-  }
-  const firstLine = info.stderr.trim().split("\n")[0] ?? "";
-  if (info.code !== 0) {
-    throw new BackendRejectedError(
-      firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
-      firstLine,
-    );
-  }
-  const osType = info.stdout.trim().split(" ")[0] ?? "";
-  if (osType !== "linux") {
-    throw new BackendRejectedError(
-      "engine-not-linux",
-      `the Docker engine runs ${osType}, not Linux`,
-    );
-  }
 }
 
 export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {
@@ -246,7 +223,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     const levels = await installedLevels();
     const level = request.osVersion ?? levels.at(-1);
     if (level === undefined || !levels.includes(level)) {
-      throw new RuntimeMissingError("android", level ?? "");
+      throw missingRedroidImage(level);
     }
     return {
       backend: "redroid",
@@ -260,13 +237,16 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
   async function provision(spec: VirtualSpec): Promise<VirtualDriverDevice> {
     const deviceId = options.idGenerator.generate();
     const container = `simlock-${options.instanceId.slice(0, 8)}-${deviceId}`;
-    const image = `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[spec.osVersion] ?? ""}`;
+    const image = `${REDROID_REPOSITORY}:${redroidImageTag(spec.osVersion) ?? ""}`;
     const screen = screenOf(spec.model);
     const { cpus, memoryMiB } = options.limits ?? {};
     const { created, port } = await inPortTurn(async () => {
       const taken = await freePort();
       const result = await docker.run([
         "create",
+        // why: safety rule 4: an image removed since the lease was resolved is never pulled by this create, which has no consent to download.
+        "--pull",
+        "never",
         "--name",
         container,
         "--privileged",
@@ -289,6 +269,9 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       ]);
       return { created: result, port: taken };
     });
+    if (created.code !== 0 && /No such image/i.test(created.stderr)) {
+      throw missingRedroidImage(spec.osVersion);
+    }
     if (created.code !== 0) {
       throw new Error(`docker create ${container} failed: ${created.stderr.trim().split("\n")[0]}`);
     }
@@ -515,6 +498,11 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
 
   return {
     check: async () => verifyEngine(docker),
+    components: createRedroidComponents({
+      clock: options.clock,
+      docker,
+      processRunner: options.processRunner,
+    }),
     deviceTcp,
     input,
     screenCapture,

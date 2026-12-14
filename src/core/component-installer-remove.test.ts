@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ComponentInstaller, type ComponentInstallerProgress } from "./component-installer.js";
@@ -251,10 +251,12 @@ describe("ComponentInstaller.remove", () => {
   it("refuses, and never calls removeComponent, when the driver's listing rejects", async () => {
     const harness = await withSimlockInstall();
     harness.ios.failOn("listComponents", 1, new DriverCrashError("default set unreadable"));
+    const listing = vi.spyOn(harness.ios, "listComponents");
 
     await expect(harness.installer.remove(removeIos("27.0"))).rejects.toThrow(
       "default set unreadable",
     );
+    expect(listing).toHaveBeenCalledWith({ component: "27.0" });
     expect(removals(harness.ios)).toEqual([]);
     expect(harness.registry.snapshot.components).toHaveLength(1);
   });

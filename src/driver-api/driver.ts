@@ -333,7 +333,12 @@ export interface Driver {
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
    */
-  listComponents(): Promise<readonly DriverComponent[]>;
+  listComponents(options?: {
+    /** why: a display listing may leave out the components of a part that cannot be read; a removal's count never may, so the default rejects. */
+    readonly partial?: boolean;
+    /** why: a removal reads only the part that owns this component id, so another part that cannot be read does not decide it. */
+    readonly component?: string;
+  }): Promise<readonly DriverComponent[]>;
   removeComponent(
     receipt: ComponentReceipt,
     options: { readonly signal: AbortSignal },
@@ -672,6 +677,9 @@ export async function removeListedComponent<Listed extends DriverComponent>(opti
   if ((await options.list()).some((listed) => sameReceipt(listed.receipt, receipt))) {
     throw new DriverCrashError(
       `${platform} ${target.version} is still installed after it was removed`,
+      {
+        answered: true,
+      },
     );
   }
   return {
@@ -807,22 +815,40 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  readonly answered: boolean;
+
+  constructor(message: string, options: { readonly answered?: boolean } = {}) {
+    super(message);
+    this.answered = options.answered === true;
+    this.name = "DriverCrashError";
+  }
+}
+
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+export class DriverTimeoutError extends DriverCrashError {
   constructor(message: string) {
     super(message);
-    this.name = "DriverCrashError";
+    this.name = "DriverTimeoutError";
   }
 }
 
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
- * engine is down). It never reaches a caller: core and leasing treat it as a wait.
+ * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
+ * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
  */
 export class BackendNotRunningError extends Error {
   constructor(
     readonly platform: Platform,
     readonly backend: string,
+    readonly reason?: string,
   ) {
-    super(`The ${backend} backend of ${platform} is not running`);
+    super(
+      reason === undefined
+        ? `The ${backend} backend of ${platform} is not running`
+        : `The ${backend} backend of ${platform} could not be read: ${reason}`,
+    );
     this.name = "BackendNotRunningError";
   }
 }

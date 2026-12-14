@@ -5,9 +5,11 @@ import {
   type ComponentReceipt,
   type DeviceSpec,
   type Driver,
+  DriverCrashError,
   type DriverDevice,
   type DriverEstimate,
   type DriverReality,
+  DriverTimeoutError,
   type ExactDeviceRequest,
   type PassthroughContext,
   PassthroughRefusedError,
@@ -17,10 +19,15 @@ import {
 } from "../../driver-api/index.js";
 import type {
   AndroidBackend,
+  BackendComponents,
   AndroidBackendEntry,
   AndroidPlatformDriverOptions,
 } from "./backend.js";
+import { ProcessSpawnError } from "../../ports/process/index.js";
+import type { Logger } from "../../ports/logging/index.js";
+import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
+import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import {
   routedDeviceTcp,
@@ -54,6 +61,7 @@ class AndroidPlatformDriver implements Driver {
   readonly #phones: Driver;
   readonly #fixed: AndroidPlatformDriverOptions["backends"];
   readonly #supervisor: BackendSupervisor | undefined;
+  readonly #logger: Logger | undefined;
   readonly #fixedNotRunning: readonly string[];
   readonly #drainedNotRunning: readonly string[];
   readonly platform: Driver["platform"];
@@ -75,6 +83,7 @@ class AndroidPlatformDriver implements Driver {
     this.#phones = phones;
     this.#fixed = options.backends;
     this.#supervisor = options.supervisor;
+    this.#logger = options.logger;
     this.#fixedNotRunning = options.notRunning ?? [];
     this.#drainedNotRunning = options.drainedNotRunning ?? [];
     this.platform = phones.platform;
@@ -183,24 +192,113 @@ class AndroidPlatformDriver implements Driver {
     return this.#backendOf(request.backend).resolveSpec(request);
   }
 
+  /** why: I12: a `redroid-<API level>` id is the Redroid backend's, and refused as unknown, with the same ids, while that backend does not run; every other id is an SDK system image, the phone part's. */
+  #componentsOf(component: string): BackendComponents | Driver {
+    if (!isRedroidComponent(component)) return this.#phones;
+    const components = this.#runningBackend("redroid")?.components;
+    if (components === undefined) throw unknownRedroidComponent(component);
+    return components;
+  }
+
   async findComponent(component: string) {
-    return this.#phones.findComponent(component);
+    return this.#componentsOf(component).findComponent(component);
   }
 
   async installComponent(...args: Parameters<Driver["installComponent"]>) {
-    return this.#phones.installComponent(...args);
+    return this.#componentsOf(args[0]).installComponent(...args);
   }
 
+  /** why: I12: an image lives on the engine's disk, so a Redroid component reserves none. */
   componentFootprint(component: string) {
-    return this.#phones.componentFootprint(component);
+    return isRedroidComponent(component) ? undefined : this.#phones.componentFootprint(component);
   }
 
-  async listComponents() {
-    return this.#phones.listComponents();
+  async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {
+    const { component, partial } = options;
+    return component === undefined
+      ? this.#listAll(partial === true)
+      : this.#listOwnersOf(component);
   }
 
+  /** why: unreadable is not gone: a removal reads only the backend that owns the component's id. While Redroid is configured but its engine is down or unreadable, a `redroid-<level>` removal rejects with `BackendNotRunningError` at every call; while this worker does not run Redroid (not listed, or drained) it is the unknown-component refusal of `installComponent`, never an empty listing, which would read as "not installed". An SDK image stays removable meanwhile. */
+  async #listOwnersOf(component: string) {
+    if (!isRedroidComponent(component)) return this.#phones.listComponents();
+    const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid !== undefined) {
+      return this.#whileRedroidAnswers(async () => redroid.listComponents());
+    }
+    if (this.#redroidConfigured()) throw new BackendNotRunningError("android", "redroid");
+    throw unknownRedroidComponent(component);
+  }
+
+  /** why: a display listing (`partial`) keeps the SDK images and leaves out only the engine's, and says why; a listing that is not `partial` rejects while the engine cannot be read. */
+  async #listAll(partial: boolean) {
+    const phones = await this.#phones.listComponents();
+    const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid === undefined) {
+      if (this.#redroidConfigured() && !partial) {
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      return phones;
+    }
+    try {
+      return [...phones, ...(await this.#readRedroid(redroid))];
+    } catch (error: unknown) {
+      if (!partial) throw error;
+      if (!(error instanceof BackendRejectedError)) {
+        this.#logger?.warn("A driver could not list its installed components", {
+          error: stableError(error),
+          platform: this.platform,
+        });
+      }
+      return phones;
+    }
+  }
+
+  #redroidConfigured(): boolean {
+    return this.#notRunning().includes("redroid");
+  }
+
+  /** why: an engine that does not answer is out of service from this call on, not at the next check. */
+  async #readRedroid(redroid: BackendComponents) {
+    try {
+      return await redroid.listComponents();
+    } catch (error: unknown) {
+      if (error instanceof BackendRejectedError) this.#supervisor?.markDown("redroid", error);
+      throw error;
+    }
+  }
+
+  /** why: a receipt names its owner: an image's id is a Redroid component's, and an SDK system image's receipt never holds one. */
   async removeComponent(receipt: ComponentReceipt, options: { readonly signal: AbortSignal }) {
-    return this.#phones.removeComponent(receipt, options);
+    if (!Object.hasOwn(receipt, "imageId")) return this.#phones.removeComponent(receipt, options);
+    const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid === undefined) throw new BackendNotRunningError("android", "redroid");
+    return this.#whileRedroidAnswers(async () => redroid.removeComponent(receipt, options));
+  }
+
+  /** why: both calls a Redroid removal makes (the listing that finds the image, and its own listing, `docker image rm` and re-listing) answer `BackendNotRunningError` unless the engine said something about the image itself (`ComponentNotOwnedError`, `ComponentInUseError`, or a `DriverCrashError` marked `answered`) or the failure is a bug of ours. A known engine failure or a time limit also takes the backend out of service; any other Docker failure names Docker's first line and leaves the backend serving leases. */
+  async #whileRedroidAnswers<Result>(run: () => Promise<Result>): Promise<Result> {
+    try {
+      return await run();
+    } catch (error: unknown) {
+      if (error instanceof BackendRejectedError) {
+        this.#supervisor?.markDown("redroid", error);
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      if (error instanceof DriverTimeoutError) {
+        this.#supervisor?.markDown(
+          "redroid",
+          new BackendRejectedError("engine-unreachable", error.message),
+        );
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      if (error instanceof DriverCrashError && error.answered) throw error;
+      if (error instanceof DriverCrashError || error instanceof ProcessSpawnError) {
+        throw new BackendNotRunningError("android", "redroid", error.message.split("\n")[0]);
+      }
+      throw error;
+    }
   }
 
   async provision(spec: VirtualSpec, options?: Parameters<Driver["provision"]>[1]) {

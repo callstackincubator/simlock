@@ -1048,3 +1048,4 @@ export { androidBackendFactories, type AndroidBackendFactory } from "./backends.
 export { createAndroidPlatformDriver } from "./platform-driver.js";
 export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
 export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";
+export type { RedroidPrerequisitesOptions } from "./redroid/index.js";

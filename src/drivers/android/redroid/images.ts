@@ -8,3 +8,8 @@ export const REDROID_IMAGE_TAGS: Readonly<Record<string, string>> = {
   "34": "14.0.0_64only-240527",
   "35": "15.0.0_64only-250627",
 };
+
+/** why: safety rule 10: a level arrives over the wire, so only a level the table holds as its own key has a tag, never `constructor` or another name on the object's prototype. */
+export function redroidImageTag(level: string): string | undefined {
+  return Object.hasOwn(REDROID_IMAGE_TAGS, level) ? REDROID_IMAGE_TAGS[level] : undefined;
+}

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
-import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "../src/drivers/android/redroid/index.js";
+import { REDROID_IMAGE_TAGS } from "../src/drivers/android/redroid/index.js";
 import {
   DEVICE_READY_MS,
   deviceStreamUrl,
@@ -106,6 +106,14 @@ async function lease(
   return { deviceId: json.device.id, leaseId: json.lease.id, serial: json.device.address };
 }
 
+/** why: the Done when line: the lane installs each image the way an operator does, through `simlock component install`, never `docker pull`. */
+async function installImage(env: TestEnv, level: string): Promise<void> {
+  const installed = await env.cli(["component", "install", "android", `redroid-${level}`], {
+    timeout: 900_000,
+  });
+  expect(installed.code, `component install redroid-${level}: ${installed.stderr}`).toBe(0);
+}
+
 /** why: B17: where the first row of Settings is, as a fraction of the screen, the way the input socket takes a point. */
 async function firstSettingsRow(
   env: TestEnv,
@@ -168,9 +176,8 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
           driver: "real",
         }));
         try {
-          for (const [level, tag] of Object.entries(REDROID_IMAGE_TAGS)) {
-            // why: `component install` arrives in #2052, so the lane pulls what the table names.
-            await docker(["pull", `${REDROID_REPOSITORY}:${tag}`], 900_000);
+          for (const level of Object.keys(REDROID_IMAGE_TAGS)) {
+            await installImage(env, level);
 
             const first = await lease(env, "redroid", level);
             expect(first.serial, `API level ${level}`).toMatch(/^127\.0\.0\.1:57\d\d$/);
@@ -434,8 +441,8 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
           driver: "real",
         }));
         try {
-          const [level, tag] = Object.entries(REDROID_IMAGE_TAGS).at(-1) ?? ["", ""];
-          await docker(["pull", `${REDROID_REPOSITORY}:${tag}`], 900_000);
+          const level = Object.keys(REDROID_IMAGE_TAGS).at(-1) ?? "";
+          await installImage(env, level);
           const granted = await lease(env, "redroid", level);
 
           await engine.down();
