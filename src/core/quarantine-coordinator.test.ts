@@ -285,7 +285,7 @@ describe("QuarantineCoordinator", () => {
     expect(harness.driver.calls.map((call) => call.operation)).not.toContain("reclaim");
   });
 
-  it("a retry meeting BackendNotRunningError waits health.probeIntervalMs, uncounted, so a stopped backend never strands the device", async () => {
+  it("a retry, and the last retry's give-up destroy, meeting BackendNotRunningError wait health.probeIntervalMs, uncounted, so a stopped backend never strands the device", async () => {
     const PROBE_MS = 7_000;
     const clock = new FakeClock(1_000);
     const driver = new FakeDriver({ clock, platform: "ios" });
@@ -324,6 +324,46 @@ describe("QuarantineCoordinator", () => {
     expect(eventsOf(harness.bus).map((event) => event.event)).not.toContain(
       "device.quarantine-stranded",
     );
+
+    // why: the last retry fails for another reason, then its give-up destroy meets the stopped backend.
+    const lastClock = new FakeClock(1_000);
+    const lastDriver = new FakeDriver({ clock: lastClock, platform: "ios" });
+    lastDriver.failOn("destroy", 1, new Error("still stuck"));
+    lastDriver.failOn("destroy", 2, new Error("still stuck"));
+    lastDriver.failOn("destroy", 3, new BackendNotRunningError("android", "redroid"));
+    const last = await createHarness({
+      clock: lastClock,
+      config: retryConfig,
+      driver: lastDriver,
+      probeIntervalMs: PROBE_MS,
+      target: { lastLeaseEndedAt: 900, leaseIdentity: "fresh" },
+    });
+    await last.coordinator.enter({
+      attemptedStrategy: "delete",
+      kind: "delete-failed",
+      deviceId: last.target.id,
+      duration: 0,
+      error: "boom",
+      leaseId: "lease-1",
+    });
+    last.clock.advance(retryConfig.retryBackoffMs);
+    await flush();
+    expect(last.registry.snapshot.virtualDevices[0]?.quarantineAttempts).toBe(1);
+    last.clock.advance(2_000);
+    await flush();
+
+    expect(last.driver.calls.filter((call) => call.operation === "destroy")).toHaveLength(3);
+    expect(last.registry.snapshot.virtualDevices[0]).toMatchObject({
+      quarantineAttempts: 1,
+      quarantineNextRetryAt: last.clock.now() + PROBE_MS,
+      state: "quarantined",
+    });
+    expect(eventsOf(last.bus).map((event) => event.event)).not.toContain(
+      "device.quarantine-stranded",
+    );
+    last.clock.advance(PROBE_MS);
+    await flush();
+    expect(last.registry.snapshot.virtualDevices[0]?.state).toBe("deleted");
   });
 
   it("A failed quarantine delete retry logs the error and the attempt number.", async () => {

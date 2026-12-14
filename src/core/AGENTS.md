@@ -46,7 +46,7 @@ Reclaim and quarantine:
 - Reclaim runs after leasing's lease-end commit. A virtual device: shutdown → destroy → `deleted`. A physical device: commit what `driver.reclaim` returns.
 - A failed reclaim quarantines; `BackendNotRunningError` leaves the device as it is. A physical device that is not present goes `absent` instead, and its reclaim runs again when it is back.
 - Quarantine retries run under the `reclaim` claim: a virtual device is destroyed, a physical one reclaimed. A physical device not present, or a virtual one meeting `BackendNotRunningError`, waits `health.probeIntervalMs`, and that try is not counted.
-- Out of retries, a virtual device is destroyed and a physical one unenrolled (`device.quarantine-abandoned`). A destroy that fails leaves the device quarantined, with its capacity slot and no further retry (`device.quarantine-stranded`).
+- Out of retries, a virtual device is destroyed and a physical one unenrolled (`device.quarantine-abandoned`). A destroy that fails leaves the device quarantined, with its capacity slot and no further retry (`device.quarantine-stranded`), unless it meets `BackendNotRunningError`: that waits `health.probeIntervalMs`, uncounted.
 - `quarantineCause` is written at entry; retries keep it and every exit drops it.
 
 Components:
