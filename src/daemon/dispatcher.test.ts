@@ -421,7 +421,11 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       platform: "ios",
       version: "27.0",
     };
-    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual(["component.installed"]);
+    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual([
+      "component.installed",
+      "driver.backend-started",
+      "driver.backend-rejected",
+    ]);
     await dispatcher.dispatch("worker.list", {}, admin);
 
     eventBus.emit("component.installed", payload, "test");
