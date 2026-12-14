@@ -1,4 +1,5 @@
 import {
+  BackendRejectedError,
   BootTimeoutError,
   type DriverDevice,
   type VirtualDriverDevice,
@@ -6,7 +7,7 @@ import {
 } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
-import type { ProcessRunner } from "../../../ports/process/index.js";
+import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
 import type { TcpProbe } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import { Docker } from "./docker.js";
@@ -60,7 +61,37 @@ function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
 
+/** why: ADR 0102 §4: the backend runs only when the engine answers as Linux; each way it cannot is a reason the operator can act on. */
 export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {
+  const docker = new Docker({
+    baseEnv: options.baseEnv,
+    context: options.docker.context,
+    host: options.docker.host,
+    processRunner: options.processRunner,
+  });
+  let info;
+  try {
+    info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
+  } catch (error: unknown) {
+    if (error instanceof ProcessSpawnError) {
+      throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
+    }
+    throw error;
+  }
+  const firstLine = info.stderr.trim().split("\n")[0] ?? "";
+  if (info.code !== 0) {
+    throw new BackendRejectedError(
+      firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
+      firstLine,
+    );
+  }
+  const osType = info.stdout.trim().split(" ")[0] ?? "";
+  if (osType !== "linux") {
+    throw new BackendRejectedError(
+      "engine-not-linux",
+      `the Docker engine runs ${osType}, not Linux`,
+    );
+  }
   return createRedroidBackend(options);
 }
 
