@@ -99,13 +99,14 @@ describe("the relay cursor stores", () => {
 
     expect(await cursors.read("wrk_1")).toBeUndefined();
 
-    rig.relay("wrk_1", "capacity.changed", 1);
-    rig.relay("wrk_1", "worker.disconnected", 2);
-    rig.relay("wrk_1", "worker.connected", 3);
-    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_1", timestamp: 10 });
+    rig.relay("wrk_1", "queue.changed", 1);
+    rig.relay("wrk_1", "capacity.changed", 2);
+    rig.relay("wrk_1", "worker.disconnected", 3);
+    rig.relay("wrk_1", "worker.connected", 4);
+    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_2", timestamp: 20 });
 
-    for (let n = 4; n < 154; n += 1) rig.relay("wrk_1", "worker.connected", n);
-    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_1", timestamp: 10 });
+    for (let n = 5; n < 154; n += 1) rig.relay("wrk_1", "worker.connected", n);
+    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_2", timestamp: 20 });
     expect(await cursors.read("wrk_2")).toBeUndefined();
 
     rig.relay("wrk_1", "queue.changed", 200);
@@ -156,6 +157,7 @@ describe("the relay cursor stores", () => {
     let writing = true;
     const first = await stateDatabase(dataDirectory);
     const cursors = stateRelayCursors({ database: first.database, historyWriting: () => writing });
+    cursors.record("wrk_1", { id: "evt_0", timestamp: 5 });
     cursors.record("wrk_1", { id: "evt_1", timestamp: 10 });
     writing = false;
     cursors.record("wrk_1", { id: "evt_2", timestamp: 20 });
@@ -188,10 +190,20 @@ describe("the relay cursor stores", () => {
     expect(logger.errors).toHaveLength(2);
     expect(await guarded.read("wrk_3")).toEqual({ id: "evt_history", timestamp: 7 });
     expect(logger.errors).toHaveLength(3);
+    const brokenHistory = stateRelayCursors({
+      database: reopened.database,
+      fallback: async () => {
+        throw new Error("history gone");
+      },
+      historyWriting: () => true,
+      logger,
+    });
+    expect(await brokenHistory.read("wrk_9")).toBeUndefined();
+    expect(logger.errors).toHaveLength(4);
 
     broken = false;
     guarded.record("wrk_2", { id: "evt_5", timestamp: 50 });
-    expect(logger.errors).toHaveLength(3);
+    expect(logger.errors).toHaveLength(4);
     const last = stateRelayCursors({ database: reopened.database, historyWriting: () => true });
     expect(await last.read("wrk_2")).toEqual({ id: "evt_5", timestamp: 50 });
   });

@@ -111,6 +111,12 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     });
     expect(cursorNewerThanAll).toEqual([]);
 
+    const cursorAtAnEventTime = await connectWithCursor(numbered(1, 4), {
+      id: "evt_gone",
+      timestamp: 30,
+    });
+    expect(cursorAtAnEventTime.map((event) => event.id)).toEqual(["evt_3", "evt_4"]);
+
     const nothingNew = await connectWithCursor(numbered(1, 4), 4);
     expect(nothingNew).toEqual([]);
 
@@ -241,7 +247,7 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     await harness.service.stop();
   });
 
-  it("a catch-up whose page never answers ends at the 10 s bound with what it has, and a completed catch-up of n events logs one info with the count", async () => {
+  it("a catch-up whose page never answers ends at the 10 s bound with what it has, and a completed catch-up of n events logs one info with the count, none for n = 0", async () => {
     const logger = new RecordingLogger();
     const harness = fleet({
       logger,
@@ -279,6 +285,21 @@ describe("GatewayService catch-up of a worker's missed events", () => {
       },
     ]);
     await complete.service.stop();
+
+    const quiet = new RecordingLogger();
+    const caughtUpAlready = fleet({
+      logger: quiet,
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_4", timestamp: 40 } }),
+    });
+    await caughtUpAlready.service.start();
+    const newest = new ScriptedWorkerClient();
+    newest.replayLog.push(...numbered(1, 4));
+    await caughtUpAlready.join("wrk_1", newest);
+    await vi.waitFor(() => expect(newest.calls).toContain("list.get:devices"));
+    expect(newest.replayRequests).toHaveLength(1);
+    expect(quiet.infos).toEqual([]);
+    expect(quiet.warnings).toEqual([]);
+    await caughtUpAlready.service.stop();
   });
 
   it("the catch-up runs between events.subscribe and the first refresh, and caught-up lease events trigger no refresh of their own", async () => {
@@ -458,7 +479,7 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     }
   });
 
-  it("a catch-up republishes in batches that let the event loop run, and stops at a batch boundary once its link is closed", async () => {
+  it("a catch-up republishes in batches that let the event loop run, and stops at a batch boundary once its link is closed, and a push held then is not republished", async () => {
     const harness = fleet({
       relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
     });
@@ -493,5 +514,21 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     expect(await cursors.read("wrk_2")).toEqual({ id: "evt_101", timestamp: 1_010 });
 
     await harness.service.stop();
+
+    const third = fleet({
+      relayCursors: memoryRelayCursors({ wrk_3: { id: "evt_1", timestamp: 10 } }),
+    });
+    await third.service.start();
+    const slow = new ScriptedWorkerClient();
+    slow.replayLog.push(...numbered(1, 3));
+    const answer = slow.holdSubscribe();
+    await third.join("wrk_3", slow);
+    await vi.waitFor(() => expect(slow.subscribed).toBe(true));
+    slow.pushEvent(workerEvent(9));
+    const closing = third.service.stop();
+    answer();
+    await closing;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(third.events.filter((event) => event.event === "queue.changed")).toEqual([]);
   });
 });
