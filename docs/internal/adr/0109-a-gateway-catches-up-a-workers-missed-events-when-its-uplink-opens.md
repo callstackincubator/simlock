@@ -9,9 +9,14 @@
   0032](0032-the-event-history-is-a-sqlite-database-with-projections-beside-it.md)
   §6 as written: no message is added between gateway and worker, and a
   worker's chart rows still show a gap while it was disconnected.
-  Narrows [ADR 0035](0035-a-gateway-sends-chosen-fleet-events-to-webhook-destinations.md) §4:
-  an alert destination is not sent a worker event stamped before that worker's
-  latest connect.
+  Narrows [ADR 0035](0035-a-gateway-sends-chosen-fleet-events-to-webhook-destinations.md)
+  §1, §3 and §4: the alerts module also subscribes to `worker.connected`
+  when no destination lists it, and an alert destination is not sent a
+  worker event stamped before that worker's latest connect. §3's reason for
+  leaving out two startup events (no replay) no longer holds: a worker emits
+  them after its convergence, usually after the gateway's `worker.connected`
+  and so not reliably covered by §6's skip rule, and the replay relays them.
+  An alert never sends them, because they are not in the fixed list.
 
 ## Context
 
@@ -83,7 +88,9 @@ sequenceDiagram
    relayed event stamped before its worker's latest `worker.connected`, the
    same line the charts draw. A days-old pressure or failure sent as new
    would mislead, and would push real alerts out of a destination's queue.
-   The event is still in the history and on the event stream.
+   The event is still in the history and on the event stream. To draw the
+   line, the alerts module subscribes to `worker.connected` whether or not a
+   destination lists it, and sends it only when one does.
 7. **The catch-up is bounded and never stalls the link.** Each page is
    one bounded call; the number of pages has a cap; a failed page ends
    the catch-up with what it has. Missed events are republished in batches,

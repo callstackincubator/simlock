@@ -188,6 +188,30 @@ function verdictOf(job: string, results: string): number | null {
   }).status;
 }
 
+/** why: the Changes script reads the changed files from git and writes its answers to a file; here git prints the list under test and the file is printed when the script ends. */
+function changesAnswer(
+  changes: string,
+  output: string,
+  event: string,
+  changed: readonly string[],
+): string | undefined {
+  const script = [
+    `git() { printf '%s\\n' "$CHANGED"; }`,
+    `GITHUB_OUTPUT=$(mktemp)`,
+    `trap 'cat "$GITHUB_OUTPUT"; rm -f "$GITHUB_OUTPUT"' EXIT`,
+    runScript(changes),
+  ].join("\n");
+  const run = spawnSync("bash", ["-c", script], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env["PATH"] ?? "",
+      GITHUB_EVENT_NAME: event,
+      CHANGED: changed.join("\n"),
+    },
+  });
+  return new RegExp(`^${output}=(.*)$`, "m").exec(run.stdout)?.[1];
+}
+
 // why: the lane holds only what needs a real daemon or a real browser engine, about four
 // minutes of one runner's two workers, so two shards keep each well inside the job timeout.
 const CONSOLE_SHARDS_AT_LEAST = 2;
@@ -273,25 +297,8 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
     const changes = jobs.get("changes") ?? "";
     const quality = jobs.get("quality") ?? "";
     expect(runScript(changes), "the Changes job's run script").not.toBe("");
-    // why: the script reads the changed files from git and writes its answer to a file; here
-    // git prints the list under test and the file is printed when the script ends.
-    const script = [
-      `git() { printf '%s\\n' "$CHANGED"; }`,
-      `GITHUB_OUTPUT=$(mktemp)`,
-      `trap 'cat "$GITHUB_OUTPUT"; rm -f "$GITHUB_OUTPUT"' EXIT`,
-      runScript(changes),
-    ].join("\n");
-    const answer = (event: string, changed: readonly string[]) => {
-      const run = spawnSync("bash", ["-c", script], {
-        encoding: "utf8",
-        env: {
-          PATH: process.env["PATH"] ?? "",
-          GITHUB_EVENT_NAME: event,
-          CHANGED: changed.join("\n"),
-        },
-      });
-      return /^windows=(.*)$/m.exec(run.stdout)?.[1];
-    };
+    const answer = (event: string, changed: readonly string[]) =>
+      changesAnswer(changes, "windows", event, changed);
 
     expect(windows).toMatch(/\n {4}needs: changes\n/);
     expect(windows).toMatch(
@@ -341,6 +348,68 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
       expect(verdictOf(quality, bad), `results ${bad}`).toBe(1);
     }
   });
+});
+
+describe("the Swift and timing jobs in CI (.github/workflows/ci.yml)", () => {
+  it.each([
+    {
+      job: "swift",
+      runs: [
+        ["vendor/screen-capture/Sources/SimlockCapture/Options.swift"],
+        ["vendor/screen-capture/Package.swift"],
+        ["docs/internal/DELIVERY.md", ".github/workflows/ci.yml"],
+        [".gitattributes"],
+      ],
+      skips: [
+        ["src/leasing/create-leasing.ts", "package.json", "pnpm-lock.yaml"],
+        ["vendor/scrcpy/NOTICE.md", "vendor/README.md"],
+        [".github/workflows/release.yml", "scripts/build-capture.mjs"],
+        ["docs/internal/DELIVERY.md"],
+      ],
+    },
+    {
+      job: "timing",
+      runs: [
+        ["src/core/usage/compute-usage.ts"],
+        ["src/ports/http/http-json.timing.test.ts"],
+        ["packages/e2e/src/index.ts"],
+        ["docs/internal/DELIVERY.md", "pnpm-lock.yaml"],
+        ["vitest.config.ts"],
+        [".github/workflows/ci.yml"],
+        ["a-new-root-file.json"],
+        ["a-new-folder/README.md"],
+      ],
+      skips: [
+        ["docs/internal/DELIVERY.md", "README.md", "AGENTS.md"],
+        ["website/src/content/docs/docs/reference/cli.mdx", "website/package.json"],
+        [".claude/agents/reviewer.md", ".agents/scripts/merge-pr.sh"],
+      ],
+    },
+  ])(
+    "`$job` runs on every push to main, on a pull request that can change its result and when Changes failed, and on any other pull request it is skipped as a whole job that `Quality` needs",
+    ({ job: id, runs, skips }) => {
+      const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
+      const jobs = ciJobs(ci);
+      const job = jobs.get(id) ?? "";
+      const changes = jobs.get("changes") ?? "";
+
+      expect(job).toMatch(/\n {4}needs: changes\n/);
+      expect(job).toContain(
+        `\n    if: \${{ !cancelled() && needs.changes.outputs.${id} != 'false' }}\n`,
+      );
+      expect(changes).toContain(`\n      ${id}: \${{ steps.filter.outputs.${id} }}\n`);
+      expect(jobs.get("quality")).toMatch(new RegExp(`needs:\\s*\\[[^\\]]*\\b${id}\\b`));
+      expect(changesAnswer(changes, id, "push", ["README.md"]), "a push to main").toBe("true");
+      for (const changed of runs) {
+        expect(changesAnswer(changes, id, "pull_request", changed), changed.join(" ")).toBe("true");
+      }
+      for (const changed of skips) {
+        expect(changesAnswer(changes, id, "pull_request", changed), changed.join(" ")).toBe(
+          "false",
+        );
+      }
+    },
+  );
 });
 
 describe("the Windows job runs every unit test file", () => {

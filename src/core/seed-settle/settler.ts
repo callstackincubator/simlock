@@ -11,7 +11,13 @@ import {
 } from "../../driver-api/index.js";
 import { SeedSettleFailedError, SeedSettlerStoppedError } from "../errors/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
-import { CHECK_INTERVAL_MS, nextSettle, quietAt, type SettleCandidate } from "./policy.js";
+import {
+  CHECK_INTERVAL_MS,
+  EARLY_SETTLE_CAP_MS,
+  nextSettle,
+  quietAt,
+  type SettleCandidate,
+} from "./policy.js";
 import type {
   SeedSettleProgress,
   SeedSettleResult,
@@ -65,6 +71,8 @@ interface Target {
   /** why: the plain leases copied from the quick seed, as its driver listed them. */
   readonly leases?: number;
   readonly operator?: OperatorEntry;
+  /** why: ADR 0119 §3: set only for an early settle; the driver saves the copy that long after it is ready. */
+  readonly capAfterReadyMs?: number;
 }
 
 interface Running {
@@ -102,6 +110,15 @@ class SeedSettlerImpl implements SeedSettler {
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
   readonly #failedUntil = new Map<string, number>();
+  /** why: ADR 0119: while the worker is not quiet, the early drivers' seeds the last listing found; between listings the settler decides on them. */
+  #earlyKept: readonly (SettleCandidate & { readonly target: Target })[] = [];
+  #wasWaiting = false;
+  #earlyListedAt = 0;
+  /** why: a mark counts a change that can make an early candidate; a listing records the count it began under, so a mark made while it ran still shows. */
+  #earlyMarks = 0;
+  #earlyListedMarks = -1;
+  /** why: a nuke clears the kept list; a listing that began before it ends holds seeds the nuke may have deleted, so it keeps nothing. */
+  #earlyHolds = 0;
   readonly #cleanups: (() => void)[] = [];
 
   constructor(private readonly options: SeedSettlerOptions) {
@@ -145,6 +162,7 @@ class SeedSettlerImpl implements SeedSettler {
 
   async holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result> {
     this.#holds += 1;
+    this.#earlyHolds += 1;
     try {
       const running = this.#running;
       if (running !== undefined && (platform === undefined || running.platform === platform)) {
@@ -154,6 +172,9 @@ class SeedSettlerImpl implements SeedSettler {
       return await work();
     } finally {
       this.#holds -= 1;
+      this.#earlyHolds += 1;
+      this.#earlyKept = [];
+      this.#earlyMarks += 1;
       if (this.#holds === 0) this.#requestCheck();
     }
   }
@@ -242,17 +263,30 @@ class SeedSettlerImpl implements SeedSettler {
         this.#bootedAt.set(id, now);
       }
     }
-    let left = false;
-    for (const id of this.#devices.keys()) {
-      if (present.has(id)) continue;
-      this.#bootedAt.delete(id);
-      left = true;
-    }
+    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#earlyMarks += 1;
+    const gone = [...this.#devices.keys()].filter((id) => !present.has(id));
+    for (const id of gone) this.#bootedAt.delete(id);
     this.#devices = present;
-    if (left) {
+    if (this.#requestsEnded()) this.#requestCheck();
+    if (gone.length > 0) {
       this.#lastActivityAt = now;
       this.#requestCheck();
     }
+  }
+
+  /** why: ADR 0119 §2: the last open virtual request just ended, so a background settle may start at once. */
+  #requestsEnded(): boolean {
+    const waiting = this.#leaseWaiting();
+    const ended = this.#wasWaiting && !waiting;
+    this.#wasWaiting = waiting;
+    return ended;
+  }
+
+  /** why: ADR 0119 §2: a request for a physical device never needs a slot, so only a virtual one holds a background settle. */
+  #leaseWaiting(): boolean {
+    return this.options.registry
+      .leaseRequests()
+      .some((record) => record.state === "open" && record.request.physical !== true);
   }
 
   #quietView(): { readonly lastActivityAt?: number; readonly bootedAt: readonly number[] } {
@@ -328,31 +362,52 @@ class SeedSettlerImpl implements SeedSettler {
     })();
   }
 
+  /** why: ADR 0119: a kept early candidate becomes eligible when its failure delay ends, with no listing or device change to wake a check, so the next check is armed no later than that. */
   async #check(): Promise<number> {
+    const delay = await this.#decideCheck();
+    const now = this.options.clock.now();
+    let next = delay;
+    for (const { failedUntil } of this.#earlyKept) {
+      if (failedUntil !== undefined && failedUntil > now) next = Math.min(next, failedUntil - now);
+    }
+    return next;
+  }
+
+  async #decideCheck(): Promise<number> {
     const gate = await this.#decide([]);
     if (gate.kind === "settle") {
       await this.#beginOperator(gate.specKey);
       return CHECK_INTERVAL_MS;
     }
-    if (gate.reason === "quiet") {
-      return quietAt(this.#quietView()) - this.options.clock.now();
-    }
-    if (gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
-    let candidates: readonly (SettleCandidate & { readonly target: Target })[];
-    try {
-      candidates = await this.#candidates();
-    } catch (error: unknown) {
-      this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
-      return CHECK_INTERVAL_MS;
-    }
+    if (gate.reason !== "quiet" && gate.reason !== "no-candidate") return CHECK_INTERVAL_MS;
+    const quiet = gate.reason === "no-candidate";
+    const candidates = await this.#listForCheck(quiet);
+    // why: a listing can take long, so the wait to the quiet time is measured after it.
+    const idle = quiet ? CHECK_INTERVAL_MS : quietAt(this.#quietView()) - this.options.clock.now();
+    if (candidates === undefined) return Math.min(CHECK_INTERVAL_MS, idle);
     const decision = await this.#decide(candidates);
-    if (decision.kind !== "settle") return CHECK_INTERVAL_MS;
+    if (decision.kind !== "settle") return idle;
     const chosen = candidates.find(
       (candidate) =>
         candidate.platform === decision.platform && candidate.sourceId === decision.sourceId,
     );
-    if (chosen !== undefined) await this.#begin(chosen.target);
-    return CHECK_INTERVAL_MS;
+    if (chosen !== undefined) {
+      await this.#begin(
+        decision.early ? { ...chosen.target, capAfterReadyMs: EARLY_SETTLE_CAP_MS } : chosen.target,
+      );
+    }
+    return idle;
+  }
+
+  async #listForCheck(
+    quiet: boolean,
+  ): Promise<readonly (SettleCandidate & { readonly target: Target })[] | undefined> {
+    try {
+      return quiet ? await this.#candidates(false) : await this.#earlyCandidates();
+    } catch (error: unknown) {
+      this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
+      return undefined;
+    }
   }
 
   #reportWaiting(reason: string): void {
@@ -401,6 +456,7 @@ class SeedSettlerImpl implements SeedSettler {
         specKey,
         ...(sourceId === undefined ? {} : { sourceId }),
       })),
+      leaseWaiting: this.#leaseWaiting(),
       pressure: this.#pressureStep(),
       running: this.#running !== undefined,
       underWay: this.#underWay,
@@ -410,12 +466,38 @@ class SeedSettlerImpl implements SeedSettler {
     return decision;
   }
 
-  async #candidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
+  /** why: ADR 0119: a listing runs `emulator -version` and walks the system images, so a busy worker lists only when something that can make a candidate changed, or 5 minutes passed. */
+  async #earlyCandidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
+    const now = this.options.clock.now();
+    if (
+      this.#earlyMarks !== this.#earlyListedMarks ||
+      now - this.#earlyListedAt >= CHECK_INTERVAL_MS
+    ) {
+      const marks = this.#earlyMarks;
+      const holds = this.#earlyHolds;
+      // why: a failed listing leaves nothing kept, not the list from before the settle that asked for it.
+      this.#earlyKept = [];
+      try {
+        const found = await this.#candidates(true);
+        if (holds === this.#earlyHolds) this.#earlyKept = found;
+      } finally {
+        this.#earlyListedAt = now;
+        this.#earlyListedMarks = marks;
+      }
+    }
+    return this.#earlyKept;
+  }
+
+  async #candidates(
+    earlyOnly: boolean,
+  ): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
     const lists = await Promise.all(
       this.options.drivers.map(async (driver) => {
         if (driver.settleSeed === undefined) return [];
+        if (earlyOnly && driver.settlesSeedsEarly !== true) return [];
         const sources = await this.#listBounded(driver);
         return sources.filter(isQuickSeed).map((source) => ({
+          early: driver.settlesSeedsEarly === true,
           leases: source.leases ?? 0,
           platform: driver.platform,
           sourceId: source.id,
@@ -462,6 +544,7 @@ class SeedSettlerImpl implements SeedSettler {
 
   async #begin(target: Target): Promise<boolean> {
     const held = await this.options.decisions.run((): Held | undefined => {
+      if (target.operator === undefined && this.#leaseWaiting()) return undefined;
       let releaseClaim: () => void;
       try {
         releaseClaim = this.options.components.claimProvision({
@@ -513,6 +596,7 @@ class SeedSettlerImpl implements SeedSettler {
     } finally {
       held.release();
       this.#running = undefined;
+      this.#earlyMarks += 1;
       this.#requestCheck();
     }
   }
@@ -572,7 +656,7 @@ class SeedSettlerImpl implements SeedSettler {
     });
     let result;
     try {
-      result = await driver.settleSeed(sourceId, { signal: running.controller.signal });
+      result = await driver.settleSeed(sourceId, settleOptionsOf(target, running));
     } catch (error: unknown) {
       const ended =
         running.abortReason === undefined
@@ -673,6 +757,14 @@ function presentDevices(
   return new Map(
     devices.filter((device) => device.state !== "deleted").map(({ id, state }) => [id, state]),
   );
+}
+
+function settleOptionsOf(target: Target, running: Running) {
+  const { capAfterReadyMs } = target;
+  return {
+    signal: running.controller.signal,
+    ...(capAfterReadyMs === undefined ? {} : { capAfterReadyMs }),
+  };
 }
 
 function isQuickSeed(source: DriverSource): boolean {
