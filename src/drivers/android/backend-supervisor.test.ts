@@ -65,7 +65,7 @@ const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([])
 
 // why: the supervisor's start, its 30 s checks and its once-per-reason events are what a Redroid operator sees when the engine comes and goes; the platform driver's surface reaches them only through a whole discovery, so the cases are driven here with the real Redroid start over a scripted engine.
 describe("the Redroid backend starts when the engine answers as Linux, and is skipped with the reason otherwise, checked again every 30 s", () => {
-  it.each([
+  const startCases = [
     ["the engine answers Linux", [linux], undefined, undefined],
     ["docker is not found", undefined, "docker-missing", "docker was not found on the PATH"],
     [
@@ -96,28 +96,34 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
       "engine-not-linux",
       "the Docker engine runs windows, not Linux",
     ],
-  ] as const)("%s", async (_name, script, reason, message) => {
-    const { onRejected, supervisor } = supervisorOver(
-      script === undefined ? DOCKER_ABSENT : new ScriptedProcessRunner([...script]),
-    );
+  ] as const;
+  const startsOrSaysWhy = async (): Promise<void> => {
+    for (const [name, script, reason, message] of startCases) {
+      const { onRejected, supervisor } = supervisorOver(
+        script === undefined ? DOCKER_ABSENT : new ScriptedProcessRunner([...script]),
+      );
 
-    const rejections = await supervisor.start();
+      const rejections = await supervisor.start();
 
-    expect(supervisor.entries().map((entry) => entry.id)).toEqual(
-      reason === undefined ? ["redroid"] : [],
-    );
-    expect(rejections.map((rejection) => rejection.payload.reason)).toEqual(
-      reason === undefined ? [] : [reason],
-    );
-    expect(rejections.map((rejection) => rejection.payload.message)).toEqual(
-      message === undefined ? [] : [message],
-    );
-    expect(rejections.every((rejection) => rejection.payload.backend === "redroid")).toBe(true);
-    expect(onRejected).not.toHaveBeenCalled();
-    supervisor.stop();
-  });
+      expect(
+        supervisor.entries().map((entry) => entry.id),
+        name,
+      ).toEqual(reason === undefined ? ["redroid"] : []);
+      expect(
+        rejections.map((rejection) => rejection.payload.reason),
+        name,
+      ).toEqual(reason === undefined ? [] : [reason]);
+      expect(
+        rejections.map((rejection) => rejection.payload.message),
+        name,
+      ).toEqual(message === undefined ? [] : [message]);
+      expect(rejections.every((rejection) => rejection.payload.backend === "redroid")).toBe(true);
+      expect(onRejected, name).not.toHaveBeenCalled();
+      supervisor.stop();
+    }
+  };
 
-  it("starts a backend whose engine answers after one 30 s check, once, and says nothing more of a reason it already gave", async () => {
+  const retriesEveryThirtySeconds = async (): Promise<void> => {
     const answering = supervisorOver(new ScriptedProcessRunner([unreachable, linux, linux]));
     expect(await answering.supervisor.start()).toHaveLength(1);
     expect(answering.supervisor.entries()).toEqual([]);
@@ -157,9 +163,9 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
       expect.objectContaining({ backend: "redroid", reason: "engine-not-linux" }),
     );
     changed.supervisor.stop();
-  });
+  };
 
-  it("says nothing of a start that ends after the supervisor was stopped", async () => {
+  const saysNothingAfterStop = async (): Promise<void> => {
     const clock = new FakeClock();
     const onStarted = vi.fn<(backend: string) => void>();
     let finish: (() => void) | undefined;
@@ -190,5 +196,11 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     await vi.dynamicImportSettled();
 
     expect(onStarted).not.toHaveBeenCalled();
+  };
+
+  it("starts when the engine answers as Linux, is skipped with the reason otherwise, is tried again after each 30 s, says a reason once, and says nothing of a start that ends after stop", async () => {
+    await startsOrSaysWhy();
+    await retriesEveryThirtySeconds();
+    await saysNothingAfterStop();
   });
 });
