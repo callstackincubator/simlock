@@ -167,7 +167,7 @@ To stop waiting forever, the agent passes `--timeout 5m` (fails with `QUEUE_TIME
 
 Two Android warnings in the daemon log explain slow or failed boots:
 
-- `Android snapshot boot fell back to a cold boot`: an emulator took more than three times as long as expected to start from its snapshot, so the snapshot is probably damaged.
+- `Android snapshot boot fell back to a cold boot`: the emulator's log did not say it loaded the device's snapshot, so it booted the device from scratch. The boot is not an error. The boot is slower than a snapshot boot, and the snapshot may be damaged.
 - `Android device profile source could not be read`: the Android `devices.xml` file exists but could not be read. The `path` and `reason` fields say which file and why.
 
 ## An emulator exits at once or hangs on boot

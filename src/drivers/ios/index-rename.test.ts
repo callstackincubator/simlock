@@ -9,13 +9,25 @@ import {
   driverData,
   flushMicrotasks221,
   instanceId,
+  plantManagedDevice,
   simctl,
   simctlArgs,
   waitForCalls,
 } from "./test-slim.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
-import { RecordingLogger, UNSCOPED_LEGACY_CALLS, scopedRunners } from "./test-index.js";
+import {
+  AnsweringRunner,
+  RecordingLogger,
+  UNSCOPED_LEGACY_CALLS,
+  copyCreate,
+  createDriver,
+  listFixture,
+  prepareFull,
+  scopedRunners,
+  seededDatabase,
+  spec,
+} from "./test-index.js";
 
 afterEach(() => {
   for (const call of scopedRunners.splice(0).flatMap((runner) => runner.calls)) {
@@ -175,5 +187,87 @@ describe("IosSimctlDriver naming a simulator at its boot", () => {
 
     expect(runner.calls.map((call) => call.args)).toEqual([c.args]);
     expect(logger.warnings).toEqual(c.warned === undefined ? [] : [c.warned]);
+  });
+
+  it.each([
+    {
+      name: "a rename that exits non-zero",
+      failure: { code: 1, stderr: "Invalid device", stdout: "" },
+    },
+    { name: "a rename that hangs past 5 s", failure: "hangs" as const },
+  ])(
+    "a failed rename leaves the name unknown, so the next rename runs, also to the name known before it: $name",
+    async (c) => {
+      const rename = (name: string) => simctl("rename", udid, name);
+      const runner = new ScriptedProcessRunner([
+        { match: rename("feature-x") },
+        {
+          match: rename("other"),
+          ...(c.failure === "hangs" ? { hangs: true } : { result: c.failure }),
+        },
+        { match: rename("feature-x") },
+      ]);
+      scopedRunners.push(runner);
+      const clock = new FakeClock();
+      const driver = await IosSimctlDriver.create({
+        database: await memorySourceDatabase(),
+        clock,
+        coreSimulatorRoot: "/Users/u/Library/Developer/CoreSimulator",
+        driverConfig: { deviceRoot },
+        filesystem: new MemoryFilesystem(),
+        idGenerator: { generate: () => "device-1" },
+        instanceId,
+        logger: new RecordingLogger(),
+        processRunner: runner,
+        simlockHome: "/home/.simlock",
+      });
+      const device = { address: udid, deviceId: udid, driverData };
+
+      await driver.nameForLease(device, "feature-x");
+      await driver.nameForLease(device, "feature-x");
+      expect(runner.calls, "a name already known is not renamed again").toHaveLength(1);
+
+      const failing = driver.nameForLease(device, "other");
+      if (c.failure === "hangs") {
+        await waitForCalls(runner, 2);
+        clock.advance(5_000);
+        await flushMicrotasks221();
+      }
+      await failing;
+      await driver.nameForLease(device, "feature-x");
+
+      expect(runner.calls.map((call) => call.args)).toEqual([
+        simctlArgs("rename", udid, "feature-x"),
+        simctlArgs("rename", udid, "other"),
+        simctlArgs("rename", udid, "feature-x"),
+      ]);
+    },
+  );
+
+  it("renames a simulator only when the wanted name is not the one it has: not at its first boot without a label, and back to its stored name after a label", async () => {
+    const runner = new AnsweringRunner((args) =>
+      args.includes("list") ? listFixture : args.includes("create") ? `${udid}\n` : "",
+    );
+    const filesystem = new MemoryFilesystem();
+    const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
+    await plantManagedDevice(filesystem);
+    const renames = () =>
+      runner.calls.map((call) => call.args).filter((args) => args[3] === "rename");
+
+    const device = await driver.provision(spec);
+    expect(runner.calls.map((call) => call.args)).toContainEqual(copyCreate().args);
+    await driver.makeReady(device, prepareFull);
+    expect(renames(), "the boot of a simulator just created with its stored name").toEqual([]);
+
+    await driver.nameForLease(device, "feature-x");
+    await driver.makeReady(device, { ...prepareFull, label: "feature-x" });
+    expect(renames(), "a label, then a boot with the same label").toEqual([
+      simctlArgs("rename", udid, "feature-x"),
+    ]);
+
+    await driver.makeReady(device, prepareFull);
+    expect(renames().slice(1), "a boot without a label after one with a label").toEqual([
+      simctlArgs("rename", udid, "simlock-device-1"),
+    ]);
   });
 });

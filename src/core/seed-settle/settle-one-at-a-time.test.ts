@@ -14,7 +14,7 @@ import {
 
 describe("seed settler: one settle at a time", () => {
   it("runs one settle at a time on a worker, whatever else arrives (a second candidate, a lease's boot, an operator's call), and does not stop it for a lease that boots", async () => {
-    const rig = await settlerRig();
+    const rig = await settlerRig({ androidEarly: false });
     rig.ios.sources = [quick("first", 5), quick("second", 3)];
     rig.android.sources = [{ ...quick("android", 2), model: "Pixel 8", osVersion: "36" }];
     const running = deferred<ReturnType<typeof settledResult>>();

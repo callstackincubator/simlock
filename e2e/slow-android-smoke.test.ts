@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,7 +29,7 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
 }
 
 /**
- * why: the daemon's "fell back to a cold boot" warning is a timing guess (a copy ready after more than 12 s), and two copies booting at once on a busy host pass it with their snapshot loaded (1.6 s in the emulator's log, a 14 s ready); the emulator's own log line is the evidence that the snapshot loaded.
+ * why: the daemon's "fell back to a cold boot" warning is raised unless the emulator's log holds this line, so the same line is the evidence here that the snapshot loaded, however long the boot took.
  */
 async function bootedFromSnapshot(deviceRoot: string, driverDeviceId: string): Promise<boolean> {
   const log = await readFile(
@@ -196,7 +196,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           );
           expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
           const grant = lease.json as {
-            device: { driverDeviceId: string };
+            device: { address: string; driverDeviceId: string };
             environment: Record<string, string>;
             lease: { id: string };
           };
@@ -208,6 +208,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           // cannot see a Simlock emulator at all (ADR 0001, decision 7).
           expect(grant.environment).toEqual({
             ANDROID_ADB_SERVER_PORT: String(adbServerPort),
+            ANDROID_SERIAL: grant.device.address,
           });
 
           // why: `simlock adb` is the same scoping, made for the caller, and the refusals are
@@ -216,9 +217,16 @@ describe.skipIf(ANDROID_SDK === undefined)(
           expect(wrapped.code, `simlock adb failed: ${wrapped.stderr}`).toBe(0);
           expect(wrapped.stdout).toContain("emulator-");
 
-          const size = await env.cli(["adb", "shell", "wm", "size"]);
+          const size = await env.cli(["adb", "-s", grant.device.address, "shell", "wm", "size"]);
           expect(size.stdout).toContain("Physical size: 1080x2424");
-          const density = await env.cli(["adb", "shell", "wm", "density"]);
+          const density = await env.cli([
+            "adb",
+            "-s",
+            grant.device.address,
+            "shell",
+            "wm",
+            "density",
+          ]);
           expect(density.stdout).toContain("Physical density: 420");
 
           // why: the lease is up, so no dialog blocked the boot, and the launch must have left the user's shared crash database alone.
@@ -357,10 +365,14 @@ describe.skipIf(ANDROID_SDK === undefined)(
 
           const [first, second] = await Promise.all([lease("seed-one"), lease("seed-two")]);
 
-          expect(
-            (await readdir(join(root, "sources"))).filter((entry) => entry.startsWith("seed_")),
-            "one seed serves both leases",
-          ).toHaveLength(1);
+          // why: a settle that runs beside the leases has a `seed_*` folder of its own under `sources/`, so the ready seeds are counted through `doctor`.
+          const readySeeds = async () =>
+            (
+              (await env.cli(["doctor"])).json as {
+                sources: { kind: string; platform: string }[];
+              }
+            ).sources.filter((source) => source.platform === "android" && source.kind === "seed");
+          expect(await readySeeds(), "one seed serves both leases").toHaveLength(1);
           for (const grant of [first, second]) {
             expect(existsSync(join(root, grant.device.driverDeviceId, "simlock.avd"))).toBe(true);
           }
@@ -501,7 +513,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
         }
       },
     );
-    // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts only after the worker has been quiet 5 minutes and is checked every 5 (ADR 0090 §2), so the case waits for it.
+    // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts soon after the first lease is granted (ADR 0119), so the case waits for it.
     it(
       "a lease of a kind whose seed was settled has a default network in dumpsys connectivity when simlock lease returns",
       { timeout: 2_400_000 },
@@ -543,7 +555,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await waitFor(async () => (await settledSeeds()) === 1, {
             timeout: 1_800_000,
             interval: 15_000,
-            label: "the quiet worker settled its Android seed",
+            label: "the worker settled its Android seed",
           });
 
           const second = await lease("settle-second");

@@ -123,7 +123,7 @@ Totals
   Held:         p50 14m 2s, p95 52m 30s, max 3h 41m (205 samples)
 ```
 
-The report goes on with turnaround, provisioning and boot times, slot, RAM and queue use, incidents, and a section per platform, per worker and per requester.
+The report goes on with turnaround, provisioning and boot times (a boot time includes any wait for other simulator boots), slot, RAM and queue use, incidents, and a section per platform, per worker and per requester.
 
 - With no flag the window is the last 24 hours. `--since 30d` counts back from now.
 - `--from` and `--to` name both ends as ISO 8601 times with `Z` or an offset, such as `2026-11-15T00:00Z`. Without `--to`, the window ends now.

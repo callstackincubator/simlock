@@ -357,6 +357,8 @@ simlock catalog [--platform <ios|android>] [--json]
 | `--platform <ios or android>` | Show one platform only. | Both |
 | `--json` | Print one JSON line in place of the text view. | Off |
 
+On iOS, a runtime installed through Xcode, not Simlock, can take up to a minute to show in `catalog`; a lease that would refuse an OS reads again first, so it is not refused. A runtime removed in Xcode can still be picked by a lease for up to a minute. A runtime installed or removed through Simlock shows at once.
+
 ## simlock mcp
 
 Start Simlock's MCP server on stdin and stdout, for an agent to call. Its tools: [MCP tools](/simlock/docs/reference/mcp-tools). Setup: [Give your agent the MCP server](/simlock/docs/getting-started/mcp-server).
@@ -1001,4 +1003,4 @@ A daemon started on demand inherits the environment of the command that started 
 | `SIMLOCK_IOS_DEVICE_SET` | iOS simulator under `simlock` (not set under `default`) | The device set to pass to `xcrun simctl --set`. |
 | `SIMLOCK_DEVICE_UDID` | Physical iOS device | The device's UDID. |
 | `ANDROID_ADB_SERVER_PORT` | Android | The adb server that sees the device: Simlock's own server for an emulator, `5037` for a physical device. |
-| `ANDROID_SERIAL` | Physical Android device | The device's adb serial. |
+| `ANDROID_SERIAL` | Android | The device's adb serial: an emulator's address, or a phone's serial. |

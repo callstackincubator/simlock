@@ -180,6 +180,7 @@ export class AndroidDriver implements Driver {
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
   // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   readonly confirmReadyBeforeGrant = true;
+  readonly settlesSeedsEarly = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
   readonly #adbServerPort: number;
@@ -349,6 +350,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       platform: options.platform ?? process.platform,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       systemImages: this.#systemImages,
     });
   }
@@ -390,6 +392,7 @@ export class AndroidDriver implements Driver {
       onDiagnostic: options.onDiagnostic,
       ownership: this.#ownership,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       bootTimeoutMs: this.#bootTimeoutMs,
       tcpProbe: options.tcpProbe,
     });
@@ -560,7 +563,10 @@ export class AndroidDriver implements Driver {
     if (isPhysicalDriverDevice(device)) {
       return { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
     }
-    return this.virtualLeaseEnvironment();
+    // why: ADR 0119 §4: a settle's emulator shares the adb server with the leased one, so a plain `adb` needs the serial; an emulator with no address yet has none to give.
+    return device.address === ""
+      ? this.virtualLeaseEnvironment()
+      : { ...this.virtualLeaseEnvironment(), ANDROID_SERIAL: device.address };
   }
 
   readonly passthroughTools = ANDROID_PASSTHROUGH_TOOLS;

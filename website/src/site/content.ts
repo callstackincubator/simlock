@@ -229,7 +229,7 @@ export const home = {
   feature: {
     label: "Fleet",
     headline: ["One URL in front of", "every machine you own."],
-    lede: "A gateway owns no devices. Workers dial out to it, so a Mac behind NAT joins with a URL and a token, and each request goes to a warm device first, then to the machine with the most room.",
+    lede: "A gateway owns no devices. Workers dial out to it, so a Mac behind NAT joins with a URL and a token, and each request goes to a warm device first, then to the machine starting the fewest devices, then to the one with the most room.",
     link: { text: "Set up a gateway", href: docs.gateway },
     window: "zsh",
     code: code.gateway,

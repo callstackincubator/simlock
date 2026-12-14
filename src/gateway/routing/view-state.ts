@@ -4,6 +4,9 @@
  */
 import type { WorkerView } from "../worker-registry.js";
 
+/** why: A worker's view with what this gateway knows itself; never on the wire, and never read by `viewLoadKey`. */
+export type RoutingView = WorkerView & { readonly unansweredBoots?: number };
+
 export function viewLoadKey(view: WorkerView): string {
   return canonicalJson({
     capacity: view.capacity,

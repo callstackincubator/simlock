@@ -134,7 +134,7 @@ release and records nothing.
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `device.provisioned` | A simulator or emulator was created. | `deviceId`, `spec` (with `baseline` when the device is a copy of a baseline), `driver`, `duration` | Relayed |
-| `device.ready` | A device finished booting and is ready to use. | `deviceId`, `bootDuration`, `platform` | Relayed |
+| `device.ready` | A device finished booting and is ready to use. `bootDuration` includes any wait for other simulator boots. | `deviceId`, `bootDuration`, `platform` | Relayed |
 | `device.slimmed` | A slim iOS simulator booted with its chosen services turned off, and Simlock checked they are off. | `deviceId`, `address`, `platform`, `categories`, `labelCount`, `durationMs`, `signature`, `unknownLabels` | Relayed |
 | `device.reclaimed` | A physical device was cleaned after a lease and can be leased again. Never sent for a simulator or emulator: each is deleted when its lease ends (`device.deleted`, initiator `lease-end`). | `deviceId`, `strategy` (`uninstall`), `duration`, `missingApps` | Relayed |
 | `device.purge-failed` | Cleaning a device after a lease failed. `device.quarantined` follows. | `deviceId`, `leaseId`, `attemptedStrategy`, `duration`, `error` | Relayed |
@@ -178,7 +178,7 @@ release and records nothing.
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `seed.settle-started` | Simlock began settling a quick seed in the background, or because `simlock seed` asked for it. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `leases` (the leases copied from it), `trigger` (`background` or `operator`) | Relayed |
-| `seed.settle-ended` | A settle that started has ended. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `outcome` (`settled`, `cap` when the device never went idle within 15 minutes and was saved anyway, `failed` or `aborted`), `reason` on `aborted` (`memory-pressure`, `daemon-stopping` or `nuke`), `message` on `failed`, `newSourceId` and `sizeBytes` on `settled` and `cap`, `durationMs` | Relayed |
+| `seed.settle-ended` | A settle that started has ended. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `outcome` (`settled`, `cap` when the device never went idle within 15 minutes (5 minutes for an Android settle that started while the worker was busy) and was saved anyway, `failed` or `aborted`), `reason` on `aborted` (`memory-pressure`, `daemon-stopping` or `nuke`), `message` on `failed`, `newSourceId` and `sizeBytes` on `settled` and `cap`, `durationMs` | Relayed |
 
 ## Workers
 

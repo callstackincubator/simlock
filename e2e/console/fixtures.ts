@@ -36,7 +36,6 @@ export interface RunningDaemon extends ConsoleDaemon {
   readonly port: number;
   readonly socketPath: string;
   cliBackground(args: readonly string[]): CliBackgroundHandle;
-  writeDriverScript(script: FakeDriverScript): Promise<void>;
   stop(): Promise<void>;
   /** why: a stop waits for a boot still running (#1200), so a test that needs the daemon gone mid-boot ends its process instead. */
   kill(): Promise<void>;
@@ -435,7 +434,6 @@ async function startDaemonOn(
       },
       tokens,
       url: url ?? "",
-      writeDriverScript: (script) => writeFile(scriptPath, JSON.stringify(script)),
     };
   } catch (error: unknown) {
     await dispose();
