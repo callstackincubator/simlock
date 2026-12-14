@@ -32,6 +32,9 @@ class AndroidPlatformDriver implements Driver {
   readonly #phones: Driver;
   readonly #entries: AndroidPlatformDriverOptions["backends"];
   readonly #notRunning: readonly string[];
+  readonly #drained: AndroidPlatformDriverOptions["backends"];
+  readonly #drainedNotRunning: readonly string[];
+  readonly #drainedById: ReadonlyMap<string, AndroidBackend>;
   readonly #running: ReadonlyMap<string, AndroidBackend>;
   readonly platform: Driver["platform"];
   readonly defaultModels: Driver["defaultModels"];
@@ -52,6 +55,9 @@ class AndroidPlatformDriver implements Driver {
     this.#phones = phones;
     this.#entries = options.backends;
     this.#notRunning = options.notRunning ?? [];
+    this.#drained = options.drained ?? [];
+    this.#drainedNotRunning = options.drainedNotRunning ?? [];
+    this.#drainedById = new Map(this.#drained.map((entry) => [entry.id, entry.backend]));
     this.#running = new Map(options.backends.map((entry) => [entry.id, entry.backend]));
     this.platform = phones.platform;
     this.defaultModels = phones.defaultModels;
@@ -99,8 +105,14 @@ class AndroidPlatformDriver implements Driver {
     return this.#entries.map((entry) => entry.id);
   }
 
+  /** why: ADR 0102 §5: the ids loaded for cleanup only, whether or not their engine answered. */
   drainedBackends(): readonly string[] {
-    return [];
+    return [...this.#drained.map((entry) => entry.id), ...this.#drainedNotRunning];
+  }
+
+  /** why: a drained backend serves the cleanup verbs of the devices it made, beside the running ones. */
+  #cleanupBackendOf(id: string | undefined): AndroidBackend {
+    return this.#drainedById.get(id ?? AVD_BACKEND) ?? this.#backendOf(id);
   }
 
   async revalidateRoot(): Promise<void> {
@@ -161,27 +173,26 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async shutdown(device: VirtualDriverDevice) {
-    return this.#backendOf(device.backend).shutdown(device);
+    return this.#cleanupBackendOf(device.backend).shutdown(device);
   }
 
   async destroy(device: VirtualDriverDevice) {
-    return this.#backendOf(device.backend).destroy(device);
+    return this.#cleanupBackendOf(device.backend).destroy(device);
   }
 
   async listManaged(): Promise<DriverReality> {
-    const settled = await Promise.allSettled(
-      this.#entries.map((entry) => entry.backend.listManaged()),
-    );
+    const loaded = [...this.#entries, ...this.#drained];
+    const settled = await Promise.allSettled(loaded.map((entry) => entry.backend.listManaged()));
     const readings = settled.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     );
-    const failed = this.#entries.flatMap((entry, index) =>
+    const failed = loaded.flatMap((entry, index) =>
       settled[index]!.status === "rejected" ? [entry.id] : [],
     );
     return {
       devices: readings.flatMap((reading) => reading.devices),
       processes: readings.flatMap((reading) => reading.processes),
-      unreadableBackends: [...failed, ...this.#notRunning],
+      unreadableBackends: [...failed, ...this.#notRunning, ...this.#drainedNotRunning],
     };
   }
 

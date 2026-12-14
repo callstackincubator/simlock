@@ -31,6 +31,7 @@ import {
   type DeviceDataTable,
   type Driver,
   type PrerequisiteCheck,
+  type VirtualDevice,
   DiskSpaceGuard,
   toDriverDevice,
 } from "../driver-api/index.js";
@@ -217,11 +218,13 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
+  const recordedBackends = recordedAndroidBackends(registry.snapshot.virtualDevices);
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
           androidVirtualDevices: config.android.virtualDevices,
+          recordedBackends: new Map([["android", recordedBackends]]),
           clock,
           database: state.database,
           ...(config.android.defaultImageTag === undefined
@@ -292,10 +295,14 @@ export async function composeWorker(
     timeoutMs: config.downloads.timeoutMs,
   });
   const modelPreferences = modelPreferenceWiring(config, drivers);
-  const listedBackends = new Set(listedAndroidBackends(config.android.virtualDevices));
+  // why: a drained backend's devices still count their RAM until they are gone.
+  const sizedBackends = new Set([
+    ...listedAndroidBackends(config.android.virtualDevices),
+    ...recordedBackends,
+  ]);
   const core = createCore({
     backendBytesPerDevice: backendRamFigures(
-      backendDefinitions.filter((definition) => listedBackends.has(definition.id)),
+      backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
       config.android,
     ),
     ...(memoryPressure === undefined
@@ -939,4 +946,19 @@ export function backendRamFigures(
         : [[definition.id, definition.bytesPerDevice(settings)]],
     ),
   );
+}
+
+/** why: ADR 0102 §5: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
+export function recordedAndroidBackends(devices: readonly VirtualDevice[]): readonly string[] {
+  return [
+    ...new Set(
+      devices.flatMap((device) =>
+        device.spec.platform === "android" &&
+        device.spec.backend !== undefined &&
+        device.state !== "deleted"
+          ? [device.spec.backend]
+          : [],
+      ),
+    ),
+  ];
 }

@@ -418,11 +418,14 @@ async function discoverAndroidDriver(
       pid: process.pid,
     });
     const started = await startAndroidBackends(phones, options, logger);
+    const drained = await loadDrainedBackends(phones, options, started.running);
     logger.info("Discovered driver", { platform: "android" });
     return {
       backendRejections: started.rejections,
       driver: createAndroidPlatformDriver({
         backends: started.running,
+        drained: drained.loaded,
+        drainedNotRunning: drained.notRunning,
         notRunning: started.rejections.map((rejection) => rejection.payload.backend),
         phones,
       }),
@@ -493,6 +496,33 @@ async function startAndroidBackends(
     }
   }
   return { rejections, running };
+}
+
+/** why: ADR 0102 §5: a backend the records name and the list no longer does is loaded for cleanup only, and says nothing when it cannot be loaded: its devices are unreadable until it can. */
+async function loadDrainedBackends(
+  phones: AndroidDriver,
+  options: DriverDiscoveryContext,
+  running: readonly AndroidBackendEntry[],
+): Promise<{
+  readonly loaded: readonly AndroidBackendEntry[];
+  readonly notRunning: readonly string[];
+}> {
+  const factories = options.androidBackendFactories ?? androidBackendFactories;
+  const listed = new Set(listedAndroidBackends(options.androidVirtualDevices));
+  const loaded: AndroidBackendEntry[] = [];
+  const notRunning: string[] = [];
+  for (const id of options.recordedBackends?.get("android") ?? []) {
+    if (listed.has(id) || running.some((entry) => entry.id === id)) continue;
+    const factory = factories.find((candidate) => candidate.id === id);
+    try {
+      if (factory === undefined) throw new BackendRejectedError("engine-unreachable", id);
+      loaded.push({ backend: await (factory.startDrained ?? factory.start)(phones), id });
+    } catch (error: unknown) {
+      if (!(error instanceof BackendRejectedError)) throw error;
+      notRunning.push(id);
+    }
+  }
+  return { loaded, notRunning };
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {

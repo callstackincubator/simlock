@@ -6,6 +6,8 @@ import type { AndroidDriver } from "./index.js";
 export interface AndroidBackendFactory {
   readonly id: string;
   start(phones: AndroidDriver): Promise<AndroidBackend>;
+  /** why: how the backend loads when only its cleanup verbs are wanted (ADR 0102 §5); a backend that leaves it out loads as it starts. */
+  startDrained?(phones: AndroidDriver): Promise<AndroidBackend>;
 }
 
 // why: the emulator backend is the phone part itself: one driver holds the adb server, the owned root and the emulators, and the SDK may hold adb and not the emulator.
@@ -20,6 +22,8 @@ const avdBackend: AndroidBackendFactory = {
     }
     return phones;
   },
+  // why: cleanup stops an emulator by its path and deletes its folder: it needs adb, not the emulator program.
+  startDrained: async (phones) => phones,
 };
 
 export const androidBackendFactories: readonly AndroidBackendFactory[] = [avdBackend];

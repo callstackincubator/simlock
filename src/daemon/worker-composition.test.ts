@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BackendDefinition } from "../core/config/index.js";
-import { backendRamFigures } from "./worker-composition.js";
+import type { VirtualDevice } from "../driver-api/index.js";
+import { backendRamFigures, recordedAndroidBackends } from "./worker-composition.js";
 
 const GIB = 1024 ** 3;
 
@@ -27,5 +28,26 @@ describe("backendRamFigures", () => {
       sized: GIB / 2,
     });
     expect(backendRamFigures([], { memoryMb: 512 })).toEqual({});
+  });
+});
+
+describe("recordedAndroidBackends", () => {
+  it("names each Android backend a record that still holds a device names, once, and none for a deleted record or a platform's other records", () => {
+    const device = (
+      backend: string | undefined,
+      state: VirtualDevice["state"],
+      platform = "android",
+    ) => ({ physical: false, spec: { backend, platform }, state }) as unknown as VirtualDevice;
+
+    expect(
+      recordedAndroidBackends([
+        device("avd", "ready"),
+        device("redroid", "leased"),
+        device("redroid", "shutdown"),
+        device("gone", "deleted"),
+        device(undefined, "ready"),
+        device("simulator", "ready", "ios"),
+      ]),
+    ).toEqual(["avd", "redroid"]);
   });
 });
