@@ -77,6 +77,7 @@ class AndroidPlatformDriver implements Driver {
   readonly deviceTcp: Driver["deviceTcp"];
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
+  readonly settlesSeedsEarly?: NonNullable<Driver["settlesSeedsEarly"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
     const { phones } = options;
@@ -100,6 +101,8 @@ class AndroidPlatformDriver implements Driver {
     // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
     if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
     if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
+    if (emulator?.settlesSeedsEarly !== undefined)
+      this.settlesSeedsEarly = emulator.settlesSeedsEarly;
     const channels = routedChannels(
       [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
