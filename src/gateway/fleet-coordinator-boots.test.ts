@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ScriptedWorkerClient, statusFixture } from "./test-support.js";
+import { SimlockError } from "../contract/errors/index.js";
+import {
+  grantFixture,
+  noCapacityError,
+  type RequestLeaseOutcome,
+  ScriptedWorkerClient,
+  statusFixture,
+} from "./test-support.js";
 import { buildFleet, connectWorker, REQUEST, requestOptions, tick } from "./test-fleet.js";
 
 function reporting(boots: number) {
@@ -88,5 +95,118 @@ describe("FleetLeaseCoordinator spreads requests that arrive together", () => {
 
       expect(placed, row.name).toEqual(row.placed);
     }
+  });
+});
+
+describe("FleetLeaseCoordinator stops counting a request the moment it is answered or given up", () => {
+  const grant = { grant: grantFixture(), kind: "grant" } as const;
+  const refused = (code: "NO_CAPACITY" | "RUNTIME_MISSING" | "PROVISION_FAILED") => ({
+    error:
+      code === "NO_CAPACITY" ? noCapacityError() : new SimlockError(code, "domain", "refused", {}),
+    kind: "error" as const,
+  });
+
+  it("sends the next request to a worker that would win at 0 once the last one ended, however it ended", async () => {
+    const rows: readonly {
+      readonly name: string;
+      readonly onB: readonly RequestLeaseOutcome[];
+      readonly onA?: readonly RequestLeaseOutcome[];
+      readonly noWait?: boolean;
+      /** why: the queued request is asked again only when a view changes. */
+      readonly viewChanges?: boolean;
+      readonly timesOut?: boolean;
+    }[] = [
+      { name: "a grant", onB: [grant] },
+      {
+        name: "NO_CAPACITY before progress, noWait",
+        noWait: true,
+        onA: [grant],
+        onB: [refused("NO_CAPACITY")],
+      },
+      {
+        name: "NO_CAPACITY before progress, queued",
+        onA: [grant],
+        onB: [refused("NO_CAPACITY")],
+        viewChanges: true,
+      },
+      { name: "RUNTIME_MISSING before progress", onA: [grant], onB: [refused("RUNTIME_MISSING")] },
+      {
+        name: "PROVISION_FAILED after progress",
+        onB: [{ ...refused("PROVISION_FAILED"), progress: [{ etaMs: 1, stage: "provisioning" }] }],
+      },
+      {
+        name: "a dispatch that reaches leaseRequestTimeoutMs",
+        onB: [{ kind: "hang" }],
+        timesOut: true,
+      },
+    ];
+
+    for (const row of rows) {
+      const { clock, coordinator, directory, workers } = buildFleet({
+        leaseRequestTimeoutMs: 5_000,
+      });
+      const clients = new Map<string, ScriptedWorkerClient>();
+      for (const [id, boots, outcomes] of [
+        ["wrk_a", 1, row.onA ?? []],
+        ["wrk_b", 0, row.onB],
+      ] as const) {
+        const client = new ScriptedWorkerClient();
+        client.requestLeaseDefault = { kind: "hang" };
+        client.requestLeaseQueue.push(...outcomes);
+        clients.set(id, client);
+        directory.add(id, client);
+        connectWorker(workers, id, { capacity: reporting(boots) });
+      }
+
+      void coordinator
+        .request(
+          REQUEST,
+          requestOptions({
+            noWait: row.noWait === true,
+            ownerId: "agent-0",
+            requesterId: "agent-0",
+          }),
+        )
+        .catch(() => undefined);
+      await tick();
+      if (row.timesOut === true) clock.advance(5_000);
+      if (row.viewChanges === true) {
+        const capacity = reporting(1);
+        connectWorker(workers, "wrk_a", {
+          capacity: { ...capacity, global: { ...capacity.global, maxRunning: 5 } },
+          refreshOnly: true,
+        });
+      }
+      await tick();
+      void coordinator
+        .request(REQUEST, requestOptions({ ownerId: "agent-1", requesterId: "agent-1" }))
+        .catch(() => undefined);
+      await tick();
+
+      const second = [...clients].find(([, client]) =>
+        client.calls.some((call) => call.includes("agent-1")),
+      )?.[0];
+      expect(second, row.name).toBe("wrk_b");
+    }
+  });
+
+  it("never counts a request sent to a worker with no live connection", async () => {
+    const { coordinator, directory, workers } = buildFleet();
+    const live = new ScriptedWorkerClient();
+    live.requestLeaseDefault = { kind: "hang" };
+    directory.add("wrk_a", live);
+    connectWorker(workers, "wrk_a", { capacity: reporting(1) });
+    connectWorker(workers, "wrk_b");
+
+    void coordinator.request(REQUEST, requestOptions());
+    await tick();
+    const client = new ScriptedWorkerClient();
+    client.requestLeaseDefault = { kind: "hang" };
+    directory.add("wrk_b", client);
+    connectWorker(workers, "wrk_b", { refreshOnly: true });
+    await tick();
+
+    expect(client.calls.filter((call) => call.startsWith("lease.request"))).toHaveLength(1);
+    expect(live.calls.filter((call) => call.startsWith("lease.request"))).toEqual([]);
   });
 });
