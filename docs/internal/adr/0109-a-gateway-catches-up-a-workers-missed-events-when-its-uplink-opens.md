@@ -10,7 +10,8 @@
   §6 as written: no message is added between gateway and worker, and a
   worker's chart rows still show a gap while it was disconnected.
   Narrows [ADR 0035](0035-a-gateway-sends-chosen-fleet-events-to-webhook-destinations.md) §4:
-  an alert destination is not sent a worker event caught up at reconnect.
+  an alert destination is not sent a worker event stamped before that worker's
+  latest connect.
 
 ## Context
 
@@ -55,13 +56,17 @@ sequenceDiagram
 2. **Every missed event, not only lease events.** The relay has one rule
    for which names cross, live or caught up, so the gateway's event log
    and history hold the worker's whole story.
-3. **Live pushes wait for the catch-up.** Pushes that arrive while the
-   catch-up runs are held and republished after it, minus the ids it
-   already republished, so a newer fact never lands before an older one.
+3. **Live pushes wait for the catch-up.** Pushes that arrive from the
+   moment the gateway subscribes until the catch-up ends are held and
+   republished after it, minus the ids it already republished, so a newer
+   fact never lands before an older one, and none moves the cursor past
+   the events still missing.
 4. **The cursor is kept in `state.db`; no cursor, no catch-up.** Each
    republished event, live or caught up, records its worker's cursor (the
    event's id and timestamp) in the gateway's `state.db`, which no prune
-   touches. The event history keeps events for 7 days but held lease rows
+   touches. The row is written only while the gateway's history is
+   writing, so a restart after a failed history write fetches what the
+   history missed. The event history keeps events for 7 days but held lease rows
    for 90, so a cursor read from the history alone would be lost for a
    worker that relayed nothing for a week, and its stale leases would stay
    counted. Only when `state.db` holds no cursor for the worker (the first
@@ -74,7 +79,7 @@ sequenceDiagram
    event sets counts from the moment the worker reconnected, so the
    disconnected stretch still reads as no data (ADR 0032 §6). The rule is
    read from the events alone, so a rebuild gives the same rows.
-6. **Alerts skip what was caught up.** An alert destination is not sent a
+6. **Alerts skip events from before the reconnect.** An alert destination is not sent a
    relayed event stamped before its worker's latest `worker.connected`, the
    same line the charts draw. A days-old pressure or failure sent as new
    would mislead, and would push real alerts out of a destination's queue.
@@ -94,11 +99,13 @@ Shapes, limits, log lines and state are in the design tables of
   restart, and a rebuild does not bring back ended leases.
 - The owner of a gateway lease that ended while its worker was away gets
   its `lease-lost` push late, at reconnect, with the worker's real reason.
-  Today they get none. After a gateway restart no push goes out: the
+  Today they get none. An owner whose lease still stands gets the crash and
+  recovery notices it missed the same way; a notice carries no time, so an
+  old crash looks new. After a gateway restart no push goes out: the
   gateway's lease index lives in memory, and the owner's session ended
   with the gateway. The figures and the history are still right.
 - The gateway writes one `state.db` row for each event it relays. A failed
-  write is logged and costs only that cursor.
+  write is logged, and the next event writes again.
 - A worker whose clock is behind the gateway's can have a real alert
   skipped in the first moments after it connects.
 - After a long outage, `simlock events --follow` on the gateway shows a
