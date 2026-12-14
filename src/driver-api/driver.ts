@@ -386,7 +386,8 @@ export interface Driver {
   listPresentPhysical(enrolled: readonly EnrolledPhysical[]): Promise<readonly PresentPhysical[]>;
   /** why: a read made beyond enrolled IDs; canonical IDs of the phones on USB in any state, sorted, no duplicates, and a throw (never an empty list) when the platform cannot be read. */
   listAttachedPhysical(): Promise<readonly string[]>;
-  listCatalog(): Promise<DriverCatalogEntry>;
+  /** why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. */
+  listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry>;
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,

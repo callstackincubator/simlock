@@ -257,12 +257,15 @@ export class DriverCatalog {
     return this.get(request.platform).resolveSpec(request);
   }
 
-  async listCatalog(platform?: Platform): Promise<readonly PlatformCatalog[]> {
+  async listCatalog(
+    platform?: Platform,
+    options?: { readonly fresh?: boolean },
+  ): Promise<readonly PlatformCatalog[]> {
     const listed = await Promise.all(
       this.select(platform).map(async (driver): Promise<PlatformCatalog | undefined> => {
         if (!this.virtualDevices(driver.platform)) return phonesOnlyEntry(driver.platform);
         try {
-          const entry = await driver.listCatalog();
+          const entry = await driver.listCatalog(options);
           return {
             platform: driver.platform,
             ...entry,

@@ -520,3 +520,24 @@ export class LaunchctlRunner extends ScriptedProcessRunner {
     ]).spawn(command, args, options);
   }
 }
+
+/** why: answers every command from its argv instead of from a script in order, so a command the driver runs once too often shows in `calls` and not as an unexpected call. */
+export class AnsweringRunner extends ScriptedProcessRunner {
+  constructor(private readonly stdoutOf: (args: readonly string[]) => string) {
+    super([]);
+  }
+
+  override spawn(
+    command: string,
+    args: readonly string[],
+    options: Parameters<ScriptedProcessRunner["spawn"]>[2] = {},
+  ): ProcessHandle {
+    this.calls.push({ args: [...args], command, options });
+    const result = { code: 0, stderr: "", stdout: this.stdoutOf(args) };
+    return new ScriptedProcessRunner([{ match: { args: [...args], command }, result }]).spawn(
+      command,
+      args,
+      options,
+    );
+  }
+}

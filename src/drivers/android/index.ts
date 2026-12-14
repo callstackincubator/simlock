@@ -350,6 +350,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       platform: options.platform ?? process.platform,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       systemImages: this.#systemImages,
     });
   }
