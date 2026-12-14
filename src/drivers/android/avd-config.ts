@@ -19,7 +19,7 @@ const GPU_KEY = "simlock.gpu";
 /** why: ADR 0120 §2: a source made before the record has the defaults of its time, a window and `gpu: auto`, whatever today's defaults are. */
 const LEGACY_GRAPHICS: Graphics = { headless: false, gpu: "auto" };
 
-/** why: ADR 0120 §2: the modes a source made before the record may have been made under, besides the configured one; the stored hash cannot be read back, so each is tried against it. */
+/** why: the `-gpu` modes a source made before the record may have been made under, besides the configured one; the stored hash cannot be read back, so each is tried against it. */
 const LEGACY_GPU_MODES = [
   "auto",
   "host",
@@ -58,7 +58,11 @@ export class AvdConfig {
   readonly #options: AvdConfigOptions;
 
   constructor(options: AvdConfigOptions) {
-    this.#options = options;
+    // why: a record is read back trimmed, so the configured mode is trimmed once here, where the recorded, compared and hashed values all come from.
+    this.#options = {
+      ...options,
+      graphics: { ...options.graphics, gpu: options.graphics.gpu.trim() },
+    };
   }
 
   async applyLibraryProfile(
@@ -133,8 +137,8 @@ export class AvdConfig {
   /**
    * why: ADR 0120 §1 and §2: the graphics a source has. One that records them has those, when its
    * hash still holds; one made before the record has the graphics its hash was made under, among
-   * the defaults of that time and every window and mode of ADR 0120 §2, and none when no one
-   * matches (it is stale).
+   * the defaults of that time and every window and known mode, and none when no one matches (it
+   * is stale).
    */
   async graphicsOf(
     folder: string,

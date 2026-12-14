@@ -384,6 +384,7 @@ export class Emulator {
       this.#options.filesystem,
       this.#options.adbTools.avdFolder(data),
     );
+    signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
     // by pid, never by awaiting its exit. Left referenced, its handle and stdio pipes would hold

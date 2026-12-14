@@ -30,7 +30,7 @@ const seedLaunch = ["-avd", "simlock", ...seedEmulatorLine];
  * the path back and confirm nothing overwrote it in the meantime.
  */
 class ReadFailureFilesystem extends MemoryFilesystem {
-  armed = true;
+  armed = false;
 
   constructor(
     private readonly failingPath: string,
@@ -283,6 +283,7 @@ describe("AndroidDriver", () => {
     });
     const failureFilesystem = new ReadFailureFilesystem(configPath, permissionError);
     const harness = await provisionedHarness({ filesystem: failureFilesystem });
+    failureFilesystem.armed = true;
 
     await expect(harness.driver.makeReady(harness.device)).rejects.toBe(permissionError);
 

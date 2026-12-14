@@ -10,7 +10,7 @@ import { AvdConfig, type Graphics } from "./avd-config.js";
 // a stored value, so a changed input or order would make every seed stale; only a test that
 // builds the part can pin it to a value no driver run would show.
 describe("AvdConfig", () => {
-  it("hashes a fixed config to the value it had on 059a270, naming the graphics whatever they are", async () => {
+  it("reads a source hashed on 059a270 as made under the graphics that hash holds, and hashes a source made now naming its graphics whatever they are", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/devices/android/seed");
     await filesystem.writeFileAtomic(
@@ -54,5 +54,25 @@ describe("AvdConfig", () => {
 
     await expect(hashWith({ headless: false, gpu: "auto" })).resolves.toBe("c3884f63");
     await expect(hashWith({ headless: true, gpu: "host" })).resolves.toBe("2be943cb");
+
+    const graphicsOfHash = (storedHash: string) =>
+      new AvdConfig({
+        adb: "/sdk/adb",
+        adbTools,
+        filesystem,
+        idGenerator: { generate: () => "id" },
+        graphics: { headless: false, gpu: "auto" },
+        cores: undefined,
+        seedOnlyInputs: [],
+      }).graphicsOf(
+        "/devices/android/seed",
+        "system-images;android-35;google_apis;arm64-v8a@3",
+        "seed",
+        "35.4.9",
+        storedHash,
+      );
+    await expect(graphicsOfHash("8e6ae1fe")).resolves.toEqual({ headless: false, gpu: "auto" });
+    await expect(graphicsOfHash("2be943cb")).resolves.toEqual({ headless: true, gpu: "host" });
+    await expect(graphicsOfHash("00000000")).resolves.toBeUndefined();
   });
 });

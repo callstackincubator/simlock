@@ -99,6 +99,12 @@ class CopyRecordingFilesystem extends MemoryFilesystem {
 /** why: aborts a signal at the moment the make writes a file, so a test can land an abort between two commands where no process is running. */
 class WriteHookFilesystem extends MemoryFilesystem {
   onWrite: ((path: string) => void) | undefined;
+  onRead: ((path: string) => void) | undefined;
+
+  override readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
+    this.onRead?.(String(args[0]));
+    return super.readFile(...args);
+  }
 
   override writeFileAtomic(
     path: string,
@@ -774,6 +780,7 @@ describe("Seeds", () => {
         readonly hook?: (path: string) => boolean;
         readonly library?: true;
         readonly listSucceeds?: true;
+        readonly readsRecordAfterLog?: true;
         readonly spawn?: number;
       }[] = [
         ...steps.map((during, spawn) => ({ during, spawn })),
@@ -798,6 +805,10 @@ describe("Seeds", () => {
         {
           during: "the emulator's log file written, before its spawn",
           hook: (path) => path.endsWith(".log"),
+        },
+        {
+          during: "the graphics read from the AVD's config.ini, after the log is written",
+          readsRecordAfterLog: true,
         },
         {
           during: "the emulator's flag probe, which never answers",
@@ -846,8 +857,15 @@ describe("Seeds", () => {
           // why: the library's Pixel 9 needs Android 35; the read the profile's resolution made is kept until a file it keys changes, and a new image folder changes it, so the make reads the list again.
           await installedImage(filesystem, `${sdk}/system-images/android-35/google_apis/arm64-v8a`);
         }
+        let logWritten = false;
         filesystem.onWrite = (path) => {
+          if (path.endsWith(".log")) logWritten = true;
           if (aborting.hook?.(path) === true) abort();
+        };
+        filesystem.onRead = (path) => {
+          if (aborting.readsRecordAfterLog === true && logWritten && path.endsWith("config.ini")) {
+            abort();
+          }
         };
         if (aborting.helpNeverAnswers === true) {
           harness.runner.helpHangs = true;

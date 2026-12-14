@@ -783,8 +783,10 @@ export class Seeds {
       const fresh = await this.#freshSeed(spec, signal);
       const copied = await this.#turns.copy(fresh.seed.sourceId, async () => {
         signal?.throwIfAborted();
-        if (this.#sources.findRow(fresh.seed.sourceId)?.state !== "ready") return false;
+        const row = this.#sources.findRow(fresh.seed.sourceId);
+        if (row?.state !== "ready") return false;
         await this.#copySeed(fresh.seed, avdHome);
+        await this.#carryGraphics(row, avdHome);
         this.#sources.addLease(fresh.seed.sourceId);
         return true;
       });
@@ -939,11 +941,7 @@ export class Seeds {
       `copying Android source ${sourceId} to ${basename(avdHome)} failed`,
       "copy an Android baseline",
     );
-    // why: a baseline made before the record has none for its copy to carry, and the copy boots under what its source has, not what is wanted now.
-    const graphics = await this.#graphicsOf(row);
-    if (graphics !== undefined) {
-      await this.#avdConfig.recordGraphics(join(avdHome, `${SEED_AVD_NAME}.avd`), graphics);
-    }
+    await this.#carryGraphics(row, avdHome);
     const driverData: AndroidDriverData = {
       avdHome,
       avdName: SEED_AVD_NAME,
@@ -1233,6 +1231,14 @@ export class Seeds {
       throw new DriverCrashError(
         `Android seed ${sourceId}: boot snapshot ${BOOT_SNAPSHOT} was not saved`,
       );
+    }
+  }
+
+  /** why: a source made before the record has none for its copy to carry, and the copy boots under what its source has, not what is wanted now. */
+  async #carryGraphics(row: SourceRow, avdHome: string): Promise<void> {
+    const graphics = await this.#graphicsOf(row);
+    if (graphics !== undefined) {
+      await this.#avdConfig.recordGraphics(join(avdHome, `${SEED_AVD_NAME}.avd`), graphics);
     }
   }
 

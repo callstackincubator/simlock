@@ -32,7 +32,7 @@ const launch: AndroidEmulatorLaunchOptions = {
 
 const flagsOf = (graphics: AndroidEmulatorLaunchOptions): string[] => [
   ...(graphics.headless ? ["-no-window"] : []),
-  ...(graphics.gpu === "auto" ? [] : ["-gpu", graphics.gpu]),
+  ...(graphics.gpu === "auto" ? [] : ["-gpu", graphics.gpu.trim()]),
 ];
 
 /** why: a seed made under `made`, a copy of it leased, and the daemon after a restart under `now`: the harness of the tests of the graphics a source keeps. */
@@ -304,16 +304,31 @@ describe("AndroidDriver graphics of a source", () => {
     expect({
       "made under auto, config now host": await listed(auto, host),
       "made under auto, config the same": await listed(await madeUnder(launch), launch),
+      "made under a gpu with a space after it, config the same": await listed(
+        await madeUnder({ ...launch, gpu: "host " }),
+        { ...launch, gpu: "host " },
+      ),
       "older, names no graphics, config a window and auto": await listed(olderWindow, launch),
       "older, names no graphics, config headless": await listed(olderHeadless, headless),
       "older, names headless and auto, config the same": await listed(olderNamed, headless),
     }).toEqual({
       "made under auto, config now host": changed,
       "made under auto, config the same": undefined,
+      "made under a gpu with a space after it, config the same": undefined,
       "older, names no graphics, config a window and auto": undefined,
       "older, names no graphics, config headless": changed,
       "older, names headless and auto, config the same": undefined,
     });
+
+    const kept = await olderWindow.restarted(launch, [
+      processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+      processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
+    ]);
+    await kept.driver.provision(olderWindow.spec);
+    await expect(
+      olderWindow.filesystem.readFile(join(newCopy, "simlock.avd", "config.ini")),
+      "the copy of a kept older seed records the graphics the seed was made under",
+    ).resolves.toContain("simlock.headless=false\nsimlock.gpu=auto");
 
     const newHome = join(avdDirectory, "sources", "seed_five");
     await writeSeedFiles(auto.filesystem, newHome);
