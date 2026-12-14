@@ -35,7 +35,7 @@ function answeringFromTheBinary(
 }
 
 describe("AndroidDriver emulator version", () => {
-  it("runs `emulator -version` once per emulator binary, whichever of a lease, a listing or a baseline save asks, judges sources by the new version once the binary is replaced, runs it again for a replacement of any one of its size, modification time or identity, and keeps no run that failed", async () => {
+  it("runs `emulator -version` once per emulator binary, whichever of a lease, a listing or a baseline save asks, judges sources by the new version once the binary is replaced, runs it again for a replacement of any one of its size, modification time or identity, and keeps no run that failed, and lists the sources with the version unjudged when the emulator is missing", async () => {
     const filesystem = await androidFilesystem();
     await filesystem.writeFileAtomic(binaries.emulator, installed);
     const failing = { versions: false };
@@ -152,5 +152,11 @@ describe("AndroidDriver emulator version", () => {
       "a listing after the upgrade": 1,
       "a lease after the upgrade": 0,
     });
+    const before = (await driver.listSources()).map((source) => source.id).sort();
+    await filesystem.rm(binaries.emulator);
+    expect(
+      (await driver.listSources()).map((source) => source.id).sort(),
+      "a missing emulator leaves every source listed, its version unjudged",
+    ).toEqual(before);
   });
 });

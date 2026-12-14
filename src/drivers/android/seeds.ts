@@ -177,7 +177,7 @@ export class Seeds {
     if (rows.length === 0) return orphans;
     const [images, emulatorVersion] = await Promise.all([
       this.#systemImages.installedImages(),
-      this.#emulator.version(),
+      this.#installedEmulatorVersion(),
     ]);
     const listed: DriverSource[] = [];
     for (const row of rows) {
@@ -260,10 +260,20 @@ export class Seeds {
    * is gone or changed, the emulator is another version, or the launch settings its snapshot
    * depends on changed. Recomputed on each call, so a reason clears once things match again.
    */
+  /** why: a backend loaded for cleanup only (ADR 0102 §5) may have no emulator program, and its sources are then listed with the emulator's version unjudged, never failed. */
+  async #installedEmulatorVersion(): Promise<string | undefined> {
+    try {
+      return await this.#emulator.version();
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+  }
+
   async #staleReasonOf(
     row: SourceRow,
     images: readonly SystemImage[],
-    emulatorVersion: string,
+    emulatorVersion: string | undefined,
   ): Promise<string | undefined> {
     const packageName = row.specKey.slice(row.specKey.indexOf("|") + 1);
     const image = images.find(
@@ -276,7 +286,7 @@ export class Seeds {
       reason = `system image ${packageName} is not installed`;
     } else if (`${image.path}@${image.version}` !== row.imageIdentity) {
       reason = `system image ${packageName} changed from revision ${revisionOf(row.imageIdentity)} to ${image.version}`;
-    } else if (emulatorVersion !== row.emulatorVersion) {
+    } else if (emulatorVersion !== undefined && emulatorVersion !== row.emulatorVersion) {
       reason = `emulator changed from ${row.emulatorVersion} to ${emulatorVersion}`;
     } else if (
       (await this.#avdConfig.currentConfigHash(
