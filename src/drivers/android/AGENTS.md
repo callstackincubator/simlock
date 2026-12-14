@@ -25,7 +25,6 @@ Simlock's adb server:
 Seeds and copies (ADR 0061):
 
 - Every device is a copy of its kind's seed, or of the ready baseline source a lease names (`options.source`). A stale baseline source is refused, never copied.
-- A save of a device found after a restart (no process handle) copies only once the `qemu-system` processes recorded before power-off are gone, not when adb drops the serial; ones that outlive `emu kill` refuse the save (never killed by pid), and an unreadable process table refuses it before power-off.
 - A seed is never leased or booted after its snapshot save; a copy of it boots (ADR 0090 §3).
 - A seed is judged stale on every provision (its system image, the emulator's version, its launch settings), then destroyed and made again. `listSources` reports the reason, which clears when things match.
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's own copy of it and its deletion take turns (`SeedTurns`).
