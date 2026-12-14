@@ -236,29 +236,38 @@ describe("Dispatcher: android backends", () => {
     });
   });
 
-  it("drops the backends that take no image tag before resolving a request that names one, and refuses it as BAD_REQUEST when none is left", async () => {
+  it("drops the backends that take no image tag before resolving a request that names one, refuses it as BAD_REQUEST when none is left, class requests included, and leaves an uninstalled tag on a backend that takes tags RUNTIME_MISSING", async () => {
     const tagless = { id: "fake", imageTags: false } as const;
     const rows = [
       { backends: [tagless, "avd"], requires: undefined, expected: "avd" },
       { backends: ["avd", tagless], requires: ["avd"], expected: "avd" },
       { backends: [tagless, "avd"], requires: ["fake"], dropped: "fake" },
       { backends: [tagless], requires: undefined, dropped: "fake" },
+      { backends: [tagless, "avd"], requires: ["fake"], byClass: true, dropped: "fake" },
+      { backends: [tagless, "avd"], requires: ["avd"], imageTag: "google_atd", missing: true },
     ] as const;
 
     for (const row of rows) {
-      const { dispatcher } = await buildDispatcher({ extraDrivers: [android(row.backends)] });
+      const { dispatcher } = await buildDispatcher({
+        engine: { modelPreferences: { android: { phone: ["Pixel 7"] } } },
+        extraDrivers: [android(row.backends)],
+      });
       const request = dispatcher.dispatch(
         "lease.request",
         {
-          ...LEASE,
-          imageTag: "google_apis",
+          ...("byClass" in row ? { class: "phone", osVersion: "34", platform: "android" } : LEASE),
+          imageTag: "imageTag" in row ? row.imageTag : "google_apis",
           requesterId: "a",
           ...(row.requires === undefined ? {} : { requires: [...row.requires] }),
         },
         session(),
       );
 
-      if ("dropped" in row) {
+      if ("missing" in row) {
+        await expect(request, JSON.stringify(row)).rejects.toMatchObject({
+          name: "RuntimeMissingError",
+        });
+      } else if ("dropped" in row) {
         const refusal = await request.catch((error: unknown) => error);
         expect(classifyError(refusal), JSON.stringify(row)).toBe("BAD_REQUEST");
         expect((refusal as Error).message, JSON.stringify(row)).toBe(
