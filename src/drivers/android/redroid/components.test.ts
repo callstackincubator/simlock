@@ -16,11 +16,16 @@ const TAGS = [
   "14.0.0_64only-240527",
   "15.0.0_64only-250627",
 ];
+const COLIMA = ["--context", "colima"];
 const ABSENT = { code: 1, stderr: "Error response from daemon: No such image: x\n", stdout: "" };
-const inspect = (tag: string, held: boolean): ScriptedProcessExpectation => ({
+const inspect = (
+  tag: string,
+  held: boolean,
+  aim: readonly string[] = [],
+): ScriptedProcessExpectation => ({
   match: {
     command: "docker",
-    args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
+    args: [...aim, "image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
   },
   ...(held ? { stdoutLines: ["sha256:0a61 674553971"] } : { result: ABSENT }),
 });
@@ -60,7 +65,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
 
     const progress: ComponentInstallProgress[] = [];
     const runner = new ScriptedProcessRunner([
-      inspect(TAGS[2]!, false),
+      inspect(TAGS[2]!, false, COLIMA),
       pull(
         {
           stdoutLines: [
@@ -72,9 +77,9 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
             `Status: Downloaded newer image for ${IMAGE}`,
           ],
         },
-        ["--context", "colima", "pull", IMAGE],
+        [...COLIMA, "pull", IMAGE],
       ),
-      inspect(TAGS[2]!, true),
+      inspect(TAGS[2]!, true, COLIMA),
     ]);
     const installed = await backendOver(runner, { context: "colima" }).components!.installComponent(
       "redroid-34",

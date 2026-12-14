@@ -19,6 +19,11 @@ export function isRedroidComponent(component: string): boolean {
   return component.startsWith(COMPONENT_PREFIX);
 }
 
+/** why: I12: the component that supplies an API level's image, `undefined` for a level simlock has no image of. */
+export function redroidComponentOf(level: string): string | undefined {
+  return REDROID_IMAGE_TAGS[level] === undefined ? undefined : COMPONENT_PREFIX + level;
+}
+
 /** why: I12: the refusal for an id no worker serves, naming the ids it does (`known: none` when the engine is not running, so nothing is served). */
 export function unknownRedroidComponent(
   component: string,
@@ -56,10 +61,13 @@ function pullProgress(): (line: string) => number | undefined {
   let announced = 0;
   let finished = 0;
   return (line) => {
-    if (line.endsWith(": Pulling fs layer")) announced += 1;
-    else if (line.endsWith(": Pull complete") || line.endsWith(": Already exists")) finished += 1;
-    else return undefined;
-    return announced === 0 ? undefined : Math.min(100, Math.floor((finished / announced) * 100));
+    if (line.endsWith(": Pulling fs layer")) {
+      announced += 1;
+      return undefined;
+    }
+    if (!line.endsWith(": Pull complete") && !line.endsWith(": Already exists")) return undefined;
+    finished += 1;
+    return Math.min(100, Math.floor((finished / announced) * 100));
   };
 }
 
