@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// The bug fast track (delivery rule 17): the two checks that take a bug from its triage report
-// to `main` without the maintainer's `bug:ready`. Both read facts, never an agent's confidence.
+// The fast track (delivery rules 17 and 19): the checks that take a bug from its triage report,
+// or a request from its spec brief, to `main` without the maintainer. They read facts, never an
+// agent's confidence.
 //
-//   node .agents/scripts/fast-track.mjs <n>            entry check, after the triage report
+//   node .agents/scripts/fast-track.mjs <n>            entry check, after the report or the brief
 //   node .agents/scripts/fast-track.mjs <n> --dry-run  the entry decision; changes nothing
 //   node .agents/scripts/fast-track.mjs <n> --pr <m>   exit check, before the merge
 //
-// Entry passes when issue <n> is open, carries `bug:new`, has no assignee, has a
+// Entry, a bug: passes when issue <n> is open, carries `bug:new`, has no assignee, has a
 // `bug/<n>-repro` branch, its newest triage report says `yes` on all five Fast track lines
 // (`FAST_TRACK` in body-rules.mjs) and was posted from an account that can write to the repo
 // (an agent posts under a maintainer's), and every comment after that report is an agent's
@@ -17,16 +18,25 @@
 // issue whose author cannot write to the repo also gets `fast-track-review`, and the line ends
 // ` and fast-track-review (reported by <login>, ...)`: an agent fixes it, the maintainer merges.
 //
+// Entry, a request: passes when issue <n> is open, carries `request:new` and not `fast-track`,
+// has no assignee, its author can write to the repo, its newest comment with a `## Small change`
+// section says `yes` on all four lines (`SMALL_CHANGE` in body-rules.mjs) and was posted from an
+// account that can write, and every comment after it is an agent's from such an account. It then
+// adds `fast-track`, leaves `request:new`, and prints `fast-track: #<n> is a small change`
+// (`would be` with `--dry-run`). The maintainer adds `fast-track` by hand to start an outsider's
+// request, whose PR the exit then holds.
+//
 // Exit holds PR <m>, whatever the labels say, when issue <n>'s author cannot write to the repo
 // (read from GitHub at that moment): the maintainer merges it by hand. Otherwise it has nothing to
 // check, and exits 0, unless the issue carries `fast-track` or `fast-track-review`.
 // `fast-track-review` always holds. With `fast-track`, PR <m>
-// passes when it changes at most MAX_LINES lines in at most MAX_FILES files, touches no path in
-// surface-paths.mjs (a surface file, the protocol version, an ADR), has no `## Decision taken`
-// comment, and fewer than MAX_A_DAY merged PRs fixed a `fast-track` bug in the 24 hours before
+// passes when the source it changes is in one component (`componentOf`; tests, Markdown,
+// `docs/` and `e2e/` are not source), it touches neither the protocol version nor an ADR
+// (surface-paths.mjs), has no `## Decision taken`
+// comment, and fewer than MAX_A_DAY merged PRs closed a `fast-track` issue in the 24 hours before
 // (its `bug/<n>` branch or a `Closes #<n>` in its body);
 // otherwise the same `held:` line and exit
-// 1. `merge-pr.sh` runs it for every bug a PR fixes, before CI and again right before the merge. The maintainer lets a held PR
+// 1. `merge-pr.sh` runs it for every issue a PR closes, before CI and again right before the merge. The maintainer lets a held PR
 // through by removing the label the line names, or merges it by hand.
 //
 // Both stop with the same `held:` line while agents are paused (paused.mjs).
@@ -35,14 +45,25 @@
 // remote's owner/name.
 import { execFileSync } from "node:child_process";
 
-import { FAST_TRACK, fastTrackFacts, writtenByAgent } from "./body-rules.mjs";
+import {
+  FAST_TRACK,
+  SMALL_CHANGE,
+  fastTrackFacts,
+  smallChangeFacts,
+  writtenByAgent,
+} from "./body-rules.mjs";
 import { option, repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
 import { surfaceHits } from "./surface-paths.mjs";
 
-const MAX_LINES = 250;
-const MAX_FILES = 8;
 const MAX_A_DAY = 8;
+// why: a test proves the code it sits beside or drives, and a doc describes it; a fix that
+// changes them in another component still changes one component's behaviour.
+const NOT_SOURCE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\.mdx?$|^(?:docs|e2e)\//;
+const NESTED = new Set(["src", "packages", "vendor"]);
+// why: the serious consequences a person reads first; a surface file inside the one component a
+// fix changes is not held for its path.
+const SERIOUS = new Set(["the protocol version", "an ADR"]);
 const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // why: a comment counts as an agent's, and a report as real, only from an account that can
@@ -64,8 +85,9 @@ stopWhenPaused(nwo, `fast-track: #${number} held:`);
 const issue = api("GET", `issues/${number}`);
 const labels = issue.labels.map((l) => (typeof l === "string" ? l : l.name));
 
-if (pr === null) entryCheck();
-else exitCheck();
+if (pr !== null) exitCheck();
+else if (labels.includes("request:new")) requestEntry();
+else entryCheck();
 
 function entryCheck() {
   const holds = [...stateHolds(), ...reportHolds()];
@@ -88,12 +110,38 @@ function entryCheck() {
   console.log(`fast-track: #${number} is bug:ready${review}`);
 }
 
-function stateHolds() {
+function requestEntry() {
+  const holds = stateHolds("request:new");
+  if (labels.includes("fast-track")) holds.push("it already carries fast-track");
+  // why: what the product does next is the maintainer's to choose; an outsider's request is
+  // text nobody with write access wrote.
+  if (!canWrite(issue)) {
+    holds.push(
+      `its author ${issue.user?.login ?? "(unknown)"} cannot write to the repo: the maintainer starts it, or adds fast-track`,
+    );
+  }
+  holds.push(
+    ...writtenHolds(smallChangeFacts, SMALL_CHANGE, {
+      none: "it has no Spec brief with a Small change section",
+      name: "brief",
+      shape: "its brief has no Small change section with the four lines",
+    }),
+  );
+  if (holds.length > 0) held(holds);
+  if (dryRun) {
+    console.log(`fast-track: #${number} would be a small change`);
+    return;
+  }
+  api("POST", `issues/${number}/labels`, "-f", "labels[]=fast-track");
+  console.log(`fast-track: #${number} is a small change`);
+}
+
+function stateHolds(state = "bug:new") {
   const holds = [];
   if (issue.state !== "open") holds.push("the issue is closed");
-  if (!labels.includes("bug:new")) {
+  if (!labels.includes(state)) {
     holds.push(
-      `it carries ${labels.filter((l) => /^\w+:/.test(l)).join(", ") || "no state label"}, not bug:new`,
+      `it carries ${labels.filter((l) => /^\w+:/.test(l)).join(", ") || "no state label"}, not ${state}`,
     );
   }
   if (issue.assignees.length > 0) {
@@ -103,15 +151,31 @@ function stateHolds() {
 }
 
 function reportHolds() {
+  return writtenHolds(fastTrackFacts, FAST_TRACK, {
+    none: "it has no triage report",
+    name: "triage report",
+    shape: "its report has no Fast track section with the five lines",
+  });
+}
+
+// why: a report and a brief are trusted the same way: the newest one counts, from an account
+// that can write, with no person's word after it.
+function writtenHolds(factsOf, names, says) {
   const comments = paged(`issues/${number}/comments`);
-  const at = comments.findLastIndex((c) => fastTrackFacts(c.body) !== null);
-  if (at === -1) return ["it has no triage report"];
+  const at = comments.findLastIndex((c) => factsOf(c.body) !== null);
+  if (at === -1) return [says.none];
   if (!canWrite(comments[at])) {
-    return ["its newest triage report is not from an account that can write to the repo"];
+    return [`its newest ${says.name} is not from an account that can write to the repo`];
   }
-  const holds = factHolds(fastTrackFacts(comments[at].body));
+  const facts = factsOf(comments[at].body);
+  const holds =
+    facts.map((f) => f.name).join("|") === names.join("|")
+      ? facts.filter((f) => !f.yes).map((f) => `${f.name}: no — ${f.why}`)
+      : [says.shape];
   const agents = (c) => canWrite(c) && writtenByAgent(c.body);
-  if (!comments.slice(at + 1).every(agents)) holds.push("a person commented after the report");
+  if (!comments.slice(at + 1).every(agents)) {
+    holds.push(`a person commented after the ${says.name === "brief" ? "brief" : "report"}`);
+  }
   return holds;
 }
 
@@ -123,13 +187,6 @@ function canWrite(written) {
     permissions.set(login, exists(at) ? api("GET", at).permission : "none");
   }
   return WRITE.has(permissions.get(login));
-}
-
-function factHolds(facts) {
-  if (facts.map((f) => f.name).join("|") !== FAST_TRACK.join("|")) {
-    return ["its report has no Fast track section with the five lines"];
-  }
-  return facts.filter((f) => !f.yes).map((f) => `${f.name}: no — ${f.why}`);
 }
 
 function exitCheck() {
@@ -162,22 +219,27 @@ function exitCheck() {
 }
 
 function fixHolds() {
-  const pull = api("GET", `pulls/${pr}`);
   const holds = [];
-  const lines = pull.additions + pull.deletions;
-  if (lines > MAX_LINES) holds.push(`PR #${pr} changes ${lines} lines, over ${MAX_LINES}`);
-  if (pull.changed_files > MAX_FILES) {
-    holds.push(`PR #${pr} changes ${pull.changed_files} files, over ${MAX_FILES}`);
-  }
   const files = paged(`pulls/${pr}/files`).map((f) => f.filename);
-  // why: a fix that touches one may add to or break what a user meets, so it is the
-  // maintainer's to read before it merges.
-  for (const { what, path } of surfaceHits(files))
-    holds.push(`PR #${pr} touches ${what} (${path})`);
+  const components = [...new Set(files.filter((f) => !NOT_SOURCE.test(f)).map(componentOf))].sort();
+  if (components.length > 1) {
+    holds.push(
+      `PR #${pr} changes source in ${components.length} components (${components.join(", ")}), and a fast-tracked fix stays in one`,
+    );
+  }
+  for (const { what, path } of surfaceHits(files)) {
+    if (SERIOUS.has(what)) holds.push(`PR #${pr} touches ${what} (${path})`);
+  }
   if (paged(`issues/${pr}/comments`).some((c) => /^## Decision taken\s*$/m.test(c.body ?? ""))) {
     holds.push(`PR #${pr} has a "Decision taken" comment`);
   }
   return holds;
+}
+
+function componentOf(path) {
+  const parts = path.split("/");
+  if (parts.length === 1) return "the root";
+  return NESTED.has(parts[0]) && parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
 // why: a wrong report shape or a bad day could send many fixes to main before anyone looks;

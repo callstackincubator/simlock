@@ -15,17 +15,19 @@
 //                                 and each failure with its class. An open issue with that title
 //                                 start, that green commit and one of those tests is the same
 //                                 breakage: nothing is filed twice
-//   ... and one commit was pushed since the green run, it merged a PR that fixes a bug carrying
-//   `fast-track` (its `bug/<n>` branch, or a `Closes #<n>` in its body), and one of those tests
-//   is `reach`
+//   ... and one commit was pushed since the green run, it merged a PR that closes an issue
+//   carrying `fast-track` (its `bug/<n>` branch, or a `Closes #<n>` in its body), and one of
+//   those tests is `reach`
 //                                 also asks GitHub for the revert of that PR, as a ready PR
 //                                 that names the bug, then reopens the fast-track bug as
-//                                 `bug:blocked` with one comment, so no sweep fixes it again
+//                                 `bug:blocked`, or a fast-track request with that label
+//                                 removed, with one comment, so no sweep builds it again
 //                                 while the revert waits. Nothing here merges it: the
 //                                 maintainer does. A comment on the filed bug records the
-//                                 revert PR and each bug reopened; a later run goes on only from
-//                                 that record, so it finishes what a failure left and never
-//                                 redoes what the maintainer undid
+//                                 revert PR, the requests among the issues and each issue
+//                                 reopened; a later run goes on only from that record, so it
+//                                 finishes what a failure left and never redoes what the
+//                                 maintainer undid
 //
 // `--dry-run` prints the same lines with `would` and changes nothing. While agents are paused
 // (paused.mjs) it does nothing. Runs on the maintainer's machine only: the revert is a GraphQL
@@ -38,7 +40,7 @@ import { repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
 
 const TITLE = "main is red: ";
-const MARK = /<!-- red-main revert-of=(\d+) pr=(\d+) reopened=([\d,]*) -->/;
+const MARK = /<!-- red-main revert-of=(\d+) pr=(\d+) reopened=([\d,]*)(?: requests=([\d,]+))? -->/;
 let me = null;
 const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
 const FOOTER = "*Written by an agent.*";
@@ -147,14 +149,14 @@ function file(r, broken) {
     sha: c.sha,
     subject: c.commit.message.split("\n")[0],
   }));
-  const guilty = fastTrackMerge(r, commits, broken);
+  const guilty = fastTrackMerge(r, commits, broken, known?.number);
   const named = `naming ${commits.map((c) => short(c.sha)).join(", ")}`;
   const still = known === undefined ? null : `is #${known.number}, still open; nothing filed`;
   if (dryRun) {
     const undoes =
       guilty === null
         ? ""
-        : `, and would prepare a revert of #${guilty.number} and reopen ${guilty.tracked.map((n) => `#${n}`).join(", ")} as bug:blocked`;
+        : `, and would prepare a revert of #${guilty.number} and reopen ${guilty.tracked.map((n) => `#${n}`).join(", ")} ${guilty.held}`;
     return `${still ?? `would file "${title(broken)}" ${named}`}${undoes}`;
   }
   // why: a run that filed the bug and then failed a later step finds the bug open, and goes on
@@ -192,24 +194,40 @@ function openIssues() {
 
 // why: a revert is prepared only where the facts point at one merge nobody read: a single commit
 // since green, a test its diff reaches, and a bug the fast track sent to main.
-function fastTrackMerge(r, commits, broken) {
+function fastTrackMerge(r, commits, broken, bug) {
   if (commits.length !== 1 || !broken.some((t) => t.cls === "reach")) return null;
   const merged = api("GET", `commits/${r.head}/pulls`).find((p) => p.merged_at !== null);
   if (merged === undefined) return null;
-  const fixes = new Set([
-    ...(/^bug\/(\d+)$/.exec(merged.head.ref)?.slice(1) ?? []),
-    ...[...(merged.body ?? "").matchAll(CLOSES)].map((m) => m[1]),
-  ]);
-  const tracked = [...fixes].filter((n) =>
-    api("GET", `issues/${n}`).labels.some(
-      (l) => (typeof l === "string" ? l : l.name) === "fast-track",
-    ),
-  );
-  return tracked.length === 0 ? null : { ...merged, tracked };
+  const earlier = bug === undefined ? null : progress(bug, merged.number);
+  const kinds = closedBy(merged).map((n) => [n, kind(n, earlier?.requests ?? [])]);
+  const tracked = kinds.filter(([, k]) => k !== null).map(([n]) => n);
+  const requests = kinds.filter(([, k]) => k === "request").map(([n]) => n);
+  if (tracked.length === 0) return null;
+  return { ...merged, tracked, requests, earlier, held: held(tracked.length, requests.length) };
+}
+
+function closedBy(merged) {
+  const branch = /^bug\/(\d+)$/.exec(merged.head.ref)?.slice(1) ?? [];
+  return [...new Set([...branch, ...[...(merged.body ?? "").matchAll(CLOSES)].map((m) => m[1])])];
+}
+
+// why: reopening a request removes its `fast-track`, so a later run knows that request only
+// from the record an earlier run left, written before anything was reopened.
+function kind(n, recorded) {
+  if (recorded.includes(n)) return "request";
+  const labels = api("GET", `issues/${n}`).labels.map((l) => (typeof l === "string" ? l : l.name));
+  if (!labels.includes("fast-track")) return null;
+  return labels.includes("request:new") ? "request" : "bug";
+}
+
+// why: a request has no blocked label; with `fast-track` gone no unattended run builds it again.
+function held(all, requests) {
+  if (requests === 0) return "as bug:blocked";
+  return requests === all ? "off the fast track" : "as bug:blocked, a request off the fast track";
 }
 
 function undo(r, merged, bug) {
-  let state = progress(bug, merged.number);
+  let state = merged.earlier;
   if (state === null) {
     let pr;
     try {
@@ -242,9 +260,9 @@ function undo(r, merged, bug) {
     return `${ready}; recording it on #${bug} failed (${firstLine(error)}): run red-main again`;
   }
   if (failed.length > 0) {
-    return `${ready}; reopening ${failed.join(", ")} as bug:blocked failed: run red-main again, or do it by hand`;
+    return `${ready}; reopening ${failed.join(", ")} ${merged.held} failed: run red-main again, or do it by hand`;
   }
-  return `${ready}; ${merged.tracked.map((n) => `#${n}`).join(", ")} reopened as bug:blocked`;
+  return `${ready}; ${merged.tracked.map((n) => `#${n}`).join(", ")} reopened ${merged.held}`;
 }
 
 // why: what an earlier run did, as it recorded it on the filed bug in a comment of its own
@@ -255,14 +273,20 @@ function progress(bug, of) {
   for (const c of comments.toReversed()) {
     const m = MARK.exec(c.body ?? "");
     if (m === null || c.user?.login !== me || m[1] !== String(of)) continue;
-    return { id: c.id, pr: m[2], reopened: m[3] === "" ? [] : m[3].split(",") };
+    return {
+      id: c.id,
+      pr: m[2],
+      reopened: m[3] === "" ? [] : m[3].split(","),
+      requests: m[4]?.split(",") ?? [],
+    };
   }
   return null;
 }
 
 function record(bug, merged, state) {
   const reopened = state.reopened.map((n) => `#${n}`).join(", ") || "none yet";
-  const text = `red-main: the revert of #${merged.number} is #${state.pr}, for the maintainer to merge. Reopened as \`bug:blocked\`: ${reopened}.\n\n<!-- red-main revert-of=${merged.number} pr=${state.pr} reopened=${state.reopened.join(",")} -->\n\n${FOOTER}`;
+  const requests = merged.requests.length === 0 ? "" : ` requests=${merged.requests.join(",")}`;
+  const text = `red-main: the revert of #${merged.number} is #${state.pr}, for the maintainer to merge. Reopened ${merged.held.replace("bug:blocked", "`bug:blocked`")}: ${reopened}.\n\n<!-- red-main revert-of=${merged.number} pr=${state.pr} reopened=${state.reopened.join(",")}${requests} -->\n\n${FOOTER}`;
   if (state.id === null) {
     state.id = api("POST", `issues/${bug}/comments`, "-f", `body=${text}`).id;
   } else api("PATCH", `issues/comments/${state.id}`, "-f", `body=${text}`);
@@ -312,13 +336,20 @@ function revertPr(r, merged, bug) {
 function reopen(n, r, merged, pr) {
   const issue = api("GET", `issues/${n}`);
   if (issue.state !== "open") api("PATCH", `issues/${n}`, "-f", "state=open");
-  if (!issue.labels.some((l) => (typeof l === "string" ? l : l.name) === "bug:blocked")) {
+  const labels = issue.labels.map((l) => (typeof l === "string" ? l : l.name));
+  const request = merged.requests.includes(n);
+  if (request) {
+    if (labels.includes("fast-track")) api("DELETE", `issues/${n}/labels/fast-track`);
+  } else if (!labels.includes("bug:blocked")) {
     api("POST", `issues/${n}/labels`, "-f", "labels[]=bug:blocked");
   }
   const said = `Reopened: CI run ${r.id} on \`main\` failed right after its fix #${merged.number} merged.`;
   const comments = api("GET", `issues/${n}/comments`, "-f", "per_page=100");
   if (comments.some((c) => (c.body ?? "").startsWith(said))) return;
-  const text = `${said} The revert is #${pr}; this bug stays \`bug:blocked\` until the maintainer merges or closes it.\n\n${FOOTER}`;
+  const waits = request
+    ? "this request is off the fast track and waits for the maintainer."
+    : "this bug stays `bug:blocked` until the maintainer merges or closes it.";
+  const text = `${said} The revert is #${pr}; ${waits}\n\n${FOOTER}`;
   api("POST", `issues/${n}/comments`, "-f", `body=${text}`);
 }
 
