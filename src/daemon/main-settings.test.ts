@@ -150,7 +150,7 @@ describe("settings.get on a worker", () => {
       "android.emulator.gpu": {
         kind: "string",
         running: "swiftshader_indirect",
-        default: "auto",
+        default: "host-if-usable",
         inFile: true,
       },
       "capabilities.agent-device.command": {
