@@ -426,6 +426,29 @@ describe("AndroidDriver deviceTcp", () => {
     await leased.driver.deviceTcp?.release(emulator);
     const afterReclaim = await leased.driver.deviceTcp?.reverse(emulator, 5175, signal());
     expect(afterReclaim?.hostPort).toBe(47_000);
+
+    const offlineAtSweep = await driverWith([
+      avdPathExpectation("emulator-5586"),
+      {
+        match: adb(...onServer, "reverse", "--list"),
+        result: { code: 1, stderr: "error: device offline", stdout: "" },
+      },
+      {
+        match: adb(...onServer, "reverse", "--list"),
+        result: {
+          code: 0,
+          stderr: "",
+          stdout: "host-19 tcp:5173 tcp:47000\n",
+        },
+      },
+      {
+        match: adb(...onServer, "reverse", "--no-rebind", "tcp:5174", "tcp:47001"),
+        result: ok,
+      },
+    ]);
+    await offlineAtSweep.driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
+    const secondTry = await offlineAtSweep.driver.deviceTcp?.reverse(emulator, 5174, signal());
+    expect(secondTry?.hostPort).toBe(47_001);
   });
 });
 

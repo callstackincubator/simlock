@@ -190,6 +190,7 @@ export interface AndroidDeviceTcp extends DeviceTcp {
 
 export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): AndroidDeviceTcp {
   const held = new Map<string, Set<HeldPort>>();
+  const unreadLeased = new Map<string, Target>();
   const keep = (deviceId: string, entry: HeldPort): void => {
     const mine = held.get(deviceId) ?? new Set<HeldPort>();
     mine.add(entry);
@@ -197,6 +198,17 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
   };
   const heldPorts = (): Set<number> =>
     new Set([...held.values()].flatMap((mine) => [...mine].map((entry) => entry.port)));
+  const refreshUnreadLeased = async (): Promise<void> => {
+    if (unreadLeased.size === 0) return;
+    await Promise.all(
+      [...unreadLeased.entries()].map(async ([deviceId, device]) => {
+        const rules = await tunnelRules(options.runAdb, options.warn, device);
+        if (rules === undefined) return;
+        unreadLeased.delete(deviceId);
+        for (const { port } of rules) keep(deviceId, { port });
+      }),
+    );
+  };
   return {
     supports: () => true,
     supportsEmulatorPort: (device) => !device.physical,
@@ -260,6 +272,7 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       }
     },
     async release(device): Promise<void> {
+      unreadLeased.delete(device.deviceId);
       const mine = held.get(device.deviceId);
       if (mine === undefined) return;
       // why: Simlock removes no rule it did not set on a phone, so a port a rule there still points to stays reserved; a phone whose rules cannot be read keeps all its ports.
@@ -282,7 +295,12 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
             return;
           }
           if (!(await options.isOwn(device))) return;
-          const rules = (await tunnelRules(options.runAdb, options.warn, device)) ?? [];
+          const rules = await tunnelRules(options.runAdb, options.warn, device);
+          if (rules === undefined) {
+            if (leased) unreadLeased.set(device.deviceId, device);
+            return;
+          }
+          unreadLeased.delete(device.deviceId);
           for (const { deviceSide, port } of rules) {
             if (leased) keep(device.deviceId, { port });
             else {
@@ -297,6 +315,7 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       );
     },
     async reverse(device, devicePort): Promise<DeviceReverse> {
+      await refreshUnreadLeased();
       const listener = await listenInRange(options.listeners, heldPorts());
       const refuse = async (error: DeviceTcpError): Promise<never> => {
         await listener.close();
