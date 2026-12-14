@@ -447,3 +447,48 @@ describe("after a daemon restart the Redroid backend lists the containers labell
     expect(reality.processes).toEqual([]);
   });
 });
+
+describe("the health monitor sees a Redroid device as running only when its container runs and its serial is a device on simlock's server", () => {
+  it.each([
+    {
+      name: "a serial that is a device",
+      devices: `${SERIAL}\tdevice`,
+      connect: "",
+      expected: "running",
+      connected: false,
+    },
+    {
+      name: "a serial that dropped off and connects again",
+      devices: "",
+      connect: `connected to ${SERIAL}`,
+      expected: "running",
+      connected: true,
+    },
+    {
+      name: "a serial that dropped off and does not connect",
+      devices: "",
+      connect: `failed to connect to '${SERIAL}': Connection refused`,
+      expected: "stopped",
+      connected: true,
+    },
+    {
+      name: "a serial that is offline",
+      devices: `${SERIAL}\toffline`,
+      connect: "",
+      expected: "transitioning",
+      connected: false,
+    },
+  ])("$name is $expected", async ({ connect, connected, devices, expected }) => {
+    const runner = new AnsweringRunner((call) => {
+      if (call.startsWith("docker ps")) return { stdout: `${CONTAINER} running dev1 5700` };
+      if (call === "adb devices") return { stdout: `List of devices attached\n${devices}\n\n` };
+      if (call === `adb connect ${SERIAL}`) return { stdout: connect };
+      return {};
+    });
+
+    const reality = await backendOver(runner).listManaged();
+
+    expect(reality.devices.map((device) => device.runState)).toEqual([expected]);
+    expect(runner.calls.includes(`adb connect ${SERIAL}`)).toBe(connected);
+  });
+});
