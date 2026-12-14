@@ -1,7 +1,7 @@
 # Android driver
 
-Does: emulators in an owned AVD home behind Simlock's own adb server, and phones on the default adb server.
-Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md).
+Does: emulators in an owned AVD home behind Simlock's own adb server, Redroid containers on the operator's Docker engine behind the same server, and phones on the default adb server.
+Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md), [redroid](redroid/AGENTS.md).
 
 ## Rules
 
@@ -13,13 +13,14 @@ Containment:
 - The user's AVD home and devices.xml are only read, except `destroyLegacy` of an AVD the registry names (safety rule 1).
 - A stored port is not trusted after a restart (#52): `destroy` then stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, another path is left alone.
 - `listManaged` never lists `<root>/sources/`: a seed is never a device.
+- A Redroid container is outside the AVD home: its proof is the `simlock.instance` label ([redroid](redroid/AGENTS.md)).
 
 Simlock's adb server:
 
 - It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so surviving emulators reattach.
 - `drivers.android.adbServerPort` is never 5037.
 - The server is stopped by pid only, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`; an unreadable one kills nothing. `ADB_REJECT_KILL_SERVER=1` refuses its `kill-server`.
-- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
+- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open or a Redroid serial (`127.0.0.1:<port>`, 5700 to 5799) as a `device`, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
 - A server that cannot start is `AdbServerUnavailableError`: Android is skipped (`driver.adb-server-rejected`). No `adb` is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):

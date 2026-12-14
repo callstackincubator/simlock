@@ -21,6 +21,8 @@ import type { AndroidBackend } from "../backend.js";
 import type { RedroidDriverData } from "./device-data.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+
+export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -34,6 +36,7 @@ const PORT_FIRST = 5700;
 const PORT_LAST = 5799;
 const ADB_TIMEOUT_MS = 10_000;
 const BOOT_POLL_MS = 1_000;
+const PROBE_TIMEOUT_MS = 1_000;
 const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
 
 /** why: B29: the Redroid serials simlock's adb server lists as a connected `device`, so a daemon that stops leaves the server while one is up. */
@@ -151,7 +154,8 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
   async function freePort(): Promise<number> {
     const held = new Set((await docker.listAll()).map((row) => row.port));
     for (let port = PORT_FIRST; port <= PORT_LAST; port += 1) {
-      if (!held.has(port) && !(await options.tcpProbe.isListening(port))) return port;
+      if (!held.has(port) && !(await options.tcpProbe.isListening(port, PROBE_TIMEOUT_MS)))
+        return port;
     }
     throw new Error(`No free Redroid port in ${PORT_FIRST}-${PORT_LAST}`);
   }

@@ -14,7 +14,7 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
 - You hold a lease on a simulator or emulator. For a real phone, use `devicectl` or plain `adb`: see [Lease a real iPhone or Android phone](/simlock/docs/using-devices/lease-a-phone).
 - Simlock keeps its devices apart from your own, so a plain `xcrun simctl` or `adb` does not see the device you leased. `simlock simctl` and `simlock adb` point the real tools at Simlock's devices. They take the same arguments, print the same output and exit with the same code. On iOS, a worker set to Xcode's `default` device set is the exception: see [iOS device sets](/simlock/docs/concepts/ios-device-sets).
-- Take your device's id from the grant: `device.driverDeviceId` (UDID) on iOS, `device.address` (serial, such as `emulator-5556`) on Android.
+- Take your device's id from the grant: `device.driverDeviceId` (UDID) on iOS, `device.address` (serial, such as `emulator-5556`, or `127.0.0.1:5700` on a [Redroid](/simlock/docs/reference/configuration) device) on Android.
 
 ## Run a command
 
@@ -124,6 +124,7 @@ These would break a device behind Simlock's back, or hit every agent at once. `s
 | adb | `kill-server` | Disconnects every leased emulator. |
 | adb | `disconnect`, with or without an address | Drops other leases' emulators. (`adb shell echo disconnect` still runs.) |
 | adb | `emu kill`, `emu avd stop` | Stops a device Simlock thinks is running. |
+| adb, on a Redroid device | every `emu` command | The device is a container with no emulator console. |
 | adb | `emu avd snapshot`, except `list` | Can replace or delete the snapshot Simlock starts the device from. |
 | adb | any option before the subcommand except `-s`, `-t`, `-d`, `-e` | `-P`, `-H`, `-L` and others point adb at another server. |
 

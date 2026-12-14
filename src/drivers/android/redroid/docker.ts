@@ -1,6 +1,16 @@
 import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
 
-const DOCKER_TIMEOUT_MS = 60_000;
+/** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
+const DOCKER_TIMEOUT_MS: Readonly<Record<string, number>> = {
+  create: 30_000,
+  image: 30_000,
+  info: 10_000,
+  inspect: 30_000,
+  ps: 30_000,
+  rm: 30_000,
+  start: 30_000,
+  stop: 15_000,
+};
 
 /** why: I7: one row per container, the same for the port allocator and the device listing. */
 export const CONTAINER_LIST_FORMAT =
@@ -35,7 +45,7 @@ export class Docker {
       context === undefined ? args : ["--context", context, ...args],
       {
         env: host === undefined ? { ...baseEnv } : { ...baseEnv, DOCKER_HOST: host },
-        timeoutMs: DOCKER_TIMEOUT_MS,
+        timeoutMs: DOCKER_TIMEOUT_MS[args[0] ?? ""] ?? 30_000,
       },
     );
   }

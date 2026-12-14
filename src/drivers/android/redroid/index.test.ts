@@ -264,6 +264,60 @@ describe("a Redroid boot goes on through an adb connect that failed and a device
   });
 });
 
+describe("every Redroid engine and probe call carries the bound of I7", () => {
+  it("bounds info at 10 s, create, start, inspect, ps and the image check at 30 s, stop at 15 s, rm at 30 s, each adb call at 10 s and the port probe at 1 s", async () => {
+    const probed: (number | undefined)[] = [];
+    class RecordingProbe extends FakeTcpProbe {
+      override async isListening(port: number, timeoutMs?: number): Promise<boolean> {
+        probed.push(timeoutMs);
+        return await super.isListening(port);
+      }
+    }
+    const runner = new AnsweringRunner((call) =>
+      call.startsWith("docker inspect")
+        ? { stdout: "running 0 sha256:aa" }
+        : call.endsWith("getprop sys.boot_completed")
+          ? { stdout: "1\n" }
+          : call.startsWith("docker info")
+            ? { stdout: "linux aarch64" }
+            : {},
+    );
+    const backend = backendOver(runner, new RecordingProbe());
+
+    const created = await backend.provision(spec);
+    await backend.makeReady(created as VirtualDriverDevice, { mode: "full", purpose: "prepare" });
+    await backend.listCatalog();
+    await backend.listManaged();
+    await backend.check?.();
+    await backend.destroy(created as VirtualDriverDevice);
+
+    const bound = (prefix: string): (number | undefined)[] =>
+      [...runner.timeouts].filter(([call]) => call.startsWith(prefix)).map(([, ms]) => ms);
+    expect({
+      adb: [...new Set(bound("adb "))],
+      create: bound("docker create"),
+      imageInspect: [...new Set(bound("docker image inspect"))],
+      info: bound("docker info"),
+      inspect: bound("docker inspect"),
+      ps: [...new Set(bound("docker ps"))],
+      rm: bound("docker rm"),
+      start: bound("docker start"),
+      stop: bound("docker stop"),
+    }).toStrictEqual({
+      adb: [10_000],
+      create: [30_000],
+      imageInspect: [30_000],
+      info: [10_000],
+      inspect: [30_000],
+      ps: [30_000],
+      rm: [30_000],
+      start: [30_000],
+      stop: [15_000],
+    });
+    expect([...new Set(probed)]).toStrictEqual([1_000]);
+  });
+});
+
 describe("a Redroid port is taken only when nothing holds it", () => {
   const psRow = (name: string, port: number) => `${name} running other${port} ${port}`;
 
@@ -328,12 +382,19 @@ describe("a Redroid port is taken only when nothing holds it", () => {
 /** why: answers each call from the test's own function, so a boot of many polls needs no script of its length. */
 class AnsweringRunner implements ProcessRunner {
   readonly calls: string[] = [];
+  /** why: the bound each call carried, by the call's own text. */
+  readonly timeouts = new Map<string, number | undefined>();
 
   constructor(private readonly answer: (call: string) => Partial<ProcessResult>) {}
 
-  async run(command: string, args: readonly string[]): Promise<ProcessResult> {
+  async run(
+    command: string,
+    args: readonly string[],
+    options?: { readonly timeoutMs?: number },
+  ): Promise<ProcessResult> {
     const call = `${command === "/sdk/adb" ? "adb" : command} ${args.join(" ")}`;
     this.calls.push(call);
+    this.timeouts.set(call, options?.timeoutMs);
     return { code: 0, stderr: "", stdout: "", ...this.answer(call) };
   }
 
