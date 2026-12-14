@@ -143,7 +143,17 @@ export class AcquisitionSpecResolver {
     if (request.backend !== undefined) return [request.backend];
     const running = this.options.catalog.backends(request.platform);
     const named = running.filter((id) => options.requires?.includes(id) === true);
-    return named.length === 0 ? running : named;
+    const narrowed = named.length === 0 ? running : named;
+    if (request.imageTag === undefined) return narrowed;
+    const taking = narrowed.filter((id) =>
+      this.options.catalog.backendTakesImageTags(request.platform, id),
+    );
+    if (taking.length > 0) return taking;
+    const [dropped] = narrowed;
+    if (dropped === undefined) return narrowed;
+    throw new BadDeviceRequestError(
+      `${request.platform} lease requests do not take an image tag on ${dropped}`,
+    );
   }
 
   async #resolveOn(

@@ -53,6 +53,7 @@ export interface LeaseExpirer {
 export interface CatalogReader {
   /** why: the running backends of a platform's driver in the operator's order; each one's id is a device tag (ADR 0102). */
   backends(platform: Platform): readonly string[];
+  backendTakesImageTags(platform: Platform, backend: string): boolean;
   listCatalog(
     platform?: Platform,
     options?: { readonly fresh?: boolean; readonly backend?: string },

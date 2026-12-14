@@ -151,6 +151,8 @@ export interface FakeDriverOptions {
   readonly backends?: readonly FakeDriverBackend[];
   /** why: the ids of backends taken off the operator's list that records still name, as a platform driver loads them. */
   readonly drainedBackends?: readonly string[];
+  /** why: false for a backend that takes no image tag; see `FakeDriverBackend.imageTags`. */
+  readonly imageTags?: boolean;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
@@ -197,6 +199,7 @@ export class FakeDriver implements Driver {
   readonly #backend: string | undefined;
   readonly #backendFakes: ReadonlyMap<string, FakeDriver>;
   readonly #drainedBackends: readonly string[];
+  readonly #takesImageTags: boolean;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -250,6 +253,7 @@ export class FakeDriver implements Driver {
     this.#mode = options.mode;
     this.#backend = options.backend;
     this.#drainedBackends = options.drainedBackends ?? [];
+    this.#takesImageTags = options.imageTags !== false;
     const { backends = [], ...single } = options;
     this.#backendFakes = new Map(
       backends.map(({ id, ...catalog }) => [
@@ -796,6 +800,11 @@ export class FakeDriver implements Driver {
   backends(): readonly string[] {
     if (this.#backendFakes.size > 0) return [...this.#backendFakes.keys()];
     return this.#backend === undefined ? [] : [this.#backend];
+  }
+
+  backendTakesImageTags(backend: string): boolean {
+    const own = this.#backendFakes.get(backend);
+    return own === undefined ? this.#takesImageTags : own.#takesImageTags;
   }
 
   drainedBackends(): readonly string[] {

@@ -406,6 +406,9 @@ export interface Driver {
 
   /** why: ADR 0102 §5: the ids of backends the operator took off the list while records name them, loaded for cleanup only; they make no devices and are in no catalog. */
   drainedBackends?(): readonly string[];
+
+  /** why: whether a lease request may name an image tag on this running backend; a driver that leaves it out takes tags on every backend. */
+  backendTakesImageTags?(backend: string): boolean;
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,

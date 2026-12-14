@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: android backends", () => {
@@ -216,10 +217,11 @@ describe("Dispatcher: android backends", () => {
       );
 
       if ("dropped" in row) {
-        await expect(request, JSON.stringify(row)).rejects.toMatchObject({
-          code: "BAD_REQUEST",
-          message: `android lease requests do not take an image tag on ${row.dropped}`,
-        });
+        const refusal = await request.catch((error: unknown) => error);
+        expect(classifyError(refusal), JSON.stringify(row)).toBe("BAD_REQUEST");
+        expect((refusal as Error).message, JSON.stringify(row)).toBe(
+          `android lease requests do not take an image tag on ${row.dropped}`,
+        );
       } else {
         expect((await request).device.spec.backend, JSON.stringify(row)).toBe(row.expected);
       }

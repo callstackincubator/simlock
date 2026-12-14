@@ -262,6 +262,11 @@ export class DriverCatalog {
     return this.#drivers.get(platform)?.backends?.() ?? [];
   }
 
+  /** why: ADR 0102 §4: whether a lease request may name an image tag on a running backend of the platform. */
+  backendTakesImageTags(platform: Platform, backend: string): boolean {
+    return this.#drivers.get(platform)?.backendTakesImageTags?.(backend) ?? true;
+  }
+
   /** why: the backends of a platform's driver that are loaded for cleanup only, whose idle devices startup deletes. */
   drainedBackends(platform: Platform): readonly string[] {
     return this.#drivers.get(platform)?.drainedBackends?.() ?? [];
