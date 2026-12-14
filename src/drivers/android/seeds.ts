@@ -38,7 +38,8 @@ import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
-import { HostGpuRefused, judgeRendererLog, refusalOfFirstBoot, type HostGpu } from "./host-gpu.js";
+import { EmulatorExitedError } from "./emulator-failures.js";
+import { HOST_GPU_HINT, HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -101,10 +102,17 @@ function savedKindOf(config: string):
   };
 }
 
-/** why: ADR 0120 §5: what a make does around its first boot: `failed` turns a boot that ended badly into the make's refusal, `ready` runs once that boot is ready. */
+/** why: I3: a seed boot under the host GPU that exits or runs out of time says, after its own error, which setting turns the GPU off; the error keeps its type and cause, so a caller that tests for either still does. */
+function nameHostGpuSetting(error: unknown): void {
+  if (error instanceof BootTimeoutError || error instanceof EmulatorExitedError) {
+    error.message = `${error.message}\n${HOST_GPU_HINT}`;
+  }
+}
+
+/** why: ADR 0120 §5: what a make does around its first boot: `trial` has the boot watched for the adapter its log names, `ready` runs once that boot is ready. */
 interface FirstBoot {
-  readonly failed?: (error: unknown) => Error | undefined;
-  readonly ready: (booted: AndroidDriverData) => Promise<void> | void;
+  readonly trial?: AdapterTrial;
+  readonly ready?: () => void;
 }
 
 interface SeedMakeRequest {
@@ -1025,14 +1033,7 @@ export class Seeds {
       return await this.#makeSeedUnder(
         request,
         { headless, gpu: "host" },
-        {
-          failed: (error) => refusalOfFirstBoot(error, this.#bootTimeoutMs),
-          ready: async (booted) => {
-            const verdict = judgeRendererLog(await this.#emulator.rendererLog(booted));
-            if (!verdict.usable) throw new HostGpuRefused(verdict.reason, []);
-            this.#hostGpu.record(version, true, verdict.detail);
-          },
-        },
+        { trial: { onUsable: (adapter) => this.#hostGpu.record(version, true, adapter) } },
       );
     } catch (error: unknown) {
       if (!(error instanceof HostGpuRefused)) throw error;
@@ -1041,9 +1042,7 @@ export class Seeds {
     return await this.#makeSeedUnder(
       request,
       { headless, gpu: "auto" },
-      {
-        ready: () => this.#hostGpu.record(version, false, refused.reason, refused.output),
-      },
+      { ready: () => this.#hostGpu.record(version, false, refused.reason, refused.output) },
     );
   }
 
@@ -1128,6 +1127,9 @@ export class Seeds {
       return { configHash, folder, sourceId };
     } catch (error: unknown) {
       if (await this.#removeAfterFailure(folder)) this.#sources.remove(sourceId);
+      if (!signal.aborted && graphics.gpu === "host" && this.#hostGpu.ifUsable) {
+        nameHostGpuSetting(error);
+      }
       // why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short.
       throw signal.aborted ? signal.reason : error;
     } finally {
@@ -1162,9 +1164,9 @@ export class Seeds {
         "first boot",
         booted,
         signal,
-        firstBoot?.failed,
+        firstBoot?.trial,
       );
-      await firstBoot?.ready(booted);
+      firstBoot?.ready?.();
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "sync"], {
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
@@ -1225,13 +1227,11 @@ export class Seeds {
     boot: string,
     booted: AndroidDriverData,
     signal?: AbortSignal,
-    refusal?: (error: unknown) => Error | undefined,
+    trial?: AdapterTrial,
   ): ReturnType<Emulator["start"]> {
     try {
-      return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal);
+      return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal, trial);
     } catch (error: unknown) {
-      const refused = refusal?.(error);
-      if (refused !== undefined) throw refused;
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
         sourceId,

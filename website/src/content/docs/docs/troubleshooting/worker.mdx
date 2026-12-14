@@ -180,6 +180,7 @@ Two Android warnings in the daemon log explain slow or failed boots:
 | No hardware acceleration. This is the first thing to check. | Run `emulator -accel-check`. Anything but `... is installed and usable` means acceleration is off. See [Install on Linux](/simlock/docs/getting-started/linux) or [Install on Windows](/simlock/docs/getting-started/windows). |
 | The emulator is too old for the options Simlock starts it with. `simlock doctor` reports it. | Run `sdkmanager --install emulator`. |
 | An emulator too old to know `-crash-report-mode never`. Simlock passes that option only to an emulator whose `emulator -help` lists it, so a crash dump from an earlier run can open a dialog that holds the boot. | Update the emulator with `sdkmanager --install emulator`. |
+| The host GPU. With `android.emulator.gpu` at its default, a seed boot that exits or runs out of time after the emulator named a GPU fails with the boot's own error and the sentence `If the host GPU is the cause, set android.emulator.gpu to auto.` The check cannot tell a driver that fails while drawing from another cause. | Set `android.emulator.gpu` to `auto` (`simlock config set android.emulator.gpu auto`), then lease again. If the same boot still fails, the GPU was not the cause: check acceleration, above. |
 
 ## An Android device drops off adb
 
@@ -218,7 +219,7 @@ This does not cover physical phones: they use the machine's normal adb, not Siml
 
 **Symptom.** `simlock doctor` prints `Warning [android] host-gpu-not-usable`, and Android emulators on this worker draw on the CPU. An emulator whose screen changes can use several CPU cores.
 
-**Cause.** With `android.emulator.gpu` at its default, `host-if-usable`, Simlock boots the first emulator of a kind under the host GPU once. The GPU was not used if the emulator exited, did not finish booting in time, named no renderer, chose another mode, or drew with a software renderer such as SwiftShader. The message gives the emulator version and the reason. Simlock keeps the answer for that version and window setting, and checks again when either changes.
+**Cause.** With `android.emulator.gpu` at its default, `host-if-usable`, Simlock starts the first emulator of a kind under the host GPU and reads the graphics adapter its log names, about a second after the start. The GPU was not used if the adapter is a software renderer such as SwiftShader or Apple Software Renderer, is empty or `N/A`, or the emulator exited or named none within 30 seconds. The message gives the emulator version and the reason. Simlock stops that emulator, makes the seed again with `auto`, and keeps the answer for that version and window setting. It checks again when either changes. If the emulator's wording changes, no adapter is found and the worker draws in software.
 
 **Fix.** Set `android.emulator.gpu` to `host` to use the GPU anyway, or to `auto` to stop the warning. See [Change a setting](/simlock/docs/worker/change-a-setting#run-android-emulators-without-a-window).
 

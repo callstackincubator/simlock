@@ -1,6 +1,5 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Graphics } from "./avd-config.js";
-import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator-failures.js";
 import type { AndroidHostGpuTable, HostGpuRow } from "./source-data.js";
 
 /** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
@@ -14,10 +13,20 @@ const SOFTWARE_ADAPTERS = [
   "lavapipe",
   "softpipe",
   "microsoft basic render",
+  "software renderer",
 ];
-/** why: the line the emulator prints when its `-port` setup fails (a console port another process holds), found in the emulator binaries of 37.2.13; that exit says nothing of the GPU. */
-const PORT_HELD = "It seems too many emulator instances are running on this machine. Aborting.";
 const TRANSLATOR_PREFIX = "Android Emulator OpenGL ES Translator (";
+
+/** why: ADR 0120 §5: the emulator names its graphics adapter within about a second of its start (0.7 to 2.9 s measured, 37.2.13 on an M1 Pro); 30 s is a first value, decided for the maintainer, that waits out a slow or busy host and still ends a trial whose log never names one (its wording changed) well before the boot timeout. */
+const ADAPTER_WATCH_LIMIT_MS = 30_000;
+
+/** why: I3: what a make says after the boot of a seed under the host GPU exits or runs out of time, since the emulator's own error rarely names the GPU. */
+export const HOST_GPU_HINT = "If the host GPU is the cause, set android.emulator.gpu to auto.";
+
+/** why: ADR 0120 §5: the watch never outlasts the boot's own time limit. */
+export function adapterWatchLimit(bootTimeoutMs: number): number {
+  return Math.min(ADAPTER_WATCH_LIMIT_MS, bootTimeoutMs);
+}
 
 /** why: ADR 0120 §5: the answer of a host GPU check, as `doctor` and the daemon log name it. */
 export interface HostGpuCheckedDiagnostic {
@@ -29,15 +38,14 @@ export interface HostGpuCheckedDiagnostic {
   readonly output?: readonly string[];
 }
 
-/** why: what the trial reads of the emulator's log (I3): the renderer it last selected for GLES, and every adapter it named, in order. */
-export interface RendererLog {
-  readonly adapters: readonly string[];
-  readonly glesMode: string | undefined;
-}
-
 export type HostGpuVerdict =
   | { readonly usable: true; readonly detail: string }
   | { readonly usable: false; readonly reason: string };
+
+/** why: what the trial boot tells its make while the emulator runs: the host GPU named by its log is usable, so the answer is recorded at once and the boot goes on. */
+export interface AdapterTrial {
+  readonly onUsable: (adapter: string) => void;
+}
 
 /** why: S2 keys an answer by the first line of `emulator -version` up to its build id, so a rebuild of one version keeps its answer. */
 function hostGpuVersionKey(version: string): string {
@@ -46,37 +54,31 @@ function hostGpuVersionKey(version: string): string {
   return (buildId < 0 ? firstLine : firstLine.slice(0, buildId)).slice(0, VERSION_KEY_MAX_LENGTH);
 }
 
-/** why: I3: what the emulator's log says of its renderer; the last `gles_mode_selected` and every adapter line count, the vendor line before the adapter's is skipped. */
-export function readRendererLog(log: string): RendererLog {
-  const modes = [...log.matchAll(/gles_mode_selected:(\S+)/g)];
-  const adapters = [...log.matchAll(/^.*?Graphics Adapter (?!Vendor )(.+)$/gm)];
-  return {
-    adapters: adapters.map(([, name = ""]) => {
-      const adapter = name.trim();
-      return adapter.startsWith(TRANSLATOR_PREFIX) && adapter.endsWith(")")
-        ? adapter.slice(TRANSLATOR_PREFIX.length, -1)
-        : adapter;
-    }),
-    glesMode: modes.at(-1)?.[1],
-  };
+/** why: I3: the first `Graphics Adapter <name>` line of the emulator's log, without its translator wrapper; `undefined` while there is none. The vendor line before it is skipped, and a line without its newline is still being written, unless `whole` is false because nothing writes any more. */
+export function adapterOf(log: string, whole: boolean): string | undefined {
+  const line = whole
+    ? /^.*?Graphics Adapter(?:[ \t]+(?!Vendor\b)(.*?))?[ \t]*\r?\n/m
+    : /^.*?Graphics Adapter(?:[ \t]+(?!Vendor\b)(.*?))?[ \t]*\r?$/m;
+  const match = line.exec(log);
+  if (match === null) return undefined;
+  const adapter = (match[1] ?? "").trim();
+  return adapter.startsWith(TRANSLATOR_PREFIX) && adapter.endsWith(")")
+    ? adapter.slice(TRANSLATOR_PREFIX.length, -1)
+    : adapter;
 }
 
-/** why: ADR 0120 §5: the host GPU is usable when the boot is ready, the log says the host was selected for GLES and none of the adapters it names is a software renderer. */
-export function judgeRendererLog(log: RendererLog): HostGpuVerdict {
-  const { adapters, glesMode } = log;
-  if (glesMode === undefined)
-    return { reason: "the emulator's log names no renderer", usable: false };
-  if (glesMode !== "host") return { reason: `the emulator chose ${glesMode}`, usable: false };
-  const software = adapters.find((adapter) =>
-    SOFTWARE_ADAPTERS.some((name) => adapter.toLowerCase().includes(name)),
-  );
-  if (software !== undefined) {
-    return { reason: `the emulator drew with ${software}`, usable: false };
+/** why: ADR 0120 §5: the host GPU is usable when the adapter the emulator names is a name and no software renderer. */
+export function judgeAdapter(adapter: string): HostGpuVerdict {
+  if (adapter === "" || adapter.toUpperCase() === "N/A") {
+    return { reason: "the emulator's log names no graphics adapter", usable: false };
   }
-  return { detail: adapters.at(-1) ?? "host", usable: true };
+  if (SOFTWARE_ADAPTERS.some((name) => adapter.toLowerCase().includes(name))) {
+    return { reason: `the emulator drew with ${adapter}`, usable: false };
+  }
+  return { detail: adapter, usable: true };
 }
 
-/** why: ADR 0120 §5: the first boot of a trial that says the host GPU does not work; the make is made again under `auto`. */
+/** why: ADR 0120 §5: the trial boot says the host GPU does not work; the emulator is stopped and the make starts again under `auto`. */
 export class HostGpuRefused extends Error {
   constructor(
     readonly reason: string,
@@ -87,34 +89,7 @@ export class HostGpuRefused extends Error {
   }
 }
 
-/** why: ADR 0120 §5: only a boot that exits or runs out of time says anything of the GPU; any other error (a console port another emulator holds, an AVD path of another AVD) is the make's own. */
-export function refusalOfFirstBoot(
-  error: unknown,
-  bootTimeoutMs: number,
-): HostGpuRefused | undefined {
-  const ending = (lines: readonly string[]) =>
-    `its log ends: ${lines.at(-1) ?? "(the emulator's log could not be read)"}`;
-  if (error instanceof EmulatorExitedError) {
-    if (error.logLines.some((line) => line.includes(PORT_HELD))) return undefined;
-    return new HostGpuRefused(
-      cutDetail(
-        `the emulator exited (${error.termination}) before it booted; ${ending(error.logLines)}`,
-      ),
-      error.logLines,
-    );
-  }
-  if (error instanceof EmulatorBootTimeoutError) {
-    return new HostGpuRefused(
-      cutDetail(
-        `the first boot did not finish within ${String(bootTimeoutMs)} ms; ${ending(error.logLines)}`,
-      ),
-      error.logLines,
-    );
-  }
-  return undefined;
-}
-
-function cutDetail(text: string): string {
+export function cutDetail(text: string): string {
   return text.slice(0, DETAIL_MAX_LENGTH);
 }
 
@@ -137,6 +112,11 @@ export class HostGpu {
 
   get headless(): boolean {
     return this.#options.configured.headless;
+  }
+
+  /** why: I3: only a worker on `host-if-usable` names `android.emulator.gpu` in the error of a seed boot; an operator's own `host` gets none. */
+  get ifUsable(): boolean {
+    return this.#options.configured.gpu.trim() === HOST_IF_USABLE;
   }
 
   /** why: the graphics the worker's settings ask for now; `undefined` when the mode is `host-if-usable` and no answer exists yet, so no seed is current and the next make is the trial. */

@@ -24,15 +24,17 @@ import { emulatorHelpListing, writeSeedFiles } from "./test-seed-harness.js";
  * `runner()` is one daemon process's view of it -- the driver keeps its port reservations per
  * runner, as a real daemon keeps them per process.
  *
- * Two behaviours are the real tools', not Simlock's. An emulator told to take a console port
- * another one holds exits at once: `emulator -help` (36.1.9) says that "if any of these ports
- * is already used, the emulator will fail to start". And a serial is answered by whichever
- * emulator is listening on its port.
+ * A serial is answered by whichever emulator is listening on its port, as the real tools do. An
+ * emulator told to take a console port another one holds never gets ready there, and its log
+ * is its own: emulator 37.2.13 was measured to keep running, unreachable on that port or bound
+ * elsewhere, and to name its GPU in its log all the same.
  */
 /** why: what one `emulator -avd` launch does: the text its log file holds, and whether it boots (the default), exits at once or never gets ready. */
 export interface LaunchBehaviour {
   readonly ends?: "boots" | "dies" | "exits" | "hangs";
   readonly log?: string;
+  /** why: text the emulator writes to its log later, once `when` is settled: a line it prints while its boot still runs. */
+  readonly later?: { readonly text: string; readonly when: Promise<unknown> };
 }
 
 export class EmulatorHost {
@@ -227,24 +229,22 @@ export class EmulatorHost {
     });
     const launched = this.#launched(args, options);
     const { ends } = launched;
-    let { written } = launched;
+    const { written } = launched;
     const boots = ends === "boots" || ends === "dies";
     const bound = boots && !this.#listening.has(port);
+    const stalls = ends === "hangs" || (boots && !bound);
     const pid = this.#nextPid++;
     if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
     if (bound) {
       this.#bind(port, avdName, pid, ends === "dies", () =>
         exit({ code: 0, stderr: "", stdout: "" }),
       );
-    } else if (boots) {
-      written = this.#refusalLogged(written, options);
-      exit({ code: 1, stderr: HELD_PORT_REFUSAL, stdout: "" });
     }
     return {
       // why: Killing an emulator that never bound must not stop the one that did.
       kill: () => {
         if (bound && this.#listening.get(port) === avdName) this.#exit(port);
-        if (ends === "hangs") exit({ code: null, signal: "SIGKILL", stderr: "", stdout: "" });
+        if (stalls) exit({ code: null, signal: "SIGKILL", stderr: "", stdout: "" });
       },
       pid,
       stderr: emptyLines(),
@@ -265,29 +265,26 @@ export class EmulatorHost {
     if (dies) this.#dying.add(port);
   }
 
-  /** why: the real emulator prints the refusal of a held console port to its own log, which a failed boot quotes. */
-  #refusalLogged(written: Promise<void>, options: ProcessRunOptions | undefined): Promise<void> {
-    if (typeof options?.stdio !== "object") return written;
-    const { file } = options.stdio;
-    const logged = written.then(
-      async () =>
-        await this.filesystem.writeFileInPlace(file, `${HELD_PORT_REFUSAL}\n`, { mode: 0o600 }),
-    );
-    this.#logWrites.push(logged);
-    return logged;
-  }
-
   /** why: what this launch does and the write of the log it leaves, which a wait on the handle outlasts. */
   #launched(
     args: readonly string[],
     options: ProcessRunOptions | undefined,
   ): { readonly ends: NonNullable<LaunchBehaviour["ends"]>; readonly written: Promise<void> } {
     const behaviour = this.launchBehaviour(args);
+    const file = typeof options?.stdio === "object" ? options.stdio.file : undefined;
     const written =
-      behaviour.log !== undefined && typeof options?.stdio === "object"
-        ? this.filesystem.writeFileInPlace(options.stdio.file, behaviour.log, { mode: 0o600 })
+      behaviour.log !== undefined && file !== undefined
+        ? this.filesystem.writeFileInPlace(file, behaviour.log, { mode: 0o600 })
         : Promise.resolve();
     this.#logWrites.push(written);
+    const { later } = behaviour;
+    if (later !== undefined && file !== undefined) {
+      void later.when.then(async () => {
+        await written;
+        const before = await this.filesystem.readFile(file);
+        await this.filesystem.writeFileInPlace(file, before + later.text, { mode: 0o600 });
+      });
+    }
     return { ends: behaviour.ends ?? "boots", written };
   }
 
@@ -352,10 +349,6 @@ export class RecordingRunner implements ProcessRunner {
     return this.inner.spawnStreaming(...args);
   }
 }
-
-/** why: the one line the emulator (37.2.13) prints when its `-port` setup fails, as `host-gpu.ts` reads it. */
-const HELD_PORT_REFUSAL =
-  "It seems too many emulator instances are running on this machine. Aborting.";
 
 const ADB_ANSWERS = new Map([
   ["shell getprop sys.boot_completed", "1\n"],

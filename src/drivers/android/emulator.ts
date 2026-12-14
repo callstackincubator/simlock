@@ -18,9 +18,10 @@ import { GRPC_PORT_OFFSET } from "./console-ports.js";
 import type { AndroidDriverData } from "./data.js";
 import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
 import { readRecordedGraphics, type Graphics } from "./avd-config.js";
-import { readRendererLog, type HostGpu, type RendererLog } from "./host-gpu.js";
+import { AdapterWatch } from "./adapter-watch.js";
+import { adapterWatchLimit, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
-import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator-failures.js";
+import { EmulatorExitedError } from "./emulator-failures.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { emulatorHelpLists } from "./sdk-paths.js";
 
@@ -242,12 +243,12 @@ export class Emulator {
     }
   }
 
-  /** why: ADR 0120 §5: the renderer the booted emulator's own log names; a log that cannot be read names none. */
-  async rendererLog(data: AndroidDriverData): Promise<RendererLog> {
+  /** why: the whole log, `undefined` when it cannot be read: the trial reads it again and again while the emulator runs. */
+  async #readLog(logPath: string): Promise<string | undefined> {
     try {
-      return readRendererLog(await this.#options.filesystem.readFile(this.#logPath(data)));
+      return await this.#options.filesystem.readFile(logPath);
     } catch {
-      return { adapters: [], glesMode: undefined };
+      return undefined;
     }
   }
 
@@ -373,10 +374,9 @@ export class Emulator {
   async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
     if (!(error instanceof BootTimeoutError)) return error;
     const logLines = await this.#logLines(logPath);
-    return new EmulatorBootTimeoutError(
+    return new BootTimeoutError(
       data.avdName,
       `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${logLines.join("\n")}`,
-      logLines,
     );
   }
 
@@ -421,6 +421,7 @@ export class Emulator {
     launchArgs: readonly string[],
     fromSnapshot: boolean,
     signal?: AbortSignal,
+    trial?: AdapterTrial,
   ): Promise<ProcessHandle> {
     const startedAt = this.#options.clock.now();
     const logPath = this.#logPath(data);
@@ -473,8 +474,27 @@ export class Emulator {
     exited.catch(() => undefined);
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
+    // why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one.
+    const watch =
+      trial === undefined
+        ? undefined
+        : new AdapterWatch({
+            clock: this.#options.clock,
+            delay: (milliseconds, abort) => this.#options.adbTools.delay(milliseconds, abort),
+            limitMs: adapterWatchLimit(this.#options.bootTimeoutMs),
+            readLog: () => this.#readLog(logPath),
+            signal,
+            startedAt,
+            tail: () => this.#logLines(logPath),
+            trial,
+          });
+    const refusal = watch?.run(() => waiting);
+    refusal?.catch(() => undefined);
     try {
-      await Promise.race([readiness, exited]);
+      await Promise.race(
+        refusal === undefined ? [readiness, exited] : [readiness, exited, refusal],
+      );
+      await watch?.conclude(undefined);
     } catch (error: unknown) {
       waiting = false;
       const cause = await this.#causeOf(error, exitResult, data, logPath);
@@ -483,6 +503,7 @@ export class Emulator {
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
       if (signal?.aborted === true) throw signal.reason;
+      await watch?.conclude(cause);
       throw await this.#withLogTail(cause, data, logPath);
     }
     waiting = false;

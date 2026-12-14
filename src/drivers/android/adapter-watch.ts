@@ -1,0 +1,100 @@
+import type { Clock } from "../../ports/clock/index.js";
+import { BootTimeoutError } from "../../driver-api/index.js";
+import { EmulatorExitedError } from "./emulator-failures.js";
+import {
+  adapterOf,
+  cutDetail,
+  HostGpuRefused,
+  judgeAdapter,
+  type AdapterTrial,
+} from "./host-gpu.js";
+
+/** why: the emulator prints its adapter within a second or so of its start; a quarter of a second finds it soon without reading the log on every turn. */
+const ADAPTER_POLL_MS = 250;
+
+interface AdapterWatchOptions {
+  readonly clock: Clock;
+  readonly delay: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+  readonly limitMs: number;
+  /** why: the whole log, `undefined` when it cannot be read. */
+  readonly readLog: () => Promise<string | undefined>;
+  readonly signal: AbortSignal | undefined;
+  readonly startedAt: number;
+  /** why: the last lines of the log, for a reason and the `output` of a diagnostic. */
+  readonly tail: () => Promise<readonly string[]>;
+  readonly trial: AdapterTrial;
+}
+
+/** why: ADR 0120 §5, I3: the trial boot of a host GPU check. The first whole `Graphics Adapter` line of the emulator's log decides: a GPU is recorded at once and the boot goes on, anything else (a software name, no name, an exit before the line, no line within the limit) refuses with `HostGpuRefused`. Any other end of the boot is the boot's own error and decides nothing. */
+export class AdapterWatch {
+  readonly #options: AdapterWatchOptions;
+  #decided = false;
+
+  constructor(options: AdapterWatchOptions) {
+    this.#options = options;
+  }
+
+  /** why: polls the log while the boot is `active`; it never settles when the boot goes on, and rejects with the refusal when the trial says the GPU does not work. */
+  async run(active: () => boolean): Promise<never> {
+    const { clock, delay, limitMs, readLog, signal, startedAt } = this.#options;
+    while (active() && !this.#decided && signal?.aborted !== true) {
+      const adapter = adapterOf((await readLog()) ?? "", true);
+      if (this.#decided) break;
+      if (adapter !== undefined) {
+        this.#decide(adapter);
+        break;
+      }
+      const left = limitMs - (clock.now() - startedAt);
+      if (left <= 0) await this.#refuseNoAdapter(`within ${String(limitMs)} ms`);
+      await delay(Math.min(ADAPTER_POLL_MS, left), signal);
+    }
+    return await new Promise<never>(() => undefined);
+  }
+
+  /** why: the boot ended (`cause`, or `undefined` when it is ready): the log is read once more, since the emulator may have written its line just before it exited; no line is a refusal after an exit, a timeout or a ready boot, and any other error is the boot's own. */
+  async conclude(cause: unknown): Promise<void> {
+    if (this.#decided) return;
+    const exited = cause instanceof EmulatorExitedError;
+    if (cause !== undefined && !exited && !(cause instanceof BootTimeoutError)) return;
+    const adapter = adapterOf((await this.#options.readLog()) ?? "", false);
+    if (this.#decided) return;
+    if (adapter !== undefined) return this.#decide(adapter);
+    if (exited) {
+      this.#decided = true;
+      throw new HostGpuRefused(
+        cutDetail(
+          `the emulator exited (${cause.termination}) before it named a graphics adapter; ${this.#ending(cause.logLines)}`,
+        ),
+        cause.logLines,
+      );
+    }
+    await this.#refuseNoAdapter(
+      cause === undefined
+        ? "by the time its boot was ready"
+        : `within ${String(this.#options.limitMs)} ms`,
+    );
+  }
+
+  #decide(adapter: string): void {
+    this.#decided = true;
+    const verdict = judgeAdapter(adapter);
+    if (verdict.usable) {
+      this.#options.trial.onUsable(verdict.detail);
+      return;
+    }
+    throw new HostGpuRefused(cutDetail(verdict.reason), []);
+  }
+
+  async #refuseNoAdapter(when: string): Promise<never> {
+    this.#decided = true;
+    const lines = await this.#options.tail();
+    throw new HostGpuRefused(
+      cutDetail(`the emulator's log named no graphics adapter ${when}; ${this.#ending(lines)}`),
+      lines,
+    );
+  }
+
+  #ending(lines: readonly string[]): string {
+    return `its log ends: ${lines.at(-1) ?? "(its log is empty)"}`;
+  }
+}

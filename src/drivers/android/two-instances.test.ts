@@ -79,9 +79,10 @@ describe("AndroidDriver with two Simlock instances on one machine (#257)", () =>
  * `ANDROID_ADB_SERVER_PORT` names, and `host:emulator:<adbPort>` announces one to whichever
  * server receives it -- because every Simlock server runs with its scanner off (`ADB_EMU=0`).
  * `adb devices` and `adb -s` see only that server's transports. An emulator told to take a
- * console port another one holds exits at once (`emulator -help`, 36.1.9: "if any of these
- * ports is already used, the emulator will fail to start"). A console port and the adb port
- * above it are TCP ports on the machine, so a probe sees them whichever instance owns them.
+ * console port another one holds never boots there: this fake exits it, so a device booted on a
+ * held port fails the test, where emulator 37.2.13 was measured to keep running, unreachable on
+ * that port or bound elsewhere. A console port and the adb port above it are TCP ports on the
+ * machine, so a probe sees them whichever instance owns them.
  */
 class Machine {
   readonly #listening = new Map<number, string>();
@@ -264,11 +265,7 @@ class Machine {
       // why: An emulator announces itself to the server its environment names.
       this.#attach(port, serverPortOf(options));
     } else {
-      exit({
-        code: 1,
-        stderr: "It seems too many emulator instances are running on this machine. Aborting.",
-        stdout: "",
-      });
+      exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
     }
     return {
       // why: Killing an emulator that never bound must not stop the one that did.
