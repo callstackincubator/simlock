@@ -131,7 +131,10 @@ there.
 `driver.root-rejected` and `driver.adb-server-rejected` are left out. A
 worker emits them once at its start, before its uplink subscribes, and the
 gateway gets no replay (`src/daemon/server.ts:551`,
-`src/daemon/dispatcher.ts:775`), so a gateway almost never sees them.
+`src/daemon/dispatcher.ts:775`), so a gateway almost never sees them. [ADR
+0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md)
+adds a replay on connect; the two stay left out, because an alert skips an
+event stamped before the worker's latest connect (0109 §6).
 
 ### 4. Delivery: in order, bounded, in memory
 
