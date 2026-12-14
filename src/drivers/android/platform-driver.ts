@@ -73,8 +73,18 @@ export function createAndroidPlatformDriver(options: AndroidPlatformDriverOption
     shutdown: async (device: VirtualDriverDevice) => ownerOf(device).shutdown(device),
   };
 
+  const emulator = running.get(AVD_BACKEND);
+  // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
+  const seeded = {
+    destroySource: async (sourceId: string) => backendOf(AVD_BACKEND).destroySource(sourceId),
+    ensureSeed: emulator?.ensureSeed?.bind(emulator),
+    listSources: async () => (emulator === undefined ? [] : emulator.listSources()),
+    settleSeed: emulator?.settleSeed?.bind(emulator),
+  };
+
   return new Proxy(phones, {
     get(target, key) {
+      if (key in seeded) return seeded[key as keyof typeof seeded];
       if (key in routed) return routed[key as keyof typeof routed];
       const value: unknown = Reflect.get(target, key, target);
       return typeof value === "function" ? value.bind(target) : value;

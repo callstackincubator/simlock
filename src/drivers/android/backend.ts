@@ -11,6 +11,10 @@ export type AndroidBackend = Pick<
   | "listManaged"
   | "listCatalog"
   | "estimate"
+  | "listSources"
+  | "destroySource"
+  | "settleSeed"
+  | "ensureSeed"
 >;
 
 /** why: one running backend of the platform driver, in the operator's order. */
