@@ -370,27 +370,26 @@ describe("the attach of a handed-over lease", () => {
   it("uses and releases the lease an open is answered with when agent-device had made it earlier, and not the id the open sent", async () => {
     const rig = setUp();
     const earlier = hex(99);
-    // why: agent-device answers an allocate with a new id and the scope of a live lease with that lease (X31); the earlier lease is made in the attach's own tenant, which only the send callback sees.
+    let sent: unknown;
+    // why: an agent-device before 0.22.0 answers a new id in a live lease's scope with that lease (X31), and simlock still supports those; the fake answers as 0.22.4 does, so here the open is answered under the earlier id.
     const answer = await rig.attached.forward(
       { ...granted, live: () => true },
       allocate(rig.fake, 1),
       async (request, own) => {
-        const seed = allocate(rig.fake, 2);
-        const body = (await seed.json()) as { params: Record<string, unknown> };
-        await stamped(
-          rig.fake,
-          new Request(seed.url, {
+        const body = (await request.json()) as { params: Record<string, unknown> };
+        sent = body.params["leaseId"];
+        const held = () =>
+          new Request(request.url, {
             body: JSON.stringify({ ...body, params: { ...body.params, leaseId: earlier } }),
-            headers: seed.headers,
+            headers: request.headers,
             method: "POST",
-          }),
-          own,
-        );
-        return stamped(rig.fake, request, own);
+          });
+        await stamped(rig.fake, held(), own);
+        return stamped(rig.fake, held(), own);
       },
     );
 
-    const sent = rig.fake.rpcRequests("agent_device.lease.allocate")[1]?.params?.["leaseId"];
+    expect(sent).toEqual(expect.any(String));
     expect(sent).not.toBe(earlier);
     const reply = (await answer.json()) as { result: { data: { lease: { leaseId: string } } } };
     expect(reply.result.data.lease.leaseId).toBe(earlier);

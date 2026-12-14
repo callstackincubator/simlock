@@ -120,6 +120,22 @@ describe("the agent-device front, through a gateway: the lease header", { timeou
     expect(pathsReceived(other)).toEqual(before);
   });
 
+  it("through the gateway, an artifact download and a diagnostics `GET` naming the token's lease reach its worker's agent-device naming that lease in `x-agent-device-lease-id`", async () => {
+    const rig = await twoLeasesOnTwoWorkers();
+    const target = holderOf(rig, 2);
+    const diagnostics = `/sessions/${await tenantOf(target, 2)}:s1/requests/r1/diagnostics`;
+
+    await send(rig, "/artifacts/a.png", { headers: leased(2) });
+    await send(rig, diagnostics, { headers: leased(2) });
+    const leaseNamed = (path: string) =>
+      target.fake.requests
+        .filter((request) => request.path === path)
+        .map((request) => request.leaseHeader);
+
+    expect(leaseNamed("/artifacts/a.png")).toEqual([hex(2)]);
+    expect(leaseNamed(diagnostics)).toEqual([hex(2)]);
+  });
+
   it("through the gateway, the same requests without the header, or with an empty one, and a `GET artifacts` list, are refused with `refused: this agent-device is too old to use through a gateway; update it`", async () => {
     const rig = await twoLeasesOnTwoWorkers();
     const diagnostics = `/sessions/${await tenantOf(holderOf(rig, 2), 2)}:s1/requests/r1/diagnostics`;

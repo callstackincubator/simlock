@@ -30,6 +30,8 @@ agent-device close
 
 agent-device 0.21.40 moved its daemon to RPC protocol 3, and a client refuses a farm on another protocol. Update the workers and every agent's machine together. In a gateway fleet, update the gateway and every worker (Simlock and agent-device) together too: a client may read `/health` from one worker and get its lease on another.
 
+With agent-device 0.22 or later, `.ad` replay and `agent-device test` need the replay plugin on the worker. Run `agent-device plugins add @agent-device/replay` there as the account that runs the worker, then restart the worker.
+
 For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http). From 0.22, agent-device refuses to send a token to a plain `http://` address that is not loopback, such as `http://192.168.1.20:4701`. agent-device 0.21 releases after 0.21.44 warn instead.
 
 ## Turn it on (operator)
