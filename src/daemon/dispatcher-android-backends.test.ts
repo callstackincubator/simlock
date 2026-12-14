@@ -134,4 +134,32 @@ describe("Dispatcher: android backends", () => {
       ).toEqual(row.expected === undefined ? undefined : [...row.expected]);
     }
   });
+
+  it("leases a baseline from the backend that saved it, and refuses a requires naming another backend", async () => {
+    const { dispatcher } = await buildDispatcher({ extraDrivers: [android(["avd", "fake"])] });
+    const saved = await dispatcher.dispatch(
+      "lease.request",
+      { ...LEASE, requesterId: "saver", requires: ["fake"] },
+      session(),
+    );
+    await dispatcher.dispatch("baseline.save", { leaseId: saved.lease.id, name: "app" }, admin);
+    const fromBaseline = (requires?: readonly string[]) =>
+      dispatcher.dispatch(
+        "lease.request",
+        {
+          baseline: "app",
+          platform: "android",
+          requesterId: `r-${String(requires)}`,
+          ...(requires === undefined ? {} : { requires: [...requires] }),
+        },
+        session(),
+      );
+
+    expect((await fromBaseline()).device.spec.backend, "no requires").toBe("fake");
+    expect((await fromBaseline(["fake"])).device.spec.backend, "requires fake").toBe("fake");
+    await expect(fromBaseline(["avd"])).rejects.toMatchObject({
+      code: "CAPABILITY_MISSING",
+      message: "Baseline app was saved on fake; it cannot serve avd",
+    });
+  });
 });
