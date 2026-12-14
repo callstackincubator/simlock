@@ -391,7 +391,8 @@ describe("AndroidDriver graphics of a source", () => {
     const deviceHome = join(avdDirectory, "simlock_four");
     const laterCopy = join(avdDirectory, "simlock_seven");
     const snapshot = ["-snapshot", "simlock_boot"];
-    const afterSave = async (recordedOnDevice: boolean) => {
+    const afterSave = async (onDevice: "recorded" | "rewritten" | "none") => {
+      const recordedOnDevice = onDevice !== "none";
       const world = await baselineMadeUnder(launch);
       const stage = seedStages(secondSaved, "Android emulator version 36.1.9", host);
       const runner = new EmulatorExitingRunner([
@@ -422,15 +423,18 @@ describe("AndroidDriver graphics of a source", () => {
         ids: ["four", "five", "six", "seven", "eight"],
       });
       const copy = await restarted.provision(world.spec, { source: "baseline_four" });
-      if (!recordedOnDevice) {
-        // why: a device leased before the update has no record.
+      if (onDevice !== "recorded") {
+        // why: a device leased before the update has no record; one the emulator booted has its keys rewritten with spaces around `=`.
         const path = join(deviceHome, "simlock.avd", "config.ini");
+        const config = await world.filesystem.readFile(path);
         await world.filesystem.writeFileAtomic(
           path,
-          (await world.filesystem.readFile(path))
-            .split("\n")
-            .filter((line) => !/^simlock\.(headless|gpu)=/.test(line))
-            .join("\n"),
+          onDevice === "none"
+            ? config
+                .split("\n")
+                .filter((line) => !/^simlock\.(headless|gpu)=/.test(line))
+                .join("\n")
+            : config.replace(/^(simlock\.(?:headless|gpu))=/gm, "$1 = "),
         );
       }
       const device = await restarted.makeReady(copy);
@@ -440,10 +444,16 @@ describe("AndroidDriver graphics of a source", () => {
     };
 
     expect({
-      "a device copied from a baseline recorded under auto": await afterSave(true),
-      "a device with no record": await afterSave(false),
+      "a device copied from a baseline recorded under auto": await afterSave("recorded"),
+      "a device whose record the emulator rewrote with spaces": await afterSave("rewritten"),
+      "a device with no record": await afterSave("none"),
     }).toEqual({
       "a device copied from a baseline recorded under auto": [
+        snapshot,
+        [...host, "-no-snapshot-load"],
+        [...host, ...snapshot],
+      ],
+      "a device whose record the emulator rewrote with spaces": [
         snapshot,
         [...host, "-no-snapshot-load"],
         [...host, ...snapshot],

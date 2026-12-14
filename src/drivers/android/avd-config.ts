@@ -246,7 +246,11 @@ export class AvdConfig {
     );
     for (const [key, value] of Object.entries(entries)) {
       const line = `${key}=${value}`;
-      const existingIndex = lines.findIndex((entry) => entry.startsWith(`${key}=`));
+      // why: the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = host`); a line of either form is the key's, so one is left.
+      const existingIndex = lines.findIndex((entry) => {
+        const separator = entry.indexOf("=");
+        return separator !== -1 && entry.slice(0, separator).trim() === key;
+      });
       if (existingIndex >= 0) {
         lines[existingIndex] = line;
       } else {
