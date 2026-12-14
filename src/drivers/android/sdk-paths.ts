@@ -64,10 +64,15 @@ export type SdkLocation =
       readonly kind: "incomplete";
       readonly root: string;
       readonly searched: readonly string[];
-      /** why: the paths of a searched root that holds adb but lacks the emulator or the command-line tools; the phones need no more. */
+      /** why: the paths of a searched root that holds adb but lacks the emulator or the command-line tools, else of an adb on `PATH`; the phones need no more. */
       readonly adbOnly?: AndroidSdkPaths;
     }
-  | { readonly kind: "absent"; readonly searched: readonly string[] };
+  | {
+      readonly kind: "absent";
+      readonly searched: readonly string[];
+      /** why: no SDK directory at all, but an adb on `PATH` serves the phones. */
+      readonly adbOnly?: AndroidSdkPaths;
+    };
 
 export async function locateSdk(
   env: Readonly<Record<string, string | undefined>>,
@@ -85,19 +90,40 @@ export async function locateSdk(
     if (paths !== undefined) return { kind: "complete", paths };
   }
   const first = directories[0];
-  if (first === undefined) return { kind: "absent", searched };
+  let adbOnly: AndroidSdkPaths | undefined;
   for (const root of directories) {
     if (await filesystem.exists(adbPath(root, platform))) {
-      return { adbOnly: adbOnlyPaths(root, platform), kind: "incomplete", root: first, searched };
+      adbOnly = adbOnlyPaths(root, adbPath(root, platform), platform);
+      break;
     }
   }
-  return { kind: "incomplete", root: first, searched };
+  // why: ADR 0102 §1, X23: adb is looked for under each SDK root's `platform-tools` first, then on `PATH`.
+  adbOnly ??= await adbOnPath(env, filesystem, platform);
+  const found = adbOnly === undefined ? {} : { adbOnly };
+  if (first === undefined) return { kind: "absent", searched, ...found };
+  return { kind: "incomplete", root: first, searched, ...found };
 }
 
-function adbOnlyPaths(root: string, platform: NodeJS.Platform): AndroidSdkPaths {
+async function adbOnPath(
+  env: Readonly<Record<string, string | undefined>>,
+  filesystem: Filesystem,
+  platform: NodeJS.Platform,
+): Promise<AndroidSdkPaths | undefined> {
+  const path = env.PATH ?? env.Path ?? "";
+  for (const directory of path.split(platform === "win32" ? ";" : ":")) {
+    if (directory === "") continue;
+    const adb = withWindowsExtension(`${directory}/adb`, platform, ".exe");
+    if (await filesystem.exists(adb)) {
+      return adbOnlyPaths(directory.replace(/[\\/][^\\/]*$/, ""), adb, platform);
+    }
+  }
+  return undefined;
+}
+
+function adbOnlyPaths(root: string, adb: string, platform: NodeJS.Platform): AndroidSdkPaths {
   const bin = `${root}/cmdline-tools/latest/bin`;
   return {
-    adb: adbPath(root, platform),
+    adb,
     avdmanager: withWindowsExtension(`${bin}/avdmanager`, platform, ".bat"),
     emulator: emulatorPath(root, platform),
     partial: true,

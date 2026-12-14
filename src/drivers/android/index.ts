@@ -944,7 +944,7 @@ async function discoverSdk(options: AndroidDriverOptions): Promise<AndroidSdkPat
   if (location.kind === "complete") {
     return location.paths;
   }
-  if (location.kind === "incomplete" && location.adbOnly !== undefined) return location.adbOnly;
+  if (location.adbOnly !== undefined) return location.adbOnly;
   throw new SdkMissingError(location.searched);
 }
 

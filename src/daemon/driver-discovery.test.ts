@@ -347,6 +347,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     const start = async (
       overrides: Parameters<typeof discoverAndroid>[3],
       without: readonly (keyof typeof binaries)[] = [],
+      adbOnPath = false,
     ) => {
       const filesystem = await androidSdk(without);
       await filesystem.mkdirp(SIMLOCK_HOME);
@@ -354,9 +355,25 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         join(SIMLOCK_HOME, "adb-server.json"),
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
       );
-      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], overrides);
-      const driver = found.drivers.find((candidate) => candidate.platform === "android");
-      return { driver, rejected: found.backendRejections.map((rejection) => rejection.payload) };
+      const previousPath = process.env.PATH;
+      if (adbOnPath) {
+        await filesystem.mkdirp("/opt/tools");
+        await filesystem.writeFileAtomic("/opt/tools/adb", "binary");
+        process.env.PATH = "/usr/bin:/opt/tools";
+      }
+      try {
+        const found = await discoverAndroid(
+          filesystem,
+          new FakeTcpProbe([5038]),
+          [4242],
+          overrides,
+        );
+        const driver = found.drivers.find((candidate) => candidate.platform === "android");
+        return { driver, rejected: found.backendRejections.map((rejection) => rejection.payload) };
+      } finally {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+      }
     };
     const cases = [
       ["unset", {}, ["avd"], []],
@@ -408,6 +425,18 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
 
     expect((await start({}, ["adb"])).driver).toBeUndefined();
+
+    const partialSdk = await start({ androidVirtualDevices: ["avd"] }, ["adb"], true);
+    expect(partialSdk.driver?.deviceRoot, "adb on PATH, none under the SDK").toBe(ANDROID_ROOT);
+    expect(backendsOf(partialSdk.driver)).toEqual([]);
+    expect(partialSdk.rejected).toEqual([expect.objectContaining({ reason: "sdk-incomplete" })]);
+
+    const noSdk = await start(
+      { androidVirtualDevices: ["avd"] },
+      Object.keys(binaries) as (keyof typeof binaries)[],
+      true,
+    );
+    expect(noSdk.driver?.deviceRoot, "adb on PATH, no SDK directory at all").toBe(ANDROID_ROOT);
   });
 
   it("loads a backend taken off the list while records name it as drained: it serves the cleanup verbs only, is in no catalog, and one whose engine is down is unreadable and never rejected", async () => {
