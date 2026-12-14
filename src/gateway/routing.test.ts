@@ -620,4 +620,15 @@ describe("the boots-under-way rank of the warm-then-free policy", () => {
       ]),
     ).toMatchObject({ workerId: "wrk_a" });
   });
+
+  it("ranks a worker that reports a boot count below zero as a worker with none", () => {
+    const negative = (slots: number) => worker("wrk_a", { elsewhere: -2, slots });
+
+    expect(policy.select(REQUEST, [negative(8), worker("wrk_b", { slots: 4 })])?.workerId).toBe(
+      "wrk_a",
+    );
+    expect(
+      policy.select(REQUEST, [negative(4), worker("wrk_b", { booting: 1, slots: 8 })])?.workerId,
+    ).toBe("wrk_a");
+  });
 });
