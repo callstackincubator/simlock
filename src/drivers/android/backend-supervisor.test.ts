@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { advanceUntil } from "../../test-support/advance-until.js";
+
+import { FakeClock } from "../../ports/clock/index.js";
+import { ProcessSpawnError, type ProcessRunner } from "../../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../ports/process/testing.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
+import { BackendSupervisor } from "./backend-supervisor.js";
+import { startRedroidBackend } from "./redroid/index.js";
+
+const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
+const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
+const unreachable: ScriptedProcessExpectation = {
+  match: INFO,
+  result: {
+    code: 1,
+    stderr:
+      "failed to connect to the docker API at unix:///colima.sock; check if the path is correct\nsecond line\n",
+    stdout: "",
+  },
+};
+
+function supervisorOver<Runner extends ProcessRunner>(runner: Runner) {
+  const clock = new FakeClock();
+  const onStarted = vi.fn<(backend: string) => void>();
+  const onRejected = vi.fn<(payload: object) => void>();
+  const supervisor = new BackendSupervisor({
+    clock,
+    onRejected,
+    onStarted,
+    starters: [
+      {
+        id: "redroid",
+        imageTags: false,
+        start: async () =>
+          await startRedroidBackend({
+            adb: "/sdk/adb",
+            adbServerPort: 5038,
+            baseEnv: {},
+            bootTimeoutMs: 60_000,
+            clock,
+            docker: {},
+            idGenerator: { generate: () => "dev1" },
+            instanceId: "0123456789abcdef",
+            processRunner: runner,
+            tcpProbe: new FakeTcpProbe(),
+          }),
+      },
+    ],
+  });
+  return { clock, onRejected, onStarted, runner, supervisor };
+}
+
+const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([]), {
+  run: async (command: string, args: readonly string[]): Promise<never> => {
+    throw new ProcessSpawnError(command, args);
+  },
+});
+
+// why: the supervisor's start, its 30 s checks and its once-per-reason events are what a Redroid operator sees when the engine comes and goes; the platform driver's surface reaches them only through a whole discovery, so the cases are driven here with the real Redroid start over a scripted engine.
+describe("the Redroid backend starts when the engine answers as Linux, and is skipped with the reason otherwise, checked again every 30 s", () => {
+  it.each([
+    ["the engine answers Linux", [linux], undefined],
+    ["docker is not found", undefined, "docker-missing"],
+    [
+      "the context is not found",
+      [
+        {
+          match: INFO,
+          result: {
+            code: 1,
+            stderr:
+              'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json\n',
+            stdout: "",
+          },
+        },
+      ],
+      "context-missing",
+    ],
+    ["the engine is unreachable", [unreachable], "engine-unreachable"],
+    [
+      "the engine is not Linux",
+      [{ match: INFO, stdoutLines: ["windows amd64"] }],
+      "engine-not-linux",
+    ],
+  ] as const)("%s", async (_name, script, reason) => {
+    const { onRejected, supervisor } = supervisorOver(
+      script === undefined ? DOCKER_ABSENT : new ScriptedProcessRunner([...script]),
+    );
+
+    const rejections = await supervisor.start();
+
+    expect(supervisor.entries().map((entry) => entry.id)).toEqual(
+      reason === undefined ? ["redroid"] : [],
+    );
+    expect(rejections.map((rejection) => rejection.payload.reason)).toEqual(
+      reason === undefined ? [] : [reason],
+    );
+    expect(rejections.every((rejection) => rejection.payload.backend === "redroid")).toBe(true);
+    expect(onRejected).not.toHaveBeenCalled();
+    supervisor.stop();
+  });
+
+  it("starts a backend whose engine answers after one 30 s check, once, and says nothing more of a reason it already gave", async () => {
+    const answering = supervisorOver(new ScriptedProcessRunner([unreachable, linux, linux]));
+    expect(await answering.supervisor.start()).toHaveLength(1);
+    expect(answering.supervisor.entries()).toEqual([]);
+
+    await advanceUntil(answering.clock, () => answering.onStarted.mock.calls.length > 0, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+
+    expect(answering.onStarted.mock.calls).toEqual([["redroid"]]);
+    expect(answering.supervisor.entries().map((entry) => entry.id)).toEqual(["redroid"]);
+    expect(answering.onRejected).not.toHaveBeenCalled();
+
+    const stuck = supervisorOver(new ScriptedProcessRunner([unreachable, unreachable]));
+    await stuck.supervisor.start();
+    await advanceUntil(stuck.clock, () => stuck.runner.calls.length >= 2, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+
+    expect(stuck.runner.calls).toHaveLength(2);
+    expect(stuck.onRejected).not.toHaveBeenCalled();
+    expect(stuck.onStarted).not.toHaveBeenCalled();
+    answering.supervisor.stop();
+    stuck.supervisor.stop();
+  });
+});

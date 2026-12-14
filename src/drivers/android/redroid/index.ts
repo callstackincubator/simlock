@@ -60,6 +60,10 @@ function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
 
+export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {
+  return createRedroidBackend(options);
+}
+
 export function createRedroidBackend(options: RedroidBackendOptions): AndroidBackend {
   const docker = new Docker({
     baseEnv: options.baseEnv,
