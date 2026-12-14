@@ -162,7 +162,7 @@ export class ComponentHandlers {
           foreignDevices: error.foreignDevices,
         });
       }
-      // why: the engine that holds the component cannot be read, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is an engine that answered with something Simlock does not recognise, so it gives Docker's first line (bounded, control characters dropped) and does not claim the engine is down.
+      // why: the engine that holds the component cannot be read, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is a failure Simlock does not recognise, and its first line (bounded, control characters dropped) is all it knows, so it claims no more than that.
       if (error instanceof BackendNotRunningError) {
         const cause = error.reason?.split("\n")[0];
         throw new DispatchError(

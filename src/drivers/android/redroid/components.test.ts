@@ -262,7 +262,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n",
       stdout: "",
     };
-    /** why: the engine answers and refuses the delete: it is no engine that is down. Docker answers every in-use refusal as a conflict; the texts are moby v28.0.0's, the older image store's (daemon/images/image_delete.go) and the containerd store's (daemon/containerd/image_delete.go), with a conflict wording no list of ours has. */
+    /** why: the engine answers and refuses the delete: it is no engine that is down. Docker answers every in-use refusal as a conflict; the texts are moby v28.0.0's, the older image store's (daemon/images/image_delete.go) and the containerd store's (daemon/containerd/image_delete.go), plus a conflict wording no list of ours has. */
     const conflict = (text: string) => ({
       code: 1,
       stderr: `Error response from daemon: conflict: ${text}\n`,
@@ -272,10 +272,10 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       'unable to remove repository reference "redroid/redroid:14.0.0-latest" (must force) - container 4f1c2a9b8d77 is using its referenced image 0a1b2c3d4e5f',
     );
     const IN_USE_CONTAINERD_STORE = conflict(
-      "unable to delete 0a1b2c3d4e5f (must be forced) - container 4f1c2a9b8d77 is using its referenced image 0a1b2c3d4e5f",
+      "unable to delete redroid/redroid:14.0.0-latest (must be forced) - container 4f1c2a9b8d77 is using its referenced image 0a1b2c3d4e5f",
     );
     const IN_USE_RUNNING_CONTAINER = conflict(
-      "unable to delete 0a1b2c3d4e5f (must be forced) - image is being used by running container 4f1c2a9b8d77",
+      "unable to delete 0a1b2c3d4e5f (cannot be forced) - image is being used by running container 4f1c2a9b8d77",
     );
     const CONFLICT_NEW_WORDING = conflict("a refusal worded some other way");
     /** why: the real stderr of `docker --context nope-ctx ...` for a context that does not exist. */
