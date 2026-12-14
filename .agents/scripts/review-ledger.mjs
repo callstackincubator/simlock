@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// `node .agents/scripts/review-ledger.mjs <pr> --issue <n> --findings <file.json> --round
+// `node .agents/scripts/review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round
 // <r>:<sha> [--round <r>:<sha> ...] [--skipped <roles>] [--notes <file>] [--rejected <file>]
 // [--incomplete <why>] [--dry-run]`: posts a PR's `## Review ledger` comment
 // (docs/internal/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
 // (review-section.mjs) and then checks the PR body, so none of them is built or run by hand.
+// `--issue` is left out for a PR that closes no issue (delivery rule 19).
 //
 // For the section: `--skipped spec,claims` names the reviews the diff's kind left out, `--notes`
 // a file of the reports' note lines (`- <role>: ...`), `--rejected` a file of the rejected lines
@@ -15,7 +16,7 @@
 // answered: `review` findings, red `ci`, a `merge` of the base or a `hardware` loop; its line is
 // `Round fix-check: <full sha> <trigger>`. The review fix-checks after the
 // first (REVIEW.md, the cap) are counted on a line `extension: <n>`. Then what
-// `review-metrics.mjs --pr <pr> --issue <n> --findings <file>` prints, in a code block, then
+// `review-metrics.mjs --pr <pr> [--issue <n>] --findings <file>` prints, in a code block, then
 // the findings file in a `json` code block, then `*Written by an agent.*`. It refuses (exit 2,
 // nothing posted) a sha that is no commit after fetching the PR's head, a fix-check with no
 // trigger, a findings file review-metrics.mjs rejects, a finding with no `round` or a round no
@@ -34,7 +35,7 @@ import { option } from "./cli-args.mjs";
 import { reviewSection } from "./review-section.mjs";
 
 const USAGE =
-  "usage: review-ledger.mjs <pr> --issue <n> --findings <file.json> --round <1|2|fix-check:<ci|merge|review|hardware>>:<sha> [--round ...] [--skipped <roles>] [--notes <file>] [--rejected <file>] [--incomplete <why>] [--dry-run]";
+  "usage: review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round <1|2|fix-check:<ci|merge|review|hardware>>:<sha> [--round ...] [--skipped <roles>] [--notes <file>] [--rejected <file>] [--incomplete <why>] [--dry-run]";
 const argv = process.argv.slice(2);
 const pr = argv[0];
 const issue = option("--issue");
@@ -43,7 +44,7 @@ const dryRun = argv.includes("--dry-run");
 const rounds = argv.flatMap((a, i) => (a === "--round" ? [argv[i + 1] ?? ""] : []));
 if (
   !/^\d+$/.test(pr ?? "") ||
-  !/^\d+$/.test(issue ?? "") ||
+  (issue !== null && !/^\d+$/.test(issue)) ||
   findingsFile === null ||
   rounds.length === 0
 ) {
@@ -107,7 +108,14 @@ for (const f of Array.isArray(findings.findings) ? findings.findings : []) {
 }
 const metrics = spawnSync(
   "node",
-  [join(here, "review-metrics.mjs"), "--pr", pr, "--issue", issue, "--findings", findingsFile],
+  [
+    join(here, "review-metrics.mjs"),
+    "--pr",
+    pr,
+    ...(issue === null ? [] : ["--issue", issue]),
+    "--findings",
+    findingsFile,
+  ],
   { encoding: "utf8" },
 );
 if (metrics.status !== 0) {
