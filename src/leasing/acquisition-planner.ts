@@ -130,6 +130,7 @@ export class AcquisitionPlanner {
   constructor(
     private readonly capacity: CapacityCoordinator,
     private readonly claims: DeviceOperationClaims,
+    private readonly needsNewDevice: (spec: VirtualSpec) => void,
   ) {}
 
   plan(input: AcquisitionPlannerInput): AcquisitionPlan {
@@ -226,6 +227,12 @@ export class AcquisitionPlanner {
   }
 
   #planProvision(input: AcquisitionPlannerInput): AcquisitionPlan {
+    const plan = this.#planNewDevice(input);
+    if (plan.kind !== "no-capacity") this.needsNewDevice(input.spec);
+    return plan;
+  }
+
+  #planNewDevice(input: AcquisitionPlannerInput): AcquisitionPlan {
     const reservation = this.capacity.tryReserveProvisioning(
       plannedCapacityDevice(input.spec),
       capacityDevices(input.snapshot.virtualDevices),

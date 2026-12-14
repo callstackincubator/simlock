@@ -31,6 +31,8 @@ export interface SeedSettlerOptions {
   readonly diskPath?: string;
   readonly diskPressure: { readonly freeBytesThreshold: number };
   readonly clock: Clock;
+  /** why: a settle's end frees the slot it held; the leasing queue is woken so a request that waited for it plans again. */
+  readonly notifyAvailability: () => void;
   readonly logger?: Logger;
 }
 

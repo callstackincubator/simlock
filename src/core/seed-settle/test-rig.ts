@@ -171,6 +171,7 @@ export async function settlerRig(options: RigOptions = {}) {
     filesystem: { diskFree: async () => disk.freeBytes },
     logger: new JsonLinesLogger({ clock: harness.clock, sink }),
     memoryPressure: pressure.reader,
+    notifyAvailability: () => undefined,
     registry: harness.registry,
   });
   /** why: the time a test lets pass; the settler's work is microtasks only, so flushing ends it. */

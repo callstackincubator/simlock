@@ -50,7 +50,7 @@ function planner(
   const capacity = new CapacityCoordinator(
     createCapacityStrategy(capacityConfig, new FakeSystemStats({ cpuCount: 8, totalRamBytes })),
   );
-  return { claims, planner: new AcquisitionPlanner(capacity, claims) };
+  return { claims, planner: new AcquisitionPlanner(capacity, claims, () => undefined) };
 }
 
 function plan(
@@ -112,6 +112,7 @@ describe("AcquisitionPlanner", () => {
           ),
         ),
         claimsOfPhysical,
+        () => undefined,
       ).plan({
         confirmReady: true,
         noWait: false,
@@ -128,7 +129,7 @@ describe("AcquisitionPlanner", () => {
         ),
       );
       vi.spyOn(capacity, "newDevicesPaused").mockReturnValue(paused);
-      const result = new AcquisitionPlanner(capacity, claims).plan({
+      const result = new AcquisitionPlanner(capacity, claims, () => undefined).plan({
         ...input,
         noWait: false,
         snapshot: { devices: [ready], leases: [], virtualDevices: [ready] },
@@ -224,6 +225,7 @@ describe("AcquisitionPlanner", () => {
         runningCapacity: (devices, reservations) => real.runningCapacity(devices, reservations),
       }),
       claims,
+      () => undefined,
     );
 
     expect(plan(refusing, [])).toEqual({ kind: "wait", reason: "memory-pressure" });
@@ -687,7 +689,7 @@ describe("AcquisitionPlanner", () => {
           new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
         ),
       );
-      return new AcquisitionPlanner(capacity, claims);
+      return new AcquisitionPlanner(capacity, claims, () => undefined);
     }
 
     it("returns the capacity reason that asked for an eviction when the victim's claim is taken", () => {

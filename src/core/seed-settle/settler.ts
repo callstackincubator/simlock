@@ -46,7 +46,7 @@ class ListSourcesTimeout extends Error {
   }
 }
 
-type AbortReason = "memory-pressure" | "daemon-stopping" | "nuke";
+type AbortReason = "memory-pressure" | "daemon-stopping" | "nuke" | "seed-make";
 
 /** why: an operator's `simlock seed` call waiting for its kind's seed to be settled. */
 interface OperatorEntry {
@@ -181,7 +181,14 @@ class SeedSettlerImpl implements SeedSettler {
     }
   }
 
-  leaseNeedsDevice(_spec: VirtualSpec): void {}
+  leaseNeedsDevice(spec: VirtualSpec): void {
+    if (this.#running === undefined) return;
+    const driver = this.#driverOf(spec.platform);
+    if (driver?.needsSeedMake === undefined) return;
+    void driver.needsSeedMake(spec).then((makes) => {
+      if (makes) this.#abort("seed-make");
+    });
+  }
 
   settle(
     spec: VirtualSpec,
@@ -607,6 +614,7 @@ class SeedSettlerImpl implements SeedSettler {
       held.release();
       this.#running = undefined;
       this.#marks += 1;
+      this.options.notifyAvailability();
       this.#requestCheck();
     }
   }
