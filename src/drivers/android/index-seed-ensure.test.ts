@@ -7,6 +7,7 @@ import {
   avdDirectory,
   createDriver,
   EmulatorHost,
+  memoryAndroidSourceDatabase,
   RecordingRunner,
 } from "./testing.js";
 
@@ -85,7 +86,8 @@ describe("AndroidDriver ensureSeed", () => {
     await filesystem.mkdirp(playstore);
     await filesystem.writeFileAtomic(`${playstore}/source.properties`, "Pkg.Revision=1\n");
     const runner = new RecordingRunner(new EmulatorHost(filesystem).runner());
-    const driver = await createDriver(filesystem, runner, { ids: ["one", "two"] });
+    const database = await memoryAndroidSourceDatabase();
+    const driver = await createDriver(filesystem, runner, { database, ids: ["one", "two"] });
     const spec = await driver.resolveSpec(request);
     const needs = (asked = spec) => {
       const answer = driver.needsSeedMake?.(asked);
@@ -102,6 +104,16 @@ describe("AndroidDriver ensureSeed", () => {
       await needs({ ...spec, imageTag: "google_apis_playstore" }),
       "only one of another image tag",
     ).toBe(true);
+
+    const otherGraphics = await createDriver(filesystem, runner, {
+      database,
+      emulator: { audio: true, bootAnimation: true, gpu: "host", headless: true },
+      ids: ["three"],
+    });
+    await expect(
+      otherGraphics.needsSeedMake?.(spec),
+      "the launch graphics changed since the seed was made",
+    ).resolves.toBe(true);
 
     await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=2\n");
     expect(await needs(), "its image was updated").toBe(true);
