@@ -197,15 +197,14 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
   };
   // why: a leased emulator or a phone whose rules the sweep could not list; its rules may be live, so `reverse` lists them again before it picks a port (#2360).
   const unlisted = new Map<string, VirtualDriverDevice | PhysicalDriverDevice>();
+  const holdRules = async (device: VirtualDriverDevice | PhysicalDriverDevice): Promise<void> => {
+    const rules = await tunnelRules(options.runAdb, options.warn, device);
+    if (rules === undefined) unlisted.set(device.deviceId, device);
+    else unlisted.delete(device.deviceId);
+    for (const { port } of rules ?? []) keep(device.deviceId, { port });
+  };
   const listAgain = async (): Promise<void> => {
-    await Promise.all(
-      [...unlisted].map(async ([deviceId, device]) => {
-        const rules = await tunnelRules(options.runAdb, options.warn, device);
-        if (rules === undefined) return;
-        unlisted.delete(deviceId);
-        for (const { port } of rules) keep(deviceId, { port });
-      }),
-    );
+    await Promise.all([...unlisted.values()].map(holdRules));
   };
   const heldPorts = (): Set<number> =>
     new Set([...held.values()].flatMap((mine) => [...mine].map((entry) => entry.port)));
@@ -287,24 +286,16 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       await Promise.all(
         devices.map(async ({ device, leased }) => {
           // why: a phone is a person's device whose other rules Simlock cannot tell from its own, so the sweep only reads its rules and keeps the ports they point to from the next `reverse`.
-          if (device.physical) {
-            const rules = await tunnelRules(options.runAdb, options.warn, device);
-            if (rules === undefined) unlisted.set(device.deviceId, device);
-            for (const { port } of rules ?? []) keep(device.deviceId, { port });
-            return;
-          }
+          if (device.physical) return await holdRules(device);
           if (!(await options.isOwn(device))) return;
-          const rules = await tunnelRules(options.runAdb, options.warn, device);
-          if (rules === undefined && leased) unlisted.set(device.deviceId, device);
-          for (const { deviceSide, port } of rules ?? []) {
-            if (leased) keep(device.deviceId, { port });
-            else {
-              await attempt(options.runAdb, options.warn, device, [
-                "reverse",
-                "--remove",
-                deviceSide,
-              ]);
-            }
+          if (leased) return await holdRules(device);
+          for (const { deviceSide } of (await tunnelRules(options.runAdb, options.warn, device)) ??
+            []) {
+            await attempt(options.runAdb, options.warn, device, [
+              "reverse",
+              "--remove",
+              deviceSide,
+            ]);
           }
         }),
       );
