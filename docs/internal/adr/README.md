@@ -127,6 +127,9 @@ the status is stale.
 | [0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md) | A seed is settled in the background and replaced by its settled copy | Accepted; narrows 0061 §1 and §2 and 0076 §1 and §2; §3 narrowed by 0104; §2 and §3 narrowed by 0107 |
 | [0091](0091-an-operator-names-a-workers-tags-and-a-lease-may-require-them.md) | An operator names a worker's tags, and a lease may require them | Accepted; narrows 0026 §1 and 0030 §5; §2 narrowed by 0102 |
 | [0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) | An enrolled device and a platform's virtual devices carry tags a lease may require | Accepted; §2 and §3 narrowed by 0102 |
+| [0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md) | A seed is settled in the background and replaced by its settled copy | Accepted; narrows 0061 §1 and §2 and 0076 §1 and §2; §3 narrowed by 0104; §2 and §3 narrowed by 0107; §2 and a Consequence narrowed by 0119 |
+| [0091](0091-an-operator-names-a-workers-tags-and-a-lease-may-require-them.md) | An operator names a worker's tags, and a lease may require them | Accepted; narrows 0026 §1 and 0030 §5 |
+| [0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) | An enrolled device and a platform's virtual devices carry tags a lease may require | Accepted |
 | [0093](0093-an-agent-or-operator-token-may-carry-an-expiry.md) | An agent or operator token may carry an expiry | Accepted; narrows 0081 §2; §1 extended by 0110 |
 | [0094](0094-a-worker-ends-a-lease-whose-device-goes-unused.md) | A worker ends a lease whose device goes unused | Accepted; narrows 0004 §1 and §3 |
 | [0095](0095-the-console-offers-phone-actions-on-a-worker-and-a-worker-lists-the-phones-it-could-enrol.md) | The console offers phone actions on a worker, and a worker lists the phones it could enrol | Accepted; extends 0037 §3 and narrows it for the Inbox, and narrows 0073 §5 |
@@ -141,7 +144,7 @@ the status is stale.
 | [0104](0104-an-ios-copy-keeps-its-app-database-and-its-data-is-cloned-in-one-call.md) | An iOS copy keeps its app database, and its data is cloned in one call | Accepted; narrows 0061 §1 and §2, 0076 §3 and 0090 §3 |
 | [0105](0105-a-slim-lease-may-name-the-features-it-needs.md) | A slim lease may name the features it needs | Accepted; narrows 0066 §2 and §3, 0060 §1 and §2, 0007 §8, 0083 §2 and §3 |
 | [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted; §3 and §5 narrowed by 0111 |
-| [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3 |
+| [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3; §1, the 15-minute cap and a Consequence narrowed by 0119 |
 | [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
 | [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md) | A viewer role reads the fleet without changing it | Accepted; narrows 0003 §3 and §5, 0011 §6, 0033 §2 and §4, and 0045 §2; extends 0093 §1 |
 | [0111](0111-a-shared-components-index-loads-only-what-is-listed-and-the-reach-figure-moves-in-fifths-of-a-point.md) | A shared component's index loads only what is listed, and the reach figure moves in fifths of a point | Accepted; narrows 0106 §3 and §5 |
@@ -149,4 +152,5 @@ the status is stale.
 | [0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md) | A gateway may install a missing runtime for a lease request before routing it | Accepted; supersedes part of 0010 §7, narrows 0010 §3, §6, §9 and 0009 §3, §4 |
 | [0116](0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) | A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner | Accepted |
 | [0117](0117-the-ios-driver-boots-its-simulators-one-at-a-time-first-come-first-served.md) | The iOS driver boots its simulators one at a time, first come first served | Accepted; narrows 0101's Consequences and 0038 §7 for iOS simulator boots |
+| [0119](0119-an-android-quick-seed-is-settled-after-its-first-lease-not-when-the-worker-is-quiet.md) | An Android quick seed is settled after its first lease, not when the worker is quiet | Accepted; narrows 0090 §2, 0107 §1 and its 15-minute cap |
 | [0121](0121-a-gateway-ranks-workers-by-boots-under-way-before-free-slots.md) | A gateway ranks workers by boots under way, before free slots | Accepted; narrows 0009 §2 |

@@ -141,7 +141,7 @@ describe.skipIf(process.platform !== "darwin")(
   { tags: ["slow", "ios", "android"] },
   () => {
     it.each([
-      // why: ADR 0090 measured Android 36; the newest image on a host (37, 16 KiB pages) idles at about one core whether settled or not, so the case pins the measured one.
+      // why: ADR 0090 measured Android 36; the newest image on a host (37, 16 KiB pages) idles at about one core whether settled or not, so the case pins the measured one. Since ADR 0119 the worker may settle the quick seed beside the quick copy, and `simlock seed` then answers `already-settled`, which the case accepts; its ratio comes from runs with one emulator at a time, so a failure beside a settle goes to the maintainer with its figures before the bound or the case changes.
       {
         platform: "android" as const,
         ratio: 0.5,
@@ -185,10 +185,9 @@ describe.skipIf(process.platform !== "darwin")(
           );
 
           if (ratio !== undefined) {
-            expect(
-              total(settledMinutes),
-              `quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}, seed answered ${seeded.stdout.trim()}`,
-            ).toBeLessThan(total(quickMinutes) * ratio);
+            const figures = `quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}, seed answered ${seeded.stdout.trim()}`;
+            console.info(`seed-settle CPU figures: ${figures}`);
+            expect(total(settledMinutes), figures).toBeLessThan(total(quickMinutes) * ratio);
           }
           if (platform === "ios") {
             for (const seconds of settledMinutes.slice(3)) {
@@ -198,6 +197,95 @@ describe.skipIf(process.platform !== "darwin")(
               ).toBeLessThan(0.3);
             }
           }
+        } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 5 * MINUTE })
+            .catch(() => undefined);
+        }
+      },
+    );
+  },
+);
+
+/** why: ADR 0119 §1 and §4: a new Android kind's first lease settles its seed beside it, and the grant's environment keeps a plain `adb` on the lease's own emulator. */
+describe.skipIf(process.platform !== "darwin")(
+  "an early settle on a real Android worker",
+  { tags: ["slow", "android"] },
+  () => {
+    it(
+      "settles a new Android kind's seed in the background while its first lease is held, and the grant's environment reaches the lease's emulator beside the settle's",
+      { timeout: 30 * MINUTE },
+      async () => {
+        const sdk = requireAndroidSdk();
+        const env = await withDaemon({
+          driver: "real",
+          configOverrides: { idle: { shutdownAfterMs: 300 }, warmPool: { learn: false } },
+        });
+        try {
+          const nuked = await env.cli(["nuke", "--delete-devices", "--yes"], {
+            timeout: 5 * MINUTE,
+          });
+          expect(nuked.code, `nuke failed: ${nuked.stderr}`).toBe(0);
+          const granted = await env.cli(
+            ["lease", "--platform", "android", "--os", "36.1", "--agent-id", "early", "--detach"],
+            { timeout: DEVICE_READY_MS },
+          );
+          expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
+          const grant = granted.json as {
+            environment: Record<string, string>;
+            lease: { id: string };
+          };
+
+          let bootCompleted: string | undefined;
+          await waitFor(
+            async () => {
+              const listed = await env.cli(["adb", "devices"]);
+              if ((listed.stdout.match(/^emulator-\d+/gm) ?? []).length < 2) return false;
+              const answer = await execFileAsync(
+                sdk.adb,
+                ["shell", "getprop", "sys.boot_completed"],
+                { env: { ...process.env, ...grant.environment }, timeout: QUERY_TIMEOUT },
+              );
+              bootCompleted = answer.stdout.trim();
+              return true;
+            },
+            {
+              interval: 5 * SECOND,
+              label: "the settle's emulator listed beside the lease's",
+              timeout: 10 * MINUTE,
+            },
+          );
+          expect(bootCompleted, "a plain adb with the grant's environment reached a device").toBe(
+            "1",
+          );
+
+          await waitFor(
+            async () => (await env.events()).some((entry) => entry.event === "seed.settle-ended"),
+            { interval: 5 * SECOND, label: "the settle ended", timeout: 10 * MINUTE },
+          );
+          const seen = (await env.events()).filter((entry) =>
+            entry.event.startsWith("seed.settle"),
+          );
+          expect(seen.map((entry) => entry.event)).toEqual([
+            "seed.settle-started",
+            "seed.settle-ended",
+          ]);
+          expect(seen[0]?.payload).toMatchObject({ platform: "android", trigger: "background" });
+          expect(seen[1]?.payload).toMatchObject({
+            outcome: expect.stringMatching(/^(settled|cap)$/),
+          });
+          const doctor = await env.cli(["doctor"]);
+          const sources = (
+            doctor.json as { sources: { kind: string; platform: string; settled?: boolean }[] }
+          ).sources;
+          expect(
+            sources.filter(
+              (source) =>
+                source.platform === "android" && source.kind === "seed" && source.settled === true,
+            ),
+            "the kind's seed is settled",
+          ).toHaveLength(1);
+          await release(env, grant as unknown as Grant);
         } finally {
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 5 * MINUTE })
