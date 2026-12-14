@@ -125,7 +125,10 @@ export class Catalog {
       };
     }
 
-    const levels = fittingApiLevels(profile, images);
+    const levels = fittingApiLevels(
+      profile,
+      images.filter((image) => !isAtdImage(image)),
+    );
     const apiLevel = request.osVersion ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, request.osVersion);
