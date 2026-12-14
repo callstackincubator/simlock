@@ -17,6 +17,7 @@ export type AndroidBackend = Pick<
   | "settleSeed"
   | "ensureSeed"
   | "saveSource"
+  | "saveRefusal"
   | "leaseEnvironment"
   | "passthrough"
   | "screenCapture"

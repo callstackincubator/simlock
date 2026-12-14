@@ -539,3 +539,21 @@ describe("a worker with Redroid lists the phone and tablet library profiles and 
     expect(catalog.modelAliases["Pixel 8"]).toEqual(["pixel_8"]);
   });
 });
+
+describe("a Redroid device cannot be saved as a baseline", () => {
+  it("is refused with the words that name the emulator to lease instead", () => {
+    const device: VirtualDriverDevice = {
+      address: SERIAL,
+      deviceId: "dev1",
+      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      physical: false,
+    };
+
+    const { saveRefusal } = backendOver(new ScriptedProcessRunner([]));
+    if (saveRefusal === undefined) throw new Error("the Redroid backend refuses no save");
+
+    expect(saveRefusal(device)).toBe(
+      "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
+    );
+  });
+});

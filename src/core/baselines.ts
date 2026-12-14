@@ -6,6 +6,8 @@ import type { StateDatabase } from "../state/index.js";
 import { assertVirtual } from "./domain/index.js";
 import {
   BackendNotRunningError,
+  BadDeviceRequestError,
+  toDriverDevice,
   type Platform,
   type VirtualDevice,
   type Driver,
@@ -78,7 +80,9 @@ export interface BaselineRemoveResult {
 
 export interface BaselineServiceOptions {
   readonly clock: Clock;
-  readonly drivers: { get(platform: Platform): Pick<Driver, "destroySource" | "listSources"> };
+  readonly drivers: {
+    get(platform: Platform): Pick<Driver, "destroySource" | "listSources" | "saveRefusal">;
+  };
   readonly leaseSave: () => {
     releaseToSave<Result>(
       leaseId: string,
@@ -119,7 +123,20 @@ export class BaselineService {
     return this.#serial(() => this.#save(request));
   }
 
+  /** why: ADR 0061 §4: a device whose driver keeps no sources is refused before its lease ends, so the lease goes on. */
+  #refuseUnsavable(leaseId: string): void {
+    const { leases, virtualDevices } = this.options.registry.snapshot;
+    const lease = leases.find((held) => held.id === leaseId);
+    const device = virtualDevices.find((candidate) => candidate.id === lease?.deviceId);
+    if (device === undefined) return;
+    const refusal = this.options.drivers
+      .get(device.spec.platform)
+      .saveRefusal?.(toDriverDevice(device));
+    if (refusal !== undefined) throw new BadDeviceRequestError(refusal);
+  }
+
   async #save(request: BaselineSaveRequest): Promise<BaselineSaveResult> {
+    this.#refuseUnsavable(request.leaseId);
     const baseline = await this.options
       .leaseSave()
       .releaseToSave(request.leaseId, async (released) => {

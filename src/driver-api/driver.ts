@@ -300,6 +300,8 @@ export interface Driver {
     | undefined;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
+  /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */
+  saveRefusal?(device: VirtualDriverDevice): string | undefined;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;

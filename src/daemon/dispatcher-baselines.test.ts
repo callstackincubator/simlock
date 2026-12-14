@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: baseline.remove while a copy is reclaiming", () => {
@@ -140,8 +141,8 @@ describe("Dispatcher: baseline.save on a device its driver refuses to save", () 
         (rejected: unknown) => rejected,
       );
 
+    expect(classifyError(refusal)).toBe("BAD_REQUEST");
     expect(refusal).toMatchObject({
-      code: "BAD_REQUEST",
       message:
         "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
     });

@@ -211,6 +211,11 @@ class AndroidPlatformDriver implements Driver {
     return this.#servingBackendOf(device.backend).saveSource(device);
   }
 
+  saveRefusal(device: VirtualDriverDevice): string | undefined {
+    const id = device.backend ?? AVD_BACKEND;
+    return (this.#runningBackend(id) ?? this.#drainedById.get(id))?.saveRefusal?.(device);
+  }
+
   async makeReady(device: VirtualDriverDevice, options: Parameters<Driver["makeReady"]>[1]) {
     return this.#servingBackendOf(device.backend).makeReady(device, options);
   }

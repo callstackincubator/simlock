@@ -347,6 +347,8 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     passthrough: async () => unbuilt("passthrough"),
     provision,
     resolveSpec,
+    saveRefusal: () =>
+      "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
     saveSource: async () => unbuilt("saveSource"),
     shutdown: async () => unbuilt("shutdown"),
   };
