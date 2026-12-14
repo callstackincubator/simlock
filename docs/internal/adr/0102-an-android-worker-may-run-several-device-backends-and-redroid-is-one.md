@@ -4,20 +4,25 @@
 - **Date:** 2026-12-02
 - **Feature:** [#2041](https://github.com/callstackincubator/simlock/issues/2041) (no request). The config shapes, messages, labels, ports and stored columns are in the feature's design tables.
 - **Narrows:** [ADR 0084](0084-a-worker-may-serve-a-platforms-enrolled-phones-only.md) §1
-  (`android.virtualDevices` is a boolean) and [ADR 0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) §2
+  (`android.virtualDevices` is a boolean) and its Consequences' "needs the
+  whole Android SDK" line (`adb` alone starts the driver), and [ADR 0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) §2
   ("every virtual device of one platform has the same tags").
 - **Narrows:** [ADR 0019](0019-startup-ends-every-lease-whose-device-is-not-running.md) §2
   (for a backend that is not running, on a platform that is itself
   readable, a lease is not ended).
-- **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) §2 (root
-  membership as the proof of ownership) and [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md) §1
-  (a device is a copy of a source: on Redroid the image is the source).
-  It is an exception to safety rules 1 and 8, as [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) §2 is for a
+- **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) §2, §5 and §6
+  (root membership as the proof of ownership, and the listing, orphans and
+  reality that rest on it: for a Redroid container the proof is its label)
+  and [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md) §1
+  and §2 (a device is a copy of a source, and a copy is a folder under
+  `<root>/<id>/`: on Redroid the image is the source and there is no folder).
+  It is an exception to safety rules 1, 7 and 8, as [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) §2 is for a
   durable mark, `purge-orphans` included; `docs/internal/agent-rules/safety.md`
   gains the exception when the Redroid backend lands (#2051).
-- **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §1 and §8 (a
+- **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §1, §2, §3 and §8 (a
   component names a backend and an API level, and in-use counts match on
-  those), [ADR 0091](0091-an-operator-names-a-workers-tags-and-a-lease-may-require-them.md) §2 and
+  those; a Redroid image has no disk footprint and no reservation, as it
+  lives on the engine's disk), [ADR 0091](0091-an-operator-names-a-workers-tags-and-a-lease-may-require-them.md) §2 and
   [ADR 0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) §3
   (a tag equal to a backend id names that backend) and [ADR 0078](0078-an-android-worker-tries-its-default-image-tag-first-and-falls-back-to-none.md) §2
   (its two attempts run inside one backend, not across them).
@@ -74,9 +79,13 @@ own folder and one line in each list.
 
 ### 2. Phones belong to the platform
 
-Phones are served on the conditions they are served today (adb found, the
-Android root valid, the adb port free), whatever backends are listed or
-running. A worker with only `adb` serves phones and Redroid.
+Phones are served whatever backends are listed or running, on three
+conditions: `adb` is found (at the SDK root's `platform-tools`, else on
+`PATH`), the Android root is valid and the adb port is free. This changes
+today's discovery, where the driver starts only when the emulator binary is
+there too (`src/drivers/android/sdk-paths.ts`; ADR 0084's Consequences
+narrowed): a missing emulator binary now skips only the `avd` backend. A
+worker with only `adb` serves phones and Redroid.
 
 ### 3. A device record names its backend
 
@@ -123,13 +132,13 @@ Every Android virtual backend connects its devices to simlock's own adb
 server on its private port, and the server is kept at stop while any of
 them is connected. Phones stay on the default server on 5037 (ADR 0022 §5).
 agent-device and `device.exec` receive the port of the server the leased
-device is on, so a second private server would hide one backend's devices
-from them.
+device is on. A second private server is not ruled out by that; agent-device
+takes one virtual adb port, so two servers would need it to take the device's.
 
 ### 7. Redroid: the upstream image, the `docker` CLI, a fixed port
 
 - simlock pulls `redroid/redroid` images at run time, on the first lease
-  that needs one, as the component `redroid-<API level>`, like an emulator system image. It never
+  that needs one, as the component `redroid-<API level>`, like an emulator system image, but with no disk estimate, path or reservation: the images live on the engine's disk (ADR 0010 §2 and §3 narrowed). It never
   builds, ships or mirrors an image and never bundles kernel modules. The
   images hold GPL parts and Google's proprietary `libndk_translation`, so
   redistribution would carry obligations simlock cannot meet.
@@ -149,8 +158,10 @@ from them.
   `simlock.port`. Ownership of a container is that label, never its name,
   and there is no root: `/data` stays inside the container and nothing is
   bind-mounted. Each lease gets a new container from the image, so the image
-  is the source (ADR 0061 §1 narrowed) and v1 has no seed or baseline on
-  Redroid. This is the exception to safety rules 1 and 8 named above.
+  is the source (ADR 0061 §1 and §2 narrowed) and v1 has no seed or baseline on
+  Redroid. Listing, orphans and reality (ADR 0001 §5 and §6) read the label
+for a container, not a root. This is the exception to safety rules 1, 7
+and 8 named above.
 - simlock gives each device a fixed loopback port when it creates it, and
   every start reuses it, so a device keeps one adb serial for its life.
 - `--model` takes simlock's shipped Android profiles for screen size and
