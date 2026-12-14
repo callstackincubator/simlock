@@ -30,6 +30,7 @@ import type { AcceptedUplink } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
+import type { RelayCursors } from "./relay-cursors.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
@@ -97,6 +98,7 @@ export interface WorkerLinkOptions {
   readonly logger?: Logger;
   readonly connect: WorkerClientFactory;
   readonly onClosed?: (workerId: string) => void;
+  readonly relayCursors?: RelayCursors;
   /**
    * why: Whether the owning `GatewayService` still considers this link the current one for its
    * worker id. A worker's uplink is keyed by worker id, not by link, so a reconnect that

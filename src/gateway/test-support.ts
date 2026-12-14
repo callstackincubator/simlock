@@ -550,6 +550,22 @@ export class ScriptedWorkerClient {
     };
   }
 
+  /** why: the worker's own history, oldest first, which `events.replay` pages through newest first as a real worker does. */
+  readonly replayLog: EventEnvelope[] = [];
+
+  async replayEvents(input: {
+    readonly beforeId?: string;
+    readonly limit?: number;
+  }): Promise<EventEnvelope[]> {
+    this.calls.push("events.replay");
+    this.#throwIfFailing();
+    const end =
+      input.beforeId === undefined
+        ? this.replayLog.length
+        : this.replayLog.findIndex((event) => event.id === input.beforeId);
+    return this.replayLog.slice(Math.max(0, end - (input.limit ?? 100)), end);
+  }
+
   async subscribeEvents(
     listener: (push: { event: EventEnvelope }) => void,
   ): Promise<() => Promise<void>> {
