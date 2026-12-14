@@ -550,7 +550,16 @@ export function createCore(options: CoreOptions): Core {
       seedSettler.start();
       capacityObserver.start();
     },
-    async resumeBackend() {},
+    async resumeBackend(platform, backend) {
+      const driver = options.drivers.find((candidate) => candidate.platform === platform);
+      if (driver === undefined) return;
+      const read = await readStartup({
+        clock: options.clock,
+        drivers: [driver],
+        logger: options.logger,
+      });
+      await startup.converge(read.forBackend(platform, backend));
+    },
     async passWarmPool() {
       await warmPool.pass();
     },

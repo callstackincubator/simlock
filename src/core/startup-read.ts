@@ -12,7 +12,18 @@ export const STARTUP_READ_LIMIT_MS = 60_000;
  * threw or passed the limit. "I could not look" is not "the device is gone".
  */
 export class StartupRead {
-  constructor(private readonly realities: ReadonlyMap<Platform, DriverReality> = new Map()) {}
+  constructor(
+    private readonly realities: ReadonlyMap<Platform, DriverReality> = new Map(),
+    private readonly inScope: (device: Pick<DeviceRecord, "spec">) => boolean = () => true,
+  ) {}
+
+  /** why: a read that makes every device but one backend's unreadable, so startup's steps run for that backend alone. */
+  forBackend(platform: Platform, backend: string): StartupRead {
+    return new StartupRead(
+      this.realities,
+      (device) => device.spec.platform === platform && device.spec.backend === backend,
+    );
+  }
 
   /** What the platform's driver listed, or undefined when the platform is unreadable. */
   reality(platform: Platform): DriverReality | undefined {
@@ -30,6 +41,7 @@ export class StartupRead {
   isDeviceReadable(device: Pick<DeviceRecord, "spec">): boolean {
     const { backend, platform } = device.spec;
     return (
+      this.inScope(device) &&
       this.isReadable(platform) &&
       (backend === undefined ||
         !this.realities.get(platform)?.unreadableBackends?.includes(backend))
