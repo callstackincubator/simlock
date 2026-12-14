@@ -164,6 +164,11 @@ export interface Core {
   readStartup(): Promise<StartupRead>;
   converge(read: StartupRead): Promise<void>;
   /**
+   * why: a backend that was not running has started: runs startup's four steps for that backend's
+   * devices only, which `converge` skipped while its devices could not be listed.
+   */
+  resumeBackend(platform: Platform, backend: string): Promise<void>;
+  /**
    * why: Runs a warm pool pass now. Leasing calls it once a backgrounded reclaim has given up its
    * claim: `device.reclaimed` fires while that claim is still held, so the pass it triggers sees
    * the device as busy, and this is the first moment the pool can act on it.
@@ -545,6 +550,7 @@ export function createCore(options: CoreOptions): Core {
       seedSettler.start();
       capacityObserver.start();
     },
+    async resumeBackend() {},
     async passWarmPool() {
       await warmPool.pass();
     },

@@ -567,6 +567,59 @@ describe("createCore", () => {
     });
   });
 
+  it("resumeBackend runs startup's four steps for that backend's devices only: a lease ended in the outage is reclaimed, a quarantined device retried, another backend's untouched, and a second call does nothing more", async () => {
+    const harness = await build({ androidOnly: true });
+    const spec = (backend: string) =>
+      ({ physical: false, model: "Phone", osVersion: "1", platform: "android", backend }) as const;
+    const releasedOn = async (backend: string) => {
+      const provisioned = await harness.androidDriver.provision(spec(backend));
+      const device = await harness.registry.registerDevice({
+        driverData: provisioned.driverData,
+        driverDeviceId: provisioned.deviceId,
+        provisionDuration: 0,
+        spec: spec(backend),
+      });
+      await harness.registry.transitionDevice(
+        device.id,
+        "ready",
+        businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+      );
+      const lease = await harness.registry.createLease({
+        deviceId: device.id,
+        ownerId: "agent",
+        requesterId: "agent",
+        ttlDeadline: 61_000,
+        ttlMs: 60_000,
+      });
+      await harness.registry.beginRelease(lease.id);
+      return device.id;
+    };
+    const ended = await releasedOn("redroid");
+    const quarantined = await releasedOn("redroid");
+    await harness.registry.enterQuarantine(quarantined, 0, { kind: "purge-failed" });
+    const other = await releasedOn("avd");
+    harness.core.connect(ports());
+    const stateOf = (id: string) =>
+      harness.registry.snapshot.devices.find((device) => device.id === id)?.state;
+    const settle = async () => {
+      harness.clock.advance(1);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    await harness.core.resumeBackend("android", "redroid");
+    await settle();
+
+    expect([ended, quarantined, other].map(stateOf)).toEqual(["deleted", "deleted", "reclaiming"]);
+    const operations = () =>
+      harness.androidDriver.calls
+        .map((call) => call.operation)
+        .filter((operation) => operation !== "listManaged");
+    const before = operations();
+    await harness.core.resumeBackend("android", "redroid");
+    await settle();
+    expect(operations()).toEqual(before);
+  });
+
   it("logs a spent device it cannot delete at startup and keeps going, leaving the device shut down", async () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(0), level: "debug", sink });
