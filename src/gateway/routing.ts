@@ -1,6 +1,7 @@
 import {
   type Assessment,
   assess,
+  bootsUnderWay,
   canServe,
   freeCapacity,
   freeSlot,
@@ -13,6 +14,7 @@ import {
   ramBudget,
   type RoutableRequest,
   type RoutingStage,
+  type RoutingView,
   explainStages,
   runStages,
   takesRequests,
@@ -39,7 +41,7 @@ export interface WorkerExplanation {
 
 export interface RoutingPolicy {
   assess(request: RoutableRequest, workers: readonly WorkerView[]): Assessment;
-  select(request: RoutableRequest, workers: readonly WorkerView[]): RoutingDecision | undefined;
+  select(request: RoutableRequest, workers: readonly RoutingView[]): RoutingDecision | undefined;
   explain(request: RoutableRequest, workers: readonly WorkerView[]): readonly WorkerExplanation[];
 }
 
@@ -83,6 +85,7 @@ const routingPolicies = {
     freeSlot,
     memoryPressure,
     ramBudget,
+    bootsUnderWay,
     freeCapacity,
   ],
 } as const satisfies Record<string, readonly RoutingStage[]>;
