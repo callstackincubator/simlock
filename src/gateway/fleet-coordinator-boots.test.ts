@@ -192,6 +192,37 @@ describe("FleetLeaseCoordinator stops counting a request the moment it is answer
     }
   });
 
+  it("keeps counting the other request open on a worker when one of two ends", async () => {
+    const { coordinator, directory, workers } = buildFleet();
+    const a = new ScriptedWorkerClient();
+    a.requestLeaseQueue.push({ kind: "hang" }, grant);
+    a.requestLeaseDefault = { kind: "hang" };
+    const b = new ScriptedWorkerClient();
+    b.requestLeaseDefault = { kind: "hang" };
+    directory.add("wrk_a", a);
+    directory.add("wrk_b", b);
+    connectWorker(workers, "wrk_a", { capacity: reporting(0) });
+    connectWorker(workers, "wrk_b", { capacity: reporting(2) });
+
+    for (const requester of ["agent-0", "agent-1"]) {
+      void coordinator
+        .request(REQUEST, requestOptions({ ownerId: requester, requesterId: requester }))
+        .catch(() => undefined);
+      await tick();
+    }
+    expect(a.calls.filter((call) => call.startsWith("lease.request"))).toHaveLength(2);
+    connectWorker(workers, "wrk_b", { capacity: reporting(0), refreshOnly: true });
+    await tick();
+
+    void coordinator
+      .request(REQUEST, requestOptions({ ownerId: "agent-2", requesterId: "agent-2" }))
+      .catch(() => undefined);
+    await tick();
+
+    expect(b.calls.some((call) => call.includes("agent-2"))).toBe(true);
+    expect(a.calls.some((call) => call.includes("agent-2"))).toBe(false);
+  });
+
   it("never counts a request sent to a worker with no live connection", async () => {
     const { coordinator, directory, workers } = buildFleet();
     const live = new ScriptedWorkerClient();
