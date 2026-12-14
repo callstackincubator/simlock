@@ -337,7 +337,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(drivers.find((driver) => driver.platform === "android")?.deviceRoot).toBe(ANDROID_ROOT);
   });
 
-  it("starts the Android platform driver with each listed backend in list order, skips one that cannot start with driver.backend-rejected once, and serves the phones whatever the list holds", async () => {
+  it("starts the Android platform driver with each listed backend in list order, reports one that cannot start as one driver.backend-rejected payload, and serves the phones whatever the list holds", async () => {
     const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
     const factories = [
       fakeBackendFactory("fake"),
@@ -444,7 +444,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(noSdk.driver?.deviceRoot, "adb on PATH, no SDK directory at all").toBe(ANDROID_ROOT);
   });
 
-  it("loads a backend taken off the list while records name it as drained: it serves the cleanup verbs only, is in no catalog, and one whose engine is down is unreadable and never rejected", async () => {
+  it("loads a backend taken off the list while records name it as drained: it serves the verbs of the devices it made but provisions none, is in no catalog, and one whose engine is down is unreadable and never rejected", async () => {
     const started = new Map<string, FakeDriver>();
     const gone = new BackendRejectedError("engine-unreachable", "the engine does not answer");
     const factories = [
@@ -532,8 +532,8 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         () => undefined,
         (error: unknown) => error,
       ),
-      "the drained emulator takes the cleanup verb",
-    ).not.toBeInstanceOf(BackendNotRunningError);
+      "the drained emulator takes the verb and reads the device's own data",
+    ).toMatchObject({ message: "Android device x has invalid driver data" });
 
     const brokenOnLoad = {
       id: "broken",
