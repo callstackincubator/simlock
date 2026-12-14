@@ -35,7 +35,11 @@ other settings is either stale (refused) or cold-booted.
    The `headless` and `gpu` a source was made under are written into its
    AVD's `config.ini` under Simlock's own keys, so copying the AVD copies
    them. Every emulator start reads them from the AVD it boots, not from
-   the driver's configuration. The stale-check hash always names them.
+   the driver's configuration, where the AVD has a record. An AVD with no
+   record, such as a device leased before this decision, starts under the
+   graphics the driver wants now (decision 3); with no answer yet, under
+   the configured `headless` and `auto`. The stale-check hash always names
+   them.
 2. **A source made before this decision** has no record. Its graphics are
    the ones its stored hash was made under: a hash that names none means
    the defaults of that time, a window and `gpu: auto`, never today's
