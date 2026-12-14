@@ -4,6 +4,7 @@ import {
   BackendNotRunningError,
   BackendRejectedError,
   type BackendRejection,
+  ComponentNotOwnedError,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
@@ -20,7 +21,11 @@ import {
   BackendSupervisor,
   createAndroidPlatformDriver,
 } from "./index.js";
-import { REDROID_SAVE_REFUSAL, startRedroidBackend } from "./redroid/index.js";
+import {
+  createRedroidBackend,
+  REDROID_SAVE_REFUSAL,
+  startRedroidBackend,
+} from "./redroid/index.js";
 
 const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
 const LIST = {
@@ -242,5 +247,118 @@ describe("the platform driver's dispose stops the engine checks of its backends"
     await Promise.resolve();
 
     expect(starts).toBe(2);
+  });
+});
+
+describe("an operator installs, lists and removes redroid-34 through the platform driver, and every other id is unknown", () => {
+  const TAGS = [
+    ["31", "12.0.0_64only-240527"],
+    ["33", "13.0.0_64only-240527"],
+    ["34", "14.0.0_64only-240527"],
+    ["35", "15.0.0_64only-250627"],
+  ] as const;
+  const IMAGE_34 = "redroid/redroid:14.0.0_64only-240527";
+  const INSPECT_FORMAT = "{{.Id}} {{.Size}}";
+  const NO_SUCH_IMAGE = {
+    code: 1,
+    stderr: "Error response from daemon: No such image: redroid/redroid:x\n",
+    stdout: "",
+  };
+  /** why: I12: the engine's answer to `docker image inspect` for each API level in turn; a level with no entry is an image the engine does not hold. */
+  const inspections = (held: Readonly<Record<string, string>>): ScriptedProcessExpectation[] =>
+    TAGS.map(([level, tag]) => {
+      const match = {
+        command: "docker",
+        args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", INSPECT_FORMAT],
+      };
+      const answer = held[level];
+      return answer === undefined
+        ? { match, result: NO_SUCH_IMAGE }
+        : { match, stdoutLines: [answer] };
+    });
+  const inspectOf = (answer: string | undefined): ScriptedProcessExpectation => ({
+    match: {
+      command: "docker",
+      args: ["image", "inspect", IMAGE_34, "--format", INSPECT_FORMAT],
+    },
+    ...(answer === undefined ? { result: NO_SUCH_IMAGE } : { stdoutLines: [answer] }),
+  });
+  const SIZE = 674_553_971;
+  const HELD = `sha256:0a61 ${String(SIZE)}`;
+  const serves = { backend: "redroid", osVersion: "34" };
+
+  function driverOver(runner: ScriptedProcessRunner, redroidRuns = true) {
+    const clock = new FakeClock();
+    const backend = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 60_000,
+      clock,
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner: runner,
+      tcpProbe: new FakeTcpProbe(),
+    });
+    return createAndroidPlatformDriver({
+      backends: redroidRuns ? [{ backend, id: "redroid" }] : [],
+      phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+    });
+  }
+  const unknown =
+    "Unknown component redroid-99; known: redroid-31, redroid-33, redroid-34, redroid-35";
+  const options = () => ({ onProgress: () => undefined, signal: new AbortController().signal });
+
+  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
+    const runner = new ScriptedProcessRunner([
+      inspectOf(undefined),
+      inspectOf(undefined),
+      {
+        match: { command: "docker", args: ["pull", IMAGE_34] },
+        stdoutLines: ["Status: Downloaded"],
+      },
+      inspectOf(HELD),
+      inspectOf(HELD),
+      ...inspections({ "34": HELD }),
+      ...inspections({ "34": HELD }),
+      { match: { command: "docker", args: ["image", "rm", IMAGE_34] } },
+      ...inspections({}),
+      ...inspections({ "34": "sha256:ffff 1" }),
+    ]);
+    const driver = driverOver(runner);
+    const receipt = { imageId: "sha256:0a61" };
+
+    await expect(driver.findComponent("redroid-34")).resolves.toBeUndefined();
+    await expect(driver.installComponent("redroid-34", options())).resolves.toEqual({
+      outcome: "installed",
+      receipt,
+      serves,
+      version: "redroid-34",
+    });
+    await expect(driver.findComponent("redroid-34")).resolves.toEqual({
+      receipt,
+      serves,
+      version: "redroid-34",
+    });
+    expect(driver.componentFootprint("redroid-34")).toBeUndefined();
+    await expect(driver.listComponents()).resolves.toEqual([
+      { foreignDevices: 0, receipt, serves, sizeBytes: SIZE, version: "redroid-34" },
+    ]);
+    await expect(driver.removeComponent(receipt, options())).resolves.toEqual({ sizeBytes: SIZE });
+    await expect(driver.removeComponent({ imageId: "sha256:other" }, options())).rejects.toThrow(
+      ComponentNotOwnedError,
+    );
+    expect(
+      runner.calls.filter((call) => call.args[0] === "image" && call.args[1] === "rm"),
+    ).toHaveLength(1);
+
+    const stopped = driverOver(new ScriptedProcessRunner([]), false);
+    await expect(driver.findComponent("redroid-99")).rejects.toThrow(unknown);
+    await expect(driver.installComponent("redroid-99", options())).rejects.toThrow(unknown);
+    await expect(stopped.installComponent("redroid-34", options())).rejects.toThrow(
+      "Unknown component redroid-34",
+    );
+    await expect(stopped.listComponents()).resolves.toEqual([]);
   });
 });
