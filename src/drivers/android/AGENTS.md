@@ -26,7 +26,8 @@ Seeds and copies (ADR 0061):
 
 - Every device is a copy of its kind's seed, or of the ready baseline source a lease names (`options.source`). A stale baseline source is refused, never copied.
 - A seed is never leased or booted after its snapshot save; a copy of it boots (ADR 0090 §3).
-- A seed is judged stale on every provision (its system image, the emulator's version, its launch settings), then destroyed and made again. `listSources` reports the reason, which clears when things match.
+- A seed is judged stale on every provision (its system image, the emulator's version, its core count, its graphics), then destroyed and made again. A baseline is judged by the same, except its graphics: it is stale only when no graphics fit its hash. `listSources` reports the reason, which clears when things match.
+- A source records the `headless` and `gpu` it was made under as `simlock.headless` and `simlock.gpu` in its `config.ini` (ADR 0120), so every copy carries them, and a start reads its graphics from the AVD it boots, not from the config; an AVD with no record takes the configured ones. One made before the record has the graphics its hash was made under: none named means a window and `auto`.
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's own copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time. `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
 - A `making` row of an earlier process, or a make's older than any make takes, is swept at the next listing or make of its kind; its emulator is stopped by its path first.

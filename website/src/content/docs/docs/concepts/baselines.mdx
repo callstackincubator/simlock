@@ -64,6 +64,8 @@ Behind a gateway, each worker holds its own baselines. Simlock does not copy the
 
 A baseline depends on the iOS runtime, Android system image and emulator it was saved with. When one of them is removed or changed on the worker, the baseline is **stale**. Leases that name it fail with `BASELINE_STALE` until the runtime is back or a new version is saved.
 
+An Android baseline also keeps the window and GPU settings (`android.emulator.headless` and `gpu`) it was saved under. Changing them leaves it usable: its copies start under its own settings until you save it again. Changing `android.emulator.cores` makes it stale.
+
 ## Limits
 
 - Simulators and emulators only. A physical phone cannot be saved.
