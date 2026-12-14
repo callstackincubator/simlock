@@ -4,6 +4,7 @@ import {
   BackendNotRunningError,
   BackendRejectedError,
   type BackendRejection,
+  type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
@@ -14,8 +15,12 @@ import {
 } from "../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
-import { BackendSupervisor, createAndroidPlatformDriver } from "./index.js";
-import { startRedroidBackend } from "./redroid/index.js";
+import {
+  androidBackendFactories,
+  BackendSupervisor,
+  createAndroidPlatformDriver,
+} from "./index.js";
+import { REDROID_SAVE_REFUSAL, startRedroidBackend } from "./redroid/index.js";
 
 const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
 const LIST = {
@@ -40,6 +45,19 @@ const down = (match: typeof INFO | typeof LIST): ScriptedProcessExpectation => (
   },
 });
 const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
+const leased: VirtualDriverDevice = {
+  address: "127.0.0.1:5700",
+  backend: "redroid",
+  deviceId: "dev1",
+  driverData: {
+    container: "simlock-01234567-dev1",
+    image: "redroid/redroid:14.0.0_64only-240527",
+    imageId: "sha256:aa",
+    port: 5700,
+    serial: "127.0.0.1:5700",
+  },
+  physical: false,
+};
 const redroidSpec: VirtualSpec = {
   backend: "redroid",
   model: "Pixel 8",
@@ -58,6 +76,16 @@ describe("a running Redroid backend whose engine stops goes back to not running,
       down(LIST),
       down(INFO),
       linux,
+      { match: { command: "/sdk/adb", args: ["disconnect", "127.0.0.1:5700"] } },
+      {
+        match: { command: "docker", args: ["stop", "-t", "2", "simlock-01234567-dev1"] },
+        result: {
+          code: 1,
+          stderr:
+            "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n",
+          stdout: "",
+        },
+      },
     ]);
     const clock = new FakeClock();
     const rejected: BackendRejection["payload"][] = [];
@@ -70,6 +98,7 @@ describe("a running Redroid backend whose engine stops goes back to not running,
         {
           id: "redroid",
           imageTags: false,
+          saveRefusal: REDROID_SAVE_REFUSAL,
           start: async () =>
             await startRedroidBackend({
               adb: "/sdk/adb",
@@ -128,6 +157,22 @@ describe("a running Redroid backend whose engine stops goes back to not running,
     expect(running()).toEqual(["redroid"]);
     expect(onStarted).toHaveBeenCalledTimes(2);
     expect(rejected).toHaveLength(2);
+
+    // why: a lease that ends between two checks finds the engine down: the device stays `reclaiming` (`BackendNotRunningError`, never a plain failure that quarantines it), the backend is down at once, and `baseline save` is refused with the same words as while it runs.
+    const refusal =
+      "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one";
+    expect(androidBackendFactories.find((factory) => factory.id === "redroid")?.saveRefusal).toBe(
+      refusal,
+    );
+    const saveRefusal = (): string | undefined => {
+      if (driver.saveRefusal === undefined) throw new Error("the platform driver refuses no save");
+      return driver.saveRefusal(leased);
+    };
+    expect(saveRefusal()).toBe(refusal);
+    await expect(driver.destroy(leased)).rejects.toThrow(BackendNotRunningError);
+    expect(running()).toEqual([]);
+    expect(rejected).toHaveLength(3);
+    expect(saveRefusal()).toBe(refusal);
     supervisor.stop();
   });
 });

@@ -1,4 +1,8 @@
+import { BackendRejectedError } from "../../../driver-api/index.js";
 import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
+
+/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer. */
+const ENGINE_DOWN = /Cannot connect to the Docker daemon|error during connect|daemon running\?/i;
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
 type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "start" | "stop";
@@ -42,7 +46,7 @@ export class Docker {
 
   async run(args: readonly [DockerVerb, ...string[]]): Promise<ProcessResult> {
     const { baseEnv, context, host, processRunner } = this.#options;
-    return await processRunner.run(
+    const result = await processRunner.run(
       "docker",
       context === undefined ? args : ["--context", context, ...args],
       {
@@ -50,6 +54,14 @@ export class Docker {
         timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
       },
     );
+    // why: B36: an engine that stopped between two checks is `engine-unreachable` on any verb, so no caller reads its failed answer as a container that is gone or an empty list.
+    if (result.code !== 0 && ENGINE_DOWN.test(result.stderr)) {
+      throw new BackendRejectedError(
+        "engine-unreachable",
+        result.stderr.trim().split("\n")[0] ?? "",
+      );
+    }
+    return result;
   }
 
   /** why: the containers of every instance on this engine, so a port another instance holds is never handed out twice. */

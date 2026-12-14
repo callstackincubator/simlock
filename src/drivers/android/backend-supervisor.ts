@@ -10,6 +10,8 @@ type Reason = BackendRejection["payload"]["reason"];
 export interface BackendStarter {
   readonly id: string;
   readonly imageTags: boolean;
+  /** why: I10: what `baseline save` answers for a device of this backend whether or not it runs; a backend whose devices can be saved leaves it out. */
+  readonly saveRefusal?: string;
   start(): Promise<AndroidBackend>;
 }
 
@@ -67,6 +69,11 @@ export class BackendSupervisor {
     return this.#options.starters
       .filter((starter) => !this.#running.has(starter.id))
       .map((starter) => starter.id);
+  }
+
+  /** why: I10: the refusal must not wait for the engine, so it is read from the starter of a backend that does not run. */
+  saveRefusalOf(id: string): string | undefined {
+    return this.#options.starters.find((starter) => starter.id === id)?.saveRefusal;
   }
 
   /** why: a call that learned the engine is gone takes the backend out of service at once, without waiting for the next check. */

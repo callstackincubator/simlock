@@ -485,7 +485,12 @@ async function startAndroidBackends(
   const starters = listedAndroidBackends(options.androidVirtualDevices).map((id) => {
     const factory = factories.find((candidate) => candidate.id === id);
     if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
-    return { id, imageTags: factory.imageTags === true, start: async () => factory.start(phones) };
+    return {
+      id,
+      imageTags: factory.imageTags === true,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => factory.start(phones),
+    };
   });
   const supervisor = new BackendSupervisor({
     clock: options.clock,

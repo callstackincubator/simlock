@@ -38,6 +38,10 @@ const PORT_LAST = 5799;
 const ADB_TIMEOUT_MS = 10_000;
 const BOOT_POLL_MS = 1_000;
 const PROBE_TIMEOUT_MS = 1_000;
+// why: the estimates agents are told: a restart boot took 6 s and 7 s on Colima (F2), a create is a call to the engine, and a stop gives the container 2 s before the remove.
+const PROVISION_ESTIMATE_MS = 2_000;
+const BOOT_ESTIMATE_MS = 10_000;
+const RECLAIM_ESTIMATE_MS = 3_000;
 const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
 
 /** why: B29: the Redroid serials simlock's adb server lists as a connected `device`, so a daemon that stops leaves the server while one is up. */
@@ -100,6 +104,10 @@ export interface RedroidBackendOptions {
   readonly tcpListener?: TcpListenerFactory;
 }
 
+/** why: I10: the answer to `baseline save` for a Redroid device, which the platform driver gives even while the engine is down. */
+export const REDROID_SAVE_REFUSAL =
+  "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one";
+
 function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
@@ -158,6 +166,22 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     });
   const sleep = async (ms: number): Promise<void> =>
     new Promise((resolve) => options.clock.setTimer(ms, resolve));
+
+  let portTurn: Promise<void> = Promise.resolve();
+  /** why: I15: a port is free until its container exists, so one provision's pick and create finish before the next provision reads the engine's list. */
+  async function inPortTurn<Result>(work: () => Promise<Result>): Promise<Result> {
+    const before = portTurn;
+    let finish!: () => void;
+    portTurn = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    await before;
+    try {
+      return await work();
+    } finally {
+      finish();
+    }
+  }
 
   async function freePort(): Promise<number> {
     const held = new Set((await docker.listAll()).map((row) => row.port));
@@ -228,33 +252,36 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
 
   async function provision(spec: VirtualSpec): Promise<VirtualDriverDevice> {
     const deviceId = options.idGenerator.generate();
-    const port = await freePort();
     const container = `simlock-${options.instanceId.slice(0, 8)}-${deviceId}`;
     const image = `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[spec.osVersion] ?? ""}`;
     const screen = screenOf(spec.model);
     const { cpus, memoryMiB } = options.limits ?? {};
-    const created = await docker.run([
-      "create",
-      "--name",
-      container,
-      "--privileged",
-      "--label",
-      `simlock.instance=${options.instanceId}`,
-      "--label",
-      "simlock.backend=redroid",
-      "--label",
-      `simlock.device=${deviceId}`,
-      "--label",
-      `simlock.port=${port}`,
-      "-p",
-      `127.0.0.1:${port}:5555`,
-      ...(cpus === undefined ? [] : ["--cpus", String(cpus)]),
-      ...(memoryMiB === undefined ? [] : ["--memory", `${memoryMiB}m`]),
-      image,
-      `androidboot.redroid_width=${screen.width}`,
-      `androidboot.redroid_height=${screen.height}`,
-      `androidboot.redroid_dpi=${screen.dpi}`,
-    ]);
+    const { created, port } = await inPortTurn(async () => {
+      const taken = await freePort();
+      const result = await docker.run([
+        "create",
+        "--name",
+        container,
+        "--privileged",
+        "--label",
+        `simlock.instance=${options.instanceId}`,
+        "--label",
+        "simlock.backend=redroid",
+        "--label",
+        `simlock.device=${deviceId}`,
+        "--label",
+        `simlock.port=${taken}`,
+        "-p",
+        `127.0.0.1:${taken}:5555`,
+        ...(cpus === undefined ? [] : ["--cpus", String(cpus)]),
+        ...(memoryMiB === undefined ? [] : ["--memory", `${memoryMiB}m`]),
+        image,
+        `androidboot.redroid_width=${screen.width}`,
+        `androidboot.redroid_height=${screen.height}`,
+        `androidboot.redroid_dpi=${screen.dpi}`,
+      ]);
+      return { created: result, port: taken };
+    });
     if (created.code !== 0) {
       throw new Error(`docker create ${container} failed: ${created.stderr.trim().split("\n")[0]}`);
     }
@@ -269,8 +296,22 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return { address: data.serial, deviceId, driverData: data, physical: false };
   }
 
-  async function failBoot(data: RedroidDriverData, error: BootTimeoutError): Promise<never> {
-    await docker.run(["rm", "-f", data.container]);
+  /** why: `docker rm -f` of a container already gone exits 0, so a failure is the engine's own and the device is not gone. */
+  async function removeContainer(data: RedroidDriverData): Promise<void> {
+    const removed = await docker.run(["rm", "-f", data.container]);
+    if (removed.code !== 0 && !removed.stderr.includes("No such container")) {
+      throw new Error(`docker rm ${data.container} failed: ${removed.stderr.trim()}`);
+    }
+  }
+
+  /** why: safety rule 2: only a first boot removes what it created; a recovery or a confirmation that fails leaves the container and its `/data` stopped, as the `avd` backend keeps its AVD. */
+  async function failBoot(
+    data: RedroidDriverData,
+    purpose: Parameters<AndroidBackend["makeReady"]>[1]["purpose"],
+    error: BootTimeoutError,
+  ): Promise<never> {
+    if (purpose === "prepare") await removeContainer(data);
+    else await stopContainer(data);
     throw error;
   }
 
@@ -283,18 +324,27 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     if (boot.purpose === "recover") await stopContainer(data);
     const started = await docker.run(["start", data.container]);
     if (started.code !== 0) {
-      return await failBoot(data, new BootTimeoutError(device.deviceId, started.stderr.trim()));
+      return await failBoot(
+        data,
+        boot.purpose,
+        new BootTimeoutError(device.deviceId, started.stderr.trim()),
+      );
     }
     const deadline = options.clock.now() + options.bootTimeoutMs;
     for (;;) {
-      const [status, exitCode] = (
-        await docker.run(["inspect", "--format", INSPECT_FORMAT, data.container])
-      ).stdout
-        .trim()
-        .split(" ");
+      const inspected = await docker.run(["inspect", "--format", INSPECT_FORMAT, data.container]);
+      if (inspected.code !== 0) {
+        return await failBoot(
+          data,
+          boot.purpose,
+          new BootTimeoutError(device.deviceId, inspected.stderr.trim()),
+        );
+      }
+      const [status, exitCode] = inspected.stdout.trim().split(" ");
       if (status === "exited") {
         return await failBoot(
           data,
+          boot.purpose,
           new BootTimeoutError(device.deviceId, `container exited with code ${exitCode ?? ""}`),
         );
       }
@@ -302,10 +352,14 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       const connected = await adb(["connect", data.serial]);
       if (!connected.stdout.includes("failed to connect")) {
         const ready = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
-        if (ready.stdout.trim() === "1") break;
+        if (ready.stdout.trim() === "1") {
+          // why: X43: after a boot the properties pass before the package manager answers, so ready is `pm path android` answering too.
+          const manager = await adb(["-s", data.serial, "shell", "pm", "path", "android"]);
+          if (manager.code === 0 && manager.stdout.includes("package:")) break;
+        }
       }
       if (options.clock.now() >= deadline) {
-        return await failBoot(data, new BootTimeoutError(device.deviceId));
+        return await failBoot(data, boot.purpose, new BootTimeoutError(device.deviceId));
       }
       await sleep(BOOT_POLL_MS);
     }
@@ -323,7 +377,9 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
   async function destroy(device: VirtualDriverDevice): Promise<void> {
     const data = dataOf(device);
     await stopContainer(data);
-    await docker.run(["rm", "-f", data.container]);
+    await removeContainer(data);
+    // why: a container that is gone holds no tunnel port, so the listeners its device opened are freed with it.
+    await deviceTcp?.release(device);
   }
 
   async function listManaged(): Promise<DriverReality> {
@@ -381,7 +437,12 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     if (state === "device") return "running";
     if (state === "offline") return "transitioning";
     const connected = await adb(["connect", serial]);
-    return connected.stdout.includes("failed") ? "stopped" : "running";
+    // why: B31: only adb's own `connected to` says the serial answers; a failed call or an empty answer is not a running device.
+    return connected.code === 0 &&
+      connected.stdout.includes("connected to") &&
+      !connected.stdout.includes("failed")
+      ? "running"
+      : "stopped";
   }
 
   const rules = new PassthroughRules({
@@ -452,7 +513,16 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     screenCapture,
     destroy,
     destroySource: async () => unbuilt("destroySource"),
-    estimate: () => 0,
+    estimate: (estimate) => {
+      switch (estimate.operation) {
+        case "provision":
+          return PROVISION_ESTIMATE_MS;
+        case "boot":
+          return BOOT_ESTIMATE_MS;
+        case "reclaim":
+          return RECLAIM_ESTIMATE_MS;
+      }
+    },
     leaseEnvironment: () => ({ ANDROID_ADB_SERVER_PORT: String(options.adbServerPort) }),
     listCatalog,
     listManaged,
@@ -462,8 +532,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       await rules.passthrough(device, args, context),
     provision,
     resolveSpec,
-    saveRefusal: () =>
-      "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
+    saveRefusal: () => REDROID_SAVE_REFUSAL,
     saveSource: async () => unbuilt("saveSource"),
     shutdown: async (device) => stopContainer(dataOf(device)),
   };

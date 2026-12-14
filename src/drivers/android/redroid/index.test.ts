@@ -51,6 +51,7 @@ const CONTAINER = "simlock-01234567-dev1";
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
 const SERIAL = "127.0.0.1:5700";
 const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
+const PACKAGE = "package:/system/framework/framework-res.apk";
 const CREATE_ARGS = [/^create$/, ...Array<RegExp>(17).fill(/.*/)];
 /** why: provision reads the image's id back from the container it created, the answer `docker inspect` gives it. */
 const inspectCreated: ScriptedProcessExpectation = {
@@ -59,7 +60,7 @@ const inspectCreated: ScriptedProcessExpectation = {
 };
 
 describe("an agent leases Redroid: simlock takes a free port of the range, creates a labelled container, starts it, connects adb on simlock's server and waits for boot, then grants serial 127.0.0.1:<port>", () => {
-  it("grants the first free port of the range as the serial, with the container created and started and adb connected before the boot is read", async () => {
+  const grantsTheFirstFreePort = async (): Promise<void> => {
     const runner = new ScriptedProcessRunner([
       {
         match: {
@@ -95,6 +96,10 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
           args: ["-s", SERIAL, "shell", "getprop", "sys.boot_completed"],
         },
         stdoutLines: ["1"],
+      },
+      {
+        match: { command: "/sdk/adb", args: ["-s", SERIAL, "shell", "pm", "path", "android"] },
+        stdoutLines: ["package:/system/framework/framework-res.apk"],
       },
     ]);
     const backend = backendOver(runner);
@@ -137,15 +142,22 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
     expect(adbCalls.map((call) => call.options.env?.ANDROID_ADB_SERVER_PORT)).toEqual([
       "5038",
       "5038",
+      "5038",
     ]);
-  });
-});
+    // why: an agent is told how long each step takes; none of them is the 0 an unquoted driver gives.
+    expect(
+      (["provision", "boot", "reclaim"] as const).map((operation) =>
+        backend.estimate(operation === "reclaim" ? { clean: "full", operation } : { operation }, {
+          ...spec,
+        }),
+      ),
+    ).toEqual([2_000, 10_000, 3_000]);
+  };
 
-describe("a Redroid container is created with the operator's limits and its image's id is stored, and a create the engine refuses fails the lease", () => {
   const createdCall = (runner: AnsweringRunner): string =>
     runner.calls.find((call) => call.startsWith("docker create")) ?? "";
 
-  it.each([
+  const limitCases = [
     { name: "no limit", limits: {}, flags: "-p 127.0.0.1:5700:5555 redroid/redroid" },
     {
       name: "cpus",
@@ -162,18 +174,21 @@ describe("a Redroid container is created with the operator's limits and its imag
       limits: { cpus: 2, memoryMiB: 4096 },
       flags: "-p 127.0.0.1:5700:5555 --cpus 2 --memory 4096m redroid/redroid",
     },
-  ])("$name", async ({ flags, limits }) => {
-    const runner = new AnsweringRunner((call) =>
-      call.startsWith("docker inspect") ? { stdout: "created 0 sha256:bb" } : {},
-    );
+  ];
+  const createsWithItsLimits = async (): Promise<void> => {
+    for (const { flags, limits } of limitCases) {
+      const runner = new AnsweringRunner((call) =>
+        call.startsWith("docker inspect") ? { stdout: "created 0 sha256:bb" } : {},
+      );
 
-    const created = await backendOver(runner, new FakeTcpProbe(), { limits }).provision(spec);
+      const created = await backendOver(runner, new FakeTcpProbe(), { limits }).provision(spec);
 
-    expect(createdCall(runner)).toContain(flags);
-    expect(created.driverData).toMatchObject({ imageId: "sha256:bb" });
-  });
+      expect(createdCall(runner)).toContain(flags);
+      expect(created.driverData).toMatchObject({ imageId: "sha256:bb" });
+    }
+  };
 
-  it("fails the provision with the engine's words when the container name is already in use, and starts nothing", async () => {
+  const failsOnANameClash = async (): Promise<void> => {
     const runner = new AnsweringRunner((call) =>
       call.startsWith("docker create")
         ? {
@@ -187,11 +202,9 @@ describe("a Redroid container is created with the operator's limits and its imag
       `docker create ${CONTAINER} failed: Conflict. The container name "/${CONTAINER}" is already in use`,
     );
     expect(runner.calls.filter((call) => call.startsWith("docker start"))).toEqual([]);
-  });
-});
+  };
 
-describe("a Redroid boot goes on through an adb connect that failed and a device that is offline", () => {
-  const device: VirtualDriverDevice = {
+  const connectingDevice: VirtualDriverDevice = {
     address: SERIAL,
     deviceId: "dev1",
     driverData: {
@@ -204,7 +217,7 @@ describe("a Redroid boot goes on through an adb connect that failed and a device
     physical: false,
   };
 
-  it.each([
+  const connectCases = [
     {
       name: "adb connect prints failed to connect with exit 0, so the poll reads no property and the next connect succeeds",
       answer: (call: string, polls: number): Partial<ProcessResult> =>
@@ -212,11 +225,14 @@ describe("a Redroid boot goes on through an adb connect that failed and a device
           ? { stdout: `failed to connect to '${SERIAL}': Connection refused` }
           : call.endsWith("getprop sys.boot_completed")
             ? { stdout: "1\n" }
-            : {},
+            : call.endsWith("shell pm path android")
+              ? { stdout: PACKAGE }
+              : {},
       adbCalls: [
         `adb connect ${SERIAL}`,
         `adb connect ${SERIAL}`,
         `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+        `adb -s ${SERIAL} shell pm path android`,
       ],
     },
     {
@@ -226,102 +242,71 @@ describe("a Redroid boot goes on through an adb connect that failed and a device
           ? polls === 1
             ? { code: 1, stderr: "adb: device offline" }
             : { stdout: "1\n" }
-          : {},
+          : call.endsWith("shell pm path android")
+            ? { stdout: PACKAGE }
+            : {},
       adbCalls: [
         `adb connect ${SERIAL}`,
         `adb -s ${SERIAL} shell getprop sys.boot_completed`,
         `adb connect ${SERIAL}`,
         `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+        `adb -s ${SERIAL} shell pm path android`,
       ],
     },
-  ])("$name", async ({ adbCalls, answer }) => {
-    let polls = 0;
-    const runner = new AnsweringRunner((call) => {
-      if (call.startsWith("docker inspect")) return { stdout: "running 0 sha256:aa" };
-      if (call === `adb connect ${SERIAL}`) polls += 1;
-      return answer(call, polls);
-    });
-    const clock = new FakeClock();
-    const backend = createRedroidBackend({
-      adb: "/sdk/adb",
-      adbServerPort: 5038,
-      baseEnv: {},
-      bootTimeoutMs: 60_000,
-      clock,
-      docker: {},
-      idGenerator: { generate: () => "dev1" },
-      instanceId: "0123456789abcdef",
-      processRunner: runner,
-      tcpProbe: new FakeTcpProbe(),
-    });
-
-    const outcome = backend.makeReady(device, { mode: "full", purpose: "prepare" });
-    await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
-
-    expect((await outcome).address).toBe(SERIAL);
-    expect(runner.calls.filter((call) => call.startsWith("adb "))).toEqual(adbCalls);
-    expect(runner.calls.filter((call) => call === `docker rm -f ${CONTAINER}`)).toEqual([]);
-  });
-});
-
-describe("every Redroid engine and probe call carries the bound of I7", () => {
-  it("bounds info at 10 s, create, start, inspect, ps and the image check at 30 s, stop at 15 s, rm at 30 s, each adb call at 10 s and the port probe at 1 s", async () => {
-    const probed: (number | undefined)[] = [];
-    class RecordingProbe extends FakeTcpProbe {
-      override async isListening(port: number, timeoutMs?: number): Promise<boolean> {
-        probed.push(timeoutMs);
-        return await super.isListening(port);
-      }
-    }
-    const runner = new AnsweringRunner((call) =>
-      call.startsWith("docker inspect")
-        ? { stdout: "running 0 sha256:aa" }
-        : call.endsWith("getprop sys.boot_completed")
+    {
+      name: "sys.boot_completed reads 1 before the package manager answers, so the device is not ready until pm path android names the framework",
+      answer: (call: string, polls: number): Partial<ProcessResult> =>
+        call.endsWith("getprop sys.boot_completed")
           ? { stdout: "1\n" }
-          : call.startsWith("docker info")
-            ? { stdout: "linux aarch64" }
+          : call.endsWith("shell pm path android")
+            ? polls === 1
+              ? { code: 1, stderr: "Error: Could not access the Package Manager" }
+              : { stdout: PACKAGE }
             : {},
-    );
-    const backend = backendOver(runner, new RecordingProbe());
+      adbCalls: [
+        `adb connect ${SERIAL}`,
+        `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+        `adb -s ${SERIAL} shell pm path android`,
+        `adb connect ${SERIAL}`,
+        `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+        `adb -s ${SERIAL} shell pm path android`,
+      ],
+    },
+  ];
+  const goesOnThroughAFailedConnect = async (): Promise<void> => {
+    for (const { adbCalls, answer } of connectCases) {
+      let polls = 0;
+      const runner = new AnsweringRunner((call) => {
+        if (call.startsWith("docker inspect")) return { stdout: "running 0 sha256:aa" };
+        if (call === `adb connect ${SERIAL}`) polls += 1;
+        return answer(call, polls);
+      });
+      const clock = new FakeClock();
+      const backend = createRedroidBackend({
+        adb: "/sdk/adb",
+        adbServerPort: 5038,
+        baseEnv: {},
+        bootTimeoutMs: 60_000,
+        clock,
+        docker: {},
+        idGenerator: { generate: () => "dev1" },
+        instanceId: "0123456789abcdef",
+        processRunner: runner,
+        tcpProbe: new FakeTcpProbe(),
+      });
 
-    const created = await backend.provision(spec);
-    await backend.makeReady(created as VirtualDriverDevice, { mode: "full", purpose: "prepare" });
-    await backend.listCatalog();
-    await backend.listManaged();
-    await backend.check?.();
-    await backend.destroy(created as VirtualDriverDevice);
+      const outcome = backend.makeReady(connectingDevice, { mode: "full", purpose: "prepare" });
+      await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
 
-    const bound = (prefix: string): (number | undefined)[] =>
-      [...runner.timeouts].filter(([call]) => call.startsWith(prefix)).map(([, ms]) => ms);
-    expect({
-      adb: [...new Set(bound("adb "))],
-      create: bound("docker create"),
-      imageInspect: [...new Set(bound("docker image inspect"))],
-      info: bound("docker info"),
-      inspect: bound("docker inspect"),
-      ps: [...new Set(bound("docker ps"))],
-      rm: bound("docker rm"),
-      start: bound("docker start"),
-      stop: bound("docker stop"),
-    }).toStrictEqual({
-      adb: [10_000],
-      create: [30_000],
-      imageInspect: [30_000],
-      info: [10_000],
-      inspect: [30_000],
-      ps: [30_000],
-      rm: [30_000],
-      start: [30_000],
-      stop: [15_000],
-    });
-    expect([...new Set(probed)]).toStrictEqual([1_000]);
-  });
-});
+      expect((await outcome).address).toBe(SERIAL);
+      expect(runner.calls.filter((call) => call.startsWith("adb "))).toEqual(adbCalls);
+      expect(runner.calls.filter((call) => call === `docker rm -f ${CONTAINER}`)).toEqual([]);
+    }
+  };
 
-describe("a Redroid port is taken only when nothing holds it", () => {
   const psRow = (name: string, port: number) => `${name} running other${port} ${port}`;
 
-  it("skips a port a program listens on and one a container of any instance holds, and refuses a full range", async () => {
+  const takesAPortNothingHolds = async (): Promise<void> => {
     const attempts = [
       { held: [], listening: [5700], expected: 5701 },
       {
@@ -383,6 +368,173 @@ describe("a Redroid port is taken only when nothing holds it", () => {
     await expect(backendOver(full).provision(spec)).rejects.toThrow(
       "No free Redroid port in 5700-5799",
     );
+
+    // why: I15: two provisions of one backend that overlap read the engine's list before either container exists, unless the second waits for the first's create.
+    const made: string[] = [];
+    const together = new AnsweringRunner((call) => {
+      const port = /--label simlock\.port=(\d+)/.exec(call)?.[1];
+      if (call.startsWith("docker create") && port !== undefined) {
+        made.push(`c${port} created dev${port} ${port}`);
+      }
+      if (call.startsWith("docker ps")) return { stdout: made.join("\n") };
+      return call.startsWith("docker inspect") ? { stdout: "created 0 sha256:aa" } : {};
+    });
+    const backend = backendOver(together);
+
+    const both = await Promise.all([backend.provision(spec), backend.provision(spec)]);
+
+    expect(both.map((device) => device.address).sort()).toEqual([
+      "127.0.0.1:5700",
+      "127.0.0.1:5701",
+    ]);
+  };
+
+  const bootFailureCases = [
+    {
+      name: "sys.boot_completed never reaches 1 within the boot timeout",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "running 0 sha256:aa" } : { stdout: "" },
+      failure: "Timed out waiting for device to boot: dev1",
+    },
+    {
+      name: "the container exits during the boot",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "exited 137 sha256:aa" } : { stdout: "" },
+      failure: "container exited with code 137",
+    },
+    {
+      name: "the engine refuses the port at start",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker start")
+          ? { code: 1, stderr: "Bind for 127.0.0.1:5700 failed: port is already allocated" }
+          : {},
+      failure: "port is already allocated",
+    },
+    {
+      name: "a recovery boot never reaches 1: the container and its data stay, stopped",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "running 0 sha256:aa" } : { stdout: "" },
+      failure: "Timed out waiting for device to boot: dev1",
+      purpose: "recover" as const,
+    },
+    {
+      name: "the container exits during a recovery boot: it stays, stopped",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "exited 137 sha256:aa" } : { stdout: "" },
+      failure: "container exited with code 137",
+      purpose: "recover" as const,
+    },
+  ];
+
+  const removesWhatItCreated = async (): Promise<void> => {
+    for (const { answer, failure, purpose = "prepare" } of bootFailureCases) {
+      const runner = new AnsweringRunner(answer);
+      const clock = new FakeClock();
+      const backend = createRedroidBackend({
+        adb: "/sdk/adb",
+        adbServerPort: 5038,
+        baseEnv: {},
+        bootTimeoutMs: 3_000,
+        clock,
+        docker: {},
+        idGenerator: { generate: () => "dev1" },
+        instanceId: "0123456789abcdef",
+        processRunner: runner,
+        tcpProbe: new FakeTcpProbe(),
+      });
+      const failingDevice: VirtualDriverDevice = {
+        address: SERIAL,
+        deviceId: "dev1",
+        driverData: {
+          container: CONTAINER,
+          image: IMAGE,
+          imageId: "sha256:aa",
+          port: 5700,
+          serial: SERIAL,
+        },
+        physical: false,
+      };
+
+      const outcome = backend.makeReady(failingDevice, { mode: "full", purpose }).then(
+        () => "ready",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+      await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
+
+      expect(await outcome).toContain(failure);
+      // why: safety rule 2: a first boot removes what it created; a recovery leaves the leased container and its data.
+      if (purpose === "prepare") {
+        expect(runner.calls).toContain(`docker rm -f ${CONTAINER}`);
+      } else {
+        expect(runner.calls).not.toContain(`docker rm -f ${CONTAINER}`);
+        expect(runner.calls.at(-1)).toBe(`docker stop -t 2 ${CONTAINER}`);
+      }
+    }
+  };
+
+  it("takes a free port, creates the labelled container with the operator's limits, connects adb through a refused connect and an offline device, removes the container of a first boot that does not finish and keeps the container of a recovery boot that does not", async () => {
+    await grantsTheFirstFreePort();
+    await createsWithItsLimits();
+    await failsOnANameClash();
+    await goesOnThroughAFailedConnect();
+    await takesAPortNothingHolds();
+    await removesWhatItCreated();
+  });
+});
+
+describe("every Redroid engine and probe call carries the bound of I7", () => {
+  it("bounds info at 10 s, create, start, inspect, ps and the image check at 30 s, stop at 15 s, rm at 30 s, each adb call at 10 s and the port probe at 1 s", async () => {
+    const probed: (number | undefined)[] = [];
+    class RecordingProbe extends FakeTcpProbe {
+      override async isListening(port: number, timeoutMs?: number): Promise<boolean> {
+        probed.push(timeoutMs);
+        return await super.isListening(port);
+      }
+    }
+    const runner = new AnsweringRunner((call) =>
+      call.startsWith("docker inspect")
+        ? { stdout: "running 0 sha256:aa" }
+        : call.endsWith("getprop sys.boot_completed")
+          ? { stdout: "1\n" }
+          : call.endsWith("shell pm path android")
+            ? { stdout: PACKAGE }
+            : call.startsWith("docker info")
+              ? { stdout: "linux aarch64" }
+              : {},
+    );
+    const backend = backendOver(runner, new RecordingProbe());
+
+    const created = await backend.provision(spec);
+    await backend.makeReady(created as VirtualDriverDevice, { mode: "full", purpose: "prepare" });
+    await backend.listCatalog();
+    await backend.listManaged();
+    await backend.check?.();
+    await backend.destroy(created as VirtualDriverDevice);
+
+    const bound = (prefix: string): (number | undefined)[] =>
+      [...runner.timeouts].filter(([call]) => call.startsWith(prefix)).map(([, ms]) => ms);
+    expect({
+      adb: [...new Set(bound("adb "))],
+      create: bound("docker create"),
+      imageInspect: [...new Set(bound("docker image inspect"))],
+      info: bound("docker info"),
+      inspect: bound("docker inspect"),
+      ps: [...new Set(bound("docker ps"))],
+      rm: bound("docker rm"),
+      start: bound("docker start"),
+      stop: bound("docker stop"),
+    }).toStrictEqual({
+      adb: [10_000],
+      create: [30_000],
+      imageInspect: [30_000],
+      info: [10_000],
+      inspect: [30_000],
+      ps: [30_000],
+      rm: [30_000],
+      start: [30_000],
+      stop: [15_000],
+    });
+    expect([...new Set(probed)]).toStrictEqual([1_000]);
   });
 });
 
@@ -414,72 +566,21 @@ class AnsweringRunner implements ProcessRunner {
   }
 }
 
-describe("a Redroid boot that does not finish removes its container and fails the lease", () => {
-  const cases = [
-    {
-      name: "sys.boot_completed never reaches 1 within the boot timeout",
-      answer: (call: string): Partial<ProcessResult> =>
-        call.startsWith("docker inspect") ? { stdout: "running 0 sha256:aa" } : { stdout: "" },
-      failure: "Timed out waiting for device to boot: dev1",
-    },
-    {
-      name: "the container exits during the boot",
-      answer: (call: string): Partial<ProcessResult> =>
-        call.startsWith("docker inspect") ? { stdout: "exited 137 sha256:aa" } : { stdout: "" },
-      failure: "container exited with code 137",
-    },
-    {
-      name: "the engine refuses the port at start",
-      answer: (call: string): Partial<ProcessResult> =>
-        call.startsWith("docker start")
-          ? { code: 1, stderr: "Bind for 127.0.0.1:5700 failed: port is already allocated" }
-          : {},
-      failure: "port is already allocated",
-    },
-  ];
-
-  it.each(cases)("$name", async ({ answer, failure }) => {
-    const runner = new AnsweringRunner(answer);
-    const clock = new FakeClock();
-    const backend = createRedroidBackend({
-      adb: "/sdk/adb",
-      adbServerPort: 5038,
-      baseEnv: {},
-      bootTimeoutMs: 3_000,
-      clock,
-      docker: {},
-      idGenerator: { generate: () => "dev1" },
-      instanceId: "0123456789abcdef",
-      processRunner: runner,
-      tcpProbe: new FakeTcpProbe(),
-    });
-    const device: VirtualDriverDevice = {
-      address: SERIAL,
-      deviceId: "dev1",
-      driverData: {
-        container: CONTAINER,
-        image: IMAGE,
-        imageId: "sha256:aa",
-        port: 5700,
-        serial: SERIAL,
-      },
-      physical: false,
-    };
-
-    const outcome = backend.makeReady(device, { mode: "full", purpose: "prepare" }).then(
-      () => "ready",
-      (error: unknown) => (error instanceof Error ? error.message : String(error)),
-    );
-    await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
-
-    expect(await outcome).toContain(failure);
-    expect(runner.calls).toContain(`docker rm -f ${CONTAINER}`);
-  });
-});
-
 describe("a Redroid lease ends: simlock disconnects adb, stops the container and removes it", () => {
-  const cases = [
+  const cases: readonly {
+    readonly name: string;
+    readonly answer: (call: string) => Partial<ProcessResult>;
+    readonly failure?: string;
+  }[] = [
     { name: "a running container", answer: (): Partial<ProcessResult> => ({}) },
+    {
+      name: "a remove the engine refuses fails the destroy, so the device is not recorded deleted",
+      answer: (call) =>
+        call.startsWith("docker rm")
+          ? { code: 1, stderr: "Error response from daemon: cannot remove container: busy" }
+          : {},
+      failure: `docker rm ${CONTAINER} failed: Error response from daemon: cannot remove container: busy`,
+    },
     {
       name: "a container the engine no longer has",
       answer: (call: string): Partial<ProcessResult> =>
@@ -496,7 +597,7 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
     },
   ];
 
-  it.each(cases)("$name", async ({ answer }) => {
+  it.each(cases)("$name", async ({ answer, failure }) => {
     const runner = new AnsweringRunner(answer);
     const backend = createRedroidBackend({
       adb: "/sdk/adb",
@@ -523,7 +624,8 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
       physical: false,
     };
 
-    await backend.destroy(device);
+    if (failure === undefined) await backend.destroy(device);
+    else await expect(backend.destroy(device)).rejects.toThrow(failure);
 
     expect(runner.calls).toEqual([
       `adb disconnect ${SERIAL}`,
@@ -554,10 +656,10 @@ describe("a Redroid device shut down is disconnected and stopped, and its contai
     expect(runner.calls).toEqual([`adb disconnect ${SERIAL}`, `docker stop -t 2 ${CONTAINER}`]);
   });
 
-  it("refuses with the engine's words when docker stop fails for a reason other than a missing container", async () => {
+  it("refuses with the engine's words when docker stop fails for a reason other than a missing container, and as an unreachable engine when the engine does not answer", async () => {
     const runner = new AnsweringRunner((call) =>
       call.startsWith("docker stop")
-        ? { code: 1, stderr: "Cannot connect to the Docker daemon\n" }
+        ? { code: 1, stderr: "Error response from daemon: permission denied\n" }
         : {},
     );
     const device: VirtualDriverDevice = {
@@ -574,8 +676,22 @@ describe("a Redroid device shut down is disconnected and stopped, and its contai
     };
 
     await expect(backendOver(runner).shutdown(device)).rejects.toThrow(
-      `docker stop ${CONTAINER} failed: Cannot connect to the Docker daemon`,
+      `docker stop ${CONTAINER} failed: Error response from daemon: permission denied`,
     );
+
+    const engineDown = new AnsweringRunner((call) =>
+      call.startsWith("docker stop")
+        ? {
+            code: 1,
+            stderr:
+              "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n",
+          }
+        : {},
+    );
+    await expect(backendOver(engineDown).shutdown(device)).rejects.toMatchObject({
+      name: "BackendRejectedError",
+      reason: "engine-unreachable",
+    });
   });
 });
 
@@ -662,6 +778,7 @@ describe("a Redroid device booted again answers at the serial it was granted", (
         `docker inspect --format {{.State.Status}} {{.State.ExitCode}} {{.Image}} ${CONTAINER}`,
         "adb connect 127.0.0.1:5701",
         "adb -s 127.0.0.1:5701 shell getprop sys.boot_completed",
+        "adb -s 127.0.0.1:5701 shell pm path android",
       ],
     },
     {
@@ -672,15 +789,18 @@ describe("a Redroid device booted again answers at the serial it was granted", (
         `docker inspect --format {{.State.Status}} {{.State.ExitCode}} {{.Image}} ${CONTAINER}`,
         "adb connect 127.0.0.1:5701",
         "adb -s 127.0.0.1:5701 shell getprop sys.boot_completed",
+        "adb -s 127.0.0.1:5701 shell pm path android",
       ],
     },
   ])("$name", async ({ calls, purpose }) => {
     const runner = new AnsweringRunner((call) =>
       call.endsWith("getprop sys.boot_completed")
         ? { stdout: "1\n" }
-        : call.startsWith("docker inspect")
-          ? { stdout: "running 0 sha256:aa" }
-          : {},
+        : call.endsWith("shell pm path android")
+          ? { stdout: PACKAGE }
+          : call.startsWith("docker inspect")
+            ? { stdout: "running 0 sha256:aa" }
+            : {},
     );
 
     const ready = await backendOver(runner).makeReady(device, { mode: "full", purpose });
@@ -755,6 +875,13 @@ describe("the health monitor sees a Redroid device as running only when its cont
       name: "a serial that dropped off and does not connect",
       devices: "",
       connect: `failed to connect to '${SERIAL}': Connection refused`,
+      expected: "stopped",
+      connected: true,
+    },
+    {
+      name: "a serial that dropped off and adb answers nothing",
+      devices: "",
+      connect: "",
       expected: "stopped",
       connected: true,
     },
@@ -950,11 +1077,16 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
           args: ["-s", SERIAL, "reverse", "--no-rebind", "tcp:8080", /^tcp:\d+$/],
         },
       },
+      { match: { command: "/sdk/adb", args: ["disconnect", SERIAL] } },
+      { match: { command: "docker", args: ["stop", "-t", "2", CONTAINER] } },
+      { match: { command: "docker", args: ["rm", "-f", CONTAINER] } },
     ]);
-    const tunnels = backendOver(reversing, new FakeTcpProbe(), {
-      tcpListener: new FakeTcpListenerFactory(),
+    const listeners = new FakeTcpListenerFactory();
+    const tunnelBackend = backendOver(reversing, new FakeTcpProbe(), {
+      tcpListener: listeners,
       tcpStreamConnector: new FakeTcpStreamConnector(),
-    }).deviceTcp;
+    });
+    const tunnels = tunnelBackend.deviceTcp;
     if (tunnels?.supportsEmulatorPort === undefined)
       throw new Error("the backend offers no tunnels");
 
@@ -964,5 +1096,10 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
       hostPort: expect.any(Number),
     });
     expect(reversing.calls[0]?.options.env?.ANDROID_ADB_SERVER_PORT).toBe("5038");
+
+    // why: the container's end frees the tunnel port it held, so a later lease on the worker can take it.
+    expect(listeners.listeners.map((listener) => listener.closed)).toEqual([false]);
+    await tunnelBackend.destroy(leased);
+    expect(listeners.listeners.map((listener) => listener.closed)).toEqual([true]);
   });
 });

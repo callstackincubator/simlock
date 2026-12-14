@@ -214,11 +214,17 @@ class AndroidPlatformDriver implements Driver {
 
   saveRefusal(device: VirtualDriverDevice): string | undefined {
     const id = device.backend ?? AVD_BACKEND;
-    return (this.#runningBackend(id) ?? this.#drainedById.get(id))?.saveRefusal?.(device);
+    // why: I10: a backend not running still refuses its devices' save, so `baseline save` never ends the lease of a device it will then fail to save.
+    return (
+      (this.#runningBackend(id) ?? this.#drainedById.get(id))?.saveRefusal?.(device) ??
+      this.#supervisor?.saveRefusalOf(id)
+    );
   }
 
   async makeReady(device: VirtualDriverDevice, options: Parameters<Driver["makeReady"]>[1]) {
-    return this.#servingBackendOf(device.backend).makeReady(device, options);
+    return this.#whileItsEngineAnswers(device, async (backend) =>
+      backend.makeReady(device, options),
+    );
   }
 
   async reclaim(device: AnyDevice, options: { readonly clean: "standard" | "full" }) {
@@ -230,11 +236,26 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async shutdown(device: VirtualDriverDevice) {
-    return this.#servingBackendOf(device.backend).shutdown(device);
+    return this.#whileItsEngineAnswers(device, async (backend) => backend.shutdown(device));
   }
 
   async destroy(device: VirtualDriverDevice) {
-    return this.#servingBackendOf(device.backend).destroy(device);
+    return this.#whileItsEngineAnswers(device, async (backend) => backend.destroy(device));
+  }
+
+  /** why: B36: an engine that stops between two checks fails the verb with `BackendRejectedError`; the backend is out of service from then on and the verb is `BackendNotRunningError`, which leaves a lease's end `reclaiming` for `resumeBackend` instead of quarantining the device. */
+  async #whileItsEngineAnswers<Result>(
+    device: VirtualDriverDevice,
+    run: (backend: AndroidBackend) => Promise<Result>,
+  ): Promise<Result> {
+    const id = device.backend ?? AVD_BACKEND;
+    try {
+      return await run(this.#servingBackendOf(id));
+    } catch (error: unknown) {
+      if (!(error instanceof BackendRejectedError)) throw error;
+      this.#supervisor?.markDown(id, error);
+      throw new BackendNotRunningError("android", id);
+    }
   }
 
   async listManaged(): Promise<DriverReality> {
