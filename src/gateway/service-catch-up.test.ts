@@ -18,16 +18,22 @@ function workerEvent(n: number, event = "queue.changed"): EventEnvelope {
 const numbered = (from: number, to: number): EventEnvelope[] =>
   Array.from({ length: to - from + 1 }, (_, index) => workerEvent(from + index));
 
-async function connectWithCursor(log: readonly EventEnvelope[], cursor: number) {
+async function connectWithCursor(
+  log: readonly EventEnvelope[],
+  cursor: number | { readonly id: string; readonly timestamp: number },
+) {
   const harness = fleet({
-    relayCursors: memoryRelayCursors({ wrk_1: { id: `evt_${cursor}`, timestamp: cursor * 10 } }),
+    relayCursors: memoryRelayCursors({
+      wrk_1: typeof cursor === "number" ? { id: `evt_${cursor}`, timestamp: cursor * 10 } : cursor,
+    }),
   });
   await harness.service.start();
   const worker = new ScriptedWorkerClient();
   worker.replayLog.push(...log);
   await harness.join("wrk_1", worker);
   await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
-  const relayed = harness.events.filter((event) => event.event === "queue.changed");
+  const workerIds = new Set(log.map((event) => event.id));
+  const relayed = harness.events.filter((event) => workerIds.has(event.id));
   await harness.service.stop();
   return relayed;
 }
@@ -46,5 +52,8 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     expect(twoPagesBack.map((event) => event.id)).toEqual(
       numbered(2, 1_101).map((event) => event.id),
     );
+
+    const cursorGone = await connectWithCursor(numbered(1, 4), { id: "evt_gone", timestamp: 25 });
+    expect(cursorGone.map((event) => event.id)).toEqual(["evt_3", "evt_4"]);
   });
 });
