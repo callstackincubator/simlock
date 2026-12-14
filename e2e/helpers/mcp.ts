@@ -126,7 +126,7 @@ export async function mcpClient(
                   ...progress.map((params) => ({ kind: "progress", params })),
                   ...logging.map((params) => ({ kind: "logging", params })),
                 ],
-              )}; stderr: ${stderrOutput.trim()}`,
+              )}; stderr: ${stderrOutput.trim() || "(empty)"}`,
             ),
           );
         }, timeout);
