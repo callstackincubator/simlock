@@ -228,11 +228,10 @@ export class EmulatorHost {
       exit = resolve;
     });
     const launched = this.#launched(args, options);
-    const { ends } = launched;
-    const { written } = launched;
-    const boots = ends === "boots" || ends === "dies";
-    const bound = boots && !this.#listening.has(port);
-    const stalls = ends === "hangs" || (boots && !bound);
+    const { ends, written } = launched;
+    const bound = (ends === "boots" || ends === "dies") && !this.#listening.has(port);
+    // why: an emulator that never binds its console port, because it hangs or another holds the port, never gets ready and is ended by a kill.
+    const stalls = ends === "hangs" || (ends !== "exits" && !bound);
     const pid = this.#nextPid++;
     if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
     if (bound) {

@@ -25,6 +25,13 @@ interface AdapterWatchOptions {
   readonly trial: AdapterTrial;
 }
 
+/** why: only a boot that is ready, exited or ran out of time says anything of the GPU; any other error is the boot's own. */
+function endsTheTrial(cause: unknown): boolean {
+  return (
+    cause === undefined || cause instanceof EmulatorExitedError || cause instanceof BootTimeoutError
+  );
+}
+
 /** why: ADR 0120 §5, I3: the trial boot of a host GPU check. The first whole `Graphics Adapter` line of the emulator's log decides: a GPU is recorded at once and the boot goes on, anything else (a software name, no name, an exit before the line, no line within the limit) refuses with `HostGpuRefused`. Any other end of the boot is the boot's own error and decides nothing. */
 export class AdapterWatch {
   readonly #options: AdapterWatchOptions;
@@ -53,13 +60,15 @@ export class AdapterWatch {
 
   /** why: the boot ended (`cause`, or `undefined` when it is ready): the log is read once more, since the emulator may have written its line just before it exited; no line is a refusal after an exit, a timeout or a ready boot, and any other error is the boot's own. */
   async conclude(cause: unknown): Promise<void> {
-    if (this.#decided) return;
-    const exited = cause instanceof EmulatorExitedError;
-    if (cause !== undefined && !exited && !(cause instanceof BootTimeoutError)) return;
+    if (this.#decided || !endsTheTrial(cause)) return;
     const adapter = adapterOf((await this.#options.readLog()) ?? "", false);
     if (this.#decided) return;
     if (adapter !== undefined) return this.#decide(adapter);
-    if (exited) {
+    return await this.#refuseWithout(cause);
+  }
+
+  async #refuseWithout(cause: unknown): Promise<void> {
+    if (cause instanceof EmulatorExitedError) {
       this.#decided = true;
       throw new HostGpuRefused(
         cutDetail(

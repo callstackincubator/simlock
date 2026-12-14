@@ -54,6 +54,16 @@ function adapterNamed(log: string): string | undefined {
   return /^.*?Graphics Adapter(?:[ \t]+(?!Vendor\b)(.*?))?[ \t]*\r?\n/m.exec(log)?.[1]?.trim();
 }
 
+/** why: B14: a copy draws on the host GPU when its log names an adapter that is a name and no software renderer (I3), whatever its mode line says. */
+function expectHostAdapter(log: string): void {
+  const adapter = adapterNamed(log);
+  expect(adapter, "the copy's log names a graphics adapter").toBeDefined();
+  expect(adapter, "a copy draws on the host GPU, not a software renderer").not.toBe("");
+  for (const software of [...SOFTWARE_ADAPTERS, "n/a"]) {
+    expect((adapter ?? "").toLowerCase()).not.toContain(software);
+  }
+}
+
 /** why: B7 on a real emulator needs the emulator to draw in software while the worker asks for `-gpu host`, as it does on a host with no usable GPU. This is that host, imitated: an SDK folder of links to the real one, whose `emulator` launcher runs the real launcher with `-gpu host` replaced by `swiftshader_indirect`. Nothing in the real SDK folder changes. */
 async function softwareDrawingSdk(realRoot: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "simlock-software-sdk-"));
@@ -438,12 +448,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
                 join(root, grant.device.driverDeviceId, "simlock.avd", "emulator.log"),
                 "utf8",
               );
-              const adapter = adapterNamed(log);
-              expect(adapter, "the copy's log names a graphics adapter").toBeDefined();
-              expect(adapter, "a copy draws on the host GPU, not a software renderer").not.toBe("");
-              for (const software of [...SOFTWARE_ADAPTERS, "n/a"]) {
-                expect((adapter ?? "").toLowerCase()).not.toContain(software);
-              }
+              expectHostAdapter(log);
             }
           }
           const touched = await adbOn(first, "shell", "touch", "/data/local/tmp/t2");

@@ -1127,14 +1127,17 @@ export class Seeds {
       return { configHash, folder, sourceId };
     } catch (error: unknown) {
       if (await this.#removeAfterFailure(folder)) this.#sources.remove(sourceId);
-      if (!signal.aborted && graphics.gpu === "host" && this.#hostGpu.ifUsable) {
-        nameHostGpuSetting(error);
-      }
-      // why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short.
-      throw signal.aborted ? signal.reason : error;
+      throw this.#failureOf(error, signal, graphics);
     } finally {
       this.#making.delete(sourceId);
     }
+  }
+
+  /** why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short; any other failure under a worker's `host-if-usable` that boots under the host GPU names the setting that turns it off (I3). */
+  #failureOf(error: unknown, signal: AbortSignal, graphics: Graphics): unknown {
+    if (signal.aborted) return signal.reason;
+    if (graphics.gpu === "host" && this.#hostGpu.ifUsable) nameHostGpuSetting(error);
+    return error;
   }
 
   /** why: a command that runs before the make's own cleanup ends with the signal's reason when the signal aborted while it ran, as every later step of the make does. */

@@ -243,6 +243,25 @@ export class Emulator {
     }
   }
 
+  /** why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one. */
+  #adapterWatch(
+    trial: AdapterTrial,
+    logPath: string,
+    startedAt: number,
+    signal: AbortSignal | undefined,
+  ): AdapterWatch {
+    return new AdapterWatch({
+      clock: this.#options.clock,
+      delay: (milliseconds, abort) => this.#options.adbTools.delay(milliseconds, abort),
+      limitMs: adapterWatchLimit(this.#options.bootTimeoutMs),
+      readLog: () => this.#readLog(logPath),
+      signal,
+      startedAt,
+      tail: () => this.#logLines(logPath),
+      trial,
+    });
+  }
+
   /** why: the whole log, `undefined` when it cannot be read: the trial reads it again and again while the emulator runs. */
   async #readLog(logPath: string): Promise<string | undefined> {
     try {
@@ -474,20 +493,8 @@ export class Emulator {
     exited.catch(() => undefined);
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
-    // why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one.
     const watch =
-      trial === undefined
-        ? undefined
-        : new AdapterWatch({
-            clock: this.#options.clock,
-            delay: (milliseconds, abort) => this.#options.adbTools.delay(milliseconds, abort),
-            limitMs: adapterWatchLimit(this.#options.bootTimeoutMs),
-            readLog: () => this.#readLog(logPath),
-            signal,
-            startedAt,
-            tail: () => this.#logLines(logPath),
-            trial,
-          });
+      trial === undefined ? undefined : this.#adapterWatch(trial, logPath, startedAt, signal);
     const refusal = watch?.run(() => waiting);
     refusal?.catch(() => undefined);
     try {
