@@ -164,6 +164,10 @@ describe("warm pool learned kinds", () => {
       osVersion: "26.0",
       platform: "ios",
     };
+    const worlds = {
+      android: { backends: ["avd"], kind: pixel, listing: androidListing, platform: "android" },
+      ios: { backends: [], kind: phone, listing: iosListing, platform: "ios" },
+    } as const;
     const run = async (
       outcomes: readonly ("fail" | "ok")[],
       creation: boolean,
@@ -174,23 +178,22 @@ describe("warm pool learned kinds", () => {
         targets?: WarmTarget[];
       } = {},
     ) => {
-      const kind = options.android === true ? pixel : phone;
+      const world = worlds[options.android === true ? "android" : "ios"];
+      const { kind } = world;
       const state = await openMemoryState([warmPoolOwner]);
       new LearnedKinds(state).learn(kind, "l1", now - 2 * minute);
       new LearnedKinds(state).ended("l1", now - minute);
       let attempt = 0;
       const next = (): "fail" | "ok" => outcomes[attempt++] ?? "ok";
       const rig: ReturnType<typeof harness> = harness(
-        creation
-          ? []
-          : [device("shut", "shutdown", 60 * minute, options.android === true ? "android" : "ios")],
+        creation ? [] : [device("shut", "shutdown", 60 * minute, world.platform)],
         {
-          ...(options.android === true ? { backends: ["avd"] } : {}),
+          backends: world.backends,
           boot: async (target) => {
             if (next() === "fail") throw new Error("simulator did not boot");
             return { ...target, state: "ready" };
           },
-          catalog: async () => [options.android === true ? androidListing : iosListing],
+          catalog: async () => [world.listing],
           provision: async () => {
             if (next() === "fail") throw new Error("creation failed");
           },
