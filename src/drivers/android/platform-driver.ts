@@ -77,6 +77,7 @@ class AndroidPlatformDriver implements Driver {
   readonly deviceTcp: Driver["deviceTcp"];
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
+  readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
     const { phones } = options;
@@ -100,6 +101,12 @@ class AndroidPlatformDriver implements Driver {
     // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
     if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
     if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
+    if (emulator?.needsSeedMake !== undefined) {
+      const ask = emulator.needsSeedMake.bind(emulator);
+      // why: a Redroid container is made fresh and has no seed, so only the emulator's own specs are asked about.
+      this.needsSeedMake = async (spec) =>
+        spec.backend === undefined || spec.backend === AVD_BACKEND ? ask(spec) : false;
+    }
     const channels = routedChannels(
       [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
@@ -303,10 +310,6 @@ class AndroidPlatformDriver implements Driver {
 
   async provision(spec: VirtualSpec, options?: Parameters<Driver["provision"]>[1]) {
     return this.#backendOf(spec.backend).provision(spec, options);
-  }
-
-  async needsSeedMake(_spec: VirtualSpec): Promise<boolean> {
-    return false;
   }
 
   async listSources() {
