@@ -16,7 +16,7 @@ import {
   RuntimeMissingError,
   type VirtualSpec,
 } from "../driver-api/index.js";
-import { pairedRuntimes } from "../contract/catalog/index.js";
+import { pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 
 export function physicalRequestOf(
   request: DeviceRequest,
@@ -64,7 +64,9 @@ export function matchingRuntimes(
   { imageTag, osVersion }: Pick<DeviceRequest, "imageTag" | "osVersion">,
   range: OsRange | undefined,
 ): string[] {
-  return pairedRuntimes(entry, model).filter(
+  const levels =
+    imageTag === undefined ? untaggedRuntimes(entry, model) : pairedRuntimes(entry, model);
+  return levels.filter(
     (runtime) =>
       (range === undefined
         ? osVersion === undefined || runtime === osVersion

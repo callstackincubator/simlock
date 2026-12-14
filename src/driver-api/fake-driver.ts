@@ -235,6 +235,7 @@ export class FakeDriver implements Driver {
   #nextSourceNumber = 1;
   readonly #knownModels: Set<string> | undefined;
   readonly #modelRuntimes: FakeDriverOptions["modelRuntimes"];
+  readonly #tagOnlyRuntimes: FakeDriverOptions["tagOnlyRuntimes"];
   readonly #modelAliases: FakeDriverOptions["modelAliases"];
   readonly #modelClasses: FakeDriverOptions["modelClasses"];
   readonly #images: FakeDriverOptions["images"];
@@ -285,6 +286,7 @@ export class FakeDriver implements Driver {
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
     this.#knownModels = setOf(options.knownModels);
     this.#modelRuntimes = options.modelRuntimes;
+    this.#tagOnlyRuntimes = options.tagOnlyRuntimes;
     this.#modelAliases = options.modelAliases;
     this.#modelClasses = options.modelClasses;
     this.#defaultModels = options.defaultModels;
@@ -858,6 +860,9 @@ export class FakeDriver implements Driver {
       ...(this.#customModels === undefined ? {} : { customModels: [...this.#customModels] }),
       ...(this.#modelDetails === undefined ? {} : { modelDetails: { ...this.#modelDetails } }),
       ...(this.#slimCategories === undefined ? {} : { slimCategories: [...this.#slimCategories] }),
+      ...(this.#tagOnlyRuntimes === undefined
+        ? {}
+        : { tagOnlyRuntimes: { ...this.#tagOnlyRuntimes } }),
       modelAliases: { ...this.#modelAliases },
       modelClasses: { ...this.#modelClasses },
       modelRuntimes: Object.fromEntries(
