@@ -192,8 +192,13 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     throw error;
   }
 
-  async function makeReady(device: VirtualDriverDevice): Promise<VirtualDriverDevice> {
+  async function makeReady(
+    device: VirtualDriverDevice,
+    boot: Parameters<AndroidBackend["makeReady"]>[1],
+  ): Promise<VirtualDriverDevice> {
     const data = dataOf(device);
+    // why: B15: a recovery boots a container that stopped answering again from its stored port, so a running one is stopped first.
+    if (boot.purpose === "recover") await stopContainer(data);
     const started = await docker.run(["start", data.container]);
     if (started.code !== 0) {
       return await failBoot(data, new BootTimeoutError(device.deviceId, started.stderr.trim()));
@@ -227,13 +232,17 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return { ...device, address: data.serial };
   }
 
-  async function destroy(device: VirtualDriverDevice): Promise<void> {
-    const data = dataOf(device);
+  async function stopContainer(data: RedroidDriverData): Promise<void> {
     await adb(["disconnect", data.serial]);
     const stopped = await docker.run(["stop", "-t", "2", data.container]);
     if (stopped.code !== 0 && !stopped.stderr.includes("No such container")) {
       throw new Error(`docker stop ${data.container} failed: ${stopped.stderr.trim()}`);
     }
+  }
+
+  async function destroy(device: VirtualDriverDevice): Promise<void> {
+    const data = dataOf(device);
+    await stopContainer(data);
     await docker.run(["rm", "-f", data.container]);
   }
 
