@@ -28,7 +28,10 @@ const lasting = [
 ];
 
 /** why: a ready device whose daemon restarted: the new driver holds no process handle for the emulator, which still runs. */
-async function restartedWorld(wrap: (runner: ProcessRunner) => ProcessRunner = (runner) => runner) {
+async function restartedWorld(
+  wrap: (runner: ProcessRunner) => ProcessRunner = (runner) => runner,
+  options: { readonly recorded?: readonly ProcessEntry[]; readonly withTable?: boolean } = {},
+) {
   const world = await seedWorld();
   const provisioned = await world.driver.provision(world.spec);
   const home = join(avdDirectory, provisioned.deviceId);
@@ -38,13 +41,13 @@ async function restartedWorld(wrap: (runner: ProcessRunner) => ProcessRunner = (
     "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n",
   );
   const ready = await world.driver.makeReady(provisioned);
-  world.table.set([qemu, ...lasting]);
+  world.table.set(options.recorded ?? [qemu, ...lasting]);
   const runner = new RecordingRunner(wrap(world.host.runner()));
   const driver = await createDriver(world.filesystem, runner, {
     clock: world.clock,
     database: world.database,
     ids: ["saved"],
-    processTable: world.table,
+    ...(options.withTable === false ? {} : { processTable: world.table }),
   });
   const copyTree = vi.spyOn(world.filesystem, "copyTree");
   return {
@@ -81,31 +84,45 @@ describe("AndroidDriver saveSource after a restart", () => {
     expect(world.copies()).toEqual([world.expectedCopy]);
   });
 
-  it("makes no copy of a device whose emulator is still running after `reboot -p` and `emu kill`", async () => {
-    const world = await restartedWorld((runner) => ({
-      ...runner,
-      run: async (command, args, options) =>
-        /(?:shell reboot -p|emu kill)$/.test(args.join(" "))
-          ? ok()
-          : runner.run(command, args, options),
-    }));
+  it.each([
+    ["its process is recorded", {}],
+    ["no process of it is recorded", { recorded: lasting }],
+    ["the driver has no process table", { withTable: false }],
+  ])(
+    "makes no copy of a device whose emulator is still running after `reboot -p` and `emu kill`, when %s",
+    async (_case, options) => {
+      const world = await restartedWorld(
+        (runner) => ({
+          ...runner,
+          run: async (command, args, runOptions) =>
+            /(?:shell reboot -p|emu kill)$/.test(args.join(" "))
+              ? ok()
+              : runner.run(command, args, runOptions),
+        }),
+        options,
+      );
 
-    const saving = world.save();
-    const state = promiseState(saving);
-    await advanceUntil(world.clock, () => state.state !== "pending" || world.copies().length > 0, {
-      stepMs: 1_000,
-      withinMs: 180_000,
-    });
+      const saving = world.save();
+      const state = promiseState(saving);
+      await advanceUntil(
+        world.clock,
+        () => state.state !== "pending" || world.copies().length > 0,
+        {
+          stepMs: 1_000,
+          withinMs: 180_000,
+        },
+      );
 
-    expect(
-      world.runner.calls
-        .map(({ args }) => args.slice(2).join(" "))
-        .filter((sent) => sent === "shell reboot -p" || sent === "emu kill")
-        .slice(0, 2),
-    ).toEqual(["shell reboot -p", "emu kill"]);
-    expect(world.copies(), "the emulator still runs on the disk").toEqual([]);
-    await expect(saving).rejects.toMatchObject({ name: "DriverCrashError" });
-  });
+      expect(
+        world.runner.calls
+          .map(({ args }) => args.slice(2).join(" "))
+          .filter((sent) => sent === "shell reboot -p" || sent === "emu kill")
+          .slice(0, 2),
+      ).toEqual(["shell reboot -p", "emu kill"]);
+      expect(world.copies(), "the emulator still runs on the disk").toEqual([]);
+      await expect(saving).rejects.toMatchObject({ name: "DriverCrashError" });
+    },
+  );
 
   it("refuses the save, leaving the device as it was, when the process table cannot be read before power-off", async () => {
     const world = await restartedWorld();
@@ -117,5 +134,28 @@ describe("AndroidDriver saveSource after a restart", () => {
       "shell reboot -p",
     );
     expect(world.copies()).toEqual([]);
+  });
+
+  it("makes no copy of a device when the process table cannot be read after power-off", async () => {
+    let failTable = (): void => undefined;
+    const world = await restartedWorld((runner) => ({
+      ...runner,
+      run: async (command, args, options) => {
+        const result = await runner.run(command, args, options);
+        if (args.join(" ").endsWith("shell reboot -p")) failTable();
+        return result;
+      },
+    }));
+    failTable = () => world.table.failNext(new Error("ps timed out"));
+
+    const saving = world.save();
+    const state = promiseState(saving);
+    await advanceUntil(world.clock, () => state.state !== "pending" || world.copies().length > 0, {
+      stepMs: 1_000,
+      withinMs: 180_000,
+    });
+
+    expect(world.copies(), "an unreadable table is not proof the emulator is gone").toEqual([]);
+    await expect(saving).rejects.toMatchObject({ name: "DriverCrashError" });
   });
 });

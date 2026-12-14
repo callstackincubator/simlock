@@ -431,7 +431,7 @@ export class Seeds {
       });
       if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
         // why: a pid read from a command line is never killed, so a device found after a restart is refused, not copied while its emulator runs.
-        if (watched !== undefined) {
+        if (state.handle === undefined) {
           throw new DriverCrashError(
             `Android device ${deviceId} cannot be saved: its emulator is still running after ${data.serial} was told to stop`,
           );
