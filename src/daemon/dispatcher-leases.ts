@@ -63,6 +63,7 @@ export class LeaseHandlers {
         if (input.physical === true) {
           deviceTags = await unservedNames(this.options, input.requires, []);
         } else {
+          requireOneBackend(this.options, input);
           await requireCapabilities(
             this.options,
             input.requires,
@@ -194,6 +195,21 @@ export class LeaseHandlers {
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({
     leases: leasesFor(this.options, session),
   });
+}
+
+/** why: ADR 0102 §4: one device is made on one backend, so a `requires` naming two running backends carries neither. */
+function requireOneBackend(
+  options: DispatcherOptions,
+  input: { readonly platform: Platform; readonly requires?: readonly string[] | undefined },
+): void {
+  const running = options.catalog.backends(input.platform);
+  const named = [...new Set(input.requires ?? [])].filter((name) => running.includes(name));
+  if (named.length < 2) return;
+  throw new DispatchError(
+    "CAPABILITY_MISSING",
+    `No one ${input.platform} backend here carries ${named.join(", ")}`,
+    { capabilities: named },
+  );
 }
 
 /** why: ADR 0102 §4: a baseline's copy runs on the backend that saved it, so a `requires` naming another running backend cannot be served. */
