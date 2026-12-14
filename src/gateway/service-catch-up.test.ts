@@ -154,4 +154,35 @@ describe("GatewayService catch-up of a worker's missed events", () => {
 
     await harness.service.stop();
   });
+
+  it("a catch-up that reaches the page cap or the start of the worker's history republishes what it has and logs the reason", async () => {
+    for (const { events, caughtUp, reason } of [
+      { events: 25_000, caughtUp: 20_000, reason: "page-cap" },
+      { events: 800, caughtUp: 800, reason: "history-start" },
+    ]) {
+      const logger = new RecordingLogger();
+      const harness = fleet({
+        logger,
+        relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_gone", timestamp: 0 } }),
+      });
+      await harness.service.start();
+      const worker = new ScriptedWorkerClient();
+      worker.replayLog.push(...numbered(1, events));
+
+      await harness.join("wrk_1", worker);
+      await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+
+      const relayed = harness.events.filter((event) => event.event === "queue.changed");
+      expect(relayed).toHaveLength(caughtUp);
+      expect(relayed[0]?.id).toBe(`evt_${events - caughtUp + 1}`);
+      expect(worker.replayRequests).toHaveLength(Math.ceil(caughtUp / 500));
+      expect(logger.warnings).toContainEqual({
+        fields: { caughtUp, reason, workerId: "wrk_1" },
+        message:
+          "Could not catch up every event a worker emitted while away; earlier ones are lost",
+      });
+
+      await harness.service.stop();
+    }
+  });
 });
