@@ -96,3 +96,63 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
     ]);
   });
 });
+
+describe("a Redroid port is taken only when nothing holds it", () => {
+  const psRow = (name: string, port: number) => `${name} running other${port} ${port}`;
+
+  it("skips a port a program listens on and one a container of any instance holds, and refuses a full range", async () => {
+    const attempts = [
+      { held: [], listening: [5700], expected: 5701 },
+      {
+        held: [psRow("simlock-ffffffff-x", 5700), psRow("simlock-ffffffff-y", 5701)],
+        listening: [5702],
+        expected: 5703,
+      },
+    ];
+    for (const attempt of attempts) {
+      const runner = new ScriptedProcessRunner([
+        {
+          match: {
+            command: "docker",
+            args: [
+              "ps",
+              "-a",
+              "--filter",
+              "label=simlock.backend=redroid",
+              "--format",
+              LIST_FORMAT,
+            ],
+          },
+          stdoutLines: attempt.held,
+        },
+        {
+          match: { command: "docker", args: [/^create$/, ...Array<RegExp>(17).fill(/.*/)] },
+          stdoutLines: ["c0ffee"],
+        },
+      ]);
+
+      const created = await backendOver(runner, new FakeTcpProbe(attempt.listening)).provision(
+        spec,
+      );
+
+      expect(created.address).toBe(`127.0.0.1:${attempt.expected}`);
+    }
+
+    const everyPort = Array.from({ length: 100 }, (_, index) =>
+      psRow(`simlock-ffffffff-${index}`, 5700 + index),
+    );
+    const full = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "docker",
+          args: ["ps", "-a", "--filter", "label=simlock.backend=redroid", "--format", LIST_FORMAT],
+        },
+        stdoutLines: everyPort,
+      },
+    ]);
+
+    await expect(backendOver(full).provision(spec)).rejects.toThrow(
+      "No free Redroid port in 5700-5799",
+    );
+  });
+});
