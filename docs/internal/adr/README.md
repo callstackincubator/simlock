@@ -47,7 +47,7 @@ the status is stale.
 | [0006](0006-events-and-log-are-two-records.md) | Events and the daemon log are two records | Accepted; §2 narrowed by 0032 (the event record is a database) |
 | [0007](0007-a-lease-request-chooses-the-device-mode.md) | A lease request chooses the device mode | Accepted; §8 narrowed by 0105 |
 | [0008](0008-the-catalog-pairs-models-with-runtimes-and-status-carries-host-facts.md) | The catalog pairs models with runtimes, and status carries host facts | Accepted; §3 narrowed by 0025 on Android, §9 by 0078 |
-| [0009](0009-gateway-routing-is-a-list-of-stages.md) | Gateway routing is a list of stages, and a request that cannot be served fails at once | Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115 |
+| [0009](0009-gateway-routing-is-a-list-of-stages.md) | Gateway routing is a list of stages, and a request that cannot be served fails at once | Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121 |
 | [0010](0010-components-have-one-owner-in-the-core.md) | Components are installed, recorded and removed through one owner in the core | Accepted; §7's "a gateway has no download policy of its own" and "a gateway never asks for a download" superseded by 0115; §3, §6 and §9 narrowed by 0115 |
 | [0011](0011-the-console-is-a-built-app-the-daemon-serves.md) | The console is a built app the daemon serves at `/` | Accepted; §6 narrowed by 0110 |
 | [0012](0012-a-worker-answers-the-fleet-operations-as-a-fleet-of-one.md) | A worker answers the fleet operations as a fleet of one | Accepted |
@@ -148,3 +148,4 @@ the status is stale.
 | [0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md) | A gateway may install a missing runtime for a lease request before routing it | Accepted; supersedes part of 0010 §7, narrows 0010 §3, §6, §9 and 0009 §3, §4 |
 | [0116](0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) | A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner | Accepted |
 | [0117](0117-the-ios-driver-boots-its-simulators-one-at-a-time-first-come-first-served.md) | The iOS driver boots its simulators one at a time, first come first served | Accepted; narrows 0101's Consequences and 0038 §7 for iOS simulator boots |
+| [0121](0121-a-gateway-ranks-workers-by-boots-under-way-before-free-slots.md) | A gateway ranks workers by boots under way, before free slots | Accepted; narrows 0009 §2 |

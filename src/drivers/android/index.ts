@@ -349,6 +349,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       platform: options.platform ?? process.platform,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       systemImages: this.#systemImages,
     });
   }
@@ -390,6 +391,7 @@ export class AndroidDriver implements Driver {
       onDiagnostic: options.onDiagnostic,
       ownership: this.#ownership,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       bootTimeoutMs: this.#bootTimeoutMs,
       tcpProbe: options.tcpProbe,
     });
