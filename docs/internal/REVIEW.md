@@ -146,8 +146,9 @@ entry per canonical finding: `id`, `role`, `class` (the `[class]` the lens
 gave, a rule like `testing 2` or at most 8 words), `outcome`, `path` as `path:line`,
 `round` (the check that raised it: `1`, `2` or `fix-check`), `fix` (the
 fix commit, once fixed) and `canonicalId` for a duplicate. Before the gate,
-`node .agents/scripts/review-ledger.mjs <M> --issue <N> --findings <file>
---round <r>:<commit> [--round ...]` posts or updates the PR comment headed
+`node .agents/scripts/review-ledger.mjs <M> [--issue <N>] --findings <file>
+--round <r>:<commit> [--round ...]` (no `--issue` for a PR that closes
+none) posts or updates the PR comment headed
 `## Review ledger` (one `Round` line per check in order, a fix-check's with
 its trigger; the output of `review-metrics.mjs`; the findings file) and
 runs `pr-body-check.mjs <M>`; nobody writes the comment by hand. The round
