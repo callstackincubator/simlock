@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { connect, createServer as createNetServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -35,6 +36,42 @@ const ENGINE_LINUX: boolean = await docker(["info", "--format", "{{.OSType}}"], 
   () => false,
 );
 
+/** why: B36: the engine the daemon is aimed at is this loopback proxy to the operator's own, so a test stops the engine for the daemon alone (closing every connection) and brings it back at the same port, without touching the operator's Docker or Colima. */
+function engineProxy(upstream: string) {
+  const target = new URL(upstream);
+  const sockets = new Set<Socket>();
+  let server: Server | undefined;
+  return {
+    async up(port: number): Promise<void> {
+      const next = createNetServer((client) => {
+        const engine =
+          target.protocol === "unix:"
+            ? connect({ path: decodeURIComponent(target.pathname) })
+            : connect(Number(target.port), target.hostname);
+        for (const socket of [client, engine]) {
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+          socket.on("error", () => socket.destroy());
+        }
+        client.pipe(engine);
+        engine.pipe(client);
+      });
+      await new Promise<void>((resolve, reject) => {
+        next.once("error", reject);
+        next.listen(port, "127.0.0.1", resolve);
+      });
+      server = next;
+    },
+    async down(): Promise<void> {
+      for (const socket of sockets) socket.destroy();
+      const closing = server;
+      server = undefined;
+      if (closing !== undefined)
+        await new Promise<void>((resolve) => closing.close(() => resolve()));
+    },
+  };
+}
+
 interface Granted {
   readonly leaseId: string;
   readonly deviceId: string;
@@ -62,6 +99,27 @@ async function lease(env: TestEnv, requires: string, os?: string): Promise<Grant
     lease: { id: string };
   };
   return { deviceId: json.device.id, leaseId: json.lease.id, serial: json.device.address };
+}
+
+/** why: B17: where the first row of Settings is, as a fraction of the screen, the way the input socket takes a point. */
+async function firstSettingsRow(
+  env: TestEnv,
+  serial: string,
+): Promise<{ readonly x: number; readonly y: number }> {
+  const size = /(\d+)x(\d+)/.exec(
+    (await env.cli(["adb", "-s", serial, "shell", "wm size"])).stdout,
+  );
+  const dump = (await env.cli(["adb", "-s", serial, "shell", "uiautomator dump /dev/tty"])).stdout;
+  const row = /resource-id="android:id\/title"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(
+    dump,
+  );
+  if (size === null || row === null) throw new Error(`no row of Settings to tap in: ${dump}`);
+  const [, width, height] = size.map(Number);
+  const [, left, top, right, bottom] = row.map(Number);
+  return {
+    x: (left! + right!) / 2 / width!,
+    y: (top! + bottom!) / 2 / height!,
+  };
 }
 
 async function instanceId(env: TestEnv): Promise<string> {
@@ -160,7 +218,7 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
     );
 
     it(
-      "streams a Redroid screen, lands a home button from the input socket, serves a page through a reverse tunnel, keeps the serial across a daemon restart, and runs beside an avd emulator on one worker",
+      "streams a Redroid screen, lands a home button and a tap from the input socket, serves a page through a reverse tunnel, keeps the serial across a daemon restart, and runs beside an avd emulator on one worker",
       { timeout: 1_800_000 },
       async () => {
         const { env, port } = await withHttpDaemon((httpPort) => ({
@@ -227,6 +285,32 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
                   ])
                 ).stdout.includes("com.android.settings"),
               { interval: 1_000, label: "the home screen after a home button", timeout: 30_000 },
+            );
+
+            // why: B17: a tap through the input socket lands where the device draws it: the first row of Settings opens its own page.
+            const reopened = await env.cli([
+              "adb",
+              "-s",
+              granted.serial,
+              "shell",
+              "am start -W -a android.settings.SETTINGS",
+            ]);
+            expect(reopened.code, reopened.stderr).toBe(0);
+            const row = await firstSettingsRow(env, granted.serial);
+            socket.send(0x03, { type: "begin", x: row.x, y: row.y });
+            socket.send(0x03, { type: "end", x: row.x, y: row.y });
+            await waitFor(
+              async () =>
+                (
+                  await env.cli([
+                    "adb",
+                    "-s",
+                    granted.serial,
+                    "shell",
+                    "dumpsys activity activities | grep ResumedActivity",
+                  ])
+                ).stdout.includes("SubSettings"),
+              { interval: 1_000, label: "the page of the row a tap landed on", timeout: 30_000 },
             );
           } finally {
             socket.close();
@@ -303,6 +387,54 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
             .catch(() => undefined);
+        }
+      },
+    );
+
+    it(
+      "ends a Redroid lease while the engine is down, keeps its container until the engine answers again, and then reclaims it",
+      { timeout: 1_800_000 },
+      async () => {
+        const endpoint = (
+          await docker(["context", "inspect", CONTEXT, "--format", "{{.Endpoints.docker.Host}}"])
+        ).trim();
+        const engine = engineProxy(endpoint);
+        const { port: enginePort } = await startOnFreePort(
+          async (candidate) => await engine.up(candidate),
+        );
+        const { env } = await withHttpDaemon((httpPort) => ({
+          configOverrides: {
+            android: {
+              redroid: { host: `tcp://127.0.0.1:${String(enginePort)}` },
+              virtualDevices: ["avd", "redroid"],
+            },
+            http: { enabled: true, host: "127.0.0.1", port: httpPort },
+            warmPool: { learn: false },
+          },
+          driver: "real",
+        }));
+        try {
+          const [level, tag] = Object.entries(REDROID_IMAGE_TAGS).at(-1) ?? ["", ""];
+          await docker(["pull", `${REDROID_REPOSITORY}:${tag}`], 900_000);
+          const granted = await lease(env, "redroid", level);
+
+          await engine.down();
+          expect((await env.cli(["release", granted.leaseId])).code).toBe(0);
+          // why: B36: with the engine down the device stays `reclaiming` and its container stays where it is.
+          expect(await containersOf(env)).not.toBe("");
+
+          await engine.up(enginePort);
+          await waitFor(async () => (await containersOf(env)) === "", {
+            interval: 2_000,
+            label: "the container reclaimed once the engine answers again",
+            timeout: 180_000,
+          });
+        } finally {
+          await engine.up(enginePort).catch(() => undefined);
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
+            .catch(() => undefined);
+          await engine.down();
         }
       },
     );
