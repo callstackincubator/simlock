@@ -652,6 +652,10 @@ export class WorkerLink {
       return false;
     }
     this.options.eventBus.republish(stamped);
+    this.options.relayCursors?.record(this.workerId, {
+      id: envelope.id,
+      timestamp: envelope.timestamp,
+    });
     return true;
   }
 }
