@@ -10,6 +10,7 @@ The file:
 - The history deletes rows, never files. A damaged file is set aside by rename, never deleted: `-wal` and `-shm` first, the main file last. Then a fresh one opens.
 - A lock held past the busy timeout is never damage: nothing is set aside, and events are not written.
 - Only the socket-claim holder starts it, so a second daemon never opens, checks or renames the file.
+- The file lives on the real disk: the daemon builds the history with its own `NodeFilesystem`.
 - Never imports core, leasing, drivers or gateway.
 
 Start and stop:
@@ -49,7 +50,7 @@ The usage projection (`projections/usage/`):
 - A cut (`daemon.stopping`, a gateway's `worker.disconnected`) trims the row and sets `carryUntil`.
 - Nothing carries over a crash: the first step of a key in a run, and the start for the keys left, close the key's last open row. A start keeps the levels its convergence set before it.
 - A replay has no process start, so `apply` takes an envelope whose `seq` does not rise as a new run and forgets what the earlier run left. That makes a rebuild equal the live rows across a crash.
-- A step stamped before its key's last step counts at that step; a relayed one before its worker's latest `worker.connected` counts at that time.
+- A step stamped before its key's last step counts at that step.
 - Counts (`waiting`, held leases) are restored from the tables on first use; `waiting` ignores probes.
 
 ## Known gaps
