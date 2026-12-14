@@ -75,6 +75,9 @@ interface DriverRig {
   /** why: each call to `ensureSeed`, the verb an operator's make goes through. */
   readonly ensures: VirtualSpec[];
   ensureSeed?: (spec: VirtualSpec) => Promise<EnsuredSeed>;
+  /** why: each question whether a lease of a spec would make a seed, and the answer the test gives (no by default). */
+  readonly asked: VirtualSpec[];
+  needsSeedMake?: (spec: VirtualSpec) => Promise<boolean>;
 }
 
 type EnsuredSeed = Awaited<ReturnType<NonNullable<SettlerDriver["ensureSeed"]>>>;
@@ -88,6 +91,8 @@ export interface RigOptions {
   readonly androidApi?: string;
   /** why: the real Android driver settles early (ADR 0119); a case that needs the quiet rule for Android too turns it off. */
   readonly androidEarly?: boolean;
+  /** why: a driver that settles seeds but cannot say whether a lease would make one. */
+  readonly androidWithoutNeedsVerb?: boolean;
 }
 
 /** why: the settler with a real capacity coordinator, installer and decision gate, and a fake driver per platform. */
@@ -118,13 +123,14 @@ export async function settlerRig(options: RigOptions = {}) {
   );
   const disk = { freeBytes: options.freeBytes ?? THRESHOLD };
   const sink = new MemoryLogSink();
-  const ios: DriverRig = { ensures: [], listCalls: 0, settles: [], sources: [] };
-  const android: DriverRig = { ensures: [], listCalls: 0, settles: [], sources: [] };
+  const ios: DriverRig = { asked: [], ensures: [], listCalls: 0, settles: [], sources: [] };
+  const android: DriverRig = { asked: [], ensures: [], listCalls: 0, settles: [], sources: [] };
   const drive = (
     platform: "ios" | "android",
     rig: DriverRig,
     verb: boolean,
     early = false,
+    needsVerb = true,
   ): SettlerDriver => ({
     platform,
     ...(early ? { settlesSeedsEarly: true } : {}),
@@ -132,6 +138,14 @@ export async function settlerRig(options: RigOptions = {}) {
       rig.listCalls += 1;
       return rig.listSources === undefined ? [...rig.sources] : rig.listSources();
     },
+    ...(needsVerb
+      ? {
+          needsSeedMake: async (spec) => {
+            rig.asked.push(spec);
+            return rig.needsSeedMake === undefined ? false : rig.needsSeedMake(spec);
+          },
+        }
+      : {}),
     ...(verb
       ? {
           ensureSeed: async (spec) => {
@@ -165,6 +179,7 @@ export async function settlerRig(options: RigOptions = {}) {
         android,
         options.androidWithoutVerb !== true,
         options.androidEarly !== false,
+        options.androidWithoutNeedsVerb !== true,
       ),
     ],
     eventBus: harness.bus,
