@@ -696,6 +696,11 @@ const GATEWAY_OWN_EVENTS: ReadonlySet<string> = new Set([
   "request.granted",
 ]);
 
+/** why: the one list of names only a gateway emits, read by the cursor fallback and the alert rule too. */
+export function isGatewayOwnEventName(name: string): boolean {
+  return GATEWAY_OWN_EVENTS.has(name);
+}
+
 /**
  * why: Which worker events make a view stale (ADR 0005 §7: "every worker event that changes capacity
  * or leases"). Matched by subject prefix rather than an explicit list of names: every event
