@@ -86,6 +86,8 @@ export function localPaths(text) {
 const NO_DRIVE = "(?<!(?<![\\w.-])[A-Za-z]:|/[A-Za-z])";
 // why: a share opens with two separators, as what follows `https:` does.
 const SHARE = "(?:\\\\{2,}|(?<!\\bhttps?:)/{2,})";
+// why: `logfile:` before a path is the text's own word.
+const FILE = "(?:(?<![\\w.-])file:(?://)?)?";
 
 // why: git prints one form of a folder; a report may write it with other slashes, without the
 // `/private` macOS puts before its temporary folders, or as Git Bash does (`/c/...`).
@@ -125,12 +127,9 @@ function rewriter(projects, [home, temporary]) {
   const inProject =
     folders.length === 0
       ? null
-      : new RegExp(
-          `(?:file:(?://)?)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`,
-          "g",
-        );
+      : new RegExp(`${FILE}(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
   const under = (dir) =>
-    new RegExp(`(?:file:(?://)?)?(?:${folder(dir) ?? "(?!)"})${END}(${SEP}${CHAR}*)?`, "g");
+    new RegExp(`${FILE}(?:${folder(dir) ?? "(?!)"})${END}(${SEP}${CHAR}*)?`, "g");
   const inHome = (path, rest = "") =>
     parts(rest.replace(END_MARK, "")).length === 0
       ? `~${rest.replace(/^[\\/]+/, "/")}`

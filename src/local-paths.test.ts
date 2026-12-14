@@ -142,6 +142,10 @@ describe("local-paths.mjs", () => {
     const colons =
       "pod-a:/srv/homes/kim/a.log src/main.c:/srv/homes/kim/a.log file:///srv/homes/kim";
     expect(withoutLocalPaths(colons, [], OWN)).toBe("pod-a:a.log src/main.c:a.log ~");
+    const word = "logfile:/srv/homes/kim/a.log Makefile:/srv/homes/kim logfile:/srv/repo/b.ts";
+    expect(withoutLocalPaths(word, ["/srv/repo"], OWN)).toBe(
+      "logfile:a.log Makefile:~ logfile:b.ts",
+    );
     expect(withoutLocalPaths("/d/kim d:\\kim /d/kim/a", [], ["D:\\kim", "/tmp"])).toBe("~ ~ a");
     const ci = "in /home/runner/work/a.ts, /home/runner.";
     expect(withoutLocalPaths(ci, PROJECTS, ["/home/runner", "/tmp"])).toBe("in a.ts, ~.");
