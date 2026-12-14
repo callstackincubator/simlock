@@ -395,15 +395,12 @@ describe("gh-shim.mjs", () => {
     const data = mkdtempSync(join(tmpdir(), "gh-shim-data-"));
     mkdirSync(join(data, "extensions", "gh-stack"), { recursive: true });
     const gh = fakeGh();
-    const run = (args: string[], agent?: string) =>
-      spawnSync(process.execPath, [SHIM, ...args], {
-        encoding: "utf8",
-        env: {
-          ...gh.env,
-          GH_DATA_DIR: data,
-          ...(agent !== undefined && { SIMLOCK_GH_AGENT: agent }),
-        },
-      }).status;
+    const run = (args: string[], agent?: string) => {
+      const env: NodeJS.ProcessEnv = { ...gh.env, GH_DATA_DIR: data };
+      delete env["SIMLOCK_GH_AGENT"];
+      if (agent !== undefined) env["SIMLOCK_GH_AGENT"] = agent;
+      return spawnSync(process.execPath, [SHIM, ...args], { encoding: "utf8", env }).status;
+    };
 
     expect(run(["stack", "sync"], "implementer")).toBe(0);
     expect(run(["co", "5"])).toBe(0);

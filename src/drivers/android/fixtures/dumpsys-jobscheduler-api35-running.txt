@@ -1,0 +1,15 @@
+Active jobs:
+  Slot #0(ID=26416746): c9ea7c7 #u0a131/-300 com.android.providers.media.module/com.android.providers.media.MediaService
+    Running for: +5s287ms, timeout at: +4m54s763ms
+    Remaining execution limits: [+9m54s713ms, +29m54s713ms]
+      u0a131 tag=*job*/com.android.providers.media.module/com.android.providers.media.MediaService
+      Source: uid=u0a131 user=0 pkg=com.android.providers.media.module
+      Required constraints: DEADLINE FLEXIBILITY [0x40200000]
+      Dynamic constraints:
+      Tracking: QUOTA
+      Implicit constraints:
+        readyNotDozing: true
+        readyNotRestrictedInBg: true
+        readyDeadlineSatisfied: true
+        readyComponentEnabled: true
+      Started with foreground flag: false

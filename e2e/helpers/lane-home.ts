@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { OWNED_ROOT_MARKER_FILE } from "../../src/core/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../../src/drivers/device-root/index.js";
 import { emptyDeviceSet, iosDeviceSet, setDevices, simctlInSet } from "./ios-device-set.js";
 import { removeHome } from "./remove-home.js";
 

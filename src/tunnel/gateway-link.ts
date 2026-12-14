@@ -1,5 +1,9 @@
 import { createGatewayChannelLink, type GatewayChannelLinkOptions } from "../modules/index.js";
-import { encodeTunnelFrame, TUNNEL_REFUSED_CLOSE, TUNNEL_TAG } from "../contract/index.js";
+import {
+  encodeTunnelFrame,
+  TUNNEL_REFUSED_CLOSE,
+  TUNNEL_TAG,
+} from "../contract/tunnel-frames/index.js";
 import { MAX_TUNNEL_MESSAGE_BYTES } from "./limits.js";
 
 export type GatewayTunnelLinkOptions = GatewayChannelLinkOptions;

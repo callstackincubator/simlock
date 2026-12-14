@@ -1,4 +1,5 @@
-import type { Filesystem, TokenSecrets } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
+import type { TokenSecrets } from "../ports/ids/index.js";
 
 // why: the real trust boundary is the same OS user, so owner-only (0600) protects against another user, not a hostile process running as this one.
 const ADMIN_SECRET_FILE_MODE = 0o600;

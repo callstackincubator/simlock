@@ -1,6 +1,6 @@
 # 0030. Optional modules share one contract and load only when turned on
 
-- **Status:** Accepted; §2 narrowed by [ADR 0046](0046-a-standalone-worker-serves-agent-device-by-default-with-a-private-profile.md); §3 narrowed by [ADR 0049](0049-a-lease-holder-watches-and-drives-its-devices-screen.md); §2, §3 and §7 narrowed by [ADR 0088](0088-a-macos-worker-checks-fseventsd-when-doctor-runs.md)
+- **Status:** Accepted; §1 and §8 narrowed by [#2215](https://github.com/callstackincubator/simlock/issues/2215) (two lists); §2 narrowed by [ADR 0046](0046-a-standalone-worker-serves-agent-device-by-default-with-a-private-profile.md); §3 narrowed by [ADR 0049](0049-a-lease-holder-watches-and-drives-its-devices-screen.md); §2, §3 and §7 narrowed by [ADR 0088](0088-a-macos-worker-checks-fseventsd-when-doctor-runs.md)
 - **Date:** 2026-10-15
 - **Issue:** [#591](https://github.com/callstackincubator/simlock/issues/591)
 - **Supersedes:** nothing. Narrows [ADR
@@ -61,28 +61,36 @@ flowchart LR
 
 ## Decision
 
-### 1. A module is one definition in one registry
+### 1. A module is one line in each of the registry's two lists
 
 A new component, `src/modules/`, owns the extension point: its
 `index.ts` exports the types below and the host. A second component,
-`src/module-registry/`, lists every module's definition, one line each.
-The daemon and the CLI read the registry. No other file names a module.
+`src/module-registry/`, lists every module, one line each, in two lists
+(amended by #2215): `optionalModuleDescriptors`, the light data a config
+reader needs, in its index; and `optionalModules`, the same modules with
+their loaders, in its child `loaders/`, which only the daemon's composition
+root imports. A conformance test holds the two lists equal. The daemon and
+the CLI read the registry. No other file names a module.
 The registry is its own component so that the registry, a module's
 definition and `src/modules` form no import cycle.
 
 ```ts
-export interface OptionalModuleDefinition<C> {
+export interface OptionalModuleDescriptor<C> {
   readonly name: string;
   readonly config: ModuleConfig<C>;
+}
+
+export interface OptionalModuleDefinition<C> extends OptionalModuleDescriptor<C> {
   loadWorker(): Promise<{ createWorker(ctx: WorkerContext<C>): WorkerModule }>;
   loadGateway?(): Promise<{ createGateway(ctx: GatewayContext<C>): GatewayModule }>;
 }
 ```
 
 A module's directory has a small `definition.ts` that exports its
-definition. It imports its own module only as types, or through the
-dynamic `import()` inside a loader, so reading the registry loads no
-module code. A module with no `loadGateway` has no gateway side, and a
+descriptor (`<m>Descriptor`): plain data that imports its own module only
+as types, never by dynamic `import()` either. Its loaders live in
+`module.ts` (`<m>Module`), which the module's index exports, so reading the
+registry loads no module code. A module with no `loadGateway` has no gateway side, and a
 gateway never loads it. Each side loads only its own code.
 
 `name` is the module's only name:
@@ -166,6 +174,15 @@ already defines; leasing does not change.
 
 Hooks are function-valued properties, not methods, so the host can call
 them without binding `this`.
+
+`MountDeps` is all the host hands a module's `mount`, and it has three
+fields. `dispatch` is the daemon's own dispatcher, called in process.
+`sessionOf(identity, extra?)` builds the dispatch session for the identity
+the host passed to the handler, with the identity's name, `via`, `scope` and
+sign-out URL, and `extra.onRequestAdmitted` for a lease request. `readError(error)`
+reads a refusal as every transport does and answers its `code` and
+`message`. A module that dispatches as its caller or reads a refusal uses
+these two, and imports no `http` or `daemon` file.
 
 A module's HTTP routes sit under its name. `mount` returns only a handler;
 the host serves it at `/v1/<name>` and `/v1/<name>/*`. A module cannot pick
@@ -306,9 +323,11 @@ no shim, and the changelog says so.
 ### 8. Tests swap modules, not module parts
 
 `startDaemon` drops the `agentDeviceUpstream` and `agentDeviceHealth`
-options. It takes `optionalModules`, which replaces the registry. A
-module's `testing.ts` exports a definition backed by its fakes. A
-conformance suite runs over the registry with `describe.each`:
+options. It takes `optionalModules`, which replaces the registry's loader
+list (`module-registry/loaders/`). A module's `testing.ts` exports a
+definition backed by its fakes. A conformance suite runs over the loader
+list with `describe.each`, and checks that it names the same modules, in
+the same order and with the same config, as `optionalModuleDescriptors`:
 
 - a module turned off is not loaded and reports `off`;
 - creating a module starts nothing;
@@ -317,8 +336,8 @@ conformance suite runs over the registry with `describe.each`:
 
 ## Consequences
 
-- Adding an optional module is a directory, a `definition.ts` and one
-  registry line. `main.ts`, the core config, the doctor and the contract do
+- Adding an optional module is a directory with a `definition.ts` and a
+  `module.ts`, and one line in each of the registry's two lists. `main.ts`, the core config, the doctor and the contract do
   not change.
 - `agentDevice` in `config.json` becomes `capabilities.agent-device`, and
   `config.get` and the client's `SimlockConfig` change with it. The

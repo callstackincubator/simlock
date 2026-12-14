@@ -1,0 +1,18 @@
+/* The setting dialog: the confirm's panel with one field under its title. */
+
+.setting {
+  max-height: calc(100% - var(--space-8));
+  overflow-y: auto;
+}
+
+.setting-json {
+  min-height: 8rem;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.setting-error {
+  margin: 0;
+  color: var(--status-error);
+  font-size: var(--text-sm);
+}

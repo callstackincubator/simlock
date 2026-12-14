@@ -12,9 +12,9 @@
  * whole second policy (and would make "reconnecting never implicitly acquires a device" a
  * claim this module could no longer prove).
  */
-import { isSimlockError } from "../contract/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
 import type { LinkConnection } from "../link/index.js";
-import type { IpcConnection, IpcConnector } from "../ports/index.js";
+import type { IpcConnection, IpcConnector } from "../ports/link/index.js";
 import { SimlockWire } from "./wire.js";
 import type { SimlockAdminClient, SimlockClient } from "./client-api.js";
 import { buildDegradedClient } from "./client-degraded.js";
@@ -37,6 +37,7 @@ export type {
   ComponentListOutput,
   ComponentRemoveInput,
   ComponentRemoveOutput,
+  DaemonRestartOutput,
   DaemonStopOutput,
   DaemonUpdateInput,
   DaemonUpdateOutput,
@@ -83,6 +84,8 @@ export type {
   LeaseReleaseOutput,
   LeaseReleaseRunInput,
   LeaseReleaseRunOutput,
+  LeaseHandoverInput,
+  LeaseHandoverOutput,
   LeaseRenewInput,
   LeaseRecord,
   LeaseRequestInput,
@@ -95,6 +98,7 @@ export type {
   WarmForgetOutput,
   RequestLeaseOptions,
   SimlockConfig,
+  SimlockSettings,
   StatusGetOutput,
   TokenCreateInput,
   TokenCreateOutput,
@@ -120,7 +124,7 @@ export {
   SimlockError,
   type AnySimlockError,
   type SimlockErrorCode,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
 export type { RelayClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
 
 export interface ConnectOptions {

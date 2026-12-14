@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxItems } from "../../../src/contract/inbox";
+import { inboxItems } from "../../../src/contract/inbox/index";
 import { filterInboxRows, inboxPageOf } from "./inbox";
 import type { ConsoleEvent } from "./events";
 import { filterLeaseRows, type LeaseRecord, leaseRows, type TokenRecord } from "./leases";
@@ -205,6 +205,38 @@ describe("the Inbox items of a lease about to end", () => {
         (row) => row.id,
       ),
     ).toEqual(["lse_four_oh_five", "lse_lost", "lse_near", "lse_now", "lse_past"]);
+  });
+});
+
+describe("the Inbox items of a lease about to end idle", () => {
+  it("count the time left from the idle end when it is nearer than the TTL deadline, and from the TTL deadline when that is nearer", () => {
+    const lease = (id: string, ttlLeftMs: number, idleLeftMs: number): LeaseRecord => ({
+      deviceId: "dev_1",
+      grantedAt: NOW - 60_000,
+      id,
+      idChosenByRequester: false,
+      idleDeadline: NOW + idleLeftMs,
+      lastRenewedAt: NOW - 30_000,
+      ownerId: "tok_1",
+      requesterId: "tok_1",
+      ttlDeadline: NOW + ttlLeftMs,
+      ttlMs: 900_000,
+    });
+    const leases = [
+      lease("lse_idle", 3_600_000, 45_000),
+      lease("lse_ttl", 90_000, 3_000_000),
+      lease("lse_neither", 3_600_000, 3_000_000),
+    ];
+    const workers = [worker({ devices: [device("dev_1")] })];
+    const page = (key?: string) => pageWith({ events: [], key, leases, workers });
+
+    expect(page().rows.map((row) => [row.key, row.subject])).toEqual([
+      ["lease/lse_idle/ending", "tok_1 · iPhone 16 ends in 0:45"],
+      ["lease/lse_ttl/ending", "tok_1 · iPhone 16 ends in 1:30"],
+    ]);
+    const shown = shownOf(page("lease/lse_idle/ending"));
+    expect(shown.what).toBe("tok_1's lease on iPhone 16 ends in 0:45.");
+    expect(shown.facts.find((fact) => fact.label === "Time left")?.value).toBe("0:45");
   });
 });
 

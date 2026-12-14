@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import type { AndroidSdkPaths } from "../src/drivers/android/testing.js";
-import { defaultWorkerLockPath } from "../src/ports/index.js";
+import { defaultWorkerLockPath } from "../src/ports/host/index.js";
 import { ANDROID_SDK, requireAndroidSdk, runSdkTool } from "./helpers/test-android-sdk.js";
 import { type TestEnv, withDaemon } from "./helpers/index.js";
 import { DEVICE_READY_MS, waitFor } from "./helpers/wait.js";
@@ -29,7 +29,7 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
 }
 
 /**
- * why: the daemon's "fell back to a cold boot" warning is a timing guess (a copy ready after more than 12 s), and two copies booting at once on a busy host pass it with their snapshot loaded (1.6 s in the emulator's log, a 14 s ready); the emulator's own log line is the evidence that the snapshot loaded.
+ * why: the daemon's "fell back to a cold boot" warning is raised unless the emulator's log holds this line, so the same line is the evidence here that the snapshot loaded, however long the boot took.
  */
 async function bootedFromSnapshot(deviceRoot: string, driverDeviceId: string): Promise<boolean> {
   const log = await readFile(

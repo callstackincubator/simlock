@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../ports/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 import { inTransaction, parseEnvelope } from "./database.js";
 import type { HistoryProjectionDefinition, ProjectionHandle } from "./index.js";
 import { markRebuilding, markRebuilt } from "./versions.js";

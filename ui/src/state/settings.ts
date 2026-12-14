@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { ApiError } from "../data/api";
 import type { LoadView } from "../ds/loaded";
-import { configSections, type ConfigSection, setCommand } from "../model/config-view";
+import { setCommand } from "../model/config-view";
 import { setHolderStyle } from "../model/holder";
 import {
   HOLDER_CHOICES,
@@ -11,13 +11,20 @@ import {
   THEME_CHOICES,
   type Settings,
 } from "../model/settings";
-import { useRouteQuery } from "./live";
+import {
+  type SettingRowView,
+  type SettingsAnswer,
+  runningConfigView,
+  settingsView,
+  type SettingsView,
+} from "../model/settings-rows";
+import { useRouteQuery, useSignedInIdentity } from "./live";
 import { loadView, mapView } from "./resource";
 import { useNotify, usePreferences } from "./services";
 import { useSidebarChoice } from "./sidebar";
 
 export { HOLDER_CHOICES, ROWS_CHOICES, SETTINGS_RANGE_CHOICES, THEME_CHOICES };
-export type { ConfigSection, Settings };
+export type { SettingRowView, Settings, SettingsView };
 
 export function useSettings(): Settings {
   const preferences = usePreferences();
@@ -58,17 +65,29 @@ export type DaemonSettings =
   | { readonly kind: "forbidden" }
   // why: a daemon older than this console has no such route.
   | { readonly kind: "older" }
-  | { readonly kind: "view"; readonly view: LoadView<readonly ConfigSection[]> };
+  | { readonly kind: "view"; readonly view: LoadView<SettingsView> };
 
 export function useDaemonSettings(): DaemonSettings {
-  const state = useRouteQuery<Record<string, unknown>>("/v1/config");
+  const { role } = useSignedInIdentity();
+  const settings = useRouteQuery<SettingsAnswer>(
+    "/v1/settings",
+    role !== undefined && role !== "viewer",
+  );
+  const config = useRouteQuery<Record<string, unknown>>("/v1/config", role === "viewer");
+  const state = role === "viewer" ? config : settings;
   if (state.data === undefined && state.error instanceof ApiError && state.error.status === 403) {
     return { kind: "forbidden" };
   }
   if (state.data === undefined && state.error instanceof ApiError && state.error.status === 404) {
     return { kind: "older" };
   }
-  return { kind: "view", view: mapView(loadView(state), configSections) };
+  return {
+    kind: "view",
+    view:
+      role === "viewer"
+        ? mapView(loadView(config), runningConfigView)
+        : mapView(loadView(settings), settingsView),
+  };
 }
 
 const COPY_WAIT_MS = 3_000;

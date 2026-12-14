@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeSystemStats } from "../../ports/index.js";
+import { FakeSystemStats } from "../../ports/stats/index.js";
 import { CapacityCoordinator } from "./index.js";
 import { resourceStrategy } from "./testing.js";
 

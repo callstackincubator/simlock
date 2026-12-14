@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import {
   catalogFixture,
   protocolMismatchError,

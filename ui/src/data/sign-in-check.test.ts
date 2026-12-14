@@ -34,12 +34,32 @@ describe("checkToken", () => {
     expect(refusalMessage({ kind: "unknown-token" })).toBe("This daemon does not know that token.");
   });
 
+  it("shows the daemon's own message for an expired token, and keeps the unknown-token text for any other 401 body", async () => {
+    const expired = "Token tok_1 expired at 2026-11-30T10:00:00.000Z";
+    const answering =
+      (body: string): Fetch =>
+      (input) =>
+        Promise.resolve(
+          input === "/v1/healthz" ? new Response("{}") : new Response(body, { status: 401 }),
+        );
+    const outcome = await checkToken(
+      "slk_old",
+      answering(JSON.stringify({ error: { code: "UNAUTHENTICATED", message: expired } })),
+    );
+
+    expect(outcome).toEqual({ kind: "expired-token", message: expired });
+    expect(refusalMessage(outcome as Parameters<typeof refusalMessage>[0])).toBe(expired);
+    for (const body of ["", "not json", JSON.stringify({ error: { message: "Unknown token" } })]) {
+      expect(await checkToken("slk_old", answering(body)), body).toEqual({ kind: "unknown-token" });
+    }
+  });
+
   it("says the console needs an operator token on a 403", async () => {
     const outcome = await checkToken("slk_agent", daemon(200, 403));
 
     expect(outcome).toEqual({ kind: "not-operator" });
     expect(refusalMessage({ kind: "not-operator" })).toBe(
-      "That token is real, but the console needs an operator token.",
+      "That token is real, but the console needs an operator or viewer token.",
     );
   });
 

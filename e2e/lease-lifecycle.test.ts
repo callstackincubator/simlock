@@ -171,7 +171,7 @@ describe("lease lifecycle across both frontends", () => {
       const env = await withDaemon({
         configOverrides: {
           ...options.configOverrides,
-          warmPool: { targets: [{ count: 1, platform: "ios", ...target }] },
+          warmPool: { enabled: true, targets: [{ count: 1, platform: "ios", ...target }] },
         },
         driverScript: { ios: { ...iosScript, ...options.script } },
       });
@@ -241,6 +241,7 @@ describe("lease lifecycle across both frontends", () => {
 
     it("never grants an --image-tag request a device of another tag", async () => {
       const env = await withDaemon({
+        configOverrides: { warmPool: { enabled: true } },
         driverScript: {
           android: {
             availableOsVersions: ["34"],

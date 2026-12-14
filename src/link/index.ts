@@ -1,4 +1,6 @@
-import type { Clock, IpcConnection, Logger, UplinkTransportConnection } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { IpcConnection, UplinkTransportConnection } from "../ports/link/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { Channel, LinkChannelError, type ChannelHost, type LinkChannel } from "./channel.js";
 import {
   ENVELOPE,

@@ -1,8 +1,10 @@
 # Agent rules: toolchain
 
 This project's commands and project-only checks. Agents and skills name no
-command of their own: they take every command from here. `implementer.md`
-copies "Tests agents run"; change both together (a repo test compares them).
+command of their own: they take every command from here. The
+`write-tests` skill copies "Tests agents run", and the implementer and the
+bug triager start with that skill loaded; change the copy with the section
+(`src/tests-agents-run.repo.test.ts` holds both).
 A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Tests agents run
@@ -18,6 +20,11 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | Console specs the diff touched, Chromium only (1) | `pnpm test:console --project=chromium <spec files>` |
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`              |
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+
+`pnpm test:changed` waits its turn behind another such run by this user on
+the machine, in any checkout, and prints whose pid and directory it waits
+for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header
+gives the bound and the off switch).
 
 (1) Only when the diff touches `ui/`, `e2e/console/`, `src/http/` or
 `src/contract/`, and only the spec files it changed or whose page it
@@ -63,6 +70,11 @@ each measured on this repo:
 - `.ts` files parse as `ts` and `.tsx` as `tsx`; a JSX kind in a `ts` rule
   is an error.
 
+A shape that is a rule of this repository is a file under
+`.agents/test-shapes/`, which the test lint runs (the header of
+`.agents/scripts/test-shapes.mjs`); `src/test-shapes.test.ts` holds a
+fixture for each.
+
 ## Checks agents never run
 
 Hooks and CI run these. Never run them by hand, and never the tools behind
@@ -79,7 +91,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
-  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds) and
+  rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
+  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
@@ -146,6 +160,7 @@ kind gets and the merge gate:
 | Test hardening     | `harden-tests`      | weekly |
 | Test audit         | `audit-tests`       | weekly |
 | Comment gardening  | `garden-comments`   | weekly |
+| Note gardening     | `garden-notes`      | weekly |
 | Recurring findings | `recurring-findings` | weekly |
 | Refactor           | `refactor`          | weekly |
 | Upstream check     | `check-upstream`    | weekly |
@@ -217,6 +232,43 @@ hand on a machine with a simulator, where
 `node vendor/screen-capture/scripts/unframe.mjs <capture> out.264` turns the
 bytes it wrote into Annex-B and counts each tag, and `ffprobe out.264` says
 whether they decode.
+
+## The simulator jail
+
+The same script builds `src/drivers/ios/jail/` (Swift, ours, no upstream) into
+`dist/jail/`: `libsimlock-jail.dylib` for the iOS Simulator and `simlock-jail`
+for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
+`swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
+build, or lost a slice, is left out with a warning, and the profile ships only
+beside both. The release job fails when `dist/jail/` lacks one of the three or the
+tarball does. The iOS driver uses them on a worker with `ios.sandbox.enabled` (ADR 0103):
+it compiles a profile per simulator and boots with the jail's keys.
+
+All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
+the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
+new macOS, Xcode or iOS runtime needs a check by hand:
+
+1. `simlock-jail compile profile.sb <out> NAME=VALUE ...` with the values
+   `profile.sb` lists at its top, every path a real path.
+2. `simctl boot` (never `bootstatus -b`, which drops the environment) with
+   `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES` naming the library and
+   `SIMCTL_CHILD_SIMLOCK_JAIL_DIR` the folder that holds one folder per
+   simulator, named by its UDID: the compiled profile is that folder's
+   `profile`, and its `token` file holds the token the profile was given.
+3. `simlock-jail check` with the pid of that simulator's `launchd_sim` and of
+   its children exits 0, Settings opens, and an app installed from a folder
+   inside the simulator's own folder cannot list the worker's home.
+
+That was done on macOS 26.6 with Xcode 27.2 and the iOS 27.2 runtime, on Apple
+silicon, with an XCTest run and an agent-device session inside the jail. The
+x86_64 library slice has not run in a simulator. The unit lane covers only
+what the script does with the tools' results (`src/build-capture.test.ts`).
+
+What the jail changes for whoever boots under it: `simctl install`,
+`addmedia` and Xcode's test-runner install read their source inside the
+simulator, so it must be in a folder the profile allows; `simctl spawn` of a
+program of the Mac's is refused; a loopback port is reachable only when it
+was named at compile time.
 
 ## Slow lane
 
@@ -294,12 +346,12 @@ the tool's docs alone.
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,
-  the registry and its lock (`registry.ts`, `serialized-decision.ts`,
+  the registry and its lock (`registry.ts`, `domain/serialized-decision.ts`,
   `device-operation-claims.ts`), reclaim, quarantine and destruction
   (`reclaim-coordinator.ts`, `quarantine-coordinator.ts`, `reaper.ts`,
   `cleanup/`, `cleanup-executor.ts`, `nuke.ts`, `nuke-service.ts`,
-  `managed-device-lifecycle.ts`), ownership (`device-root.ts`,
-  `physical-enrollment.ts`) and startup (`startup-converger.ts`); and the
+  `managed-device-lifecycle.ts`), ownership (`physical-enrollment.ts`) and
+  startup (`startup-converger.ts`); `src/drivers/device-root/`; and the
   validators of wire input in `src/contract/` (safety rule 10).
 
 - **Published surfaces.** A change to a schema, a contract type or a
@@ -314,6 +366,17 @@ the tool's docs alone.
   no bump, or a bump with no shape change, fails. A contract edit that
   changes no wire shape (a refactor, a client-only error code) carries the
   commit trailer `Protocol-bump: none (<reason>)`.
+
+- **Two unit groups.** `vitest.unit.config.ts` is the `unit` project. A
+  file that calls `vi.mock` or `vi.doMock` runs in a worker of its own;
+  every other unit test file shares its worker with other files, so a
+  module it loads is not loaded again for the next file. `--project unit`
+  runs both groups, `--project 'unit (shared)'` or `'unit (isolated)'` one.
+  Between files vitest restores spies and module mocks, and
+  `src/test-support/shared-worker.ts` puts back fake timers, stubbed
+  globals and environment variables. State a helper module keeps outlives
+  the file; a helper registers no hook when it loads
+  (`src/unit-lane.test.ts`).
 
 ## Review measurement
 

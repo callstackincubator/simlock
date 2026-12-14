@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,11 +6,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import { encodeScreenFrame, encodeScreenMeta, SCREEN_FRAME_TAG } from "../core/index.js";
-import type { ScreenCapture } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import { MemoryFilesystem, NoopLogger, SystemClock } from "../ports/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import {
+  encodeScreenFrame,
+  encodeScreenMeta,
+  SCREEN_FRAME_TAG,
+  type ScreenCapture,
+} from "../driver-api/io/screen/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { SystemClock } from "../ports/clock/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -79,8 +86,7 @@ describe("a screen stream through a gateway", () => {
     directories.push(gatewayDirectory);
     const { port, started: gateway } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
           capabilities: { stream: { enabled: true } },
@@ -102,8 +108,7 @@ describe("a screen stream through a gateway", () => {
     directories.push(workerDirectory);
     const screen = paintingScreen();
     const worker = await startDaemon({
-      hostLoadProbe: null,
-      directoryAccess: fakeDirectoryAccess(),
+      ...hostFakes(),
       configOverrides: {
         gateway: { label: "w", token, url: `ws://127.0.0.1:${String(port)}` },
         capabilities: { stream: { enabled: workerStreams } },
@@ -137,6 +142,7 @@ describe("a screen stream through a gateway", () => {
       admin,
     );
     const other = await gateway.dispatch("token.create", { label: "other", role: "agent" }, admin);
+    const viewer = await gateway.dispatch("token.create", { label: "view", role: "viewer" }, admin);
     const owner: DispatchSession = { ...agent, principal: holder.token.id };
     const granted = await gateway.dispatch(
       "lease.request",
@@ -166,6 +172,7 @@ describe("a screen stream through a gateway", () => {
       owner,
       screen,
       stream,
+      viewer: viewer.secret,
       worker,
     };
   }
@@ -229,15 +236,17 @@ describe("a screen stream through a gateway", () => {
     "a caller GETs /v1/leases/{id}/stream on a gateway and gets the lease's worker's picture or a refusal",
     { timeout: 30_000 },
     async () => {
-      const { holder, leaseStream, other, worker } = await fleet(true);
-      const own = await leaseStream(holder);
-      expect(own.status).toBe(200);
-      expect(own.headers.get("simlock-stream-codec")).toBe("h264");
-      const reader = own.body?.getReader();
-      if (reader === undefined) throw new Error("no body");
-      const first = await reader.read();
-      expect(first.value?.[4]).toBe(SCREEN_FRAME_TAG.meta);
-      await reader.cancel();
+      const { holder, leaseStream, other, viewer, worker } = await fleet(true);
+      for (const token of [holder, viewer]) {
+        const response = await leaseStream(token);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("simlock-stream-codec")).toBe("h264");
+        const reader = response.body?.getReader();
+        if (reader === undefined) throw new Error("no body");
+        const first = await reader.read();
+        expect(first.value?.[4]).toBe(SCREEN_FRAME_TAG.meta);
+        await reader.cancel();
+      }
 
       const another = await leaseStream(other);
       expect(another.status).toBe(404);
@@ -278,8 +287,7 @@ describe("a lease stream on a standalone worker", () => {
     directories.push(directory);
     const { port, started: worker } = await startOnFreePort(async (port) =>
       startDaemon({
-        hostLoadProbe: null,
-        directoryAccess: fakeDirectoryAccess(),
+        ...hostFakes(),
         configOverrides: {
           capabilities: { stream: { enabled: streamEnabled } },
           http: { enabled: true, host: "127.0.0.1", port },
@@ -303,6 +311,7 @@ describe("a lease stream on a standalone worker", () => {
     daemons.push(worker);
     const holder = await worker.dispatch("token.create", { label: "holder", role: "agent" }, admin);
     const other = await worker.dispatch("token.create", { label: "other", role: "agent" }, admin);
+    const viewer = await worker.dispatch("token.create", { label: "view", role: "viewer" }, admin);
     const operator = await worker.dispatch(
       "token.create",
       { label: "op", role: "operator" },
@@ -318,15 +327,21 @@ describe("a lease stream on a standalone worker", () => {
       fetch(`http://127.0.0.1:${String(port)}/v1/leases/${id}/stream`, {
         headers: { authorization: `Bearer ${token}` },
       });
-    return { holder: holder.secret, leaseStream, operator: operator.secret, other: other.secret };
+    return {
+      holder: holder.secret,
+      leaseStream,
+      operator: operator.secret,
+      other: other.secret,
+      viewer: viewer.secret,
+    };
   }
 
   it(
     "a caller GETs /v1/leases/{id}/stream on a standalone worker and gets the picture or a refusal",
     { timeout: 30_000 },
     async () => {
-      const { holder, leaseStream, operator, other } = await standalone(true);
-      for (const token of [holder, operator]) {
+      const { holder, leaseStream, operator, other, viewer } = await standalone(true);
+      for (const token of [holder, operator, viewer]) {
         const response = await leaseStream(token);
         expect(response.status).toBe(200);
         expect(response.headers.get("simlock-stream-codec")).toBe("h264");

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 
 import { UsageError, withHelpHint } from "./errors.js";
 import type { Output } from "./types.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { UsageError, withHelpHint } from "./errors.js";
 

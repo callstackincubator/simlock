@@ -20,6 +20,7 @@ import {
   capacity,
   figure,
 } from "./test-usage.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -77,10 +78,10 @@ describe("usage projection: minute rows", () => {
       "capacity.changed",
       capacity({ android: [0, 0, 3], global: [1, 1, 6], ios: [1, 1, 4], ram: [100, 1_000] }),
     );
-    r.emit("queue.changed", { depth: 3 });
-    r.emit("queue.changed", { depth: 2, physical: true });
+    r.emit("queue.changed", eventPayload("queue.changed", { depth: 3 }));
+    r.emit("queue.changed", eventPayload("queue.changed", { depth: 2, physical: true }));
     r.at(T0 + 3 * MIN);
-    r.emit("queue.changed", { depth: 1, physical: true });
+    r.emit("queue.changed", eventPayload("queue.changed", { depth: 1, physical: true }));
     r.at(T0 + 5 * MIN);
     r.emit(
       "capacity.changed",
@@ -195,10 +196,13 @@ describe("usage projection: minute rows", () => {
     r.relay("w1", "queue.changed", { depth: 9 });
     r.relay("w1", "lease.requested", requested("W-req"));
     r.at(T0 + 20_000);
-    r.emit("queue.changed", { depth: 4 });
+    r.emit("queue.changed", eventPayload("queue.changed", { depth: 4 }));
     r.emit("lease.requested", requested("G1"));
     r.at(T0 + MIN);
-    r.emit("worker.disconnected", { leaseCount: 1, workerId: "w1" });
+    r.emit(
+      "worker.disconnected",
+      eventPayload("worker.disconnected", { leaseCount: 1, workerId: "w1" }),
+    );
 
     const first = (platform: string, workerId = "*") =>
       buckets(r, { from: T0, platform, to: T0 + MIN, workerId });
@@ -232,7 +236,10 @@ describe("usage projection: minute rows", () => {
     r.relay("w1", "capacity.changed", capacity({ global: [1, 0, 4], ios: [1, 0, 2] }), T0);
     r.relay("w1", "lease.granted", granted("WL1", "X1"), T0 + 1_000);
     r.at(T0 + MIN);
-    r.emit("worker.disconnected", { leaseCount: 1, workerId: "w1" });
+    r.emit(
+      "worker.disconnected",
+      eventPayload("worker.disconnected", { leaseCount: 1, workerId: "w1" }),
+    );
     r.at(T0 + 2 * MIN);
     r.relay(
       "w1",
@@ -262,14 +269,17 @@ describe("usage projection: minute rows", () => {
     r.at(T0 + 4 * MIN + 30_000);
     r.emit("lease.requested", requested("R1"));
     r.at(T0 + 5 * MIN);
-    r.emit("worker.disconnected", { leaseCount: 0, workerId: "w1" });
+    r.emit(
+      "worker.disconnected",
+      eventPayload("worker.disconnected", { leaseCount: 0, workerId: "w1" }),
+    );
     r.at(T0 + 6 * MIN);
-    r.emit("daemon.stopping", { reason: "signal" });
+    r.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "signal" }));
     r.at(T0 + 9 * MIN);
-    r.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    r.emit("daemon.started", eventPayload("daemon.started", { configSnapshot: {}, version: "1" }));
     r.emit("capacity.changed", capacity({ global: [2, 0, 4], ios: [2, 0, 4] }));
     r.at(T0 + 11 * MIN + 30_000);
-    r.emit("daemon.stopping", { reason: "signal" });
+    r.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "signal" }));
 
     const carried = await buckets(r, { from: T0, platform: "ios", to: T0 + 12 * MIN });
     const worker = await buckets(r, {
@@ -316,7 +326,10 @@ describe("usage projection: minute rows", () => {
 
     const second = await rig({ at: T0 + 10 * MIN, directory: first.directory });
     second.emit("capacity.changed", capacity({ ios: [2, 0, 4] }));
-    second.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    second.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+    );
     second.emit("lease.requested", requested("R2"));
     second.at(T0 + 12 * MIN);
     second.emit("lease.requested", requested("R3"));
@@ -330,7 +343,7 @@ describe("usage projection: minute rows", () => {
   it("a start catch-up reads one run in seq order, so a relayed event stamped before the run's own start does not begin a new run", async () => {
     const r = await rig({ fleet: true, start: false });
     r.at(T0 + 2_000);
-    r.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    r.emit("daemon.started", eventPayload("daemon.started", { configSnapshot: {}, version: "1" }));
     r.relay("w1", "capacity.changed", capacity({ global: [2, 0, 4], ios: [2, 0, 4] }), T0 + 1_500);
     await r.history.start();
     r.at(T0 + 3 * MIN);
@@ -350,7 +363,10 @@ describe("usage projection: minute rows", () => {
     const second = await rig({ at: T0 + 10 * MIN, directory: first.directory });
     const { android: _unreported, ...iosOnly } = capacity({ ios: [2, 0, 4] });
     second.emit("capacity.changed", iosOnly as EventMap["capacity.changed"]);
-    second.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    second.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+    );
     second.at(T0 + 12 * MIN);
     second.emit("capacity.changed", iosOnly as EventMap["capacity.changed"]);
 
@@ -368,15 +384,18 @@ describe("usage projection: minute rows", () => {
     first.emit("lease.requested", requested("R3"));
     first.at(T0 + 20_000);
     first.emit("lease.rejected", rejected("R3", "no-wait"));
-    first.emit("daemon.stopping", { reason: "signal" });
+    first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "signal" }));
     const rowsBefore = await rowsOf(first);
     const minutesBefore = await buckets(first, { from: T0, platform: "ios", to: T0 + MIN });
     await first.history.stop();
 
     const second = await rig({ at: T0 + 10 * MIN, directory: first.directory });
     second.emit("capacity.changed", capacity({ ios: [2, 0, 4], ram: [5, 9] }));
-    second.emit("queue.changed", { depth: 3 });
-    second.emit("daemon.started", { configSnapshot: {}, version: "1" });
+    second.emit("queue.changed", eventPayload("queue.changed", { depth: 3 }));
+    second.emit(
+      "daemon.started",
+      eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+    );
     second.at(T0 + 10 * MIN + 30_000);
     second.emit("lease.released", released("L1"));
     second.emit("lease.rejected", rejected("R2", "daemon-restarted"));

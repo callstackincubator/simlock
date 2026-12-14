@@ -81,7 +81,7 @@ How a lease ends: [Leases and requesters](/simlock/docs/concepts/leases).
 
 | Error | Exit | Cause | Fix |
 | --- | --- | --- | --- |
-| `lease-lost` line | 14 | A held `simlock lease` lost its lease: it expired, an operator ended it, or the device was lost. | Stop using the device and request a new lease. |
+| `lease-lost` line | 14 | A held `simlock lease` lost its lease: it expired, sat unused for `lease.idleAfterMs`, an operator ended it, or the device was lost. | Stop using the device and request a new lease. |
 | `UNKNOWN_LEASE` | 1 | The lease id does not exist, or the lease has ended. Over HTTP: `404`. | Request a new lease. Check your ids with `simlock status`. |
 | `FORBIDDEN` | 1 | The lease or request belongs to someone else, or the command needs the admin role. Over HTTP: `403`. | Use your own lease. Run admin commands on the daemon's machine as the user that runs it, or pass an operator token with `--token`. |
 | `WORKER_UNREACHABLE` | 1 | Through a gateway, the worker that holds your device is not connected. | Retry. The lease is yours until it expires. |
@@ -114,7 +114,7 @@ If the CLI cannot read the admin credential, it says so on stderr and connects a
 
 | Status | Code | Cause | Fix |
 | --- | --- | --- | --- |
-| `401` | `UNAUTHENTICATED` | No token, or a token the daemon does not know. | Check the `Authorization` header. |
+| `401` | `UNAUTHENTICATED` | No token, a token the daemon does not know, or an expired one. | Check the `Authorization` header; an expired token needs a new one. |
 | `404` | `UNKNOWN_LEASE_REQUEST` | No such lease request, or it finished more than 10 minutes ago. | Send a new request. |
 | `409` | `REQUEST_NOT_CANCELLABLE` | The request can no longer be cancelled: device work has started, or it was granted. | Release the lease instead. |
 

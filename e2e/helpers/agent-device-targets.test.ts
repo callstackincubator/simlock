@@ -99,6 +99,7 @@ describe("warmUp", () => {
     const env = await withSharedDaemon({
       configOverrides: {
         http: { enabled: false, host: "127.0.0.1", port: await freeLoopbackPort() },
+        warmPool: { enabled: true },
       },
       driverScript: {
         android: {

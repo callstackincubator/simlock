@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
 import { LeaseLifecycle } from "./lease-lifecycle.js";
+import { businessEvent } from "../test-support/events.js";
 
 const noTiming = {
   estimatedBootMs: 0,
@@ -35,10 +36,11 @@ async function createHarness(
         ? { physical: false, model: "Pixel 8", osVersion: "35", platform: "android" }
         : { physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" },
   });
-  await registry.transitionDevice(device.id, "ready", {
-    event: "device.ready",
-    payload: { bootDuration: 0, deviceId: device.id },
-  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
 
   let lifecycle!: LeaseLifecycle;
   const expiryScheduler = new LeaseExpiryScheduler(clock, async (leaseId) => {
@@ -140,7 +142,7 @@ describe("LeaseLifecycle", () => {
     expect(released.eventBus.replay()).toContainEqual(
       expect.objectContaining({
         event: "lease.released",
-        payload: expect.objectContaining({ reason: "explicit" }),
+        payload: expect.objectContaining({ grantedAt: grant.lease.grantedAt, reason: "explicit" }),
       }),
     );
 
@@ -162,7 +164,10 @@ describe("LeaseLifecycle", () => {
     await vi.waitFor(() => expect(expired.registry.snapshot.leases).toEqual([]));
     expect(expiredLeaseCountAtEvent).toBe(0);
     expect(expired.eventBus.replay()).toContainEqual(
-      expect.objectContaining({ event: "lease.expired" }),
+      expect.objectContaining({
+        event: "lease.expired",
+        payload: expect.objectContaining({ grantedAt: expect.any(Number) }),
+      }),
     );
   });
 

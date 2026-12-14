@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
 
 describe("the iOS driver's failure logs", () => {

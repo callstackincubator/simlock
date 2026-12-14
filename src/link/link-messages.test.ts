@@ -10,7 +10,7 @@ import {
   RecordingLogger,
 } from "./testing.js";
 import { startWebSocketPair } from "./test-websocket.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 
 const MESSAGES = ['{"id":1,"type":"hello"}\n', "second é — ünïcode\n", "third\n"];
 

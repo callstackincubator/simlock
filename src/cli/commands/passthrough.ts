@@ -39,15 +39,22 @@ async function runPassthrough(
     await client.close();
     throw new Error("Tool passthrough is unavailable");
   }
-  let command;
+  // why: ADR 0094 §2: the daemon holds this requester's leases in use for as long as this connection stays open, so it closes only when the command has exited; with no agent session the requester is this process, which no later command shares, so none is sent.
+  const requesterId = environment.requesterIsProcess === true ? undefined : environment.requesterId;
   try {
-    command = await client.resolvePassthrough({ args: [...rest], tool });
-  } catch (error: unknown) {
-    throw await asUsageIfRefused(error);
+    const command = await client
+      .resolvePassthrough({
+        args: [...rest],
+        ...(requesterId === undefined ? {} : { requesterId }),
+        tool,
+      })
+      .catch(async (error: unknown) => {
+        throw await asUsageIfRefused(error);
+      });
+    return await run(command);
   } finally {
     await client.close();
   }
-  return run(command);
 }
 
 async function runRemotePassthrough(
@@ -67,13 +74,15 @@ async function runRemotePassthrough(
         args: [...args],
         leaseId,
         tool,
+        output: "bytes",
         ...(requesterId === undefined ? {} : { requesterId }),
         ...(stdin === undefined ? {} : { stdin }),
       },
       {
         onOutput: (chunk) => {
-          const sink = chunk.stream === "stdout" ? environment.stdout : environment.stderr;
-          sink.write(chunk.chunk);
+          const write =
+            chunk.stream === "stdout" ? environment.stdoutBytes : environment.stderrBytes;
+          write(chunk.chunk);
         },
       },
     );
@@ -92,15 +101,12 @@ async function hintAtLocalPath(
 ): Promise<void> {
   if (exitCode === 0 || environment.remote === undefined) return;
   for (const argument of args) {
-    const kind = await environment.filesystem
+    const exists = await environment.filesystem
       .stat(resolve(environment.workingDirectory, argument))
-      .then((found) => found.kind)
-      .catch(() => undefined);
-    if (kind === undefined) continue;
-    const notice =
-      kind === "directory"
-        ? `${argument} is a folder on this machine, and the command ran on the worker; a folder cannot be uploaded yet (#1636): install it with agent-device, or from a path on the worker`
-        : `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
+      .then(() => true)
+      .catch(() => false);
+    if (!exists) continue;
+    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
     environment.stderr.write(`${JSON.stringify({ notice })}\n`);
     return;
   }

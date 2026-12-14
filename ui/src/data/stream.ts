@@ -315,6 +315,7 @@ const ENDED_TEXT: Readonly<Record<string, string>> = {
   "device-lost": "The device was lost.",
   expired: "The lease expired.",
   explicit: "The lease was released.",
+  idle: "The lease ended: its device was not used for the worker's idle limit.",
   killed: "The lease was ended by an operator.",
 };
 

@@ -1,4 +1,4 @@
-import type { DeviceDataTable } from "../../core/index.js";
+import type { DeviceDataTable } from "../../driver-api/index.js";
 import type { AndroidDriverData } from "./data.js";
 
 interface AndroidDeviceDataRow {

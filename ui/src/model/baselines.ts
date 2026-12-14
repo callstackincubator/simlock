@@ -1,5 +1,5 @@
 import type { BaselineEntry } from "../../../src/contract/index";
-import { platformName } from "../../../src/contract/inbox";
+import { platformName } from "../../../src/contract/inbox/index";
 import { formatBytes } from "./load";
 import { formatAgo } from "./time";
 import { type WorkerView, workerName } from "./workers";

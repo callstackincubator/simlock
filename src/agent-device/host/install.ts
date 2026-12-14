@@ -1,6 +1,6 @@
 import { dirname, win32 } from "node:path";
 
-import { type Filesystem } from "../../ports/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 export type AgentDeviceInstall =
   | { readonly ok: true; readonly realPath: string; readonly entry: string }

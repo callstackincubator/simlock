@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { VirtualDevice, VirtualSpec, WaitingDemand } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
+import type { WaitingDemand } from "../domain/index.js";
 import { type ResolvedTarget, targetedDevices, type WarmPolicyView } from "./policy.js";
 import { spec, device, learnedOf, leaseOn, classDemand, modelDemand, view } from "./test-policy.js";
 

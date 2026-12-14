@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 
 import {
   createConnectionPair,
-  FakeClock,
-  type Logger,
   type MemoryTransportConnection,
   type UplinkTransportConnection,
-} from "../ports/index.js";
+} from "../ports/link/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { createLink, type LinkChannel, type LinkConnection } from "./index.js";
 
 export const KiB = 1024;

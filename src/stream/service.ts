@@ -1,8 +1,8 @@
-import type { Clock, TimerHandle } from "../ports/index.js";
+import { setTimerAt, type Clock } from "../ports/clock/index.js";
 import type { CapturedStream } from "./feed.js";
 import type { StreamCaller } from "./caller.js";
 import { noSuchStream, StreamRefusalError } from "./refusal.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: a stream is asked for by the device it films; `workerId` is absent on the relay door, where the
 // gateway has already chosen the worker.
@@ -121,17 +121,15 @@ export async function handleStreamRequest(
   );
 }
 
-// why: a stream opened by an identity that expires (a sign-in proxy's) ends then, as the event streams do,
-// so a person whose access was removed does not keep watching. The delay is capped at what a timer takes;
-// a far deadline ends the stream at the cap and the viewer reconnects.
-const MAX_TIMER_MS = 2 ** 31 - 1;
+// why: a stream opened by an identity that expires (a sign-in proxy's, or a token made with an expiry) ends then, as the event streams do,
+// so a person whose access was removed does not keep watching.
 
 function endingAt(stream: CapturedStream, clock: Clock, expiresAt: number): CapturedStream {
   const reader = stream.body.getReader();
-  let timer: TimerHandle | undefined;
+  let cancelTimer: (() => void) | undefined;
   const stop = () => {
-    if (timer !== undefined) clock.cancel(timer);
-    timer = undefined;
+    cancelTimer?.();
+    cancelTimer = undefined;
   };
   const body = new ReadableStream<Uint8Array>({
     cancel: async (reason) => {
@@ -151,8 +149,8 @@ function endingAt(stream: CapturedStream, clock: Clock, expiresAt: number): Capt
       }
     },
     start(controller) {
-      timer = clock.setTimer(Math.min(Math.max(0, expiresAt - clock.now()), MAX_TIMER_MS), () => {
-        timer = undefined;
+      cancelTimer = setTimerAt(clock, expiresAt, () => {
+        cancelTimer = undefined;
         void reader.cancel().catch(() => undefined);
         controller.close();
       });

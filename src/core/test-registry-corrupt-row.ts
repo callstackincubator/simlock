@@ -1,5 +1,5 @@
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { Registry } from "./index.js";
 import { spec } from "./test-registry.js";

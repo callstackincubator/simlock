@@ -8,7 +8,8 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 
-import type { Clock, Logger, TimerHandle } from "../ports/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 
 /**
  * why: Where `pnpm build` writes the console (ADR 0011 §2): `dist/ui`, beside this module's own

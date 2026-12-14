@@ -1,11 +1,13 @@
+import { isPhysicalDriverDevice } from "../../driver-api/index.js";
 import {
-  isPhysicalDriverDevice,
   type ScreenCapture,
   type ScreenFeed,
   type ScreenSettings,
   ScreenUnavailableError,
-} from "../../core/index.js";
-import type { BytePipeLauncher, BytePipeProcess, Clock, Filesystem } from "../../ports/index.js";
+} from "../../driver-api/io/screen/index.js";
+import type { BytePipeLauncher, BytePipeProcess } from "../../ports/supervision/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 export interface IosScreenCaptureOptions {
   readonly command: string;

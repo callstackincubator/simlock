@@ -22,7 +22,7 @@ const execFileAsync = promisify(execFile);
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
-/** why: `simlock seed` waits at most 60 minutes before it fails; a settle itself takes about 6. */
+/** why: `simlock seed` waits at most 60 minutes before it fails; a settle itself takes about 3 (ADR 0107). */
 const SEED_TIMEOUT = 61 * MINUTE;
 const QUERY_TIMEOUT = MINUTE;
 /** why: two leases, two 5-minute windows, a settle of up to 60 minutes and the releases, with room for the setup. */

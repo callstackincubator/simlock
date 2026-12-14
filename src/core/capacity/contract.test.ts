@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeSystemStats } from "../../ports/index.js";
+import { FakeSystemStats } from "../../ports/stats/index.js";
 import { capacityStrategies, type CapacityStrategyName } from "./strategies/index.js";
 import type { CapacityDevice, CapacityStrategy } from "./strategy.js";
 

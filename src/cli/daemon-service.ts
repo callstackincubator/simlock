@@ -35,7 +35,7 @@ async function waitForDaemonGone(environment: CliEnvironment): Promise<void> {
   const deadline = environment.clock.now() + STOP_LIMIT_MS;
   while (await environment.daemonEndpointPresent()) {
     if (environment.clock.now() >= deadline) {
-      const { SimlockError } = await import("../contract/index.js");
+      const { SimlockError } = await import("../contract/errors/index.js");
       throw new SimlockError(
         "SERVICE_FAILED",
         "domain",

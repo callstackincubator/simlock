@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import { FakeClock } from "../ports/clock/index.js";
 import {
-  FakeClock,
   FakeHostLoadProbe,
   type HostLoadCounters,
-  JsonLinesLogger,
   LinuxHostLoadProbe,
-  MemoryFilesystem,
-  MemoryLogSink,
-} from "../ports/index.js";
+} from "../ports/host/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { HostLoadSampler } from "./index.js";
 
 const MEMORY = {

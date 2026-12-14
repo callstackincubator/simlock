@@ -1,5 +1,6 @@
 import { EventBus, type EventEnvelope } from "../bus/index.js";
-import { FakeClock, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { WorkerRegistry } from "./worker-registry.js";
 

@@ -1,14 +1,12 @@
 import { EventBus } from "../bus/index.js";
-import { loadConfig, type Config } from "../core/index.js";
-import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeSystemStats,
-  FakeTcpProbe,
-  MemoryFilesystem,
-  NoopLogger,
-  ScriptedProcessRunner,
-} from "../ports/index.js";
+import { loadConfig, type Config } from "../core/config/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../ports/supervision/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type {
   FleetLease,
   FleetLeases,
@@ -198,6 +196,7 @@ export async function fakeWorkerContext<C>(name: string, config: C): Promise<Fak
         supportsEmulatorPort: () => false,
         connectEmulatorPort: () => Promise.reject(new Error("no device port in a fake context")),
       },
+      leaseUse: { hold: () => () => undefined, touch: () => undefined },
       inputs: {
         leaseInput: () =>
           Promise.resolve({

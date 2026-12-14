@@ -2,14 +2,16 @@
 // `node .agents/scripts/protocol-bump-check.mjs [--base <ref>] [--head <ref>]`: the mechanical
 // half of the contract-shape rule in toolchain.md. Since <head> (default HEAD) left <base>
 // (default origin/main), a code line changed in a contract shape file under src/contract/ and
-// a change to PROTOCOL_VERSION_RANGE in src/contract/protocol.ts go together: one without the
-// other is printed and the exit code is 1. Shape files are every src/contract/*.ts but tests,
-// index.ts and the helpers in NOT_SHAPES. A commit in the range with the trailer
+// a change to PROTOCOL_VERSION_RANGE in protocol.ts (src/contract/protocol/protocol.ts, else src/contract/protocol.ts) go
+// together: one without the other is printed and the exit code is 1. Shape files are every .ts
+// under src/contract/, family folders included, but tests, any index.ts and the helpers in
+// NOT_SHAPES. A commit in the range with the trailer
 // `Protocol-bump: none (<reason>)` lets a contract edit that changes no wire shape through (a
 // refactor, a client-only error code); whether the reason holds is the review's question.
 import { execFileSync } from "node:child_process";
 
-const PROTOCOL = "src/contract/protocol.ts";
+// why: protocol.ts sits flat or in the protocol family folder, and a base from before a move still has the old path.
+const PROTOCOL_PATHS = ["src/contract/protocol/protocol.ts", "src/contract/protocol.ts"];
 const NOT_SHAPES = new Set([
   "index.ts",
   "console-url.ts",
@@ -32,19 +34,28 @@ const git = (...a) => execFileSync("git", a, { encoding: "utf8" });
 const head = option("--head", "HEAD");
 const base = git("merge-base", option("--base", "origin/main"), head).trim();
 
+function protocolAt(rev) {
+  return PROTOCOL_PATHS.find((path) => {
+    try {
+      execFileSync("git", ["cat-file", "-e", `${rev}:${path}`], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+const PROTOCOL = protocolAt(head) ?? PROTOCOL_PATHS[0];
+
 function range(rev) {
-  const match = RANGE.exec(git("show", `${rev}:${PROTOCOL}`));
+  const path = protocolAt(rev);
+  if (path === undefined) return "none";
+  const match = RANGE.exec(git("show", `${rev}:${path}`));
   return match === null ? "none" : `${match[1]}..${match[2]}`;
 }
 
 function isShape(file) {
-  const name = file.slice("src/contract/".length);
-  return (
-    !name.includes("/") &&
-    name.endsWith(".ts") &&
-    !name.endsWith(".test.ts") &&
-    !NOT_SHAPES.has(name)
-  );
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return name.endsWith(".ts") && !name.endsWith(".test.ts") && !NOT_SHAPES.has(name);
 }
 
 function changesCode(file) {

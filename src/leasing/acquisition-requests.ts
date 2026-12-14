@@ -1,15 +1,22 @@
-import { compareVersions, type OsRange, parseOsConstraint, satisfies } from "../contract/index.js";
 import {
-  type ComponentInstallerProgress,
+  compareVersions,
+  type OsRange,
+  parseOsConstraint,
+  satisfies,
+} from "../contract/grammar/index.js";
+import { type ComponentInstallerProgress } from "../core/index.js";
+import {
   type LeaseProgress,
-  type DeviceRequest,
   type DeviceRequirement,
-  type DriverCatalogEntry,
-  pairedRuntimes,
   type PhysicalRequest,
+} from "../core/domain/index.js";
+import {
+  type DeviceRequest,
+  type DriverCatalogEntry,
   RuntimeMissingError,
   type VirtualSpec,
-} from "../core/index.js";
+} from "../driver-api/index.js";
+import { pairedRuntimes } from "../contract/catalog/index.js";
 
 export function physicalRequestOf(
   request: DeviceRequest,

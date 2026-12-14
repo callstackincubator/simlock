@@ -8,6 +8,7 @@ import {
   statusFixture,
 } from "./test-support.js";
 import { GATEWAY_REQUESTER_PREFIX, harness, session } from "./test-dispatcher.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("GatewayDispatcher: waiting requests", () => {
   const SPEC = { model: "iPhone 17", platform: "ios" as const };
@@ -343,18 +344,24 @@ describe("GatewayDispatcher: usage.get", () => {
     rig.relay("wrk_1", "lease.granted", granted("WL1", "G1"), T0 + 1_000);
     rig.relay("wrk_9", "lease.granted", granted("WL9", "G3"), T0 + 1_000);
     rig.at(T0 + 2_000);
-    rig.emit("request.granted", {
-      leaseId: "GL1",
-      requestId: "G1",
-      worker: "wrk_1",
-      workerLeaseId: "WL1",
-    });
-    rig.emit("request.granted", {
-      leaseId: "GL3",
-      requestId: "G3",
-      worker: "wrk_9",
-      workerLeaseId: "WL9",
-    });
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "GL1",
+        requestId: "G1",
+        worker: "wrk_1",
+        workerLeaseId: "WL1",
+      }),
+    );
+    rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "GL3",
+        requestId: "G3",
+        worker: "wrk_9",
+        workerLeaseId: "WL9",
+      }),
+    );
     const { dispatcher, workers } = harness({ eventHistory, historyPath: rig.historyPath });
     workers.connected("wrk_1", "mac-mini-1", "0.3.0");
     workers.connected("wrk_2", undefined, "0.3.0");

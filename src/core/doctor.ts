@@ -1,14 +1,17 @@
-import { type Logger, NoopLogger } from "../ports/index.js";
-import { mayBeGranted, type DeviceRecord, type Platform, type VirtualDevice } from "./domain.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { mayBeGranted } from "./domain/index.js";
 import {
+  type DeviceRecord,
+  type Platform,
+  type VirtualDevice,
   type Driver,
   type DriverCatalogEntry,
   type DriverReality,
   type DriverSource,
   type MissingPrerequisite,
   type ObservedDevice,
-  virtualDriverDevice,
-} from "./driver.js";
+} from "../driver-api/index.js";
+import { virtualDriverDevice } from "./driver-devices.js";
 import {
   type DoctorFinding,
   type DoctorOptions,
@@ -35,7 +38,7 @@ import {
   type WarmTargetFigures,
 } from "./warm-pool/index.js";
 import type { StartupRead } from "./startup-read.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type {
   DoctorConfig,

@@ -160,7 +160,7 @@ describe.skipIf(process.platform !== "darwin")(
           "a Simlock simulator must be invisible in the machine's default device set",
         ).toBe(false);
 
-        // why: a copy of the seed keeps no LaunchServices database naming the seed's folder, so a system app's data lives under the lease's own UDID.
+        // why: a copy of the seed has its app database rewritten for its own UDID (or deleted, when it cannot be kept), so a system app's data lives under the lease's own UDID.
         const safariData = await env.cli([
           "simctl",
           "get_app_container",

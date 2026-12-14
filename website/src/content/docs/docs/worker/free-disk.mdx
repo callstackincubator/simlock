@@ -54,13 +54,11 @@ Cleanup still waits for the timers: it does not delete a device shut down for le
 
 ## Keep devices longer
 
-Raise the timers, then restart the daemon:
+Raise the timers. They and `diskPressure.freeBytesThreshold` apply as they are saved, so the daemon needs no restart:
 
 ```sh
 simlock config set idle.shutdownAfterMs 1800000
 simlock config set idle.deleteAfterMs 14400000
-simlock daemon stop
-simlock daemon start
 ```
 
 | Key | Meaning | Default |
@@ -149,10 +147,10 @@ Use `simlock nuke` when leases or devices are stuck and you want to start over o
 - shuts down every simulator and emulator Simlock created;
 - makes the warm pool forget what it learned, so it does not boot those devices again by itself. Your `warmPool.targets` stay.
 
-With `--delete-devices` it also deletes every simulator and emulator Simlock created, and every baseline. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
+With `--delete-devices` it also deletes every simulator and emulator Simlock created, every seed and every baseline. The next lease of each kind makes its seed again, and Simlock settles it again in the background. It never touches devices Simlock did not create, and never deletes or unenrols a physical device.
 
 <Aside type="danger" title="Nuke ends every lease on this machine">
-Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, and every baseline with it. There is no undo. Tell the agents using this machine first.
+Every agent holding a device here loses it at once, mid-task. With `--delete-devices`, every device Simlock created is deleted with its apps and data, and every seed and baseline with it. There is no undo. Tell the agents using this machine first.
 </Aside>
 
 ```sh
@@ -161,7 +159,7 @@ simlock nuke --delete-devices
 
 ```text
 Nuke Simlock-managed devices? [y/N] y
-{"deletedDevices":["dev_3f1c9a52-6b0e-4d7a-9c21-8e4f5b7a2d10"],"releasedLeaseIds":["lse_7d2c41e8-93a5-4b1f-8e60-2fa9c3d5b174"]}
+{"deletedDevices":["dev_3f1c9a52-6b0e-4d7a-9c21-8e4f5b7a2d10"],"releasedLeaseIds":["lse_7d2c41e8-93a5-4b1f-8e60-2fa9c3d5b174"],"removedBaselines":[],"deletedSeeds":[]}
 ```
 
 **Check:** `simlock status` lists no leases and no Simlock devices.

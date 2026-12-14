@@ -3,9 +3,9 @@ import {
   fromWireError,
   isSimlockError,
   SimlockError,
-} from "../contract/index.js";
+} from "../contract/errors/index.js";
 import { WireCallError } from "./wire.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export function cancelledError(): SimlockError<"CANCELLED"> {
   return new SimlockError("CANCELLED", "domain", "Lease request was cancelled", {});

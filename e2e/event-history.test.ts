@@ -99,7 +99,7 @@ describe("event history", () => {
   });
 
   it("shows lease.granted with the requestId of the preceding lease.requested, provisioned for a first lease and warm for the next on the device the pool made after the release", async () => {
-    const env = await withDaemon();
+    const env = await withDaemon({ configOverrides: { warmPool: { enabled: true } } });
     await prepare(env);
     const firstId = await leaseDevice(env);
     expect((await env.cli(["release", firstId])).code).toBe(0);

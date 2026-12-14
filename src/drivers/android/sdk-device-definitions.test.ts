@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FakeClock, MemoryFilesystem } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 
 import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import { ANDROID_SDK_ROOT as sdk, deviceDefinitionsJar, writeFileBytes } from "./testing.js";

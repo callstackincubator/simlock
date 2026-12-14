@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { EventEnvelope } from "../../bus/index.js";
-import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/index.js";
+import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
 import type { HistoryProjectionDefinition } from "../index.js";
 import { HISTORY_PROJECTIONS } from "./index.js";
 

@@ -4,7 +4,11 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { allowRealProcesses } from "../test-support/real-processes.js";
 import { spawnPassthrough } from "./passthrough.js";
+
+// why: `spawnPassthrough` hands the terminal to a real child process, which is what these tests start.
+allowRealProcesses();
 
 function nodeCommand(script: string, env: Readonly<Record<string, string>> = {}) {
   return { args: ["-e", script], command: process.execPath, env };

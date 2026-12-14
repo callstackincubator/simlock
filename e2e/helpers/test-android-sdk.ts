@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 
 import { type AndroidSdkPaths, locateSdk } from "../../src/drivers/android/testing.js";
-import { type Filesystem, NodeFilesystem, NodeProcessRunner } from "../../src/ports/index.js";
+import { type Filesystem, NodeFilesystem } from "../../src/ports/filesystem/index.js";
+import { NodeProcessRunner } from "../../src/ports/process/index.js";
 
 const runner = new NodeProcessRunner();
 // why: the runner needs a deadline on every run; the tools these tests call answer in seconds.

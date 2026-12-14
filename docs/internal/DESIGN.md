@@ -308,12 +308,25 @@ cards under a title with no actions or subtitle:
   `data-theme` on `<html>`, which `foundation.css` honours beside the
   system preference. A default range and rows per page only fill in what
   the URL leaves out.
-- **Daemon**: read-only. The daemon's live `config.get` answer (`GET
-  /v1/config`, admin), as one `DataTable` grouped by top-level section, one
-  row per key: Key and Value in mono and a small Copy button for
-  `simlock config set <key> <value>`; a masked secret has no button. A token
-  that may not read it gets one muted line. A gateway shows its own config,
-  not its workers'.
+- **Daemon**: editable. `GET /v1/settings` (admin) as one `DataTable`
+  grouped by top-level section, one row per key: the key in mono with
+  `default <value>` under it, the value with `Saved: <value>` under it
+  while a saved change waits, a pill (`Live`, `On restart`, `Restart
+  pending`) and the row's buttons. A secret reads `Set` or `Not set`, never
+  its value. **Edit** opens a dialog (title the key, a line saying whether
+  the change applies now, a field by kind, **Cancel**, **Use default** on a
+  key the file holds, **Save**); it closes only on a saved change, so a
+  refusal keeps what was typed and shows its message under the field, with no
+  toast. A program key has **Copy** of its `simlock
+  config set` command and no Edit, and so have a worker's four fleet keys.
+  A key that can cut the console off (`http.host`, `http.port`,
+  `http.proxyAuth`, `http.enabled` ending false) asks in a confirm over the
+  dialog; **Keep** returns to it. While a saved change waits, **Restart
+  daemon** asks in a confirm and the console reconnects by itself; a line
+  above the rows says where the console will be, and a `config.json` that
+  does not load shows its problem there and offers no restart. A token that
+  may not read it gets one muted line. A gateway shows its own config, not
+  its workers'.
 
 ## Sidebar and contrast reference amendments
 

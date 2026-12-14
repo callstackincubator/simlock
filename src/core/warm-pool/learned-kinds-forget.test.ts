@@ -1,9 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
 import type { WarmPool } from "./converger.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
-import { device, harness, iosListing, minute, now, waiter } from "./test-fixtures.js";
+import {
+  device,
+  harness,
+  iosListing,
+  minute,
+  now,
+  waiter,
+  openLearnedState,
+} from "./test-fixtures.js";
+
+beforeEach(openLearnedState);
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger and learned-kinds parts directly.
 describe("warm pool learned kinds", () => {

@@ -1,11 +1,8 @@
 import { normalize } from "node:path";
 
-import {
-  FakeClock,
-  FakeProcessTable,
-  MemoryFilesystem,
-  type ProcessEntry,
-} from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { createDriver } from "./test-driver-harness.js";
 import { EmulatorHost, RecordingRunner } from "./test-emulator-host.js";
 import {

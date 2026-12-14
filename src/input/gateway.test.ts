@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { GatewayModule, ModuleLease, ModuleLeaseSocketAccept } from "../modules/index.js";
 import { fakeGatewayContext } from "../modules/testing.js";
-import { MemoryLeaseSocket } from "../ports/index.js";
+import { MemoryLeaseSocket } from "../ports/link/index.js";
 import { inputModule } from "./index.js";
 
 const IDENTITY = { principal: "tok_holder", role: "agent" } as const;

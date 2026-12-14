@@ -1,16 +1,17 @@
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import {
-  FakeClock,
-  JsonLinesLogger,
-  MemoryLogSink,
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunner,
+} from "../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../ports/index.js";
+} from "../ports/process/testing.js";
 import { runSupervisor } from "./service-main.js";
 
 const name = "com.callstack.simlock.worker";

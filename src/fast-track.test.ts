@@ -271,6 +271,11 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
       "a surface file",
     ],
     ["that bumps the protocol", { files: ["src/contract/protocol.ts"] }, "the protocol version"],
+    [
+      "that bumps the protocol from its own folder",
+      { files: ["src/contract/protocol/protocol.ts"] },
+      "the protocol version",
+    ],
     ["that changes an ADR", { files: ["docs/internal/adr/0005-x.md"] }, "an ADR"],
     [
       "with a decision taken in delivery",

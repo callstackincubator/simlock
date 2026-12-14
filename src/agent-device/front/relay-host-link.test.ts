@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { tokenIdentity } from "../../auth/testing.js";
 import type { Identity } from "../../auth/index.js";
-import { FakeClock } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { ATTACH_HEADER } from "../shared/paths.js";
 import {
   RelayHostLink,
   type FleetLeaseFacts,
@@ -17,7 +18,10 @@ const maxTtlMs = 120_000;
 
 function setUp() {
   const clock = new FakeClock(1_000);
-  const index = new Map<string, PlacedLease>();
+  const index = new Map<
+    string,
+    Omit<PlacedLease, "grantedAt" | "workerLeaseId"> & { grantedAt?: number }
+  >();
   let removed: ((lease: PlacedLease & { readonly leaseId: string }) => void) | undefined;
   const facts: FleetLeaseFacts[] = [];
   const reach = { connected: true, refreshed: true };
@@ -28,8 +32,15 @@ function setUp() {
     capableWorkers: () => [worker],
     holder: () => worker,
     instanceId: "gw1",
-    leaseOf: (leaseId) => index.get(leaseId),
-    leasesOf: () => facts,
+    leaseOf: (leaseId) => {
+      const lease = index.get(leaseId);
+      return lease === undefined
+        ? undefined
+        : { grantedAt: 1, ...lease, workerLeaseId: `${leaseId}-on-worker` };
+    },
+    // why: the gateway lists only the principal's own leases; a lease the test has not placed is listed for anyone.
+    leasesOf: (ownerId) =>
+      facts.filter((fact) => [undefined, ownerId].includes(index.get(fact.leaseId)?.ownerId)),
     reach: () => reach,
     startedAt: -1_000_000,
     onLeaseRemoved: (listener) => {
@@ -42,7 +53,7 @@ function setUp() {
     const lease = index.get(leaseId);
     if (lease === undefined) throw new Error("no such lease");
     index.delete(leaseId);
-    removed?.({ ...lease, leaseId });
+    removed?.({ grantedAt: 1, ...lease, leaseId, workerLeaseId: `${leaseId}-on-worker` });
   };
   return {
     clock,
@@ -121,6 +132,71 @@ describe("RelayHostLink", () => {
       expect(relayed?.headers.has("x-agent-device-upstream-instance")).toBe(false);
     },
   );
+
+  it("names the worker's own lease id in the attach header for a handover identity, and carries no copy a client sent on any other call", async () => {
+    const { index, link, relay } = setUp();
+    index.set("L1", { ownerId: "tok_a", workerId: "w1" });
+    const forged = () =>
+      new Request("http://gateway.test/v1/agent-device/rpc", {
+        body: JSON.stringify({ id: 7, jsonrpc: "2.0", method: "agent_device.command", params: {} }),
+        headers: { [ATTACH_HEADER]: "forged" },
+        method: "POST",
+      });
+    const relayedHeader = () => {
+      const calls = relay.mock.calls;
+      return calls[calls.length - 1]?.[1].headers.get(ATTACH_HEADER);
+    };
+
+    await link.forward(forged(), {
+      ...agent,
+      scope: { grantedAt: 1, handoverId: "hov", leaseId: "L1" },
+    });
+    expect(relayedHeader()).toBe("L1-on-worker");
+
+    await link.forward(forged(), agent, "L1");
+
+    expect(relayedHeader()).toBeNull();
+  });
+
+  it("relays nothing of a lease granted again to a call authenticated under the earlier grant or of one another principal owns, and offers either no device", async () => {
+    const { facts, index, link, relay } = setUp();
+    index.set("L1", { grantedAt: 2, ownerId: "tok_a", workerId: "w1" });
+    facts.push({
+      connected: true,
+      leaseId: "L1",
+      listed: {
+        address: "udid-1",
+        model: "iPhone",
+        platform: "ios",
+        ttlDeadline: 9_000,
+        ttlMs: 3_000,
+      },
+      refreshed: true,
+      requesterId: "coordinator",
+      workerId: "w1",
+    });
+    const under = (grantedAt: number): Identity => ({
+      ...agent,
+      scope: { grantedAt, handoverId: "hov", leaseId: "L1" },
+    });
+
+    await link.forward(request(), under(2));
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(link.attachedLease(under(2))).toMatchObject({ address: "udid-1" });
+
+    const stale = await link.forward(request(), under(1));
+
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await stale.json())).toContain("lease ended by simlock");
+    expect(link.attachedLease(under(1))).toBeUndefined();
+
+    const other: Identity = { ...under(2), principal: "tok_b" };
+    const foreign = await link.forward(request(), other);
+
+    expect(relay).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await foreign.json())).toContain("lease ended by simlock");
+    expect(link.attachedLease(other)).toBeUndefined();
+  });
 
   it("answers the flat refusal shape for a request that is not an rpc call", async () => {
     const { link } = setUp();

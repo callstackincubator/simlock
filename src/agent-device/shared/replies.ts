@@ -23,6 +23,25 @@ export function leaseEndedByHost(): FrontReply {
   };
 }
 
+const LEASE_IDLE_MESSAGE =
+  "lease ended by simlock: its device was not used for the worker's idle limit; run disconnect, then open";
+
+/** why: an idle end is told apart from the others (`leaseEndedByHost`) so the holder knows why it must lease again; the code, details and status are the same. */
+export function leaseEndedIdle(): FrontReply {
+  return { ...leaseEndedByHost(), message: LEASE_IDLE_MESSAGE };
+}
+
+// why: what agent-device answers for a lease it does not hold, so the CLI's own `open` allocates a new one; the handover identity's `open` then attaches again.
+export function leaseNotOpen(): FrontReply {
+  return {
+    code: "UNAUTHORIZED",
+    details: { reason: "LEASE_NOT_FOUND" },
+    message: "agent-device is not open on the handed-over lease; run open",
+    status: 200,
+    retriable: false,
+  };
+}
+
 export function notAvailable(reason: string, retriable = true): FrontReply {
   return {
     code: "COMMAND_FAILED",
@@ -60,6 +79,11 @@ export function refusal(message: string, status = 400): FrontReply {
     message,
     status,
   };
+}
+
+// why: the owner's own agent-device call holds agent-device's one place on the lease, so a handed-over open is refused until it is closed (I8).
+export function alreadyOpen(leaseId: string): FrontReply {
+  return refusal(`refused: lease ${leaseId} is already open in agent-device; close it first`);
 }
 
 export function failure(message: string, status = 502, retriable = false): FrontReply {

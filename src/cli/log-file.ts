@@ -1,4 +1,4 @@
-import type { Filesystem } from "../ports/index.js";
+import type { Filesystem } from "../ports/filesystem/index.js";
 
 export async function readLogFile(filesystem: Filesystem, logPath: string): Promise<string> {
   const rotatedPath = `${logPath}.1`;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { businessEvent } from "../../test-support/events.js";
 import type { SeedSettleProgress } from "./types.js";
 import {
   expectSettled,
@@ -47,7 +48,7 @@ describe("seed settler: which seed it settles and when", () => {
     expect(noVerb.android.listCalls).toBe(0);
   });
 
-  it("settles only when no boot is under way, none ended in the last 5 minutes, memory pressure is none and disk is at the threshold", async () => {
+  it("settles only when no boot is under way, none ended in the last minute, memory pressure is none and disk is at the threshold", async () => {
     const boot = await settlerRig();
     boot.ios.sources = [quick("seed", 3)];
     await boot.started();
@@ -55,19 +56,10 @@ describe("seed settler: which seed it settles and when", () => {
     await boot.advance(5 * minute);
     expectSettled(boot, [], "a reservation under way");
     reservation.release();
-    await boot.advance(5 * minute - 1_000);
-    expectSettled(boot, [], "released 4 min 59 s ago");
+    await boot.advance(minute - 1_000);
+    expectSettled(boot, [], "released 59 s ago");
     await boot.advance(1_000);
-    expectSettled(boot, ["seed"], "released 5 min ago");
-    const brief = await settlerRig();
-    brief.ios.sources = [quick("seed", 3)];
-    await brief.started();
-    await brief.advance(minute);
-    leaseReservation(brief).release();
-    await brief.advance(4 * minute);
-    expectSettled(brief, [], "the check at 5 min is 4 min after the release");
-    await brief.advance(minute);
-    expectSettled(brief, ["seed"], "the next check");
+    expectSettled(boot, ["seed"], "released a minute ago, before the next 5-minute check");
     const booting = await settlerRig();
     booting.ios.sources = [quick("seed", 3)];
     await booting.started();
@@ -79,8 +71,8 @@ describe("seed settler: which seed it settles and when", () => {
     await booting.advance(5 * minute);
     expectSettled(booting, [], "a boot under way");
     starting.reservation.release();
-    await booting.advance(5 * minute);
-    expectSettled(booting, ["seed"], "the boot ended 5 min ago");
+    await booting.advance(minute);
+    expectSettled(booting, ["seed"], "the boot ended a minute ago");
     const pressure = await settlerRig({ pressure: warmingPaused });
     pressure.ios.sources = [quick("seed", 3)];
     await pressure.started();
@@ -100,6 +92,70 @@ describe("seed settler: which seed it settles and when", () => {
     disk.disk.freeBytes = THRESHOLD;
     await disk.advance(5 * minute);
     expectSettled(disk, ["seed"], "at the threshold");
+  });
+
+  it("waits 5 minutes after a device it saw boot while that device exists, and a minute once it is deleted, waking for it by itself", async () => {
+    const rig = async (booted: "before-start" | "after-start") => {
+      const settler = await settlerRig();
+      settler.ios.sources = [quick("seed", 3)];
+      const { registry } = settler.harness;
+      const boot = async () => {
+        const driverDeviceId = `phone-${String(registry.snapshot.devices.length)}`;
+        const device = await registry.registerDevice({
+          driverData: { fakeDeviceId: driverDeviceId },
+          driverDeviceId,
+          provisionDuration: 0,
+          spec: { model: "iPhone 17", osVersion: "26.5", physical: false, platform: "ios" },
+        });
+        await registry.transitionDevice(
+          device.id,
+          "ready",
+          businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+        );
+        return device.id;
+      };
+      const early = booted === "before-start" ? await boot() : undefined;
+      await settler.started();
+      return { boot, early, registry, settler };
+    };
+
+    const held = await rig("after-start");
+    await held.settler.advance(minute);
+    await held.boot();
+    await held.settler.advance(5 * minute - 1_000);
+    expectSettled(held.settler, [], "a device that booted 4 min 59 s ago is still there");
+    await held.settler.advance(1_000);
+    expectSettled(held.settler, ["seed"], "5 min after its boot");
+
+    const released = await rig("after-start");
+    await released.settler.advance(minute);
+    const gone = await released.boot();
+    await released.settler.advance(minute);
+    await released.registry.markDeviceMissing(gone, "test");
+    await flush();
+    await released.settler.advance(minute - 1_000);
+    expectSettled(released.settler, [], "deleted 59 s ago");
+    await released.settler.advance(1_000);
+    expectSettled(
+      released.settler,
+      ["seed"],
+      "a minute after the delete, before the 5-minute check",
+    );
+
+    const present = await rig("before-start");
+    await present.settler.advance(minute);
+    await present.registry.markDeviceMissing(await present.boot(), "test");
+    await flush();
+    await present.settler.advance(minute);
+    expectSettled(
+      present.settler,
+      ["seed"],
+      "a device present when the settler started does not hold it, though it still exists",
+    );
+    expect(
+      present.registry.snapshot.virtualDevices.find(({ id }) => id === present.early)?.state,
+      "the device present at start",
+    ).toBe("ready");
   });
 
   it("goes on checking after a refused reservation and after a listSources that throws or never answers", async () => {

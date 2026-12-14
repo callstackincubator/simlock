@@ -6,10 +6,10 @@
 export const SURFACE_PATHS = [
   [
     "a surface file",
-    /^(?:src\/(?:cli\/tree|core\/config|contract\/errors|mcp\/(?:server|contracts)|(?:client|admin)\/index|bus\/index)|packages\/e2e\/src\/index)\.ts$/,
+    /^(?:src\/(?:cli\/tree|core\/config\/config(?:-(?:types|defaults|validators|role-checks|helpers|alerts))?|contract\/errors\/errors|mcp\/(?:server|contracts)|(?:client|admin)\/index|bus\/index)|packages\/e2e\/src\/index)\.ts$/,
   ],
   ["a surface file", /^src\/http\/(?!.*\.test\.ts$)[^/]+\.ts$/],
-  ["the protocol version", /^src\/contract\/protocol\.ts$/],
+  ["the protocol version", /^src\/contract\/protocol(?:\/protocol)?\.ts$/],
   ["an ADR", /^docs\/internal\/adr\//],
 ];
 

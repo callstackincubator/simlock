@@ -3,7 +3,14 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { ApiClient, Fetch } from "../data/api";
 import type { Preferences } from "../data/preferences";
 import type { Session } from "../data/session";
-import type { ConfirmSpec, EnrolInput, ToastSpec } from "../ds";
+import type {
+  ConfirmSpec,
+  EnrolInput,
+  SettingEdit,
+  SettingInput,
+  SettingResult,
+  ToastSpec,
+} from "../ds";
 import type { ItemAction } from "../model/actions";
 
 interface ConsoleServices {
@@ -19,6 +26,12 @@ interface ConsoleServices {
   readonly enrol: (
     action: ItemAction,
     submit: (input: EnrolInput) => Promise<void>,
+  ) => Promise<void>;
+  // why: opens the edit dialog of a setting; `submit` answers whether the write was made, and the
+  // dialog closes only then.
+  readonly setting: (
+    edit: SettingEdit,
+    submit: (input: SettingInput) => Promise<SettingResult>,
   ) => Promise<void>;
 }
 
@@ -61,4 +74,8 @@ export function useConfirm(): ConsoleServices["confirm"] {
 
 export function useEnrol(): ConsoleServices["enrol"] {
   return useServices().enrol;
+}
+
+export function useSetting(): ConsoleServices["setting"] {
+  return useServices().setting;
 }

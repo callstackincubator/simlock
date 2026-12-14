@@ -17,7 +17,8 @@ Surface: [events.mdx](../../website/src/content/docs/docs/reference/events.mdx) 
 
 ## Adding an event
 
-1. `index.ts`: the name and its payload type in `EventMap`.
+1. `index.ts`: the name and its payload type in `EventMap`; a default for each required field in
+   `src/test-support/events.ts`, which fails to compile without it.
 2. `index.test.ts`: the name in `EVENT_NAMES` (typed `Record<EventName, true>`).
 3. A row in both `docs/internal/EVENTS.md` and the website's events reference — name,
    payload, emission point, status. A test fails when either catalog's names differ from

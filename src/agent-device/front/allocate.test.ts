@@ -3,10 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { tokenIdentity } from "../../auth/testing.js";
 import type { HttpDispatch } from "../../http/dispatcher-session.js";
 import type { Identity } from "../../auth/index.js";
-import { FakeClock, NoopLogger } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { NoopLogger } from "../../ports/logging/index.js";
 import { allocate } from "./allocate.js";
 import type { FrontContext } from "./context.js";
 import { FrontMap } from "./front-map.js";
+import { classifyError } from "../../daemon/error-code.js";
+import { moduleMountDeps } from "../../http/module-mount.js";
 
 const agent: Identity = tokenIdentity("tok_a");
 const leaseId = "00000000000000000000000000000001";
@@ -36,7 +39,7 @@ function setUp() {
   const link = { value: { forward: vi.fn(), status: vi.fn() } as Record<string, unknown> };
   const context = {
     clock,
-    dispatch,
+    ...moduleMountDeps(dispatch, classifyError),
     link: link.value,
     logger: new NoopLogger(),
     map,

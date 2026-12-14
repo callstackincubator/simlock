@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SqliteUnavailableError, type SqliteOpener } from "../ports/index.js";
+import { SqliteUnavailableError, type SqliteOpener } from "../ports/storage/index.js";
 import { ProbeSqliteOpener } from "./testing.js";
 import {
   NOW,

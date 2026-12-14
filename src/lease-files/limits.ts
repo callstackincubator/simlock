@@ -8,3 +8,6 @@ export const DEFAULT_LIMITS: LeaseFilesLimits = {
   leaseBytes: 4 * 1024 ** 3,
   silenceMs: 330_000,
 };
+
+/** why: ADR 0100: a gateway's relay waits 330 s for an answer, so a push or pull answers at 300 s. */
+export const APP_FILES_TIMEOUT_MS = 300_000;

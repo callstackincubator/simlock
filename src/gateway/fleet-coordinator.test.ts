@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventBus, EventMap } from "../bus/index.js";
-import { SimlockError } from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { RequesterAlreadyLeasedError } from "./queue.js";
 import {
   deviceFixture,

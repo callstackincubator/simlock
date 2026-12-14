@@ -1,6 +1,6 @@
 ---
 name: spec-session
-description: Run a spec session on an issue — explore, ask the maintainer (on the issue when unattended), write the design and check it against the code, get one approval when something is left to decide, then write the tasks and set them ready. `brief` posts only the first round of questions on a request. Use when the user says "spec session for #N", "spec #N", "spec brief #N", "split #N into tasks" or "revise the spec of #N".
+description: 'Run a spec session on an issue — explore, ask the maintainer (on the issue when unattended), write the design and check it against the code, get one approval when something is left to decide, then write the tasks and set them ready. `brief` posts only the first round of questions on a request. Use when the user says "spec session for #N", "spec #N", "spec brief #N", "split #N into tasks" or "revise the spec of #N".'
 model: opus
 effort: medium
 ---

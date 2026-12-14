@@ -1,18 +1,18 @@
-import type { Clock, Logger, TimerHandle } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
-import type { Config } from "./config.js";
-import type { Platform } from "./domain.js";
-import type { Driver } from "./driver.js";
-import { type DriverCatalog, NoDriverError } from "./driver-catalog.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import type { Config } from "./config/index.js";
+import type { Platform, Driver } from "../driver-api/index.js";
+import { type DriverCatalog } from "./driver-catalog.js";
+import { NoDriverError } from "./errors/index.js";
+import { type PhysicalEnrollment } from "./physical-enrollment.js";
 import {
   DeviceBusyError,
   DeviceNotEnrollableError,
-  type PhysicalEnrollment,
   PhysicalInspectionError,
-} from "./physical-enrollment.js";
+} from "./errors/index.js";
 import type { RegistrySnapshot } from "./registry.js";
-import { stableError } from "./stable-error.js";
-import { errorMessage } from "../shared/index.js";
+import { stableError } from "../shared/stable-error/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 interface Attachment {
   heldOut: boolean;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StateDatabase } from "../state/index.js";
-import type { DispatchSession } from "./dispatcher.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 /** why: #1207 writes a device's baseline at provision; until then a test writes the registry rows a remove reads. */

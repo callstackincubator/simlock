@@ -1,17 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventBus } from "../bus/index.js";
 import { fixedEventHistory } from "../history/testing.js";
-import {
-  ComponentInstaller,
-  DiskSpaceGuard,
-  DriverCatalog,
-  HostFactsReader,
-  SerializedDecision,
-} from "../core/index.js";
-import { FakeClock, MemoryFilesystem } from "../ports/index.js";
-import type { DispatcherOptions } from "./dispatcher.js";
-import { Dispatcher } from "./dispatcher.js";
+import { ComponentInstaller, DriverCatalog, HostFactsReader } from "../core/index.js";
+import { SerializedDecision } from "../core/domain/index.js";
+import { DiskSpaceGuard } from "../driver-api/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { type DispatcherOptions, Dispatcher } from "./dispatcher.js";
 import {
   HOST_SYSTEM,
   buildDispatcher,
@@ -239,7 +235,7 @@ describe("Dispatcher: list.get requests and status.get waiting", () => {
         createdAt: firstAt + 5_000,
         id: expect.any(String),
         queuePosition: 2,
-        reason: "behind-earlier-request",
+        reason: "device-limit",
         requesterId: "agent-b",
         spec: IOS_REQUEST,
         stage: "queued",

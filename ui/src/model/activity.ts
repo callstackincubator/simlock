@@ -1,4 +1,4 @@
-import { agentIdOf } from "../../../src/contract/inbox";
+import { agentIdOf } from "../../../src/contract/inbox/index";
 import { type ConsoleEvent, eventWorkerId } from "./events";
 import type { Tone } from "./tones";
 import { type WorkerView, workerName } from "./workers";

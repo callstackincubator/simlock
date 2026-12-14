@@ -2,22 +2,21 @@ import { randomInt } from "node:crypto";
 
 import {
   encodeScreenFrame,
-  isPhysicalDriverDevice,
-  type PhysicalDriverDevice,
   type ScreenCapture,
   type ScreenFeed,
   type ScreenSettings,
   ScreenUnavailableError,
   SCREEN_FRAME_TAG,
+} from "../../../driver-api/io/screen/index.js";
+import {
+  isPhysicalDriverDevice,
+  type PhysicalDriverDevice,
   type VirtualDriverDevice,
-} from "../../../core/index.js";
-import type {
-  Clock,
-  Filesystem,
-  ProcessHandle,
-  ProcessResult,
-  TcpStream,
-} from "../../../ports/index.js";
+} from "../../../driver-api/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { Filesystem } from "../../../ports/filesystem/index.js";
+import type { ProcessHandle, ProcessResult } from "../../../ports/process/index.js";
+import type { TcpStream } from "../../../ports/tcp/index.js";
 import type { ChunkReader } from "./adb-socket.js";
 import { EnvelopeMapper } from "./envelope.js";
 import {
@@ -35,7 +34,7 @@ import {
 
 export { CLOSE_DEADLINE_MS, CONNECT_RETRY_MS, START_DEADLINE_MS } from "./scrcpy-link.js";
 import { ScrcpyVideoParser } from "./scrcpy-video.js";
-import { errorMessage } from "../../../shared/index.js";
+import { errorMessage } from "../../../shared/error-message/index.js";
 
 // why: a phone's screen state is read before anything is pushed, and read again only after a wake; a read that outlives this
 // goes on to the push rather than refusing, because only a read that says off is a fact about the screen.

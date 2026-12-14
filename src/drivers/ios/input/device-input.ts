@@ -1,24 +1,26 @@
 import {
   type DeviceInput,
   type DeviceInputFactory,
-  encodeScreenFrame,
   INPUT_TAG,
-  isPhysicalDriverDevice,
   type InputMessage,
   type InputScreenConfig,
+} from "../../../driver-api/io/input/index.js";
+import { encodeScreenFrame } from "../../../driver-api/io/screen/index.js";
+import {
+  isPhysicalDriverDevice,
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
-} from "../../../core/index.js";
+} from "../../../driver-api/index.js";
 import type {
   BytePipeExit,
   BytePipeLauncher,
   BytePipeProcess,
-  Clock,
-  Logger,
-  ProcessRunner,
-} from "../../../ports/index.js";
+} from "../../../ports/supervision/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { Logger } from "../../../ports/logging/index.js";
+import type { ProcessRunner } from "../../../ports/process/index.js";
 import { stopProgram } from "../screen-capture.js";
-import { errorMessage } from "../../../shared/index.js";
+import { errorMessage } from "../../../shared/error-message/index.js";
 
 export interface IosDeviceInputOptions {
   readonly command: string;

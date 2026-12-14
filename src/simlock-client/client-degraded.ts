@@ -1,4 +1,5 @@
-import { OPERATIONS, SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import type { SimlockWire } from "./wire.js";
 import type { RelayClientMethods, SimlockAdminClient, SimlockClient } from "./client-api.js";
 import { toSimlockError } from "./client-errors.js";
@@ -31,6 +32,7 @@ export function buildDegradedClient(
     requestLease: () => rejected(),
     cancelLease: () => rejected(),
     renewLease: () => rejected(),
+    handoverLease: () => rejected(),
     releaseLease: () => rejected(),
     releaseRunLeases: () => rejected(),
     listLeases: () => rejected(),
@@ -55,7 +57,10 @@ export function buildDegradedClient(
     runNuke: () => rejected(),
     forgetWarmKind: () => rejected(),
     getConfig: () => rejected(),
+    getSettings: () => rejected(),
+    setSettings: () => rejected(),
     stopDaemon: () => frozenCall(wire, "daemon.stop", {}),
+    restartDaemon: () => rejected(),
     updateDaemon: (input = {}) => frozenCall(wire, "daemon.update", input),
     replayEvents: () => rejected(),
     usage: () => rejected(),

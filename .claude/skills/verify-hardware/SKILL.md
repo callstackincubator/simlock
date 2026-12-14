@@ -1,6 +1,6 @@
 ---
 name: verify-hardware
-description: Run a PR's slow-lane Done when lines on real devices on this machine and report pass, fail, busy or unavailable. Use when the user says "verify #N on hardware".
+description: 'Run a PR''s slow-lane Done when lines on real devices on this machine and report pass, fail, busy or unavailable. Use when the user says "verify #N on hardware".'
 ---
 
 Arguments: $ARGUMENTS

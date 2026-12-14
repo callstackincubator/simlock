@@ -7,7 +7,7 @@ Surface: [mcp-tools.mdx](../../website/src/content/docs/docs/reference/mcp-tools
 
 Session:
 
-- The requester id (`resolveRequesterId`) is the principal. Locally the session sends no credential, so it is always `agent`.
+- The requester id the CLI passes in (`requesterId`, required) is the principal. Locally the session sends no credential, so it is always `agent`.
 - stdout is the protocol. A push (lease lost, device unhealthy, device recovered) goes out as an MCP logging message.
 - Locally, every connect, a tool call's and a renew's, asks `resolveDaemonHome` again, so a gateway started mid-session is found. With `--gateway` and none present the connect throws `GATEWAY_NOT_PRESENT` before it connects.
 - Never imports core, daemon, drivers or http: it reaches a daemon only through `simlock/client`. No lint rule holds this.

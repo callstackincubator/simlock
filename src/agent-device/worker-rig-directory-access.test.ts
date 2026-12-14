@@ -5,8 +5,8 @@ import { setUp } from "./test-support.js";
 
 const built = vi.hoisted(() => ({ count: 0 }));
 
-vi.mock("../ports/index.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../ports/index.js")>();
+vi.mock("../ports/host/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ports/host/index.js")>();
   class CountedReader extends actual.PowerShellDirectoryAccessReader {
     constructor(...args: ConstructorParameters<typeof actual.PowerShellDirectoryAccessReader>) {
       super(...args);

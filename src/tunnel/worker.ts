@@ -1,4 +1,4 @@
-import type { LeaseRecord } from "../core/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
 import {
   channelSocket,
   unknownLease,
@@ -14,6 +14,7 @@ export function createWorker(ctx: WorkerContext<TunnelModuleConfig>): WorkerModu
   const sessions = createTunnelSessions({
     clock: ctx.clock,
     deviceTcp: ctx.deviceTcp,
+    leaseUse: ctx.leaseUse,
     logger: ctx.logger,
   });
   return {

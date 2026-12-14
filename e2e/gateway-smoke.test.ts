@@ -27,6 +27,8 @@ interface WorkerSpec {
   readonly label: string;
   readonly models: readonly string[];
   readonly limits?: Record<string, unknown>;
+  /** why: config a test needs on this worker beyond the join, such as the pool a warm grant waits for. */
+  readonly config?: Record<string, unknown>;
 }
 
 interface Fleet {
@@ -65,6 +67,7 @@ async function startFleet(specs: readonly WorkerSpec[], agentId: string): Promis
           url: `ws://127.0.0.1:${port}`,
         },
         ...(spec.limits === undefined ? {} : { limits: spec.limits }),
+        ...spec.config,
       },
       // why: Before the daemon starts, not after: the worker reports its catalog as its uplink
       // opens, and the gateway would otherwise only see these models on its 30s refresh.
@@ -146,7 +149,7 @@ function isQueuedAt(event: unknown, position: number): boolean {
 }
 
 describe("gateway smoke", () => {
-  it("leases and execs through a gateway from the CLI, with the tool's own exit code", async () => {
+  it("leases and execs through a gateway from the CLI, with the tool's own exit code and its stdout byte for byte", async () => {
     const { gateway, workers } = await startFleet(
       [{ label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
@@ -206,6 +209,40 @@ describe("gateway smoke", () => {
       platform: "android",
       stdin: "",
     });
+
+    // why: #2108: `adb exec-out screencap -p > out.png` through a farm came back with `ef bf bd` for the PNG's first byte. The PNG signature, bytes that are no UTF-8 (`ff`, a lone `80`, `c3` before a non-continuation) and one valid UTF-8 pair (`c3 a9`) must all arrive as written.
+    const binary = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "-p",
+        "--fake-exec-silent",
+        "--fake-exec-stdout-hex=89504e470d0a1a0aff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binary.code, binary.stderr).toBe(0);
+    expect(binary.stdoutBytes.toString("hex")).toBe("89504e470d0a1a0aff80c328c3a9");
+
+    // why: the same bytes on the tool's stderr reach the CLI's own stderr, through the real `stderrBytes` sink, not stdout.
+    const binaryStderr = await gateway.cli(
+      [
+        "adb",
+        "--lease",
+        grant.lease.id,
+        "exec-out",
+        "screencap",
+        "--fake-exec-silent",
+        "--fake-exec-stderr-hex=ff80c328c3a9",
+      ],
+      { timeout: 30_000 },
+    );
+    expect(binaryStderr.code, binaryStderr.stderr).toBe(0);
+    expect(binaryStderr.stderrBytes.toString("hex")).toBe("ff80c328c3a9");
+    expect(binaryStderr.stdoutBytes.toString("hex")).toBe("");
 
     const released = await gateway.cli(["release", grant.lease.id], { timeout: 30_000 });
     expect(released.code).toBe(0);
@@ -370,7 +407,7 @@ describe("gateway smoke", () => {
   // second finds that device free and is granted inside its own `201`. All three lease objects count.
   it("returns workerId and worker on a gateway-granted lease, in POST /v1/lease-requests' 201 and in GET /v1/lease-requests/{id} (#253)", async () => {
     const { baseUrl, gateway } = await startFleet(
-      [{ label: "worker-a", models: ["Pixel 8"] }],
+      [{ config: { warmPool: { enabled: true } }, label: "worker-a", models: ["Pixel 8"] }],
       "smoke-agent",
     );
     const auth = await agentAuth(gateway);

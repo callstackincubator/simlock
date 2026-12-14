@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LinkChannelError, type LinkChannel } from "../link/index.js";
 
-import type { Logger } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { linkPair } from "../link/testing.js";
 import {
   RelayConnection,

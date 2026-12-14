@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { RuntimeMissingError, UnsupportedRequestOptionError, type Driver } from "../core/index.js";
+import {
+  RuntimeMissingError,
+  UnsupportedRequestOptionError,
+  type Driver,
+} from "../driver-api/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, flushPromises, session } from "./test-dispatcher.js";
 

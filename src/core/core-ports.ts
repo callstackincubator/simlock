@@ -1,12 +1,13 @@
 import type { CapacityPlatform, RamBudget, RunningCapacity } from "./capacity/index.js";
 import type { LearnedKindMatch, WarmPoolFigures } from "./warm-pool/index.js";
-import type { Platform, VirtualSpec } from "./domain.js";
 import type {
+  Platform,
+  VirtualSpec,
   PassthroughCommand,
   PassthroughContext,
   PhysicalDriverDevice,
   VirtualDriverDevice,
-} from "./driver.js";
+} from "../driver-api/index.js";
 import type { PlatformCatalog } from "./driver-catalog.js";
 
 export interface CapacityReader {
@@ -74,5 +75,6 @@ export interface NukeExecutor {
   ): Promise<{
     readonly releasedLeaseIds: readonly string[];
     readonly removedBaselines: readonly string[];
+    readonly deletedSeeds: readonly string[];
   }>;
 }

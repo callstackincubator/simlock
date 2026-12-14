@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, expect, it, describe } from "vitest";
-import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../../core/index.js";
-import { ScriptedProcessRunner, MemoryFilesystem, FakeClock } from "../../ports/index.js";
+import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
 import {
@@ -25,10 +27,9 @@ import {
   listInvocation,
   scopedRunners,
   scriptedListRunner,
-  seedUdid,
   seededDatabase,
-  sourcesSimctl,
   spec,
+  copyCreate,
 } from "./test-index.js";
 
 const listDevicesFixture = readFileSync(
@@ -36,9 +37,9 @@ const listDevicesFixture = readFileSync(
   "utf8",
 );
 
-const durableMarkPath = `${deviceRoot}/${driverData.udid}/simlock-mark.json`;
+const durableMarkPath = join(deviceRoot, driverData.udid, "simlock-mark.json");
 
-const erasableMarkPath = `${dataPath}/simlock-mark.json`;
+const erasableMarkPath = join(dataPath, "simlock-mark.json");
 
 /**
  * why: The one global invariant, asserted over everything every test in this file recorded
@@ -106,21 +107,31 @@ describe("IosSimctlDriver", () => {
   });
 
   it("leaves neither provenance mark when the erasable half cannot be written", async () => {
-    const filesystem = new MemoryFilesystem();
+    // why: the copy's data container is cloned in whole, so the erasable write is made to fail as one into a missing container does.
+    class NoDataContainer extends MemoryFilesystem {
+      override async writeFileAtomic(path: string, contents: string): Promise<void> {
+        if (path === erasableMarkPath) {
+          throw Object.assign(
+            new Error(`ENOENT: no such file or directory, open '/Devices/${driverData.udid}/data'`),
+            { code: "ENOENT" },
+          );
+        }
+        await super.writeFileAtomic(path, contents);
+      }
+    }
+    const filesystem = new NoDataContainer();
     const runner = new ScriptedProcessRunner([
       {
         match: listInvocation,
         result: { code: 0, stderr: "", stdout: listFixture },
       },
       {
-        match: sourcesSimctl("clone", seedUdid, driverData.name, deviceRoot),
+        match: copyCreate(),
         result: { code: 0, stderr: "", stdout: `${driverData.udid}\n` },
       },
     ]);
     const driver = await createDriver(runner, new FakeClock(), filesystem, await seededDatabase());
-    // why: The device directory exists, its data container does not, and `writeFileAtomic`
-    // creates no parents -- the erasable write cannot land.
-    await filesystem.mkdirp(`${deviceRoot}/${driverData.udid}`);
+    await filesystem.mkdirp(join(deviceRoot, driverData.udid, "data"));
     await driver.resolveSpec({ model: "iPhone 16", osVersion: "26.5", platform: "ios" });
 
     await expect(driver.provision(spec)).rejects.toThrow(
@@ -235,7 +246,7 @@ describe("IosSimctlDriver", () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp(deviceRoot);
     await filesystem.writeFileAtomic(
-      `${deviceRoot}/${OWNED_ROOT_MARKER_FILE}`,
+      join(deviceRoot, OWNED_ROOT_MARKER_FILE),
       JSON.stringify({
         instanceId: "someone-else",
         owner: "simlock",

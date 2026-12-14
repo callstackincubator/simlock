@@ -1,45 +1,44 @@
-import { describe, expect, it } from "vitest";
-
 import type { EventBus } from "../bus/index.js";
-import {
-  type Clock,
-  FakeSystemStats,
-  MemoryFilesystem,
-  NodeSqliteOpener,
-  NoopLogger,
-  type SqliteOpener,
-  type SqliteSchemaOwner,
-} from "../ports/index.js";
-import { openStateDatabase, type StateDatabase } from "../state/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import type { StateDatabase } from "../state/index.js";
+import { openMemoryState } from "../state/testing.js";
 import { ComponentInstaller } from "./component-installer.js";
-import { type Config, configFromLayers, type ConfigOverrides, type DaemonMode } from "./config.js";
-import { type DeviceDataTable, DiskSpaceGuard, type Driver } from "./driver.js";
-import { fakeDeviceDataTable } from "./fake-driver.js";
+import {
+  type Config,
+  configFromLayers,
+  type ConfigOverrides,
+  type DaemonMode,
+} from "./config/index.js";
+import {
+  type DeviceDataTable,
+  DiskSpaceGuard,
+  type Driver,
+  type Platform,
+} from "../driver-api/index.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import type { Platform } from "./domain.js";
 import { Registry, type RegistryOptions } from "./registry.js";
 import { baselinesOwner } from "./baselines-schema.js";
 import { registryOwner } from "./registry-schema.js";
 import { warmPoolOwner } from "./warm-pool/index.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
+import type { CapacityLimits, ResourceStrategyOptions } from "./capacity/index.js";
 
 /**
  * why: Test-only: fakes and test wiring other modules' tests use. Only a `*.test.ts` file or a
  * `test-*.ts` helper may import this file, and `pnpm lint` enforces it. Anything production code
  * also uses belongs on `index.ts`.
  */
+export { openMemoryState };
 export { capacityChangedPayload } from "./capacity/index.js";
 export {
   type CapacityLimits,
   createCapacityStrategy,
   type ResourceStrategyOptions,
 } from "./capacity/index.js";
-export { readyTransitionUpdate } from "./driver.js";
-export { FakeDeviceTcp } from "./fake-device-tcp.js";
-export { FakeInputFactory } from "./fake-device-input.js";
-export { FakeDriver, fakeDeviceDataTable } from "./fake-driver.js";
-export { driverContract, type DriverContractSubject } from "./test-driver-contract.js";
-export type { FakeDriverOptions } from "./fake-driver.js";
+export { readyTransitionUpdate } from "./driver-devices.js";
 export { QuarantineCoordinator } from "./quarantine-coordinator.js";
 
 const GIBIBYTE = 1024 ** 3;
@@ -54,6 +53,24 @@ export function testConfig(overrides: ConfigOverrides = {}, role: DaemonMode = "
       systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * GIBIBYTE }),
     },
   ).config;
+}
+
+// why: capacity is a union of strategies, so a spread cannot merge it; a test names the limits it depends on and every other key of the resource strategy keeps the loader's default.
+export function testResourceCapacity(overrides: {
+  readonly limits?: Partial<CapacityLimits>;
+  readonly ramBudget?: Partial<ResourceStrategyOptions["ramBudget"]>;
+}): Config["capacity"] {
+  const capacity = testConfig().capacity;
+  if (capacity.strategy !== "resource")
+    throw new Error("the default capacity strategy is resource");
+  return {
+    strategy: "resource",
+    config: {
+      ...capacity.config,
+      limits: { ...capacity.config.limits, ...overrides.limits },
+      ramBudget: { ...capacity.config.ramBudget, ...overrides.ramBudget },
+    },
+  };
 }
 
 export function testComponentWiring<
@@ -94,49 +111,8 @@ export const fakeDeviceDataTables: ReadonlyMap<Platform, DeviceDataTable> = new 
   ["ios", fakeDeviceDataTable],
 ]);
 
-// why: the real adapter on SQLite's in-memory database, whatever path the state module asks for.
-const memorySqlite: SqliteOpener = {
-  open: (_path, options) => new NodeSqliteOpener().open(":memory:", options),
-};
-
-export function openMemoryState(owners: readonly SqliteSchemaOwner[]): Promise<StateDatabase> {
-  return openStateDatabase({
-    dataDirectory: "/memory",
-    filesystem: new MemoryFilesystem(),
-    logger: new NoopLogger(),
-    oldFiles: [],
-    owners,
-    sqlite: memorySqlite,
-    upgradeStep: "",
-  });
-}
-
 export function openTestState(): Promise<StateDatabase> {
   return openMemoryState([registryOwner, warmPoolOwner, baselinesOwner, fakeDeviceDataTable]);
-}
-
-export function describeDeviceDataTable(
-  name: string,
-  table: DeviceDataTable,
-  examples: readonly [unknown, unknown, ...unknown[]],
-): void {
-  describe(`DeviceDataTable ${name}`, () => {
-    it("reads back each example it was written with, a second write replaces the first, and a missing id is refused", async () => {
-      const state = await openMemoryState([table]);
-      const [first, second] = examples;
-      for (const [index, example] of examples.entries()) {
-        const id = `dev_${String(index)}`;
-        table.write(state.database, id, example);
-        const read = table.read(state.database, id);
-        expect(read).toStrictEqual(example);
-      }
-      table.write(state.database, "dev_replace", first);
-      table.write(state.database, "dev_replace", second);
-      expect(table.read(state.database, "dev_replace")).toStrictEqual(second);
-      expect(() => table.read(state.database, "dev_missing")).toThrow();
-      state.close();
-    });
-  });
 }
 
 const registryStates = new WeakMap<Registry, StateDatabase>();

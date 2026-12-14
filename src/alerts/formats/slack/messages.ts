@@ -1,4 +1,4 @@
-import type { AlertEventName } from "../../../core/index.js";
+import type { AlertEventName } from "../../../core/config/index.js";
 import { formatAge, formatBytes, part } from "./units.js";
 
 type Payload = Record<string, unknown>;

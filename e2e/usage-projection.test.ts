@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { type DeviceFactRow, openUsageReads, type RequestRow } from "../src/history/index.js";
-import { NodeSqliteOpener } from "../src/ports/index.js";
+import { NodeSqliteOpener } from "../src/ports/storage/index.js";
 import { type TestEnv, waitFor, withDaemon } from "./helpers/index.js";
 
 const LEASE_ARGS = ["lease", "--platform", "ios", "--device", "iPhone 16", "--os", "18.4"] as const;

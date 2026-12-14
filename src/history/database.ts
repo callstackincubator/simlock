@@ -1,6 +1,6 @@
 import type { EventEnvelope } from "../bus/index.js";
 import { EVENT_ID_PATTERN } from "../contract/index.js";
-import type { SqliteDatabase } from "../ports/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 
 export const BUSY_TIMEOUT_MS = 5_000;
 

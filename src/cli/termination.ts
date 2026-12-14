@@ -1,4 +1,4 @@
-import type { ParentWatch, ParentWatchHandle } from "../ports/index.js";
+import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import type { Signals } from "./types.js";
 
 interface TerminationWatch {

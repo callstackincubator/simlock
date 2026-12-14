@@ -1,4 +1,4 @@
-import { isLoopbackHost } from "../shared/index.js";
+import { isLoopbackHost } from "../shared/loopback-host/index.js";
 
 const MAX_URL_CHARS = 2048;
 const MAX_TOKEN_CHARS = 4096;

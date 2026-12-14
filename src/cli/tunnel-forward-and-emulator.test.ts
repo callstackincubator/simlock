@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { TUNNEL_TAG, encodeTunnelFrame } from "../contract/index.js";
+import { TUNNEL_TAG, encodeTunnelFrame } from "../contract/tunnel-frames/index.js";
 import { promiseState } from "../test-support/promise-state.js";
-import type { ScriptedProcessExpectation } from "../ports/index.js";
+import type { ScriptedProcessExpectation } from "../ports/process/testing.js";
 import {
   CallerAdb,
   ENV,

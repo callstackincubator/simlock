@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TUNNEL_TAG, decodeTunnelFrame } from "../contract/index.js";
+import { TUNNEL_TAG, decodeTunnelFrame } from "../contract/tunnel-frames/index.js";
 import { ENV, READY, command } from "./test-tunnel.js";
 
 describe("simlock tunnel that cannot run", () => {

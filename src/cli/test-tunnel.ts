@@ -1,19 +1,22 @@
-import { TUNNEL_TAG, decodeTunnelFrame, encodeTunnelFrame } from "../contract/index.js";
-import { buildCliEnvironment, runCli } from "./index.js";
 import {
-  FakeClock,
-  FakeDaemonLauncher,
-  FakeHttpJsonClient,
-  FakeSystemStats,
-  FakeTcpListenerFactory,
-  FakeTcpStreamConnector,
-  FakeWebSocketClientConnector,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  ProcessSpawnError,
+  TUNNEL_TAG,
+  decodeTunnelFrame,
+  encodeTunnelFrame,
+} from "../contract/tunnel-frames/index.js";
+import { buildCliEnvironment, runCli } from "./index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeHttpJsonClient } from "../ports/http/index.js";
+import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
+import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import { ProcessSpawnError } from "../ports/process/index.js";
+import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../ports/index.js";
+} from "../ports/process/testing.js";
 
 type Listener = () => void;
 

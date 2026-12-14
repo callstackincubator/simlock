@@ -1,1 +1,1 @@
-export { streamModule } from "./definition.js";
+export { streamModule } from "./module.js";

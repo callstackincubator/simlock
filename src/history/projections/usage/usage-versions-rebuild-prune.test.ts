@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { NodeSqliteOpener } from "../../../ports/index.js";
+import { NodeSqliteOpener } from "../../../ports/storage/index.js";
 import { type HistoryProjectionDefinition } from "../../index.js";
 import {
   MIN,
@@ -22,6 +22,7 @@ import {
   granted,
   capacity,
 } from "./test-usage.js";
+import { eventPayload } from "../../../test-support/events.js";
 
 afterEach(async () => {
   await Promise.all(
@@ -53,7 +54,7 @@ describe("usage projection: versions", () => {
 
   it("a stored version below the code's is migrated and keeps its rows", async () => {
     const first = await rig({ projections: [versioned(1, [CREATE])] });
-    first.emit("daemon.stopping", { reason: "a" });
+    first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "a" }));
     await first.history.stop();
 
     const second = await rig({
@@ -73,7 +74,7 @@ describe("usage projection: versions", () => {
 
   it("a migration that throws, or a stored version above the code's, makes start() reject naming the projection and versions, with every row kept", async () => {
     const first = await rig({ projections: [versioned(1, [CREATE])] });
-    first.emit("daemon.stopping", { reason: "a" });
+    first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "a" }));
     await first.history.stop();
 
     const broken = await rig({
@@ -87,7 +88,7 @@ describe("usage projection: versions", () => {
       directory: first.directory,
       projections: [versioned(3, [CREATE, ADD, ADD.replace("extra", "more")])],
     });
-    accepted.emit("daemon.stopping", { reason: "b" });
+    accepted.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "b" }));
     await accepted.history.stop();
 
     const newer = await rig({
@@ -109,7 +110,10 @@ describe("usage projection: rebuild", () => {
       r.emit("lease.requested", requested(`R${index}`));
       if (index % 7 === 0) r.emit("lease.granted", granted(`L${index}`, `R${index}`));
     }
-    r.emit("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" });
+    r.emit(
+      "device.ready",
+      eventPayload("device.ready", { bootDuration: 10, deviceId: "d", platform: "ios" }),
+    );
     r.emit("capacity.changed", capacity({ ios: [2, 0, 4] }));
   }
   const breakMinuteTable = (path: string) =>
@@ -305,9 +309,12 @@ describe("usage projection: prune", () => {
     const mark = (at: number, name: string): void => {
       first.at(at);
       first.emit("lease.requested", requested(`R-${name}`));
-      first.emit("device.ready", { bootDuration: 5, deviceId: `d-${name}`, platform: "ios" });
+      first.emit(
+        "device.ready",
+        eventPayload("device.ready", { bootDuration: 5, deviceId: `d-${name}`, platform: "ios" }),
+      );
       first.relay("w1", "lease.granted", granted(`L-${name}`, `X-${name}`));
-      first.emit("daemon.stopping", { reason: name });
+      first.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: name }));
       first.emit("capacity.changed", capacity({ ios: [1, 0, 4] }));
     };
     mark(cutoff - 1_000, "old");
@@ -324,12 +331,15 @@ describe("usage projection: prune", () => {
     });
     const heldSource = async (name: string, workerLeaseId: string) => {
       second.emit("lease.requested", requested(`Q-${name}`));
-      second.emit("request.granted", {
-        leaseId: `G-${name}`,
-        requestId: `Q-${name}`,
-        worker: "w1",
-        workerLeaseId,
-      });
+      second.emit(
+        "request.granted",
+        eventPayload("request.granted", {
+          leaseId: `G-${name}`,
+          requestId: `Q-${name}`,
+          worker: "w1",
+          workerLeaseId,
+        }),
+      );
       return row(await rowsOf(second), `Q-${name}`).source;
     };
     const minutesOf = async () =>

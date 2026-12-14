@@ -2,11 +2,10 @@ import { join } from "node:path";
 
 import {
   isMissingPathError,
-  ProcessSpawnError,
   type Filesystem,
   type PathDetails,
-  type ProcessRunner,
-} from "../ports/index.js";
+} from "../ports/filesystem/index.js";
+import { ProcessSpawnError, type ProcessRunner } from "../ports/process/index.js";
 import { renderSkill } from "./skill.js";
 
 const AGENT_TOOLS = {

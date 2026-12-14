@@ -1,6 +1,6 @@
 // why: only command modules import this -- the router never does, so `--help` and a usage
 // error never load the human renderers.
-import { isNewerVersion } from "../contract/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
 import type {
   BaselineRemoveOutput,
   BaselineSaveOutput,
@@ -8,7 +8,7 @@ import type {
   WorkerView,
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
-import type { ServiceManagerName, ServiceState } from "../ports/index.js";
+import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
 
 export function formatWorkers(
@@ -318,7 +318,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
   });
   const leaseLines = leases.map(
     (lease) =>
-      `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}`,
+      `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}${lease.lastUsedAt === undefined ? "" : `, last used ${lease.lastUsedAt}`}${lease.inUse === true ? ", in use" : ""}${lease.idleDeadline === undefined ? "" : `, idle end ${lease.idleDeadline}`}`,
   );
   return [
     ...daemonLines(daemon, cliVersion),

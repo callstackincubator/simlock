@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 
 /** why: the request body failed on its own (the caller went away), apart from a limit or a write the store raised. */
 export class BodyCutError extends Error {

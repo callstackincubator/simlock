@@ -21,7 +21,7 @@ async function readAdminTokenFileWithRetry(
 type CredentialSource = "flag" | "env" | "file" | "none";
 
 async function isAdminAuthFailure(error: unknown): Promise<boolean> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.code === "ADMIN_AUTHENTICATION_FAILED";
 }
 
@@ -93,14 +93,22 @@ async function connectFarm(
 export async function connectDaemonClient(
   environment: CliEnvironment,
   tokenFlag: string | undefined,
-  options: { readonly launch?: boolean; readonly untilStarted?: boolean } = {},
+  options: {
+    readonly launch?: boolean;
+    readonly untilStarted?: boolean;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<SimlockAdminClient> {
   if (environment.remote !== undefined) return connectFarm(environment, environment.remote);
   const connect: (
     resolveCredential: () => Promise<string | undefined>,
   ) => Promise<SimlockAdminClient> =
     options.launch === false
-      ? environment.connectExistingAdmin
+      ? (resolveCredential) =>
+          environment.connectExistingAdmin(
+            resolveCredential,
+            options.signal === undefined ? undefined : { signal: options.signal },
+          )
       : (resolveCredential) =>
           environment.connectAdmin(
             resolveCredential,

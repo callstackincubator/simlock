@@ -1,5 +1,7 @@
-import { FakeClock, MemoryFilesystem, ScriptedProcessRunner } from "../../ports/index.js";
-import type { ProcessHandle, ProcessRunner, ProcessRunOptions } from "../../ports/index.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { ProcessHandle, ProcessRunner, ProcessRunOptions } from "../../ports/process/index.js";
 
 import { Catalog } from "./catalog.js";
 import type {

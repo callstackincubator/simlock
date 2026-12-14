@@ -1,22 +1,25 @@
+import { type ModelPreferences, type ComponentInstaller } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type DeviceMode, type VirtualSpec } from "../driver-api/index.js";
 import {
-  type ModelPreferences,
-  type ComponentInstaller,
-  type Config,
-  type DeviceMode,
-  type VirtualSpec,
-} from "../core/index.js";
-import { type CapacityLimits, type ResourceStrategyOptions, testStateOf } from "../core/testing.js";
-import {
-  FakeDriver,
+  type CapacityLimits,
+  type ResourceStrategyOptions,
+  testStateOf,
+  testConfig,
+  testResourceCapacity,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
 } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { type StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
-import { FakeClock, FakeSystemStats, type Logger } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { type LeaseEndParticipant } from "./lease-ports.js";
 import { createTestEngine, type TestEngineConfig } from "./testing.js";
+import { businessEvent } from "../test-support/events.js";
 
 export const gibibyte = 1024 ** 3;
 export const request = {
@@ -31,61 +34,34 @@ export const androidRequest = {
   platform: "android",
 } as const;
 
+export const PROBE_MS = 30_000;
+
 export function config(
   overrides: Partial<Config["lease"]> = {},
   warmPoolEnabled = true,
   idleShutdownAfterMs = 10_000,
   warmPool: Partial<Config["warmPool"]> = {},
 ): TestEngineConfig {
+  const base = testConfig();
   return {
-    android: { virtualDevices: true },
-    devices: { autoEnroll: false, deletedRetentionMs: 3_600_000 },
-    diskPressure: { freeBytesThreshold: 0 },
-    ios: { modes: ["slim", "full"], virtualDevices: true },
-    health: {
-      enabled: true,
-      maxConcurrentRecoveries: 1,
-      maxRecoveryAttempts: 3,
-      probeIntervalMs: 30_000,
-      recoveryBackoffMs: 5_000,
-      stableObservations: 2,
-    },
-    stalledTransition: { thresholdMultiplier: 3, minimumThresholdMs: 60_000 },
-    idle: { deleteAfterMs: 60_000, shutdownAfterMs: idleShutdownAfterMs },
-    lease: {
-      defaultTtlMs: 100,
-      maxTtlMs: 14_400_000,
-      identity: { ios: "reusable", android: "reusable" },
-      requestRetentionMs: 600_000,
-      endedIdRetentionMs: 600_000,
-      maxRequestRecords: 10_000,
-      maxPerRequester: 1,
-      endWaitMs: 600_000,
-      ...overrides,
-    },
-    capacity: {
-      strategy: "resource",
-      config: {
-        limits: {
-          android: { maxDevices: 1, maxRunning: 1 },
-          ios: { maxDevices: 1, maxRunning: 1 },
-          maxRunning: 1 + 1,
-        },
-        ramBudget: { androidBytesPerDevice: 4 * gibibyte, iosBytesPerDevice: gibibyte },
+    ...base,
+    diskPressure: { ...base.diskPressure, freeBytesThreshold: 0 },
+    health: { ...base.health, probeIntervalMs: PROBE_MS, stableObservations: 2 },
+    idle: { ...base.idle, deleteAfterMs: 60_000, shutdownAfterMs: idleShutdownAfterMs },
+    lease: { ...base.lease, defaultTtlMs: 100, endedIdRetentionMs: 600_000, ...overrides },
+    capacity: testResourceCapacity({
+      limits: {
+        android: { maxDevices: 1, maxRunning: 1 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 2,
       },
-    },
+      ramBudget: { iosBytesPerDevice: gibibyte },
+    }),
     warmPool: {
+      ...base.warmPool,
       enabled: warmPoolEnabled,
       maxConcurrentBoots: 1,
       refillDelayMs: 0,
-      reserveRunning: { android: 0, ios: 0 },
-      targets: [],
-      quarantine: {
-        maxRetries: 3,
-        maxRetryBackoffMs: 300_000,
-        retryBackoffMs: 30_000,
-        retryBackoffMultiplier: 2,
-      },
       ...warmPool,
     },
   };
@@ -244,7 +220,7 @@ export async function seedReady(
   return harness.registry.transitionDevice(
     device.id,
     "ready",
-    { event: "device.ready", payload: { bootDuration: 0, deviceId: device.id } },
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
     booted.mode === undefined ? undefined : { mode: booted.mode },
   );
 }

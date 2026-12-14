@@ -1,4 +1,4 @@
-import { fakeDirectoryAccess } from "../test-support/directory-access.js";
+import { hostFakes } from "../test-support/host-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,10 +7,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort, startUnlessPortLost } from "../test-support/loopback-port.js";
 import { agentDeviceModuleWith } from "../agent-device/testing.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import type { GatewayModule, OptionalModuleDefinition } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
-import { FakeClock, JsonLinesLogger, MemoryFilesystem, MemoryLogSink } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
@@ -62,8 +65,7 @@ function gatewayOptions(
     role: "gateway",
     dataDirectory: directory,
     filesystem: new MemoryFilesystem(),
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     logger: new JsonLinesLogger({ clock, level: "debug", sink }),
     optionalModules: modules,
     version: "1.2.3",
@@ -135,8 +137,7 @@ async function joinWorker(
       new FakeDriver({ availableOsVersions: ["26.5"], clock: gateway.clock, platform: "ios" }),
     ],
     filesystem: new MemoryFilesystem(),
-    hostLoadProbe: null,
-    directoryAccess: fakeDirectoryAccess(),
+    ...hostFakes(),
     optionalModules: modules,
     deviceDataTables: fakeDeviceDataTables,
     version: "1.2.3",

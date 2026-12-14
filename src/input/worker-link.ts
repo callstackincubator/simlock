@@ -1,13 +1,17 @@
-import { type DeviceRecord, type LeaseRecord, MAX_INPUT_MESSAGE_BYTES } from "../core/index.js";
+import { type DeviceRecord } from "../driver-api/index.js";
+import { type LeaseRecord } from "../core/domain/index.js";
+import { MAX_INPUT_MESSAGE_BYTES } from "../driver-api/io/input/index.js";
 import {
   channelSocket,
   type ModuleEndedLease,
   type ModuleInputs,
+  type ModuleLeaseUse,
   type ModuleLeaseSocketHandler,
   type ModuleRelayTwoWayTarget,
   unknownLease,
 } from "../modules/index.js";
-import type { Clock, LeaseSocket } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { LeaseSocket } from "../ports/link/index.js";
 import { createInputSessions, type InputSessions } from "./sessions.js";
 
 export interface InputRegistry {
@@ -20,6 +24,7 @@ export interface InputRegistry {
 export interface WorkerInputLinkOptions {
   readonly clock: Clock;
   readonly inputs: ModuleInputs;
+  readonly leaseUse: ModuleLeaseUse;
   readonly registry: InputRegistry;
 }
 
@@ -36,6 +41,7 @@ export function createWorkerInputLink(base: WorkerInputLinkOptions): {
     sessions: createInputSessions({
       clock: base.clock,
       inputs: base.inputs,
+      leaseUse: base.leaseUse,
       leaseExists: (leaseId) => base.registry.snapshot.leases.some((entry) => entry.id === leaseId),
     }),
   };

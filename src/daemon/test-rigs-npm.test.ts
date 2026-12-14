@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { NodeFilesystem, NodeNpmCli } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeNpmCli } from "../ports/service/index.js";
 import type { DaemonServer } from "./server.js";
 import { start, startGateway, stopDaemons } from "./test-main.js";
 import { cleanUp, startWorker } from "./test-relay-support.js";

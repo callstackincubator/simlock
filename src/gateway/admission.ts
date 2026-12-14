@@ -1,4 +1,5 @@
-import type { Logger, ProcessResult, ProcessRunner } from "../ports/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
 
 /** why: ADR 0074 §1: the gateway operator's admission command and how long it may take. */
 export interface AdmissionOptions {

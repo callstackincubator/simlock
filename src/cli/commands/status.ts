@@ -1,5 +1,5 @@
 import { connectDaemonClient } from "../connect.js";
-import { readPackageVersion } from "../../ports/index.js";
+import { readPackageVersion } from "../../ports/host/index.js";
 import { commandArgs, writeResult } from "../args.js";
 import { formatStatus } from "../format.js";
 import type { CommandContext } from "../tree.js";

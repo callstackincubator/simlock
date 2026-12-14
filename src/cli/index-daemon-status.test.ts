@@ -5,7 +5,7 @@ import {
   serviceDefinition,
   type ServiceManager,
   type ServiceState,
-} from "../ports/index.js";
+} from "../ports/service/index.js";
 import { runCli } from "./index.js";
 import { fakeClient, outputCapture, simlockError } from "./test-index.js";
 

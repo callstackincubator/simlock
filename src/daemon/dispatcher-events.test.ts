@@ -3,6 +3,7 @@ import { type EventEnvelope } from "../bus/index.js";
 import { plainProjection, removeUsageRigs, T0, usageRig } from "../history/testing.js";
 import { Dispatcher } from "./dispatcher.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
+import { eventPayload } from "../test-support/events.js";
 
 describe("Dispatcher: baseline events", () => {
   it("records baseline.saved, baseline.removed with its reason (nuke --delete-devices removes every baseline, plain nuke keeps them) and baseline.stale, once each, after the change is committed", async () => {
@@ -179,7 +180,7 @@ describe("Dispatcher: events.replay paging", () => {
     const rig = await usageRig(options);
     for (let row = 0; row < rows; row += 1) {
       rig.at(T0 + row);
-      rig.emit("daemon.stopping", { reason: `r${row + 1}` });
+      rig.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: `r${row + 1}` }));
     }
     const { dispatcher } = await buildDispatcher({ eventHistory: rig.history });
     return { dispatcher, ids: rig.bus.replay().map((event) => event.id), rig };

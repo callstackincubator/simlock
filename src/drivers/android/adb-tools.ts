@@ -1,7 +1,8 @@
 import { basename, join } from "node:path";
 
-import { DriverCrashError, type DriverDevice } from "../../core/index.js";
-import type { Clock, ProcessResult, ProcessRunner } from "../../ports/index.js";
+import { DriverCrashError, type DriverDevice } from "../../driver-api/index.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { type AndroidDriverData, isAndroidDriverData } from "./data.js";
 
 /**

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { NodeBytePipeLauncher } from "../../dist/ports/index.js";
+import { NodeBytePipeLauncher } from "../../dist/ports/supervision/index.js";
 import { captureLog, writeCaptureProgram } from "./screen-capture.js";
 
 // why: the console lane reads this program's log as its proof that a capture stopped, so the log

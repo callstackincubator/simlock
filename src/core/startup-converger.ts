@@ -1,11 +1,6 @@
-import {
-  type DeviceRecord,
-  type LeaseRecord,
-  mayBeGranted,
-  type Platform,
-  type VirtualDevice,
-} from "./domain.js";
-import type { SerializedDecision } from "./serialized-decision.js";
+import { type DeviceRecord, type Platform, type VirtualDevice } from "../driver-api/index.js";
+import { type LeaseRecord, mayBeGranted } from "./domain/index.js";
+import type { SerializedDecision } from "./domain/index.js";
 import type { StartupRead } from "./startup-read.js";
 
 export interface StartupRegistry {
@@ -29,6 +24,11 @@ export interface IdleDeviceDeletion {
   deleteIdle(device: VirtualDevice): Promise<void>;
 }
 
+/** why: ADR 0103 §3: deletes an unleased ready device a sandboxed worker's startup listing found running without its sandbox, because a ready simulator is granted without a boot. */
+export interface UnsandboxedDeviceDeletion {
+  deleteUnsandboxed(device: VirtualDevice): Promise<void>;
+}
+
 export interface QuarantineRestorer {
   restore(include: (device: DeviceRecord) => boolean): void;
 }
@@ -45,6 +45,7 @@ export interface StartupConvergerOptions {
   readonly quarantineRestore: QuarantineRestorer;
   readonly registry: StartupRegistry;
   readonly spentDeviceDeletion: SpentDeviceDeletion;
+  readonly unsandboxedDeletion: UnsandboxedDeviceDeletion;
 }
 
 /**
@@ -64,6 +65,24 @@ export class StartupConverger {
     // down there, and is deleted here along with any the previous process left `shutdown`.
     await this.#deleteSpentDevices(read);
     await this.#deleteIdleDevicesOfOffPlatforms(read);
+    await this.#deleteUnsandboxedDevices(read);
+  }
+
+  /** why: ADR 0103 §3: only an unleased `ready` device the startup listing marked `sandboxed: false`; a leased one is the health monitor's, and a `ready` one is granted without a boot. */
+  async #deleteUnsandboxedDevices(read: StartupRead): Promise<void> {
+    const bare = await this.options.decisions.run(() =>
+      this.#actionableDevices("ready", read).filter((device) =>
+        read
+          .reality(device.spec.platform)
+          ?.devices.some(
+            (observed) =>
+              observed.deviceId === device.driverDeviceId && observed.sandboxed === false,
+          ),
+      ),
+    );
+    for (const device of bare) {
+      await this.options.unsandboxedDeletion.deleteUnsandboxed(device);
+    }
   }
 
   async #deleteIdleDevicesOfOffPlatforms(read: StartupRead): Promise<void> {

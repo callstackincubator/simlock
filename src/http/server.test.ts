@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../bus/index.js";
-import { OwnerRoutedFactBus } from "../daemon/owner-routed-facts.js";
-import { FakeClock, JsonLinesLogger, MemoryLogSink } from "../ports/index.js";
+import { OwnerRoutedFactBus } from "../dispatch/index.js";
+import { classifyError } from "../daemon/error-code.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { Identity } from "../auth/index.js";
 import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp } from "./app.js";
@@ -51,6 +53,7 @@ function harness(root: string) {
   );
   const logger = new JsonLinesLogger({ clock, sink: new MemoryLogSink() });
   const app = createHttpApp({
+    classifyError,
     clock,
     dispatch: (op, input, session) => dispatcher.dispatch(op, input, session) as never,
     eventBus,

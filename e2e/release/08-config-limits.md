@@ -1,7 +1,7 @@
 # Config keys and limits
 
 Needs: iOS, Android. Docs: `reference/configuration.mdx`, `worker/change-a-setting.mdx`, `reference/errors.mdx`, `reference/events.mdx`.
-Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config.test.ts`, `src/daemon/dispatcher-leases.test.ts`, `src/core/registry-state-db.test.ts`.
+Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config/config.test.ts`, `src/daemon/dispatcher-leases.test.ts`, `src/core/registry-state-db.test.ts`.
 
 ## Steps
 

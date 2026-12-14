@@ -277,6 +277,58 @@ describe("the leases page", () => {
   });
 });
 
+describe("the leases page and a lease's use", () => {
+  it("shows when each lease was last used and its idle countdown in the side list, and the same in the lease's drawer", async () => {
+    const { user } = renderConsole({
+      path: "/leases",
+      routes: {
+        ...hostWith([
+          lease({
+            id: "lse_used",
+            idleDeadline: NOW + 60_000,
+            lastUsedAt: NOW - 45_000,
+            requesterId: "agent-used",
+          }),
+          lease({
+            id: "lse_never",
+            idleDeadline: NOW + 200_000,
+            requesterId: "agent-never",
+          }),
+          lease({
+            id: "lse_busy",
+            inUse: true,
+            lastUsedAt: NOW - 1_000,
+            requesterId: "agent-busy",
+          }),
+          lease({ grantedAt: NOW - 60_000, id: "lse_off", requesterId: "agent-off" }),
+        ]),
+        ...detailsOf(leaseDetails({ id: "lse_used" }), leaseDetails({ id: "lse_off" })),
+      },
+    });
+
+    await screen.findByRole("link", { name: "agent-used" });
+    const entry = (name: string) =>
+      within(leaseSummary())
+        .getAllByRole("listitem")
+        .find((item) => item.textContent?.includes(name) && item.textContent.includes("renewed"));
+    expect(entry("agent-used")).toHaveTextContent("used 45 s ago · idle end in 01:00");
+    expect(entry("agent-never")).toHaveTextContent("never used · idle end in 03:20");
+    expect(entry("agent-busy")).toHaveTextContent("in use");
+    expect(entry("agent-busy")).not.toHaveTextContent("idle end");
+
+    await user.click(tableRow(/agent-used/));
+
+    expect(await within(leasePane()).findByText("lse_used")).toBeVisible();
+    expect(leasePane()).toHaveTextContent("used 45 s ago · idle end in 01:00");
+
+    await user.click(tableRow(/agent-off/));
+
+    expect(await within(leasePane()).findByText("lse_off")).toBeVisible();
+    expect(leasePane()).toHaveTextContent("renewed 1 min ago");
+    expect(leasePane()).not.toHaveTextContent(/used|in use|idle end/);
+  });
+});
+
 describe("Copy id", () => {
   // why: user-event gives the page a clipboard of its own when a test sets it up, so the test's
   // clipboard replaces that one after the page is drawn.

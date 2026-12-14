@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { EventMap } from "../bus/index.js";
 import {
   ProcessSpawnError,
-  ScriptedProcessRunner,
   type ProcessRunOptions,
   type ProcessResult,
-} from "../ports/index.js";
+} from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import {
   GATEWAY_PREFIX,
   GatedRunner,

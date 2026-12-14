@@ -49,8 +49,8 @@ never enforce them only inside an individual rule or driver.
    the user's own AVD home), and never writes there. Simlock never deletes a file in the macOS asset store: it
    asks `simctl` to delete the runtime and reports what `simctl` left.
 
-   There is exactly one exception, and it is opt-in: `doctor --purge-orphans`
-   may destroy a device that sits inside a *validly-marked Simlock device root*
+   There are exactly three exceptions; the first two are opt-in. The first,
+   `doctor --purge-orphans`, may destroy a device that sits inside a *validly-marked Simlock device root*
    but has no registry record (see
    [ADR 0001](../adr/0001-simlock-owned-device-roots.md)). Root membership is a
    second, independent proof of ownership — nothing outside Simlock can put a
@@ -61,11 +61,20 @@ never enforce them only inside an individual rule or driver.
    safety filter in the reaper is written over registry records, and an orphan
    has none, so an orphan proposal would bypass the entire safety net rather
    than be checked by it. Keep marker validation off every unattended
-   destruction path.
+   destruction path. The second, `nuke --delete-devices` over the set of an iOS
+   driver that refused to start (`device-set-changed`, `invalid-device-set`),
+   destroys what that driver's own Simlock set lists, after `revalidateRoot` has
+   proved the root ours again before each destroy; it never touches Xcode's set
+   (ADR 0001 §6, #2118).
    Under iOS `drivers.ios.deviceSet: "default"` there is no Simlock root: the
    second proof is a device's durable mark naming this instance, and only such
    a device is an orphan ([ADR 0048](../adr/0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)
-   §2). The same narrowness applies to it.
+   §2). The same narrowness applies to it. The third, on a macOS worker,
+   is the agent-device module's runner build at start: it may delete any
+   simulator in its private set, `<data folder>/agent-device-runner-build/set`,
+   and only there; the path is the second proof, and the set is never
+   registered, leased or reaped
+   ([ADR 0116](../adr/0116-a-macos-worker-may-make-and-delete-a-throwaway-simulator-in-a-private-set-to-build-agent-devices-ios-runner.md) §2).
 2. **Never touch a leased device.** No cleanup rule, reclaim, or reconcile
    action may target a device in `leased` state. The reaper filters this
    centrally; rules must not rely on their own checks. There is exactly one

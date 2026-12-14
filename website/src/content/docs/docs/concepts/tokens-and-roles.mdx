@@ -14,7 +14,8 @@ Everything that reaches a worker or gateway over the network (an agent, a person
 | Role | Made for | May |
 | --- | --- | --- |
 | `agent` | A coding agent or CI job that leases devices. | Read the catalog, list installed runtimes, and see its own leases and waiting requests. Request, renew and release its own leases, cancel its own waiting requests, run commands on its leased devices, watch their screens and send them input. |
-| `operator` | A person, or a script that manages the fleet. | Everything an agent may, for every requester's leases, plus the console, events, usage figures, tokens, worker commands and runtime installs. |
+| `viewer` | A person watching the console read-only, or a monitoring script reading fleet state. | Read the whole fleet: status, workers, devices, every lease, waiting requests, Inbox, events, usage figures, token labels, redacted configuration, catalog, baselines, components and live device screens. May not lease, run commands, access lease files, send input, open tunnels, read unredacted secrets, or change any worker, lease, baseline, component or token. |
+| `operator` | A person, or a script that manages the fleet. | Everything an agent or viewer may, for every requester's leases, plus releasing leases, cancelling requests, draining/updating/removing workers, managing baselines, components, devices and tokens, and reading unredacted configuration. |
 | `worker` | A worker machine joining a gateway. | Connect one worker to the gateway, and nothing else. |
 
 A session with an operator token has the **admin** role, the role every page means when it says a command "needs the admin role". The CLI on the daemon's own machine is admin with no token: as the user who runs the daemon, it reads a credential the daemon writes into its data folder each time it starts. Any other user passes an operator token's secret. A CLI with no admin credential connects as an agent, and admin commands fail with `FORBIDDEN`.
@@ -23,7 +24,8 @@ A session with an operator token has the **admin** role, the role every page mea
 
 - **A token works only on the daemon that made it.** A gateway's tokens do not work on its workers, and a worker's tokens do not work on the gateway.
 - **The secret is shown once**, when the token is made. A lost secret cannot be shown again: make a new token and revoke the old one.
-- **A wrong role answers `403 FORBIDDEN`. An unknown or revoked token answers `401 UNAUTHENTICATED`.**
+- **A wrong role answers `403 FORBIDDEN`. An unknown, revoked or expired token answers `401 UNAUTHENTICATED`.**
+- **A token can expire.** `simlock token create --expires-in 7d` makes an agent, viewer or operator token that stops working at that time; a worker token cannot expire. Past it, the token answers `401 UNAUTHENTICATED` with a message that says it expired, and a session or screen stream opened with it ends then. `token list` shows `expiresAt`, and an expired token stays listed until you revoke it. A token made without the flag never expires.
 - **Revoking takes effect on the next request.** It also closes the token's open connections. Leases made with a revoked agent token stay until their TTL runs out or an operator releases them; the agent can no longer renew or release them.
 - **A worker token is pinned to the first worker that joins with it.** Another machine trying it is refused, and the worker cannot join with a second token while the first is valid. Revoking it closes that worker's connection.
 - **A label** on a token shows wherever its leases are listed, such as the console's **Held by** column.
@@ -36,11 +38,22 @@ Over HTTP, the token is the [requester](/simlock/docs/concepts/leases#requesters
 
 <Aside type="caution">
 Treat an agent token like shell access to your workers. Commands an agent runs on its device, such as `adb pull` or `simctl` commands, run on the worker as the user who runs the daemon, and can read and write any file that user can. `simctl spawn` alone starts any program on the worker. Through a gateway, the command runs on the worker that holds the lease. Give an agent token only to something you would let run commands on your workers.
+
+On a worker that sandboxes its iOS simulators, an iOS lease's simulator is boxed in: an app in it cannot reach the worker's files. The token is still shell access through other tools. See [What the iOS sandbox covers](/simlock/docs/worker/ios-sandbox).
 </Aside>
 
 A command gets only a short, fixed list of the daemon's environment variables. That does not keep a secret safe: the command runs as the same user as the daemon, so it can still read the daemon's environment and files.
 
 Ownership checks stop one agent from using another's lease by accident, not by attack. Agents that do not trust each other need workers of their own.
+
+## Hand one lease to an agent
+
+An agent that you do not fully trust does not need your token. The owner of a lease, or an operator, runs `simlock lease handover <lease-id>` and gives the agent the `slk_` secret it prints, shown once. The credential acts as the lease's owner on that one lease, and nothing else:
+
+- It can read, renew, release and rotate that lease, and use its screen stream, input, tunnels and files, over HTTP and the remote CLI, on a worker and through a gateway. The MCP tools act only on a lease their own session was granted, so they cannot use a handed-over one.
+- It is refused `exec`, every other lease (even the owner's), new leases, another handover and every admin route, with `FORBIDDEN`. `/v1/agent-device/*` is open to it, held to that lease: see [Open a handed-over lease](/simlock/docs/using-devices/agent-device#open-a-handed-over-lease).
+- It stops working when the lease ends, whoever ends it, and when the token that owns the lease is revoked or expires. An open session with it is closed at its next call. A later lease under the same id does not revive it.
+- A gateway makes and checks its own handover credentials; a worker behind it never sees one.
 
 ## Sign-in proxy
 

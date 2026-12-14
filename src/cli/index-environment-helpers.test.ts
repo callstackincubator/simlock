@@ -1,12 +1,8 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import {
-  IpcError,
-  MemoryFilesystem,
-  MemoryIpcTransport,
-  resolveDaemonSocketPath,
-  type IpcConnector,
-} from "../ports/index.js";
+import { IpcError, MemoryIpcTransport, type IpcConnector } from "../ports/link/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { runCli } from "./index.js";
 import { buildCliEnvironment } from "./environment.js";
 import { readPipedStdin } from "./stdio.js";

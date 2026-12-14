@@ -1,5 +1,5 @@
 import type { Platform } from "../../contract/index.js";
-import type { DeviceClass } from "../../core/index.js";
+import type { DeviceClass } from "../../driver-api/index.js";
 import type { WorkerView } from "../worker-registry.js";
 
 export interface RoutableRequest {

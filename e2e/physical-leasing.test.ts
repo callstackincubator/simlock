@@ -597,7 +597,8 @@ describe("a physical lease request beside simulator requests", () => {
   });
 
   it("a waiting physical request makes the warm pool create or boot nothing", async () => {
-    const env = await startWith({ ios: [IPHONE_A] });
+    // why: the pool is off by default (#2038), and a pool that is off creates and boots nothing, so this test turns it on.
+    const env = await startWith({ ios: [IPHONE_A] }, { config: { warmPool: { enabled: true } } });
     await granted(env, physical("agent-a"));
     const waiter = env.cliBackground(physical("agent-b"));
     await queuedAt(waiter, 1);

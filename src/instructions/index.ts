@@ -11,12 +11,13 @@ const RULES_FOR_EVERY_AGENT = `## Rules for every agent
 - The operator decides how many leases you may hold. When a request fails with \`REQUESTER_ALREADY_LEASED\`, use the lease you hold, or release it first.
 - Never pass \`--allow-download\` unless a person told you to. It can download many gigabytes.
 - Never run \`simlock release --all\` or \`simlock nuke\`. They take devices away from every agent.
-- Check that Simlock is set up for you with \`simlock whoami\`.`;
+- Check that Simlock is set up for you with \`simlock whoami\`.
+- When the operator names a baseline, lease from it and pass no \`--device\` or \`--os\` with it: \`--baseline <name>\` (\`simlock lease\`), \`baseline\` (\`lease_simulator\`) or \`--device-baseline <name>\` (\`agent-device open\`). The app is already installed: install only a different build. When the baseline is refused, lease without it and install.`;
 
 const AGENT_DEVICE = `## agent-device
 
+- Name your session first: set \`AGENT_DEVICE_SESSION\` to a name of your own, or pass your own \`--session <name>\` on every command, \`connect\` included. agent-device refuses \`connect\` without one.
 - Get a token and the URL from the operator. Set \`AGENT_DEVICE_DAEMON_AUTH_TOKEN\` to the token, then run \`agent-device connect proxy --daemon-base-url <url>/v1/agent-device\` once. Through a gateway, the URL is the gateway's.
-- When other agents run on the same machine, pass your own \`--session <name>\` on every command, or set \`AGENT_DEVICE_SESSION\`.
 - \`agent-device open --platform <ios|android> --device <model>\` leases a device. It may wait in a queue.
 - \`agent-device install <app> <path>\` uploads the app from your machine.
 - \`agent-device close\` gives the device back.

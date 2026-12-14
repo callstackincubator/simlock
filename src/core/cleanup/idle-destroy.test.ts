@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { LeaseRecord, RegistryView } from "../index.js";
+import type { LeaseRecord } from "../domain/index.js";
+import type { RegistryView } from "../index.js";
 import { idleDestroyRule } from "./idle-destroy.js";
 
 const gibibyte = 1024 ** 3;

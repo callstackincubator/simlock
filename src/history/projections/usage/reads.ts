@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../../../ports/index.js";
+import type { SqliteDatabase } from "../../../ports/storage/index.js";
 import {
   type BucketFigure,
   type DeviceFactRow,

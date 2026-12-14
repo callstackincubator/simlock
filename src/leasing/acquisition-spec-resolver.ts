@@ -1,30 +1,33 @@
-import { type OsRange, requestedClass } from "../contract/index.js";
+import { type OsRange } from "../contract/grammar/index.js";
+import { requestedClass } from "../contract/index.js";
 import {
   BadDeviceRequestError,
-  baselineMismatch,
-  BaselineMismatchError,
-  BaselineStaleError,
-  classCandidates,
-  type CurrentBaseline,
-  type DeviceClass,
-  type DeviceMode,
   type DeviceRequest,
-  type DeviceRequirement,
   type Driver,
   type DriverCatalogEntry,
   type ExactDeviceRequest,
-  exactRequirement,
-  findCatalogModel,
-  modelClass,
-  type Platform,
   RuntimeMissingError,
+  UnknownModelError,
+  type DeviceClass,
+  type DeviceMode,
+  type Platform,
+  type VirtualSpec,
+} from "../driver-api/index.js";
+import {
+  baselineMismatch,
+  type DeviceRequirement,
+  exactRequirement,
   specMode,
   type TargetResolution,
+} from "../core/domain/index.js";
+import {
+  BaselineMismatchError,
+  BaselineStaleError,
   UnknownBaselineError,
-  UnknownModelError,
-  type VirtualSpec,
-} from "../core/index.js";
-import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./acquisition-errors.js";
+} from "../core/errors/index.js";
+import { type CurrentBaseline } from "../core/index.js";
+import { classCandidates, findCatalogModel, modelClass } from "../contract/catalog/index.js";
+import { asError, ModeUnavailableError, VirtualDevicesOffError } from "./errors/index.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import {
   downloadingProgress,

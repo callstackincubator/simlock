@@ -2,7 +2,7 @@
 // its module and nothing else; a parent whose children share one implementation points them at
 // one `load` (the ESM cache makes the repeat free) and hands the consumed words down as `path`,
 // so a parent branches without its module ever being imported by the router.
-import type { DaemonFlag } from "../ports/index.js";
+import type { DaemonFlag } from "../ports/service/index.js";
 import type { CliEnvironment } from "./types.js";
 
 export interface CommandContext {
@@ -65,7 +65,14 @@ const filesModule = () => import("./commands/files.js");
 const warmModule = () => import("./commands/warm.js");
 
 export const COMMANDS: readonly CommandNode[] = [
-  { name: "lease", load: leaseModule, children: [{ name: "renew", load: leaseModule }] },
+  {
+    name: "lease",
+    load: leaseModule,
+    children: [
+      { name: "renew", load: leaseModule },
+      { name: "handover", load: leaseModule },
+    ],
+  },
   { name: "release", load: () => import("./commands/release.js") },
   { name: "status", load: () => import("./commands/status.js") },
   { name: "update", load: () => import("./commands/update.js") },
@@ -84,6 +91,7 @@ export const COMMANDS: readonly CommandNode[] = [
     children: [
       { name: "start", load: daemonModule },
       { name: "stop", load: daemonModule },
+      { name: "restart", load: daemonModule },
       { name: "status", load: daemonModule },
       { name: "logs", load: daemonModule },
       { name: "install", load: daemonModule },

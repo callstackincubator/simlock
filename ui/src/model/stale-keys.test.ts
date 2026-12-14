@@ -8,3 +8,10 @@ describe("a memory.pressure-changed event", () => {
     expect(staleKeys("something.unrelated", {})).toEqual([]);
   });
 });
+
+describe("a config.changed event", () => {
+  it("marks the settings read stale, and a lease.granted event does not", () => {
+    expect(staleKeys("config.changed", {})).toContainEqual(["settings"]);
+    expect(staleKeys("lease.granted", {})).not.toContainEqual(["settings"]);
+  });
+});

@@ -2,13 +2,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  CryptoTokenSecrets,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeIpcTransport,
-  resolveDaemonSocketPath,
-} from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import type { DaemonServer } from "./server.js";
 import { DaemonEndpointHost } from "./connection-host.js";
 import {

@@ -1,7 +1,8 @@
 import { dirname, join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 
-import type { Clock, Filesystem, TimerHandle } from "../../ports/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
+import type { Filesystem } from "../../ports/filesystem/index.js";
 
 /**
  * why: `avdmanager list device` prints a profile's id, name, OEM and tag, but drops the

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { LEASE_ENDED_MESSAGE } from "../agent-device/index.js";
-import { ERROR_TABLE, LEASE_LOST_EXIT_CODE } from "../contract/index.js";
+import { ERROR_TABLE, LEASE_LOST_EXIT_CODE } from "../contract/errors/index.js";
 import { REFUSED_ADB_SEQUENCES, REFUSED_ADB_VERB } from "../drivers/android/index.js";
 import {
   CALLER_SUPPLIED_SCOPE_FLAGS,
@@ -48,6 +48,9 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`simlock release --all`",
     "`simlock nuke`",
     "`simlock whoami`",
+    "`--baseline <name>`",
+    "`baseline`",
+    "`--device-baseline <name>`",
   ],
   "## agent-device": [
     "`AGENT_DEVICE_DAEMON_AUTH_TOKEN`",
@@ -120,12 +123,13 @@ function sectionsOf(text: string): Map<string, string> {
 }
 
 describe("the rules text", () => {
+  const sections = sectionsOf(AGENT_INSTRUCTIONS);
+
   it("has the five sections in order, each holding its required items, and ends with the website URL", () => {
     expect(AGENT_INSTRUCTIONS.startsWith("# ")).toBe(true);
     const headings = AGENT_INSTRUCTIONS.split("\n").filter((line) => line.startsWith("## "));
     expect(headings).toEqual([...HEADINGS]);
 
-    const sections = sectionsOf(AGENT_INSTRUCTIONS);
     for (const heading of HEADINGS) {
       const body = sections.get(heading) ?? "";
       for (const required of REQUIRED[heading]) {
@@ -138,6 +142,54 @@ describe("the rules text", () => {
       "More: https://incubator.callstack.com/simlock/docs/introduction",
     );
   });
+
+  // why: agent-device 0.21.42 and 0.21.43 refuse `connect proxy` with no session named
+  // ("A leased remote connection needs its session named"), whether or not other agents run.
+  it("the agent-device section has every agent name its session before it runs connect proxy, not only when other agents share the machine (#2124)", () => {
+    const body = sections.get("## agent-device") ?? "";
+    const connect = body.indexOf("`agent-device connect proxy");
+    const firstSession = body.search(/`AGENT_DEVICE_SESSION`|`--session <name>`/);
+    const sessionBullet =
+      body
+        .split("\n")
+        .find((line) => line.includes("`AGENT_DEVICE_SESSION`") || line.includes("`--session")) ??
+      "";
+
+    expect({
+      connects: connect !== -1,
+      namesSessionBeforeConnect: firstSession !== -1 && firstSession < connect,
+      sessionBulletIsConditional: /^- (When|If) /.test(sessionBullet),
+    }).toEqual({
+      connects: true,
+      namesSessionBeforeConnect: true,
+      sessionBulletIsConditional: false,
+    });
+  });
+
+  it.each([
+    ["the rules text", AGENT_INSTRUCTIONS],
+    ["the MCP server instructions", MCP_SERVER_INSTRUCTIONS],
+  ])(
+    "%s holds one rule to lease from a baseline the operator named, to install only a different build, to pass neither --device nor --os with it, and to lease without it when it is refused",
+    (_name, text) => {
+      const rules = (sectionsOf(text).get("## Rules for every agent") ?? "")
+        .split("\n")
+        .filter((line) => line.includes("--baseline <name>"));
+
+      expect(rules).toHaveLength(1);
+      const rule = rules[0] ?? "";
+      for (const required of [
+        "`--baseline <name>`",
+        "`baseline`",
+        "`--device-baseline <name>`",
+        "pass no `--device` or `--os` with it",
+        "different build",
+        "lease without it",
+      ]) {
+        expect(rule, required).toContain(required);
+      }
+    },
+  );
 
   it.each([
     ["the rules text", AGENT_INSTRUCTIONS],

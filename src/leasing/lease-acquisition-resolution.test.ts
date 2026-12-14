@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import {
   DriverCrashError,
   RuntimeMissingError,
   UnsupportedRequestOptionError,
   type VirtualSpec,
-} from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+} from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { type LeaseRequestOptions } from "./wait-queue.js";
 import {
   gibibyte,

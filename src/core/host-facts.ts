@@ -8,10 +8,10 @@
  * Nothing here enforces `status.get`'s size bounds; the contract's `fitHostFacts` does, where the
  * daemon serves these.
  */
-import type { Clock, HostSystem, Logger } from "../ports/index.js";
-import { NoopLogger } from "../ports/index.js";
-import type { Driver, DriverToolVersion } from "./driver.js";
-import type { Platform } from "./domain.js";
+import type { Clock } from "../ports/clock/index.js";
+import type { HostSystem } from "../ports/host/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import type { Driver, DriverToolVersion, Platform } from "../driver-api/index.js";
 
 /** why: Fixed, not configured (ADR 0008 §9): tool versions change only when someone installs one. */
 export const HOST_FACTS_MAX_AGE_MS = 60_000;

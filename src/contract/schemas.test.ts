@@ -135,11 +135,11 @@ describe("leaseGrantSchema's device projection", () => {
 });
 
 /**
- * Regression coverage for S4 of the ADR 0003 adversarial review: `status.get` is `role:
+ * why: Regression coverage for S4 of the ADR 0003 adversarial review: `status.get` is `role:
  * "agent"` (ADR §3), with no ownership check -- it reports on every device in the registry, not
  * just ones the caller leases. It must not hand `driverData` (an opaque, driver-defined blob)
  * or reclamation/recovery bookkeeping to every agent for every device. `statusDeviceSchema` is
- * what `src/contract/operations.ts`'s `status.get` output declares in place of
+ * what `src/contract/operations/operations.ts`'s `status.get` output declares in place of
  * `deviceRecordSchema`, and what `DaemonDispatcher#dispatch`'s `#parseOutput` runs each device
  * through before it reaches any transport.
  */

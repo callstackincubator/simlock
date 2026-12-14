@@ -171,6 +171,7 @@ function Countdown({ lease }: { readonly lease: LeaseInspection }) {
         </p>
         <p className="stream-renewed">
           {lease.ttl === undefined ? "" : `of ${lease.ttl} · `}renewed {lease.renewed}
+          {lease.useLine === undefined ? "" : ` · ${lease.useLine}`}
         </p>
       </div>
     </div>

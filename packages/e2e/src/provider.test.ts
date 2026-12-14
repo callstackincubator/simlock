@@ -542,20 +542,6 @@ describe("createProvider acquire installs", () => {
       expect(once.of("allocate")).toHaveLength(1);
       expect(once.of("install").map((call) => call.options["udid"])).toEqual([UDID, UDID]);
     }
-
-    const last = failing({ reason: "daemon_response_invalid" });
-    const always = farm({
-      install: () => {
-        throw last;
-      },
-    });
-    const failed = outcome(
-      provider(always.load).acquire(request({ appPath: "/p/Example.app" }).request),
-    );
-    await vi.advanceTimersByTimeAsync(45_000);
-    expect(always.of("install"), "three tries after backoffs of 15 s and 30 s").toHaveLength(3);
-    expect(await failed).toEqual({ ok: false, error: last });
-    expect(always.of("allocate")).toHaveLength(1);
   });
 
   it("releases a device whose install failed and leases one other, once, and does not swap for a cut install", async () => {
@@ -611,6 +597,7 @@ describe("createProvider acquire installs", () => {
     for (const cut of [
       failing({ reason: "daemon_transport_failure" }),
       failing({ reason: "NO_DEVICE_IN_TIME", retriable: true }),
+      failing({ reason: "daemon_response_invalid" }),
     ]) {
       const cutting = farm({
         install: () => {
@@ -863,7 +850,11 @@ async function checkSpelling(
 
   let withCredentials: unknown;
   const asked = request();
-  await provider(farm().load, {
+  // why: the log carries the lease id; a fixed hex id cannot spell the "!x9z" secret checked below.
+  const everyHexDigit = farm({
+    allocate: (options) => grant(options, { leaseId: "0123456789abcdef0123456789abcdef" }),
+  });
+  await provider(everyHexDigit.load, {
     url: spelled(scheme, user, password, closedUrl.slice("http://".length)),
     setup: async (device: { exec: (args: string[]) => Promise<unknown> }) => {
       try {
@@ -883,7 +874,7 @@ async function checkSpelling(
     password,
     decodeURIComponent(password),
     encodeURIComponent(password),
-    ...(user === "admin" ? ["123"] : []),
+    ...(user === "admin" ? ["!x9z"] : []),
   ]) {
     if (secret !== "") expect(chain, `${scheme}${user}`).not.toContain(secret);
   }
@@ -1146,7 +1137,7 @@ describe("createProvider acquire runs setup", () => {
       ["http:/", "user", "hunter2"],
       ["http:///", "user", "hunter2"],
       ["http:\\\\", "user", "hunter2"],
-      ["http://", "admin", "admin123"],
+      ["http://", "admin", "admin!x9z"],
       ["ht\ttp://", "user", "hun\tter2"],
     ];
     for (const spelling of spellings) await checkSpelling(spelling, url);

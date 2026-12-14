@@ -1,11 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
-import { device, harness, iosListing, minute, now, type BaselineFixture } from "./test-fixtures.js";
+import {
+  device,
+  harness,
+  iosListing,
+  minute,
+  now,
+  type BaselineFixture,
+  openLearnedState,
+} from "./test-fixtures.js";
+import { eventPayload } from "../../test-support/events.js";
+
+beforeEach(openLearnedState);
 
 // why: the warm pool is a decomposed module (ADR 0063 section 2); these tests drive its converger and learned-kinds parts directly.
 describe("warm pool learned kinds", () => {
@@ -13,7 +24,14 @@ describe("warm pool learned kinds", () => {
   const granted = (rig: ReturnType<typeof harness>, leaseId: string, deviceId: string): void =>
     void rig.eventBus.emit(
       "lease.granted",
-      { deviceId, leaseId, platform: "ios", requestId: "req", requester: "a", source: "warm" },
+      eventPayload("lease.granted", {
+        deviceId,
+        leaseId,
+        platform: "ios",
+        requestId: "req",
+        requester: "a",
+        source: "warm",
+      }),
       "test",
     );
 

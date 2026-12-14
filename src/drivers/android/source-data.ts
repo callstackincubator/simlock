@@ -1,4 +1,8 @@
-import { inTransaction, type SqliteDatabase, type SqliteSchemaOwner } from "../../ports/index.js";
+import {
+  inTransaction,
+  type SqliteDatabase,
+  type SqliteSchemaOwner,
+} from "../../ports/storage/index.js";
 
 export const androidSourceDataOwner: SqliteSchemaOwner = {
   migrations: [

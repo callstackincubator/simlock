@@ -1,4 +1,4 @@
-import { PassthroughRefusedError } from "../core/index.js";
+import { PassthroughRefusedError } from "../driver-api/index.js";
 
 /**
  * why: One message for every driver and tool that refuses a command naming another device

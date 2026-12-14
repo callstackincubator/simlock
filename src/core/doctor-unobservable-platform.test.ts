@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { FakeClock } from "../ports/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { Doctor } from "./doctor.js";
-import { FakeDriver } from "./fake-driver.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { SerializedDecision } from "./domain/index.js";
 import { config, loadRegistry, readyDevice, readyIosDevice, rootRejection } from "./test-doctor.js";
 import { driverDevice, observed } from "./test-doctor-observed.js";
 

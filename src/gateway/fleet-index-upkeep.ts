@@ -1,4 +1,4 @@
-import type { Clock } from "../ports/index.js";
+import type { Clock } from "../ports/clock/index.js";
 import type { EndedLeaseIds } from "./ended-lease-ids.js";
 import type { FleetViews } from "./fleet-ports.js";
 import type { FleetLeaseIndex } from "./lease-index.js";

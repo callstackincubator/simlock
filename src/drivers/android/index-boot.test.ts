@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
-  FakeClock,
-  FakeProcessSupervisor,
-  FakeTcpProbe,
-  MemoryFilesystem,
-  ScriptedProcessRunner,
   type ProcessResult,
   type ProcessRunOptions,
   type ProcessRunner,
-} from "../../ports/index.js";
+} from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { AndroidDriver, SdkMissingError } from "./index.js";
 import {
   androidFilesystem,
@@ -702,6 +703,50 @@ describe("AndroidDriver", () => {
     }
   });
 
+  it("an Android boot that times out fails naming the last lines of the emulator's log", async () => {
+    const harness = await provisionedHarness({ bootCompleted: "0\n" });
+    const logPath = join(avdDirectory, "simlock_one", "simlock.avd", "emulator.log");
+    // why: what an emulator that hangs on its boot leaves in its log, which the boot's failure is the place to read.
+    const logged = [
+      "INFO         | Android emulator version 36.1.9.0 (build_id 13823996) (CL:N/A)",
+      "WARNING      | hostapd: unable to bind the Wi-Fi socket",
+      "ERROR        | gfxstream: the host GPU did not answer",
+    ];
+    // why: the script answers one poll; a boot that outlasts minutes keeps being told it is not done.
+    const scripted = harness.runner.run.bind(harness.runner);
+    vi.spyOn(harness.runner, "run").mockImplementation((command, args, options) =>
+      args.slice(3).join(" ") === "getprop sys.boot_completed"
+        ? Promise.resolve({ code: 0, stderr: "", stdout: "0\n" })
+        : scripted(command, args, options),
+    );
+
+    const launches = () =>
+      harness.runner.calls.filter(
+        (call) => call.command === binaries.emulator && call.args.includes("-avd"),
+      ).length;
+    const launchedBefore = launches();
+    const ready = harness.driver.makeReady(harness.device);
+    const state = promiseState(ready);
+    ready.catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(launches(), "the emulator was started").toBeGreaterThan(launchedBefore),
+    );
+    await harness.filesystem.writeFileInPlace(logPath, `${logged.join("\n")}\n`, { mode: 0o600 });
+    await advanceUntil(harness.clock, () => state.state !== "pending", {
+      stepMs: 1_000,
+      withinMs: 301_000,
+    });
+
+    const error: unknown = await ready.then(
+      () => undefined,
+      (rejection: unknown) => rejection,
+    );
+    expect(error).toMatchObject({ name: "BootTimeoutError" });
+    for (const line of logged) {
+      expect((error as Error).message, `the error names the log line "${line}"`).toContain(line);
+    }
+  });
+
   it("retries adb while the emulator is starting", async () => {
     const harness = await provisionedHarness({ initialAdbFailures: 1 });
     const polledBefore = bootPolls(harness.runner);
@@ -711,6 +756,87 @@ describe("AndroidDriver", () => {
     harness.clock.advance(2_000);
 
     await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
+  });
+
+  it("is ready within 100 ms of its boot finishing, 2.0 to 2.3 s after the start, whether adb could not reach it until then or it answered that it was still booting, and one still booting between 5 and 7 s after the start is ready within a tenth of its age, and one still booting after a minute is asked every 2 s", async () => {
+    const unreachable = { code: 1, stderr: "adb: device offline", stdout: "" };
+    const stillBooting = { code: 0, stderr: "", stdout: "\n" };
+    const bootUntil = async (finishesAfterMs: number, before: ProcessResult) => {
+      const harness = await provisionedHarness();
+      const { clock, runner } = harness;
+      const startedAt = clock.now();
+      const askedAfterMs: number[] = [];
+      const scripted = runner.run.bind(runner);
+      vi.spyOn(runner, "run").mockImplementation((command, args, options) => {
+        if (args.at(-1) !== "sys.boot_completed") return scripted(command, args, options);
+        askedAfterMs.push(clock.now() - startedAt);
+        return clock.now() - startedAt < finishesAfterMs
+          ? Promise.resolve(before)
+          : scripted(command, args, options);
+      });
+      const ready = harness.driver.makeReady(harness.device);
+      // why: only the lateness of a boot under 7 s and the gaps between probes after 5 s and after 60 s are read, each at 100 ms or finer; the stretch before the first gap read is crossed in 1 s steps.
+      const gapsReadFromMs =
+        finishesAfterMs < 7_000 ? 0 : finishesAfterMs < 60_000 ? 5_000 : 60_000;
+      await advanceUntil(clock, () => clock.now() - startedAt >= gapsReadFromMs - 1_000, {
+        stepMs: 1_000,
+        withinMs: gapsReadFromMs + 1_000,
+      });
+      await advanceUntil(clock, ready, {
+        stepMs: finishesAfterMs < 5_000 ? 10 : 100,
+        withinMs: finishesAfterMs + 2_000,
+      });
+      await expect(ready).resolves.toMatchObject({ address: "emulator-5586" });
+      return { askedAfterMs, lateByMs: clock.now() - startedAt - finishesAfterMs };
+    };
+
+    const lateByMs = {
+      unreachableUntil2010: (await bootUntil(2_010, unreachable)).lateByMs,
+      unreachableUntil2290: (await bootUntil(2_290, unreachable)).lateByMs,
+      stillBootingUntil2010: (await bootUntil(2_010, stillBooting)).lateByMs,
+      stillBootingUntil2290: (await bootUntil(2_290, stillBooting)).lateByMs,
+    };
+    const within100Ms = expect.toSatisfy((late: number) => late >= 0 && late <= 100);
+    expect(lateByMs, "ms between the boot finishing and the device being ready").toEqual({
+      unreachableUntil2010: within100Ms,
+      unreachableUntil2290: within100Ms,
+      stillBootingUntil2010: within100Ms,
+      stillBootingUntil2290: within100Ms,
+    });
+
+    const lateByMsAfter5s = {
+      stillBootingUntil5010: (await bootUntil(5_010, stillBooting)).lateByMs,
+      stillBootingUntil6900: (await bootUntil(6_900, stillBooting)).lateByMs,
+    };
+    const withinATenthOfItsAge = (finishesAfterMs: number) =>
+      expect.toSatisfy((late: number) => late >= 0 && late <= finishesAfterMs / 10 + 100);
+    expect(
+      lateByMsAfter5s,
+      "ms between a boot of 5 to 7 s finishing and the device being ready",
+    ).toEqual({
+      stillBootingUntil5010: withinATenthOfItsAge(5_010),
+      stillBootingUntil6900: withinATenthOfItsAge(6_900),
+    });
+
+    const unreachableAfter5s = (await bootUntil(9_010, unreachable)).askedAfterMs.filter(
+      (askedAt) => askedAt >= 5_000,
+    );
+    expect(
+      unreachableAfter5s
+        .slice(1)
+        .map((askedAt, index) => askedAt - (unreachableAfter5s[index] ?? 0)),
+      "ms between two probes of a boot older than 5 s that adb cannot reach",
+    ).toEqual([2_000, 2_000, 2_000]);
+
+    for (const before of [unreachable, stillBooting]) {
+      const afterAMinute = (await bootUntil(70_000, before)).askedAfterMs.filter(
+        (askedAt) => askedAt >= 60_000,
+      );
+      expect(
+        afterAMinute.slice(1).map((askedAt, index) => askedAt - (afterAMinute[index] ?? 0)),
+        "ms between two probes of a boot older than a minute",
+      ).toEqual([2_000, 2_000, 2_000, 2_000, 2_000]);
+    }
   });
 
   it("is not ready until `pm path android` exits 0 and prints a package", async () => {

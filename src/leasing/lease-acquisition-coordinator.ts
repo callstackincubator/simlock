@@ -1,37 +1,33 @@
+import { type AcquisitionMaintenance } from "../core/index.js";
 import {
-  type AcquisitionMaintenance,
-  type DeviceMode,
-  type DeviceRequest,
-  type DeviceSpec,
-  type Driver,
   exactRequirement,
   type LeaseGrant,
   newLeaseRequestId,
-  type Platform,
   specMode,
   type TargetResolution,
   type WaitingDemand,
-} from "../core/index.js";
-import { type Logger, NoopLogger } from "../ports/index.js";
+} from "../core/domain/index.js";
+import {
+  type DeviceMode,
+  type DeviceSpec,
+  type Platform,
+  type DeviceRequest,
+  type Driver,
+} from "../driver-api/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import { AcquisitionAdmission } from "./acquisition-admission.js";
-import { asError, DaemonUpdatingError, NukeCancelledError } from "./acquisition-errors.js";
+import { asError, DaemonUpdatingError, NukeCancelledError } from "./errors/index.js";
 import { AcquisitionGates } from "./acquisition-gates.js";
 import { type LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 import { AcquisitionSpecResolver } from "./acquisition-spec-resolver.js";
 import { type AcquisitionWaiter, noTiming } from "./acquisition-waiter.js";
 import { AcquisitionWorkflow } from "./acquisition-workflow.js";
 import { emitLeaseRefusal } from "./lease-refusal.js";
-import { type LeaseRequestOptions, RequestCancelledError } from "./wait-queue.js";
+import { type LeaseRequestOptions } from "./wait-queue.js";
+import { RequestCancelledError } from "./errors/index.js";
 import { WaiterOutcomes } from "./waiter-outcomes.js";
 
 export type { LeaseRequestOptions } from "./wait-queue.js";
-export {
-  DaemonUpdatingError,
-  ModeUnavailableError,
-  NoCapacityError,
-  PhysicalCapabilityMissingError,
-  ProvisionFailedError,
-} from "./acquisition-errors.js";
 export type { LeaseAcquisitionCoordinatorOptions } from "./acquisition-ports.js";
 
 export class LeaseAcquisitionCoordinator implements AcquisitionMaintenance {

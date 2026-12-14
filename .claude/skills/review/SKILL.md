@@ -1,6 +1,6 @@
 ---
 name: review
-description: Run the blind pre-merge spec, code and claims reviews on a PR or branch through the reviewer agent, and hand back its report. Does not edit code. Use when the user says "review #N", "review this branch" or "review PR N".
+description: 'Run the blind pre-merge spec, code and claims reviews on a PR or branch through the reviewer agent, and hand back its report. Does not edit code. Use when the user says "review #N", "review this branch" or "review PR N".'
 ---
 
 Arguments: $ARGUMENTS

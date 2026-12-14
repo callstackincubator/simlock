@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
-import { DriverCrashError } from "../../core/index.js";
-import { isMissingPathError, type Filesystem, type IdGenerator } from "../../ports/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
+import { isMissingPathError, type Filesystem } from "../../ports/filesystem/index.js";
+import type { IdGenerator } from "../../ports/ids/index.js";
 import type { AdbTools } from "./adb-tools.js";
 import type { AndroidDriverData, SystemImage } from "./data.js";
 import { containsForbiddenCharacter, type DeviceProfile } from "./device-profile-source.js";

@@ -1,10 +1,9 @@
 import type { z } from "zod";
 
-import { RUN_ID_PATTERN, type OPERATIONS } from "../../contract/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError } from "../../http/errors.js";
+import { RUN_ID_PATTERN } from "../../contract/index.js";
+import { type OPERATIONS } from "../../contract/operations/index.js";
 import type { Identity } from "../../auth/index.js";
-import type { Clock } from "../../ports/index.js";
+import type { Clock } from "../../ports/clock/index.js";
 import {
   frontReply,
   failure,
@@ -14,7 +13,7 @@ import {
   type FrontReply,
 } from "../shared/replies.js";
 import { validDeviceKey } from "../shared/release-scope.js";
-import { leaseCallFields, leaseIdOf, replyData, type RpcRead } from "../shared/rpc.js";
+import { LEASE_GONE, leaseCallFields, leaseIdOf, replyData, type RpcRead } from "../shared/rpc.js";
 import { addressField, asRecord } from "../shared/selectors.js";
 import {
   ALLOCATE_SCOPE_KEYS,
@@ -36,7 +35,6 @@ type Grant = z.infer<(typeof OPERATIONS)["lease.request"]["output"]>;
 const NO_CEILING = "agent-device reported no lease ceiling for this lease";
 const QUEUE_WAIT_MS = 330_000;
 const CANCEL_RETRY_MS = 1_000;
-const LEASE_GONE = new Set(["LEASE_NOT_FOUND", "LEASE_EXPIRED", "LEASE_REVOKED"]);
 const CLASS_OF_TARGET: Record<string, "phone" | "tv" | "desktop"> = {
   desktop: "desktop",
   mobile: "phone",
@@ -74,10 +72,10 @@ function foreignBackend(params: Record<string, unknown>): boolean {
   return typeof platform !== "string" || BACKEND_OF_PLATFORM[platform] !== backend;
 }
 
-function notPlain(params: Record<string, unknown>): boolean {
+function notPlain(params: Record<string, unknown>, owner: boolean): boolean {
   const provider = params["leaseProvider"];
   return (
-    foreignBackend(params) ||
+    (owner && foreignBackend(params)) ||
     (present(provider) && provider !== "proxy") ||
     Object.entries(params).some(
       ([key, value]) => present(value) && (key.startsWith("provider") || key.startsWith("aws")),
@@ -97,16 +95,17 @@ function unsupportedSelector(fields: ReturnType<typeof leaseCallFields>): FrontR
   return undefined;
 }
 
-function refusalFor(params: Record<string, unknown>): FrontReply | undefined {
+// why: an owner's allocate names the device it wants; a handover identity's open is held to its lease's device instead, so it names no platform, the backend is checked against that device, and `--target` is not read (B10).
+export function refusalFor(params: Record<string, unknown>, owner = true): FrontReply | undefined {
   const fields = leaseCallFields(params);
   const ttl = fields.ttlMs;
   if (leaseIdOf(fields.leaseId) === undefined) {
     return refusal("refused: this agent-device is too old for simlock; upgrade it");
   }
-  if (notPlain(params)) return refusal("refused: simlock leases only plain devices");
-  const unsupported = unsupportedSelector(fields);
+  if (notPlain(params, owner)) return refusal("refused: simlock leases only plain devices");
+  const unsupported = owner ? unsupportedSelector(fields) : undefined;
   if (unsupported !== undefined) return unsupported;
-  const device = deviceRefusal(fields);
+  const device = owner ? deviceRefusal(fields) : undefined;
   if (device !== undefined) return device;
   if (present(ttl) && !(typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0)) {
     return refusal("refused: ttlMs must be a positive number of milliseconds");
@@ -114,7 +113,9 @@ function refusalFor(params: Record<string, unknown>): FrontReply | undefined {
   return undefined;
 }
 
-function holderReply(holder: Awaited<ReturnType<FrontContext["link"]["status"]>>): FrontReply {
+export function holderReply(
+  holder: Awaited<ReturnType<FrontContext["link"]["status"]>>,
+): FrontReply {
   if (holder.state === "unreachable") return workerUnreachable();
   return notAvailable(
     holder.state === "unavailable" ? holder.reason : NO_CEILING,
@@ -128,6 +129,7 @@ function stringFields(fields: ReturnType<typeof leaseCallFields>) {
     ...(typeof fields.osVersion === "string" ? { osVersion: fields.osVersion } : {}),
     ...(present(fields.deviceMode) ? { mode: fields.deviceMode as "slim" | "full" } : {}),
     ...(present(fields.deviceExcept) ? { except: fields.deviceExcept as readonly string[] } : {}),
+    ...(present(fields.deviceNeeds) ? { needs: fields.deviceNeeds as readonly string[] } : {}),
   };
 }
 
@@ -185,7 +187,7 @@ async function stillWaiting(
   const gone = new Promise<false>((resolve) => {
     signal.addEventListener("abort", () => resolve(false), { once: true });
   });
-  const ready = context.dispatch("lease.list", {}, buildHttpSession(identity)).then(
+  const ready = context.dispatch("lease.list", {}, context.sessionOf(identity)).then(
     () => true,
     () => true,
   );
@@ -221,7 +223,7 @@ async function requestLease(
   let settled = false;
   let cancelling = false;
   let wakeCancel: (() => void) | undefined;
-  const session = buildHttpSession(identity);
+  const session = context.sessionOf(identity);
   const cancelUntilGone = async (): Promise<void> => {
     const until = context.clock.now() + QUEUE_WAIT_MS;
     while (!settled && context.clock.now() < until) {
@@ -256,7 +258,7 @@ async function requestLease(
     const grant = await context.dispatch(
       "lease.request",
       leaseInput(context, plan),
-      buildHttpSession(identity, {
+      context.sessionOf(identity, {
         onRequestAdmitted: () => {
           admitted = true;
           if (aborted) startCancel();
@@ -265,7 +267,7 @@ async function requestLease(
     );
     return { grant, kind: "granted" };
   } catch (error: unknown) {
-    const mapped = mapError(error);
+    const mapped = context.readError(error);
     return {
       kind: "failed",
       reply:
@@ -288,9 +290,9 @@ async function requestLease(
   }
 }
 
-function forwardedBody(
+export function forwardedBody(
   call: RpcRead & { kind: "request" },
-  plan: Plan,
+  plan: Pick<Plan, "platform">,
   address: string,
   ceiling: number,
 ) {
@@ -300,6 +302,7 @@ function forwardedBody(
     deviceExcept: _deviceExcept,
     deviceKey: _deviceKey,
     deviceMode: _deviceMode,
+    deviceNeeds: _deviceNeeds,
     imageTag: _imageTag,
     osVersion: _osVersion,
     physical: _physical,
@@ -450,7 +453,7 @@ function withGrantedDevice<T extends { text: string | undefined }>(
   return { ...reply, text: JSON.stringify(body) };
 }
 
-function replyFacts(result: Record<string, unknown>) {
+export function replyFacts(result: Record<string, unknown>) {
   const data = replyData(result);
   const device = asRecord(data?.["device"]);
   const deviceKey = asRecord(data?.["lease"])?.["deviceKey"];

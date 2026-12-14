@@ -7,11 +7,16 @@ import { describe, expect, it } from "vitest";
 import { blankSource } from "../test-support/source-text.js";
 
 const repoRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-// why: each option names a port whose production adapter reads this host when the daemon starts: the load probe reads its memory, the directory-access reader runs `powershell.exe` on Windows before the daemon serves (#1932). `exempt` is the file that tests which adapter a daemon builds; each start there picks one on purpose, and one leaves it out to prove the production default.
+// why: each option names a port whose production adapter reads this host when the daemon starts: the load probe reads its memory, the directory-access reader runs `powershell.exe` on Windows before the daemon serves (#1932), the host-info reader runs `sw_vers` on macOS, and the process runner starts whatever a module asks for, `pgrep` and `top` for fseventsd among them (#2141). `exempt` is the file that tests which adapter a daemon builds; each start there picks one on purpose, and one leaves it out to prove the production default.
 const HOST_READERS = [
   { option: "hostLoadProbe", exempt: "src/daemon/main-host-load.test.ts" },
   { option: "directoryAccess", exempt: undefined },
+  { option: "hostInfo", exempt: undefined },
+  { option: "processRunner", exempt: undefined },
 ] as const;
+
+// why: `hostFakes()` (src/test-support/host-fakes.ts) hands a start every one of them at once.
+const names = (option: string): RegExp => new RegExp(`\\b(?:${option}|hostFakes)\\b`);
 
 function typeScriptFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -71,11 +76,11 @@ function declarationNamesOption(
   const declared = declarations.filter((match) => match.index < before).at(-1) ?? declarations[0];
   if (declared === undefined) return undefined;
   const body = code.indexOf("{", declared.index);
-  return new RegExp(`\\b${option}\\b`).test(code.slice(body, closing(code, body)));
+  return names(option).test(code.slice(body, closing(code, body)));
 }
 
 function namesOption(source: Source, argument: string, at: number, option: string): boolean {
-  if (new RegExp(`\\b${option}\\b`).test(argument)) return true;
+  if (names(option).test(argument)) return true;
   const name = /^\s*([\w$.]+)/.exec(argument)?.[1]?.split(".").at(-1);
   if (name === undefined) return false;
   return (

@@ -25,14 +25,13 @@ import { Steps, Aside } from '@astrojs/starlight/components';
    ```
 
    ```text
-   Updated idle.shutdownAfterMs in /Users/dana/.simlock/config.json; takes effect on daemon restart.
+   Updated idle.shutdownAfterMs in /Users/dana/.simlock/config.json; applied now.
    ```
 
-2. Restart the daemon. It reads `config.json` only when it starts.
+2. For any key but the three that apply now, restart the daemon. It reads `config.json` only when it starts. A change to one of those prints `takes effect on daemon restart.` instead.
 
    ```sh
-   simlock daemon stop
-   simlock daemon start
+   simlock daemon restart
    ```
 
 </Steps>
@@ -44,7 +43,8 @@ How to write keys and values:
 - **Keys use dots.** `idle.shutdownAfterMs` is the `shutdownAfterMs` key inside `idle`.
 - **Times are in milliseconds, sizes in bytes.** 1 GiB is `1073741824`.
 - **Values are read as JSON when they parse.** `true`, `4`, `["iPhone 17"]` and `{"phone":"iPhone 17"}` become a boolean, a number, a list and an object. Anything else is stored as text. Put quotes around JSON values so your shell passes them as they are. On Windows PowerShell 5.1, see [Install on Windows](/simlock/docs/getting-started/windows) for how to quote JSON.
-- **`config set` does not need the daemon.** It writes the file only.
+- **`config set` goes through a running daemon.** The daemon writes the file, so the command needs the admin token (`SIMLOCK_ADMIN_TOKEN`, or the token file of the machine's own user). With no daemon running the command writes the file itself and starts none. A daemon that does not answer in 30 seconds fails the command with `DAEMON_CONNECTION_LOST`; the change may still have been made, so read it with `simlock config get` or run the command again.
+- **`null` is not a value here.** `config set` cannot remove a key; over HTTP, `null` does.
 
 ### When a value is refused
 
@@ -96,15 +96,45 @@ simlock config get lease.maxTtlMs     # one value
 Output with `--show-secrets` holds working credentials. Do not paste it anywhere public.
 </Aside>
 
+## Read every setting over HTTP
+
+An operator token reads every setting of a worker, or of a gateway for its own, in one call:
+
+```sh
+curl -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" http://127.0.0.1:4701/v1/settings
+```
+
+The answer is `{ rows, fileProblem?, consoleUrl }`. Each row has:
+
+- `key`, and `kind`: `boolean`, `number`, `string`, `enum` (with its `values`) or `json`.
+- `running`, `saved` and `default`: the value in use, the value the file gives at the next start, and the value with the key removed from the file. A key with no value has none of them.
+- `inFile`: `config.json` sets the key itself.
+- `apply`: `live` for the three keys that apply as they are saved (`idle.shutdownAfterMs`, `idle.deleteAfterMs`, `diskPressure.freeBytesThreshold`), `restart` for every other key. This call reads the file again each time, to show what a restart would do.
+- `pending`: the saved value differs from the running one, so a restart changes something.
+- `machineOnly`: the key names a program (`gateway.admission.command`, `capabilities.agent-device.command`).
+
+A secret (`gateway.token`, `gateway.headers`, `gateway.alerts.destinations`) has `secret: true` and `set`, and never a value. `fileProblem` says why `config.json` does not load, except when the fault is under a secret key: it names the key and not the reason. No row has a `saved` value then. `consoleUrl` is where the console will be after a restart, `null` when HTTP is off in the file. The same call is `getSettings()` in the [Node client](/simlock/docs/reference/node-client). 
+
+## Change settings over HTTP
+
+An operator token changes one or more settings in one write. The body maps dotted keys to values; a value replaces its key whole, and `null` removes the key so its default holds again:
+
+```sh
+curl -X PATCH -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" -H "Content-Type: application/json" \
+  -d '{"idle.shutdownAfterMs": 1800000, "log.level": null}' http://127.0.0.1:4701/v1/settings
+```
+
+The answer is the settings answer above, plus `removed`: retired keys the write dropped (`eventLog.rotateBytes`). The keys are checked together and written at once, or none is: a refusal is `400 BAD_REQUEST` and `config.json` stays as it was. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. Each change emits [`config.changed`](/simlock/docs/reference/events), which names the keys and never a value. The same call is `setSettings({ set, unset })` in the [Node client](/simlock/docs/reference/node-client).
+
 ## Go back to a default
 
-No command removes a key. Delete the key from `config.json`, or set the default value with `simlock config set`. Then restart the daemon.
+Over HTTP, send `null` for the key. On the machine, delete the key from `config.json`, or set the default value with `simlock config set`. Then restart the daemon, unless the key is one of the three that apply now.
 
 **Check:** `simlock config get <key>` prints the default from the [Configuration reference](/simlock/docs/reference/configuration).
 
 ## Settings most machines change
 
-Each change needs a daemon restart.
+Each change needs a daemon restart, but `idle.shutdownAfterMs` and `idle.deleteAfterMs`, which apply as they are saved.
 
 | You want to | Key | Where |
 | --- | --- | --- |
@@ -121,7 +151,7 @@ Each change needs a daemon restart.
 | Keep idle devices longer | `idle.shutdownAfterMs`, `idle.deleteAfterMs` | [Free disk space](/simlock/docs/worker/free-disk#keep-devices-longer) |
 | Let Simlock download runtimes and images | `downloads.policy`, `downloads.acceptAndroidLicenses` | [Install runtimes and images](/simlock/docs/worker/runtimes-and-images) |
 | Run more or fewer devices | `capacity.strategy`, `capacity.config` | [Run more devices at once](/simlock/docs/worker/capacity) |
-| Keep devices booted and ready | `warmPool.targets` | [Make leases start faster](/simlock/docs/worker/warm-pool) |
+| Keep devices booted and ready (deprecated; needs `warmPool.enabled: true`) | `warmPool.enabled`, `warmPool.targets` | [Make leases start faster](/simlock/docs/worker/warm-pool) |
 | Make iOS devices slim by default, or serve one mode | `ios.defaultMode`, `ios.modes` | [Run more devices at once](/simlock/docs/worker/capacity#fit-more-ios-simulators-with-slim) |
 | Turn on screen streaming | `capabilities.stream.enabled` | [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http#turn-on-screen-streaming) |
 | Keep more or less history, or log more | `eventLog.*`, `metrics.retention`, `log.level` | [See what the worker is doing](/simlock/docs/worker/monitoring) |
@@ -223,7 +253,7 @@ The leftover check looks only in `~/.simlock/devices/ios`, so simulators in a cu
 | A command fails with `Invalid config value for "<key>": ...`, exit 2 | You edited the file by hand with a wrong value. | Fix the key, or set it with `simlock config set`. |
 | The setting has no effect | The daemon was not restarted, or the key is unknown and ignored. | Restart the daemon. Look for `Unknown config key` in `simlock daemon logs`. |
 | `simlock doctor` shows `invalid-device-set` and iOS is off | The value is not exactly `simlock` or `default`; or `ios.simulator.headless` is `false` but `drivers.ios.deviceSet` is not `default`; or `default` is set together with `drivers.ios.deviceRoot`. | Fix the value, or remove one of the clashing keys. |
-| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | Set the key back, then follow [Switch the iOS device set](#switch-the-ios-device-set) from step 1. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
+| `simlock doctor` shows `device-set-changed` and iOS is off | Simulators from the old setting are still there. | If the message says Simlock's own set holds them (you switched to `default`), leave the keys as they are and run `simlock nuke --delete-devices --platform ios`: it deletes the simulators and seeds in that set while iOS is off. Then restart the daemon. If it names Xcode's set or the sources set of `default` (you switched to `simlock`), set the key back, then follow [Switch the iOS device set](#switch-the-ios-device-set) from step 1. The message names any simulator that remains, with the `xcrun simctl delete` command for it. |
 | `FORBIDDEN` | `config` or `config get` ran from an agent session. | Run it on the worker as the user that runs the daemon. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-config).

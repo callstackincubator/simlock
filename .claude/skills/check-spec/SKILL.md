@@ -1,6 +1,6 @@
 ---
 name: check-spec
-description: Check a posted feature with a fresh spec-checker agent, its design before the tasks are written or its tasks after, before a ready label is set. Read-only. Use when the user says "check the spec of #N".
+description: 'Check a posted feature with a fresh spec-checker agent, its design before the tasks are written or its tasks after, before a ready label is set. Read-only. Use when the user says "check the spec of #N".'
 ---
 
 Arguments: $ARGUMENTS

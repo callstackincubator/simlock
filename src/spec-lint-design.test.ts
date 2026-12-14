@@ -72,7 +72,7 @@ describe("spec-lint.mjs on a feature with design tables", () => {
   it("takes `none` under Existing code's Commit and Searches lines, and `none` or a dash in backticks in a cell", () => {
     const sentinels = [
       swap(
-        "| Id | Code (path:line) | Today | With this feature | Handled by |\n| -- | --- | --- | --- | --- |\n| X1 | `src/core/config.ts:1-2` | reads the file | also reads profiles | S1 |",
+        "| Id | Code (path:line) | Today | With this feature | Handled by |\n| -- | --- | --- | --- | --- |\n| X1 | `src/core/config/config.ts:1-2` | reads the file | also reads profiles | S1 |",
         "none",
       ),
       swap("| `registry +1` | #100 | #102 |", "| `none` | `#100` | #102 |"),
@@ -150,9 +150,11 @@ describe("spec-lint.mjs on a feature with design tables", () => {
     ],
     [
       "a path:line past the end of its file",
-      swap("read in `src/core/config.ts:1`", "read in `src/core/config.ts:99999`"),
+      swap("read in `src/core/config/config.ts:1`", "read in `src/core/config/config.ts:99999`"),
       WORLD,
-      expect.stringMatching(/^B 200 Stored state: `src\/core\/config\.ts:99999` is past the end/),
+      expect.stringMatching(
+        /^B 200 Stored state: `src\/core\/config\/config\.ts:99999` is past the end/,
+      ),
     ],
     [
       "Existing code with no searches",

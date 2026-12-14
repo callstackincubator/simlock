@@ -1,13 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   commandsReceived,
-  runningDaemons,
   Member,
   Rig,
   setUp,
-  viewOf,
-  untilRead,
   envelopeOf,
   hex,
   grantedOnGateway,
@@ -21,24 +18,9 @@ import {
   leaveOutOfNextListing,
   advance,
   restarted,
+  restartedWorker,
   sleep,
 } from "./test-gateway.js";
-
-async function restartedWorker(rig: Rig, original: Member): Promise<Member> {
-  const stopped = await original.daemon;
-  await stopped.stop("test");
-  runningDaemons.splice(runningDaemons.indexOf(stopped), 1);
-  await vi.waitFor(async () =>
-    expect((await viewOf(rig, original.label))?.connection).toBe("disconnected"),
-  );
-  original.fake.restart();
-  const member = await rig.addWorker(original.spec, original);
-  await untilRead(rig, member);
-  await expect
-    .poll(async () => (await fleetLeases(rig)).map((lease) => lease.id))
-    .toEqual([hex(1)]);
-  return member;
-}
 
 describe("the agent-device front, through a gateway: after a restart", { timeout: 90_000 }, () => {
   it.each([

@@ -52,6 +52,6 @@ export const CODE_PATH = new RegExp(`\\.(?!md\\b|mdx\\b)(?:${EXTENSIONS})\\b`);
 // why: every task adds a line to these, so sharing one orders nothing (ADR-free registries and
 // the module manuals).
 export const REGISTRY =
-  /(^|\/)(src\/contract\/protocol\.ts|windows-skipped\.ts|index\.ts|AGENTS\.md)$/;
+  /(^|\/)(src\/contract\/protocol(?:\/protocol)?\.ts|windows-skipped\.ts|index\.ts|AGENTS\.md)$/;
 export const BUMP = /bumps the protocol by one/i;
 export const BECAUSE = /\bbecause:\s*\S/;

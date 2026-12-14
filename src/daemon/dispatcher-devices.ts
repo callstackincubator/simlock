@@ -1,16 +1,16 @@
 import {
   DeviceBusyError,
   DeviceNotEnrollableError,
-  isUnavailableInput,
-  toDriverDevice,
   UnknownEnrolledDeviceError,
   VirtualDeviceTagsError,
   UnknownLeaseError,
-} from "../core/index.js";
-import { DispatchError } from "./dispatch.js";
+} from "../core/errors/index.js";
+import { isUnavailableInput } from "../driver-api/io/input/index.js";
+import { toDriverDevice } from "../driver-api/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { rotationRefusal } from "./rotation-refusal.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export class DeviceHandlers {
   constructor(private readonly options: DispatcherOptions) {}
@@ -43,6 +43,7 @@ export class DeviceHandlers {
         if (isUnavailableInput(held.input)) throw new Error(held.input.unavailable);
         if (!this.#leaseIsActive(input.leaseId)) throw new UnknownLeaseError(input.leaseId);
         await held.input.send({ kind: "orientation", orientation: input.orientation });
+        this.options.leases.use.touch(input.leaseId);
       } finally {
         held.release();
       }

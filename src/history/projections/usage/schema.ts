@@ -1,4 +1,4 @@
-import type { SqliteDatabase } from "../../../ports/index.js";
+import type { SqliteDatabase } from "../../../ports/storage/index.js";
 import { USAGE_VALUES } from "./types.js";
 
 interface TableDefinition {

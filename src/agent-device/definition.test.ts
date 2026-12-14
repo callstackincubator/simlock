@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
-import { type Config, loadConfig } from "../core/index.js";
-import { FakeSystemStats, MemoryFilesystem } from "../ports/index.js";
-import { agentDeviceModule } from "./definition.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import { type Config, loadConfig } from "../core/config/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { agentDeviceDescriptor } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -20,11 +21,11 @@ async function loadWith(
     filesystem,
     modules: [
       {
-        ...agentDeviceModule.config,
-        ...(agentDeviceModule.enabledByDefault === undefined
+        ...agentDeviceDescriptor.config,
+        ...(agentDeviceDescriptor.enabledByDefault === undefined
           ? {}
-          : { enabledByDefault: agentDeviceModule.enabledByDefault }),
-        name: agentDeviceModule.name,
+          : { enabledByDefault: agentDeviceDescriptor.enabledByDefault }),
+        name: agentDeviceDescriptor.name,
       },
     ],
     ...(role === undefined ? {} : { role }),
@@ -75,6 +76,24 @@ describe("agent-device's definition: capabilities.agent-device config", () => {
     await expect(loadWith({ capabilities: { "agent-device": { command } } })).rejects.toThrow(
       "capabilities.agent-device.command",
     );
+  });
+
+  it("keeps capabilities.agent-device.iosRunnerIdleStopMs when it is an integer between 0 and 2147483647, and refuses anything else naming the key and the range", async () => {
+    for (const value of [0, 1, 600_000, 2_147_483_647]) {
+      const config = await loadWith({
+        capabilities: { "agent-device": { iosRunnerIdleStopMs: value } },
+      });
+      expect(section(config)?.["iosRunnerIdleStopMs"]).toBe(value);
+    }
+    expect(section(await loadWith({}))).not.toHaveProperty("iosRunnerIdleStopMs");
+
+    for (const value of [2_147_483_648, -1, 1.5, "600000"]) {
+      await expect(
+        loadWith({ capabilities: { "agent-device": { iosRunnerIdleStopMs: value } } }),
+      ).rejects.toThrow(
+        'Invalid config value for "capabilities.agent-device.iosRunnerIdleStopMs": expected an integer between 0 and 2147483647',
+      );
+    }
   });
 
   it("accepts capabilities.agent-device.leaseTtlCapMs of 5000 and of lease.maxTtlMs", async () => {

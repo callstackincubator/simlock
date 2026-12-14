@@ -1,14 +1,12 @@
 import { base64url, exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 
-import {
-  CryptoTokenSecrets,
-  MemoryFilesystem,
-  NodeFilesystem,
-  NodeSqliteOpener,
-  NoopLogger,
-} from "../ports/index.js";
-import type { SqliteOpener, SqliteSchemaOwner } from "../ports/index.js";
+import { CryptoTokenSecrets } from "../ports/ids/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import type { SqliteOpener, SqliteSchemaOwner } from "../ports/storage/index.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
+import { handoversOwner } from "./handover-store.js";
 import { tokensOwner } from "./token-store.js";
 import type { TokenRole } from "./tokens.js";
 import { type Auth, type AuthOptions, createAuthFrom } from "./index.js";
@@ -38,6 +36,14 @@ export function fakeAuth(identities: ReadonlyMap<string, Identity>): Auth {
     resolveHelloRole: unused,
     authenticateUplink: unused,
     tokens: { create: unused, list: unused, revoke: unused, verify: unused },
+    handovers: {
+      create: unused,
+      verify: unused,
+      list: unused,
+      remove: unused,
+      removeForOwner: unused,
+    },
+    bindLiveLeases: async () => undefined,
     adminSecret: { persist: unused, remove: unused },
   };
 }
@@ -133,7 +139,8 @@ export function openMemoryStateDatabase(
     filesystem: new MemoryFilesystem(),
     logger: new NoopLogger(),
     oldFiles: [],
-    owners,
+    // why: auth reads its handover table on every bearer request, so a test that builds auth always has it.
+    owners: owners.includes(handoversOwner) ? owners : [...owners, handoversOwner],
     sqlite: memorySqlite,
     upgradeStep: "",
   });

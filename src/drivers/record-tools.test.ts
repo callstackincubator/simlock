@@ -5,7 +5,8 @@ import { join as recordedPath } from "node:path/posix";
 
 import { describe, expect, it } from "vitest";
 
-import { NodeFilesystem, NodeProcessRunner } from "../ports/index.js";
+import { NodeFilesystem } from "../ports/filesystem/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
 import {
   avdConfigWritten,
   RecordingProcessRunner,

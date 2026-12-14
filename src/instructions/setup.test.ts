@@ -4,12 +4,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  MemoryFilesystem,
-  NodeFilesystem,
-  ProcessSpawnError,
-  type ProcessRunner,
-} from "../ports/index.js";
+import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
+import { ProcessSpawnError, type ProcessRunner } from "../ports/process/index.js";
 import {
   renderSkill,
   SetupMcpFailedError,

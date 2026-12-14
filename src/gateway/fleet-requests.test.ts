@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { EventMap } from "../bus/index.js";
 import type { LeaseRecord } from "../admin/index.js";
-import { fromWireError, SimlockError } from "../contract/index.js";
-import { ScriptedProcessRunner } from "../ports/index.js";
+import { fromWireError, SimlockError } from "../contract/errors/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import type { WorkerReportedLease } from "./lease-index.js";
 import { RequesterAlreadyLeasedError } from "./queue.js";

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -14,10 +14,13 @@ import {
   onTestFinished,
 } from "vitest";
 
+import { leaseCases, leaseReplyFacts } from "../src/agent-device/testing.js";
 import {
   assertPinnedAgentDevice,
+  assertRunnerPrebuilt,
   cleanupAgents,
   freeLoopbackPort,
+  handOverLease,
   makeAgent,
   makeProfileAgent,
   leaseClient,
@@ -154,6 +157,7 @@ afterAll(async () => {
 function defineSuite(target: Target): void {
   const platform = target.platform;
   let env: SharedTestEnv;
+  let pinnedEntry: string;
 
   const agent = (name: string): Promise<Agent> => makeAgent(env, name);
   // why: an open that fails answers within seconds, so it ends the test there instead of leaving the test to wait on a lease nobody holds.
@@ -176,6 +180,7 @@ function defineSuite(target: Target): void {
 
   beforeAll(async () => {
     const pinned = await assertPinnedAgentDevice(platform);
+    pinnedEntry = pinned;
     env = await withSharedDaemon({
       driver: "real",
       keepSeeds: true,
@@ -188,6 +193,7 @@ function defineSuite(target: Target): void {
         capacity: {
           config: { limits: { [platform]: { maxDevices: 1, maxRunning: 1 } } },
         },
+        warmPool: { enabled: true },
       },
     });
     sharedEnvs.add(env);
@@ -218,6 +224,14 @@ function defineSuite(target: Target): void {
     // why: longer than the cleanup (up to 100 s), the release (60 s) and waitForFree's own DEVICE_READY_MS together, so a device that never turns ready fails on waitForFree's label, which names what it last saw, instead of on a bare hook timeout.
   }, DEVICE_READY_MS + 180_000);
 
+  it.runIf(platform === "ios")(
+    "within 10 min of the worker's start its log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and neither simulator set keeps the throwaway",
+    { timeout: 700_000 },
+    async () => {
+      await assertRunnerPrebuilt(env, pinnedEntry);
+    },
+  );
+
   it(
     "an agent opens a device, installs the Appduct fixture app as an upload, opens it by its bundle id, takes a snapshot that shows tab-status, clicks tab-status, saves a PNG screenshot and closes; within 240 s the device is free",
     { timeout: 600_000 },
@@ -237,6 +251,90 @@ function defineSuite(target: Target): void {
       expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
       ok(await a.run(["close"]));
       await waitForFree(env);
+    },
+  );
+
+  // why: the table runs on agent-device's own daemon with no device, which is the only place its real lease answers show; no simulator or phone is read.
+  it(
+    "every case of the shared lease-call table gets from agent-device's own daemon the facts the fake answers (I10)",
+    { timeout: 120_000 },
+    async () => {
+      await awaitAgentDevice();
+      const daemon = JSON.parse(
+        await readFile(join(env.home, "agent-device", "daemon.json"), "utf8"),
+      ) as { httpPort: number; token: string };
+      // why: the daemon keeps every lease it granted, so each case gets its own ids, scope and device key and no case sees another's lease.
+      const fresh = (text: string, n: number): string =>
+        text
+          .replaceAll("a".repeat(32), `a${String(n).padStart(31, "0")}`)
+          .replaceAll("b".repeat(32), `b${String(n).padStart(31, "0")}`)
+          .replaceAll("client-1", `client-${String(n)}-1`)
+          .replaceAll("client-2", `client-${String(n)}-2`)
+          .replaceAll("run-1", `run-${String(n)}-1`)
+          .replaceAll("run-2", `run-${String(n)}-2`)
+          .replaceAll("no-such-device", `no-such-device-${String(n)}`);
+      for (const [n, { name, steps }] of leaseCases.entries()) {
+        for (const { call, expect: expected } of steps) {
+          const answer = await fetch(`http://127.0.0.1:${String(daemon.httpPort)}/rpc`, {
+            body: fresh(
+              JSON.stringify({
+                id: 1,
+                jsonrpc: "2.0",
+                method: `agent_device.lease.${call.method}`,
+                params: call.params,
+              }),
+              n,
+            ),
+            headers: {
+              authorization: `Bearer ${daemon.token}`,
+              "content-type": "application/json",
+              ...(call.tenantHeader === undefined
+                ? {}
+                : { "x-agent-device-tenant": call.tenantHeader }),
+            },
+            method: "POST",
+          });
+          expect(leaseReplyFacts(await answer.text()), `${name}: ${call.method}`).toEqual(
+            JSON.parse(fresh(JSON.stringify(expected), n)),
+          );
+        }
+      }
+    },
+  );
+
+  it(
+    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    { timeout: 900_000 },
+    async () => {
+      const { leaseId, secret } = await handOverLease(env, platform);
+      const a = await makeAgent(env, "handed", { token: { id: "handover", secret } });
+      const sessions = join(env.home, "agent-device", "sessions");
+      const folders = async () => await readdir(sessions).catch(() => [] as string[]);
+      // why: the daemon is shared with the other tests of this suite, so what the lease made is what is not there before its open.
+      const earlier = new Set(await folders());
+      const madeSince = async () => (await folders()).filter((name) => !earlier.has(name));
+      // why: the lease's device is chosen already, so the open names no platform.
+      ok(await a.run(["open"], { timeout: 330_000 }));
+      expect((await listLeases(env)).map((lease) => lease.id)).toEqual([leaseId]);
+      ok(await a.run(["install", "Appduct", target.app]));
+      expect(
+        (await madeSince()).length,
+        "the open and the install made session folders",
+      ).toBeGreaterThan(0);
+      const dir = await mkdtemp(join(tmpdir(), "simlock-ad-handed-"));
+      onTestFinished(() => rm(dir, { force: true, recursive: true }));
+      const png = join(dir, "shot.png");
+      ok(await a.run(["screenshot", png]));
+      expect((await readFile(png)).subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      ok(await a.run(["close"]));
+      expect(await listLeases(env)).toEqual([]);
+      const after = await a.run(["snapshot"]);
+      expect(after.code, "the secret is refused once the lease ended").not.toBe(0);
+      // why: the lease's end removes every folder behind its tenant.
+      await waitFor(async () => (await madeSince()).length === 0, {
+        label: "the lease's session folders are removed",
+        timeout: 30_000,
+      });
     },
   );
 
@@ -854,6 +952,7 @@ describe.skipIf(AGENT_DEVICE === undefined || !iosAvailable)(
           capabilities: { "agent-device": { enabled: true, command: pinned } },
           capacity: { config: { limits: { ios: { maxDevices: 1, maxRunning: 1 } } } },
           drivers: { ios: { deviceSet: "default" } },
+          warmPool: { enabled: true },
         },
       });
       sharedEnvs.add(env);
@@ -890,6 +989,17 @@ describe.skipIf(AGENT_DEVICE === undefined || !iosAvailable)(
         ok(await a.run(["install", "Appduct", IOS.app]));
         ok(await a.run(["open", IOS.bundleId]));
         ok(await a.run(["snapshot"], FIRST_SNAPSHOT));
+        // why: whether this Mac refuses writes to DeviceHub's preferences is read from the daemon's own warning, so no probe writes to the maintainer's real preferences.
+        const refused = (await readFile(env.logPath, "utf8")).includes(
+          "could not disable DeviceHub clipboard sync",
+        );
+        const doctor = await env.cli(["doctor"], { timeout: 60_000 });
+        const codes = (doctor.json as { findings: { code?: string }[] }).findings.map(
+          (finding) => finding.code,
+        );
+        expect(codes.includes("devicehub-clipboard-sync"), "doctor lists the advisory").toBe(
+          refused,
+        );
         ok(await a.run(["close"]));
       },
     );
