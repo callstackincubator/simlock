@@ -230,6 +230,13 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
   "driver.root-rejected": { platform: "ios", root: "/test", reason: "test" },
   "driver.sandbox-rejected": { platform: "ios", reason: "test", detail: "test" },
   "driver.adb-server-rejected": { port: 5037, reason: "test" },
+  "driver.backend-rejected": {
+    platform: "android",
+    backend: "avd",
+    reason: "sdk-incomplete",
+    message: "test",
+  },
+  "driver.backend-started": { platform: "android", backend: "avd" },
 };
 
 /** why: a test names only the fields it depends on; every other required field takes its default. */

@@ -313,7 +313,7 @@ function phonesOnly(request: RoutableRequest): Rejection {
     ...unknownModel(request),
     message:
       `Every worker with ${platform} serves only enrolled physical ${platform} devices ` +
-      `(${platform}.virtualDevices is false); ask for a physical device ` +
+      `(no virtual ${platform} devices run there); ask for a physical device ` +
       "(--physical, or physical: true)",
   };
 }

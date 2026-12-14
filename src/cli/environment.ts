@@ -5,7 +5,11 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
+import type {
+  BackendDefinition,
+  DriverConfigEntry,
+  ModuleConfigEntry,
+} from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
@@ -271,14 +275,17 @@ async function isUnavailable(error: unknown): Promise<boolean> {
 
 // why: the same module and driver sections the daemon loads its config with, so the CLI accepts and refuses the same keys.
 async function configSections(): Promise<{
+  readonly backends: readonly BackendDefinition[];
   readonly driverSections: readonly DriverConfigEntry[];
   readonly modules: readonly ModuleConfigEntry[];
 }> {
-  const [{ optionalModuleDescriptors }, { driverConfigEntries }] = await Promise.all([
-    import("../module-registry/index.js"),
-    import("../driver-registry/index.js"),
-  ]);
+  const [{ optionalModuleDescriptors }, { backendDefinitions, driverConfigEntries }] =
+    await Promise.all([
+      import("../module-registry/index.js"),
+      import("../driver-registry/index.js"),
+    ]);
   return {
+    backends: backendDefinitions,
     driverSections: driverConfigEntries,
     modules: optionalModuleDescriptors.map(({ config, enabledByDefault, name }) => ({
       name,

@@ -49,9 +49,11 @@ export interface NukeServiceOptions {
   readonly leases: LeaseMaintenance;
   /** why: nuke --delete-devices removes every baseline and answers their names. */
   readonly baselines: {
-    removeAll(
-      platform?: Platform,
-    ): Promise<{ readonly failure?: unknown; readonly names: readonly string[] }>;
+    removeAll(platform?: Platform): Promise<{
+      readonly failure?: unknown;
+      readonly left?: readonly string[];
+      readonly names: readonly string[];
+    }>;
   };
   readonly registry: NukeRegistryView;
   /** why: nuke --delete-devices also deletes the seeds the drivers keep; it names no other source (ADR 0061 §1). */
@@ -155,9 +157,12 @@ export class NukeService implements NukeExecutor {
 
   /** why: a baseline source that will not delete must not fail the reset; its row is already gone, so every name is reported, and `doctor` lists the source that stayed. */
   async #removeBaselines(platform?: Platform): Promise<readonly string[]> {
-    const { failure, names } = await this.options.baselines.removeAll(platform);
+    const { failure, left, names } = await this.options.baselines.removeAll(platform);
     if (failure !== undefined) {
-      this.#logger.error("nuke could not remove every baseline", { error: stableError(failure) });
+      this.#logger.error("nuke could not remove every baseline", {
+        error: stableError(failure),
+        sources: left ?? [],
+      });
     }
     return names;
   }

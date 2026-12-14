@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { BackendNotRunningError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: baseline.list", () => {
@@ -87,6 +90,40 @@ describe("Dispatcher: baseline.list without a driver", () => {
       { name: "droid", staleReason: "the android driver is not available on this worker" },
     ]);
     expect(eventBus.replay().filter((envelope) => envelope.event === "baseline.stale")).toEqual([]);
+  });
+});
+
+describe("Dispatcher: baseline.list and baseline.remove with the avd backend not running", () => {
+  it("lists an Android baseline as stale naming the backend that is not running, and removes none of it: the source stays and the record is kept", async () => {
+    const clock = new FakeClock(1_000);
+    const android = new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" });
+    const down = new BackendNotRunningError("android", "avd");
+    Object.assign(android, {
+      destroySource: async () => Promise.reject(down),
+      listSources: async () => Promise.reject(down),
+    });
+    const { dispatcher } = await buildDispatcher({
+      clock,
+      extraDrivers: [android],
+      seedState: ({ database }) => {
+        database
+          .prepare(
+            "INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id) VALUES ('droid', 1, 'android', 'Pixel 9', '36', 'full', '2026-11-02T13:40:00.000Z', 'src-droid')",
+          )
+          .run();
+      },
+    });
+    const admin = session({ role: "admin" });
+
+    expect((await dispatcher.dispatch("baseline.list", {}, admin)).baselines).toMatchObject([
+      { name: "droid", staleReason: "the avd backend of android is not running" },
+    ]);
+    await expect(
+      dispatcher.dispatch("baseline.remove", { name: "droid" }, admin),
+    ).rejects.toBeInstanceOf(BackendNotRunningError);
+    expect(
+      (await dispatcher.dispatch("baseline.list", {}, admin)).baselines.map(({ name }) => name),
+    ).toEqual(["droid"]);
   });
 });
 

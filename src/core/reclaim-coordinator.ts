@@ -4,6 +4,7 @@ import type { Logger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
   type AbsentReason,
+  BackendNotRunningError,
   type DeviceRecord,
   type DeviceTransitionUpdate,
   type PhysicalDevice,
@@ -162,7 +163,14 @@ export class ReclaimCoordinator {
       return true;
     }
 
-    await this.options.drivers.get(device.spec.platform).shutdown(toDriverDevice(device));
+    try {
+      await this.options.drivers.get(device.spec.platform).shutdown(toDriverDevice(device));
+    } catch (error: unknown) {
+      // why: a backend that stopped answering after the startup listing is a wait, not a failure of startup: the device stays `reclaiming` and `resumeBackend` finishes it.
+      if (!(error instanceof BackendNotRunningError)) throw error;
+      this.#logWaiting(device.id, error);
+      return false;
+    }
     const recovered = await this.options.decisions.run(async () => {
       const current = this.options.registry.snapshot.virtualDevices.find(
         (candidate) => candidate.id === deviceId,
@@ -232,6 +240,13 @@ export class ReclaimCoordinator {
       { osVersion },
     );
     return returned as PhysicalDevice;
+  }
+
+  #logWaiting(deviceId: string, error: BackendNotRunningError): void {
+    this.options.logger?.warn("reclaim waits: the device's backend is not running", {
+      backend: error.backend,
+      deviceId,
+    });
   }
 
   #wipeInBackground(
@@ -386,6 +401,12 @@ export class ReclaimCoordinator {
     kind: QuarantinePurgeFailure["kind"],
     error: unknown,
   ): Promise<void> {
+    // why: a device of a backend that is not running is not dirty or broken: it waits for the
+    // backend, in the state it is in, and the startup converger or `resumeBackend` finishes it.
+    if (error instanceof BackendNotRunningError) {
+      this.#logWaiting(deviceId, error);
+      return;
+    }
     await this.options.quarantine.enter({
       attemptedStrategy,
       deviceId,

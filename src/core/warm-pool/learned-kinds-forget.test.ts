@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import type { PlatformCatalog } from "../driver-catalog.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
 import type { WarmPool } from "./converger.js";
@@ -149,30 +150,50 @@ describe("warm pool learned kinds", () => {
 
   it("forgets a learned kind on its third failed boot or creation in a row with one warning, and a success in between, a forgetting or an operator's forget resets the count, and a configured target's kind is never forgotten", async () => {
     const phone = device("d1", "ready", 0).spec;
+    const pixel = device("d1", "ready", 0, "android").spec;
+    const androidListing: PlatformCatalog = {
+      ...iosListing,
+      modelRuntimes: { [pixel.model]: [pixel.osVersion] },
+      models: [pixel.model],
+      platform: "android",
+      runtimes: [pixel.osVersion],
+    };
     const configured: WarmTarget = {
       count: 1,
       model: "iPhone 15",
       osVersion: "26.0",
       platform: "ios",
     };
+    const worlds = {
+      android: { backends: ["avd"], kind: pixel, listing: androidListing, platform: "android" },
+      ios: { backends: [], kind: phone, listing: iosListing, platform: "ios" },
+    } as const;
     const run = async (
       outcomes: readonly ("fail" | "ok")[],
       creation: boolean,
-      options: { forgetAt?: number; relearnAt?: number; targets?: WarmTarget[] } = {},
+      options: {
+        android?: true;
+        forgetAt?: number;
+        relearnAt?: number;
+        targets?: WarmTarget[];
+      } = {},
     ) => {
+      const world = worlds[options.android === true ? "android" : "ios"];
+      const { kind } = world;
       const state = await openMemoryState([warmPoolOwner]);
-      new LearnedKinds(state).learn(phone, "l1", now - 2 * minute);
+      new LearnedKinds(state).learn(kind, "l1", now - 2 * minute);
       new LearnedKinds(state).ended("l1", now - minute);
       let attempt = 0;
       const next = (): "fail" | "ok" => outcomes[attempt++] ?? "ok";
       const rig: ReturnType<typeof harness> = harness(
-        creation ? [] : [device("shut", "shutdown", 60 * minute)],
+        creation ? [] : [device("shut", "shutdown", 60 * minute, world.platform)],
         {
+          backends: world.backends,
           boot: async (target) => {
             if (next() === "fail") throw new Error("simulator did not boot");
             return { ...target, state: "ready" };
           },
-          catalog: async () => [iosListing],
+          catalog: async () => [world.listing],
           provision: async () => {
             if (next() === "fail") throw new Error("creation failed");
           },
@@ -182,9 +203,9 @@ describe("warm pool learned kinds", () => {
       );
       for (let round = 0; round < outcomes.length; round += 1) {
         if (round === options.forgetAt)
-          rig.pool.forgetKinds({ model: phone.model, platform: "ios" });
+          rig.pool.forgetKinds({ model: kind.model, platform: kind.platform });
         if (round === options.relearnAt || round === options.forgetAt) {
-          new LearnedKinds(state).learn(phone, "l2", rig.clock.now() - 2 * minute);
+          new LearnedKinds(state).learn(kind, "l2", rig.clock.now() - 2 * minute);
           new LearnedKinds(state).ended("l2", rig.clock.now() - minute);
         }
         await rig.pool.pass();
@@ -218,6 +239,9 @@ describe("warm pool learned kinds", () => {
       const forgot = await run(["fail", "fail", "fail"], creation, { forgetAt: 2 });
       expect(forgot.kinds, `creation ${creation}`).toBe(1);
       expect(forgot.warnings).toEqual([]);
+      const android = await run(["fail", "fail", "fail"], creation, { android: true, forgetAt: 2 });
+      expect(android.kinds, `android, creation ${creation}`).toBe(1);
+      expect(android.warnings).toEqual([]);
       const kept = await run(["fail", "fail", "fail"], creation, { targets: [configured] });
       expect(kept.kinds, `creation ${creation}`).toBe(1);
       expect(kept.warnings).toEqual([]);

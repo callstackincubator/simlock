@@ -197,8 +197,8 @@ export interface Config {
     readonly defaultModels: DefaultModels;
     /** why: ADR 0092 §2: tags every emulator of this worker carries, which a lease's `requires` may name. */
     readonly virtualTags: readonly string[];
-    /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1). */
-    readonly virtualDevices: boolean;
+    /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1); a list names the backends it runs in routing order (ADR 0102 §1), and `true` stands for `["avd"]`. */
+    readonly virtualDevices: boolean | readonly string[];
   } & DriverConfigSection;
   /**
    * why: ADR 0005 §3/§6. Both sides of the fleet live under one key, and which half is read depends
@@ -311,6 +311,16 @@ export interface DriverConfigEntry<Section = unknown> {
   readonly check?: (section: never, config: Config) => void;
 }
 
+// why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
+export interface BackendDefinition {
+  readonly platform: Platform;
+  readonly id: string;
+  /** why: whether a lease request may name an image tag on this backend (`avd` only). */
+  readonly imageTags: boolean;
+  /** why: ADR 0102 §1: the RAM one device of this backend takes, read from the worker's `android.*` settings, so the resource strategy counts a backend's devices at its own size; a backend that quotes none is counted at the platform's. */
+  readonly bytesPerDevice?: (settings: Readonly<Record<string, unknown>>) => number;
+}
+
 export interface ModuleConfigEntry {
   readonly name: string;
   readonly validator: Validator;
@@ -322,6 +332,7 @@ export interface ModuleConfigEntry {
 
 export interface ConfigLayerOptions {
   readonly authConfigs?: readonly AuthStrategyConfig[];
+  readonly backends?: readonly BackendDefinition[];
   readonly driverSections?: readonly DriverConfigEntry[];
   readonly modules?: readonly ModuleConfigEntry[];
   readonly systemStats: SystemStats;

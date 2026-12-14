@@ -59,7 +59,7 @@ class ReversedReaddirFilesystem extends MemoryFilesystem {
 // why: a part of a decomposed module (ADR 0063) is tested through its own surface: these build
 // `Catalog` directly over a memory filesystem and a scripted `avdmanager`.
 describe("Catalog", () => {
-  it("resolves the newest installed matching image", async () => {
+  it("resolves the newest installed matching image to a spec of the avd backend, with or without an image tag", async () => {
     const filesystem = await androidFilesystem({
       images: [
         ["34", "google_apis", "x86_64"],
@@ -73,6 +73,7 @@ describe("Catalog", () => {
     const part = createPart(filesystem, runner);
 
     await expect(part.resolveSpec({ model: "Pixel 5", platform: "android" })).resolves.toEqual({
+      backend: "avd",
       physical: false,
       model: "Pixel 5",
       osVersion: "35",
@@ -237,6 +238,7 @@ describe("Catalog", () => {
     for (const { model, name } of names) {
       for (const spelling of [name.toUpperCase(), name.toLowerCase()]) {
         await expect(part.resolveSpec({ model: spelling, platform: "android" })).resolves.toEqual({
+          backend: "avd",
           physical: false,
           model,
           osVersion: "36",
@@ -527,7 +529,11 @@ describe("Catalog", () => {
           model: "Pixel 5",
           platform: "android",
         }),
-      ).resolves.toMatchObject({ imageTag: "google_apis_playstore", osVersion: "34" });
+      ).resolves.toMatchObject({
+        backend: "avd",
+        imageTag: "google_apis_playstore",
+        osVersion: "34",
+      });
     });
 
     it("with the worker's default tag counts only images of that tag built for the host CPU, and an explicit tag still takes another CPU's", async () => {
