@@ -1,6 +1,6 @@
 # Android driver
 
-Does: phones on the default adb server, and emulators (the `avd` backend) in an owned AVD home behind Simlock's own adb server.
+Does: emulators in an owned AVD home behind Simlock's own adb server, and phones on the default adb server.
 Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md).
 
 ## Rules
@@ -20,7 +20,7 @@ Simlock's adb server:
 - `drivers.android.adbServerPort` is never 5037.
 - The server is reaped by pid, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`. An unreadable one kills nothing.
 - `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: an emulator whose server is gone starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
-- A server that cannot start is `AdbServerUnavailableError`: Android is skipped with `driver.adb-server-rejected`. No `adb` is `SdkMissingError`: Android is absent; no emulator binary skips `avd` only.
+- A server that cannot start is `AdbServerUnavailableError`: Android is skipped with `driver.adb-server-rejected`. No `adb` is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):
 
