@@ -451,6 +451,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       [join("leasing", "test-create-leasing.ts")]: 1,
       // why: the dispatcher tests' seeded warm device, shared by the files that start from one.
       [join("daemon", "test-dispatcher.ts")]: 1,
+      // why: the seed settler's rig boots a fixture device so its quiet rule sees a boot.
+      [join("core", "seed-settle", "test-rig.ts")]: 1,
     });
     expect(callSites(/\.provision\(/g)).toEqual({
       // The driver call itself.

@@ -188,6 +188,7 @@ export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
   readonly confirmReadyBeforeGrant = true;
+  readonly settlesSeedsEarly = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
   readonly #adbPath: string;
@@ -574,7 +575,10 @@ export class AndroidDriver implements Driver {
     if (isPhysicalDriverDevice(device)) {
       return { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
     }
-    return this.virtualLeaseEnvironment();
+    // why: ADR 0119 §4: a settle's emulator shares the adb server with the leased one, so a plain `adb` needs the serial; an emulator with no address yet has none to give.
+    return device.address === ""
+      ? this.virtualLeaseEnvironment()
+      : { ...this.virtualLeaseEnvironment(), ANDROID_SERIAL: device.address };
   }
 
   // why: one owner of the Redroid tunnels for the daemon's life, shared by every start of the backend.
