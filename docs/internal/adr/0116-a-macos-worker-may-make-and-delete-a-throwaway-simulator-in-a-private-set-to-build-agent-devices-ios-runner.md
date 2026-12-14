@@ -1,6 +1,6 @@
 # 0116. A macOS worker may make and delete a throwaway simulator in a private set to build agent-device's iOS runner
 
-- **Status:** Accepted
+- **Status:** Accepted; §1–4 ended as §6 decides (#2373: agent-device 0.22.4 builds the runner without a simulator), and §5's daemon is given no simulator set
 - **Date:** 2026-12-10
 - **Accepted:** by the maintainer on 2026-12-10
 - **Issue:** [#2265](https://github.com/callstackincubator/simlock/issues/2265), task [#2268](https://github.com/callstackincubator/simlock/issues/2268)

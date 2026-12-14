@@ -7,7 +7,7 @@ Does: runs two agent-device daemons per worker (simulators over Simlock's set, p
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
-- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. One exception: `RunnerPrebuild` runs `xcrun simctl` itself, on its private set (ADR 0116), bar one read-only `list`.
+- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
 - The front map, renewals, release scopes and idle-ended set are memory only.
 
 On and off:
@@ -22,7 +22,7 @@ The two daemons:
 - A pid from an earlier run's record is signalled only after its role's whole marker (`--simlock-home`, and `--simlock-role=phones` for the phone daemon) matches the end of its command line, and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
-- On a macOS worker with iOS on, `RunnerPrebuild` builds agent-device's iOS runner once the simulator daemon's start settles, unawaited: a throwaway simulator in the private set in the build folder under the data folder (a marked root, ADR 0116 §4), `doctor` polled until cached, then deleted. A failure logs a warning; stop waits only briefly.
+- On a macOS worker with iOS on, `RunnerPrebuild` builds agent-device's iOS runner once the simulator daemon's start settles, unawaited, with `prepare ios-runner --build-only` in a short-lived agent-device daemon of its own (ADR 0116 §5). agent-device before 0.22.4 (`MIN_RUNNER_PREBUILD_VERSION`) builds nothing ahead. A failure logs a warning.
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The simulator daemon's takes its runner idle stop (`iosRunnerIdleStopMs`) from config. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` keeps agent-device from booting or shutting down a device.
