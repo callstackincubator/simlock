@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { createBackendStartSink } from "./backend-start-sink.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventBus } from "../bus/index.js";
@@ -230,11 +231,13 @@ export async function composeWorker(
       ...recordedSourceBackends(state.database),
     ]),
   ];
+  const backendStartSink = createBackendStartSink();
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
           androidVirtualDevices: config.android.virtualDevices,
+          backendStartSink,
           recordedBackends: new Map([["android", recordedBackends]]),
           clock,
           database: state.database,
@@ -492,6 +495,15 @@ export async function composeWorker(
   // why: Core declared ports only leasing can implement; this is the one place they are handed over,
   // before any request is admitted (ADR 0018 §2).
   core.connect(leasing.corePorts);
+  backendStartSink.bind((platform, backend) => {
+    core.resumeBackend(platform, backend).catch((error: unknown) => {
+      logger.error("Taking a started backend's devices up again failed", {
+        backend,
+        platform,
+        reason: errorMessage(error),
+      });
+    });
+  });
   const reaper = new CleanupReaper({
     clock,
     config,
