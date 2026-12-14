@@ -12,6 +12,7 @@ import {
   binaries,
   createDriver,
   EmulatorHost,
+  legacyHash,
   memoryAndroidSourceDatabase,
   RecordingRunner,
 } from "./testing.js";
@@ -77,7 +78,19 @@ async function hostGpuWorld(emulation: Emulation = {}) {
       (diagnostic): diagnostic is HostGpuCheckedDiagnostic =>
         diagnostic.kind === "host-gpu-checked",
     );
-  return { checks, clock, driver, filesystem, host, launches, seedMakes, seedRows, specOf, start };
+  return {
+    checks,
+    clock,
+    database,
+    driver,
+    filesystem,
+    host,
+    launches,
+    seedMakes,
+    seedRows,
+    specOf,
+    start,
+  };
 }
 
 /** why: the `-gpu` mode of a launch, or `undefined` when it passes none. */
@@ -331,5 +344,133 @@ describe("a worker on host-if-usable whose answer was found under another emulat
 
     expect(await makeUnder({ gpu: "auto" })).toEqual({ checks: 3, gpus: [undefined, undefined] });
     expect(await makeUnder({ gpu: "host" })).toEqual({ checks: 3, gpus: ["host", "host"] });
+  });
+});
+
+describe("a worker on host-if-usable with no answer lists its seeds and baselines", () => {
+  const unset = { gpu: "host-if-usable", headless: false };
+  const changed = "android.emulator launch settings changed";
+  /** why: what `savedKindOf` reads from a copy's `config.ini` to name the device a baseline is saved from. */
+  const savedIdentity =
+    "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\n";
+
+  /** why: a world whose seed and copy were made under `made`, the graphics of its time, and whose daemon then restarted under the configured ones. */
+  async function madeUnder(made: Emulation) {
+    const world = await hostGpuWorld(made);
+    world.host.launchBehaviour = () => ({ log: appleLog });
+    const copy = await world.driver.provision(await world.specOf("34"));
+    const config = (folder: string) => `${avdDirectory}/${folder}/simlock.avd/config.ini`;
+    const appendTo = async (path: string, text: string) =>
+      await world.filesystem.writeFileAtomic(path, (await world.filesystem.readFile(path)) + text);
+    await appendTo(config(copy.deviceId), savedIdentity);
+    const sourceOf = (kind: "seed" | "baseline") =>
+      String(
+        world.database
+          .prepare("SELECT source_id FROM android_source_data WHERE kind = ?")
+          .get(kind)?.["source_id"],
+      );
+    const withoutRecord = async (path: string, text: string) => {
+      await world.filesystem.writeFileAtomic(path, text);
+    };
+    /** why: an older version stored no record, and a hash that names the graphics only when they were not the defaults of its time. */
+    const olderHash = async (kind: "seed" | "baseline", graphicsInputs: readonly string[]) => {
+      const row = world.database
+        .prepare("SELECT image_identity, emulator_version FROM android_source_data WHERE kind = ?")
+        .get(kind) as { image_identity: string; emulator_version: string };
+      const source = sourceOf(kind);
+      const folder = `sources/${source}`;
+      const parts =
+        kind === "seed"
+          ? ["hw.ramSize=2048", ...graphicsInputs, "wifi=-feature -WiFiPacketStream"]
+          : [
+              `hw.device.name=pixel_5\nhw.ramSize=2048\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/`,
+              ...graphicsInputs,
+            ];
+      await withoutRecord(
+        config(folder),
+        kind === "seed" ? "hw.ramSize=2048\n" : `${savedIdentity}hw.ramSize=2048\n`,
+      );
+      world.database
+        .prepare("UPDATE android_source_data SET config_hash = ? WHERE kind = ?")
+        .run(legacyHash([row.image_identity, row.emulator_version, ...parts]), kind);
+    };
+    return { appendTo, config, copy, olderHash, sourceOf, withoutRecord, world };
+  }
+  let restarts = 0;
+  const restart = async (world: Awaited<ReturnType<typeof hostGpuWorld>>, emulation: Emulation) => {
+    const tag = String(++restarts);
+    return await world.start([`r${tag}a`, `r${tag}b`, `r${tag}c`], emulation);
+  };
+  const flagsOfLaunch = (args: readonly string[]) =>
+    args.filter((arg) => arg === "-no-window" || arg === "-gpu");
+
+  it("lists each seed stale and each baseline as it was saved, and saves a baseline with the graphics of its copy", async () => {
+    const seeded = await madeUnder({ gpu: "auto", headless: false });
+    await seeded.olderHash("seed", []);
+    const afterSeed = await restart(seeded.world, unset);
+    expect((await afterSeed.listSources()).map(({ staleReason }) => staleReason)).toEqual([
+      changed,
+    ]);
+    const launchesBefore = seeded.world.launches().length;
+    await afterSeed.provision(await seeded.world.specOf("34"));
+    expect(seeded.world.launches().slice(launchesBefore).map(gpuOf)).toEqual(["host", "host"]);
+
+    const baselined = await madeUnder({ gpu: "auto", headless: false });
+    const ready = await baselined.world.driver.makeReady(baselined.copy);
+    await baselined.world.driver.saveSource({ ...ready, physical: false as const });
+    await baselined.olderHash("baseline", []);
+    const afterBaseline = await restart(baselined.world, unset);
+    const listed = await afterBaseline.listSources();
+    expect(listed.find(({ kind }) => kind === "baseline")?.staleReason).toBeUndefined();
+    const before = baselined.world.launches().length;
+    const baselineCopy = await afterBaseline.provision(await baselined.world.specOf("34"), {
+      source: baselined.sourceOf("baseline"),
+    });
+    await afterBaseline.makeReady(baselineCopy);
+    expect(baselined.world.launches().slice(before).map(flagsOfLaunch)).toEqual([[]]);
+
+    const named = await madeUnder({ gpu: "auto", headless: false });
+    const namedReady = await named.world.driver.makeReady(named.copy);
+    await named.world.driver.saveSource({ ...namedReady, physical: false as const });
+    await named.olderHash("baseline", ["headless=true", "gpu=host"]);
+    const afterNamed = await restart(named.world, unset);
+    const namedCopy = await afterNamed.provision(await named.world.specOf("34"), {
+      source: named.sourceOf("baseline"),
+    });
+    await named.appendTo(named.config(namedCopy.deviceId), savedIdentity);
+    const namedCopyReady = await afterNamed.makeReady(namedCopy);
+    expect(
+      named.world
+        .launches()
+        .at(-1)
+        ?.filter((arg) => arg !== "-snapshot"),
+    ).toContain("-no-window");
+    await afterNamed.saveSource({ ...namedCopyReady, physical: false as const });
+    const saved = String(
+      named.world.database
+        .prepare(
+          "SELECT source_id FROM android_source_data WHERE kind = 'baseline' ORDER BY created_at DESC, source_id DESC",
+        )
+        .get()?.["source_id"],
+    );
+    const record = await named.world.filesystem.readFile(named.config(`sources/${saved}`));
+    expect(record).toContain("simlock.headless=true");
+    expect(record).toContain("simlock.gpu=host");
+
+    const bare = await madeUnder({ gpu: "auto", headless: false });
+    await bare.withoutRecord(bare.config(bare.copy.deviceId), `hw.ramSize=2048\n${savedIdentity}`);
+    const afterBare = await restart(bare.world, { gpu: "host-if-usable", headless: true });
+    const bareBefore = bare.world.launches().length;
+    const bareReady = await afterBare.makeReady(bare.copy);
+    expect(bare.world.launches().slice(bareBefore).map(flagsOfLaunch)).toEqual([["-no-window"]]);
+    await afterBare.saveSource({ ...bareReady, physical: false as const });
+    const bareSaved = String(
+      bare.world.database
+        .prepare("SELECT source_id FROM android_source_data WHERE kind = 'baseline'")
+        .get()?.["source_id"],
+    );
+    const bareRecord = await bare.world.filesystem.readFile(bare.config(`sources/${bareSaved}`));
+    expect(bareRecord).toContain("simlock.headless=true");
+    expect(bareRecord).toContain("simlock.gpu=auto");
   });
 });
