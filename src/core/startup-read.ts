@@ -30,10 +30,6 @@ export class StartupRead {
     return this.realities.get(platform);
   }
 
-  isReadable(platform: Platform): boolean {
-    return this.realities.has(platform);
-  }
-
   /**
    * why: a device is readable when its platform is and its backend is not among the ones that
    * platform's listing reported unreadable ("I could not list" is not "the device is gone").
@@ -42,7 +38,7 @@ export class StartupRead {
     const { backend, platform } = device.spec;
     return (
       this.inScope(device) &&
-      this.isReadable(platform) &&
+      this.realities.has(platform) &&
       (backend === undefined ||
         !this.realities.get(platform)?.unreadableBackends?.includes(backend))
     );
