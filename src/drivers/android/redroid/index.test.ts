@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { advanceUntil } from "../../../test-support/advance-until.js";
+
 import type { VirtualDriverDevice, VirtualSpec } from "../../../driver-api/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
 import { ScriptedProcessRunner } from "../../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
 import { createRedroidBackend } from "./index.js";
@@ -154,5 +157,83 @@ describe("a Redroid port is taken only when nothing holds it", () => {
     await expect(backendOver(full).provision(spec)).rejects.toThrow(
       "No free Redroid port in 5700-5799",
     );
+  });
+});
+
+/** why: answers each call from the test's own function, so a boot of many polls needs no script of its length. */
+class AnsweringRunner implements ProcessRunner {
+  readonly calls: string[] = [];
+
+  constructor(private readonly answer: (call: string) => Partial<ProcessResult>) {}
+
+  async run(command: string, args: readonly string[]): Promise<ProcessResult> {
+    const call = `${command === "/sdk/adb" ? "adb" : command} ${args.join(" ")}`;
+    this.calls.push(call);
+    return { code: 0, stderr: "", stdout: "", ...this.answer(call) };
+  }
+
+  spawn(): never {
+    throw new Error("the Redroid backend spawns nothing");
+  }
+
+  spawnStreaming(): never {
+    throw new Error("the Redroid backend streams nothing");
+  }
+}
+
+describe("a Redroid boot that does not finish removes its container and fails the lease", () => {
+  const cases = [
+    {
+      name: "sys.boot_completed never reaches 1 within the boot timeout",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "running 0 sha256:aa" } : { stdout: "" },
+      failure: "Timed out waiting for device to boot: dev1",
+    },
+    {
+      name: "the container exits during the boot",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect") ? { stdout: "exited 137 sha256:aa" } : { stdout: "" },
+      failure: "container exited with code 137",
+    },
+    {
+      name: "the engine refuses the port at start",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker start")
+          ? { code: 1, stderr: "Bind for 127.0.0.1:5700 failed: port is already allocated" }
+          : {},
+      failure: "port is already allocated",
+    },
+  ];
+
+  it.each(cases)("$name", async ({ answer, failure }) => {
+    const runner = new AnsweringRunner(answer);
+    const clock = new FakeClock();
+    const backend = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 3_000,
+      clock,
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner: runner,
+      tcpProbe: new FakeTcpProbe(),
+    });
+    const device: VirtualDriverDevice = {
+      address: SERIAL,
+      deviceId: "dev1",
+      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      physical: false,
+    };
+
+    const outcome = backend.makeReady(device, { mode: "full", purpose: "prepare" }).then(
+      () => "ready",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
+
+    expect(await outcome).toContain(failure);
+    expect(runner.calls).toContain(`docker rm -f ${CONTAINER}`);
   });
 });
