@@ -88,6 +88,11 @@ export class Doctor {
         reality.devices.map((device) => [key(driver.platform, device.deviceId), device] as const),
       ),
     );
+    const unreadableBackends = new Set(
+      realities.flatMap(({ driver, reality }) =>
+        (reality.unreadableBackends ?? []).map((backend) => key(driver.platform, backend)),
+      ),
+    );
     const registryDeviceKeys = new Set(
       snapshot.devices.map((device) => key(device.spec.platform, device.driverDeviceId)),
     );
@@ -102,6 +107,7 @@ export class Doctor {
         observedDevices,
         observedPlatforms,
         realDeviceKeys,
+        unreadableBackends,
       })),
     );
     findings.push(...this.#stalledFindings(snapshot.devices, driversByPlatform));
@@ -324,11 +330,19 @@ export class Doctor {
       readonly observedDevices: ReadonlyMap<string, ObservedDevice>;
       readonly observedPlatforms: ReadonlySet<Platform>;
       readonly realDeviceKeys: ReadonlySet<string>;
+      readonly unreadableBackends: ReadonlySet<string>;
     },
   ): Promise<DoctorFinding[]> {
     const findings: DoctorFinding[] = [];
     for (const device of devices) {
       if (!reality.observedPlatforms.has(device.spec.platform)) continue;
+      // why: a backend whose devices could not be listed says nothing of them, as an unobserved platform.
+      if (
+        device.spec.backend !== undefined &&
+        reality.unreadableBackends.has(key(device.spec.platform, device.spec.backend))
+      ) {
+        continue;
+      }
       const deviceFindings = await this.#withLegacyDevice(
         device,
         registryDriftFindings(
