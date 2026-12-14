@@ -26,7 +26,7 @@ names each section; the ones a survey is usually asked about:
 | `prs`       | A pull request to review, merge by hand or run on hardware.                         |
 | `sort`      | An issue with no state label, which no automation sees.                             |
 | `session`   | Work that starts in a session: a request to sort, an unfinished spec, a draft task. |
-| `run`       | Work an agent may start now with `deliver`.                                         |
+| `run`       | Work an agent may start now: `deliver`, or `make-change` on a fast-track request.   |
 | `untriaged` | A new bug with no triage report. This one waits on an agent.                        |
 
 `--save` records the list for the next run to compare with; a survey

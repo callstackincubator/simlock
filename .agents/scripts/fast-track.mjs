@@ -30,8 +30,8 @@
 // (read from GitHub at that moment): the maintainer merges it by hand. Otherwise it has nothing to
 // check, and exits 0, unless the issue carries `fast-track` or `fast-track-review`.
 // `fast-track-review` always holds. With `fast-track`, PR <m>
-// passes when the source it changes is in one component (`componentOf`; tests, Markdown and
-// `docs/` are not source), it touches neither the protocol version nor an ADR
+// passes when the source it changes is in one component (`componentOf`; tests, Markdown,
+// `docs/` and `e2e/` are not source), it touches neither the protocol version nor an ADR
 // (surface-paths.mjs), has no `## Decision taken`
 // comment, and fewer than MAX_A_DAY merged PRs closed a `fast-track` issue in the 24 hours before
 // (its `bug/<n>` branch or a `Closes #<n>` in its body);

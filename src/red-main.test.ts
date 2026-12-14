@@ -72,7 +72,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 const [, , method, path] = args;
 const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 if (method === "POST" && at === "issues") { wrote("issue " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ number: 77 }); }
-if ((method === "PATCH" || method === "POST") && /^issues\/(\d+(\/labels|\/comments)?|comments\/\d+)$/.test(at)) { refused(method + " " + at); wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ id: 600 }); }
+if ((method === "PATCH" || method === "POST" || method === "DELETE") && /^issues\/(\d+(\/labels(\/[\w-]+)?|\/comments)?|comments\/\d+)$/.test(at)) { refused(method + " " + at); wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ id: 600 }); }
 if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\n"); process.exit(9); }
 if (at === "actions/variables/AGENTS_PAUSED") {
   const reads = fs.existsSync(d + "/pause-reads") ? Number(fs.readFileSync(d + "/pause-reads", "utf8")) : 0;
@@ -382,6 +382,24 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     );
     expect(result.calls).toContain("PATCH issues/30 state=open\n");
     expect(result.calls).not.toContain("issues/31");
+  });
+
+  it("reverts a lone merge that built a fast-track request, and reopens the request off the fast track, never as a bug", () => {
+    const result = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "change/30", body: "Closes #30" } },
+      labels: { 30: ["request:new", "fast-track"] },
+    });
+
+    expect(result.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened off the fast track\n",
+    );
+    expect(result.calls).toContain("PATCH issues/30 state=open\n");
+    expect(result.calls).toContain("DELETE issues/30/labels/fast-track");
+    expect(result.calls).toContain(
+      "The revert is #88; this request is off the fast track and waits for the maintainer.",
+    );
+    expect(result.calls).not.toContain("bug:blocked");
   });
 
   it("names the revert PR when reopening the bug fails, and a second run finishes only the steps left", () => {

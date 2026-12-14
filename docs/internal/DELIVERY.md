@@ -249,7 +249,8 @@ ADRs to _Accepted_ (delivery rule 10) is yours too, unless delivery did it.
 `node .agents/scripts/inbox.mjs` lists everything that waits on you, each
 with the one action it needs: triage reports to read, blockers, PRs to
 review or merge, issues with no state label, work that starts in a
-session (a request to sort, a spec to finish), work `deliver` may start,
+session (a request to sort, a spec to finish), work an agent may start
+(`deliver`, or `make-change` on a request labelled `fast-track`),
 and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 

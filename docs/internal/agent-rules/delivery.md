@@ -310,7 +310,8 @@ is open, done means closed as completed.
       the reproduction pass and kept the tests next to it green, and was
       then discarded.
     - **One component**: the fix changes source in one component (one
-      directory of `src/`, `ui/`, one package) and is one PR. Its tests
+      directory of `src/`, `packages/` or `vendor/`, or one other
+      top-level directory, such as all of `ui/`) and is one PR. Its tests
       and docs may be anywhere.
     - **Nothing public broken**: no command, flag, config key, route,
       tool, event, error code or wire field is removed or renamed, the
