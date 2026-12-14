@@ -403,3 +403,47 @@ describe("a Redroid device booted again answers at the serial it was granted", (
     expect(ready.address).toBe("127.0.0.1:5701");
   });
 });
+
+describe("after a daemon restart the Redroid backend lists the containers labelled with this instance and connects adb to the running ones", () => {
+  it("reports a running container as running at its port, a stopped one as stopped, and asks the engine for this instance's containers only", async () => {
+    const runner = new AnsweringRunner((call) => {
+      if (call.startsWith("docker ps")) {
+        return {
+          stdout: [`${CONTAINER} running dev1 5700`, "simlock-01234567-dev2 exited dev2 5701"].join(
+            "\n",
+          ),
+        };
+      }
+      if (call === `adb connect ${SERIAL}`) return { stdout: `connected to ${SERIAL}` };
+      return {};
+    });
+
+    const reality = await backendOver(runner).listManaged();
+
+    expect(runner.calls[0]).toBe(
+      `docker ps -a --filter label=simlock.instance=0123456789abcdef --filter label=simlock.backend=redroid --format ${LIST_FORMAT}`,
+    );
+    expect(runner.calls).toContain(`adb connect ${SERIAL}`);
+    expect(runner.calls).not.toContain("adb connect 127.0.0.1:5701");
+    expect(reality.devices).toEqual([
+      {
+        address: "",
+        deviceId: "dev1",
+        driverData: { container: CONTAINER, image: "", port: 5700, serial: SERIAL },
+        runState: "running",
+      },
+      {
+        address: "",
+        deviceId: "dev2",
+        driverData: {
+          container: "simlock-01234567-dev2",
+          image: "",
+          port: 5701,
+          serial: "127.0.0.1:5701",
+        },
+        runState: "stopped",
+      },
+    ]);
+    expect(reality.processes).toEqual([]);
+  });
+});
