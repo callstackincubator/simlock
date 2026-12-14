@@ -311,6 +311,14 @@ export interface DriverConfigEntry<Section = unknown> {
   readonly check?: (section: never, config: Config) => void;
 }
 
+// why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
+export interface BackendDefinition {
+  readonly platform: Platform;
+  readonly id: string;
+  /** why: whether a lease request may name an image tag on this backend (`avd` only). */
+  readonly imageTags: boolean;
+}
+
 export interface ModuleConfigEntry {
   readonly name: string;
   readonly validator: Validator;
@@ -322,6 +330,7 @@ export interface ModuleConfigEntry {
 
 export interface ConfigLayerOptions {
   readonly authConfigs?: readonly AuthStrategyConfig[];
+  readonly backends?: readonly BackendDefinition[];
   readonly driverSections?: readonly DriverConfigEntry[];
   readonly modules?: readonly ModuleConfigEntry[];
   readonly systemStats: SystemStats;
