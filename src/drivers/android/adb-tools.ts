@@ -140,11 +140,11 @@ export class AdbTools {
     return device.driverData;
   }
 
-  /** why: a `signal` that aborts during the wait ends it at once, so a caller that checks it next stops without sitting out the rest of the interval; one already aborted when the call starts waits the whole interval. */
   now(): number {
     return this.#options.clock.now();
   }
 
+  /** why: a `signal` that aborts during the wait ends it at once, so a caller that checks it next stops without sitting out the rest of the interval; one already aborted when the call starts waits the whole interval. */
   delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       const timer = this.#options.clock.setTimer(milliseconds, () => {

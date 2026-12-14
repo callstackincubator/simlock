@@ -856,7 +856,7 @@ describe("AndroidDriver console ports across a restart", () => {
     });
   });
 
-  it("gives up waiting for a serial that stays offline after 5 s, lists the device as transitioning, and waits for it only once (#2357)", async () => {
+  it("reads adb every 100 ms for a serial that stays offline, gives up after 5 s, lists the device as transitioning, and waits for it only once (#2357)", async () => {
     const filesystem = await androidFilesystem();
     const host = new EmulatorHost(filesystem);
     const before = await createDriver(filesystem, host.runner(), { ids: ["one", "seed"] });
@@ -865,12 +865,16 @@ describe("AndroidDriver console ports across a restart", () => {
 
     const clock = new FakeClock();
     const inner = host.runner();
+    const readsAt: number[] = [];
     const runner: ProcessRunner = {
       ...inner,
-      run: async (command, args, options) =>
-        command === binaries.adb && args[0] === "devices"
-          ? ok("List of devices attached\nemulator-5586\toffline\n")
-          : inner.run(command, args, options),
+      run: async (command, args, options) => {
+        if (command === binaries.adb && args[0] === "devices") {
+          readsAt.push(clock.now());
+          return ok("List of devices attached\nemulator-5586\toffline\n");
+        }
+        return inner.run(command, args, options);
+      },
     };
     const after = await createDriver(filesystem, runner, {
       clock,
@@ -878,18 +882,26 @@ describe("AndroidDriver console ports across a restart", () => {
     });
 
     const startedAt = clock.now();
+    readsAt.length = 0;
     const first = after.listManaged();
-    await advanceUntil(clock, first, { stepMs: 100, withinMs: 10_000 });
+    await advanceUntil(clock, first, { stepMs: 10, withinMs: 10_000 });
     const waitedMs = clock.now() - startedAt;
+    const firstReadsAt = [...readsAt];
     const second = after.listManaged();
-    await advanceUntil(clock, second, { stepMs: 100, withinMs: 10_000 });
+    await advanceUntil(clock, second, { stepMs: 10, withinMs: 10_000 });
 
     expect({
+      firstReadGaps: firstReadsAt.slice(1).map((at, index) => at - (firstReadsAt[index] ?? 0)),
       firstRunState: (await first).devices.find(({ deviceId }) => deviceId === only.deviceId)
         ?.runState,
       secondWaitedMs: clock.now() - startedAt - waitedMs,
       waitedMs,
-    }).toEqual({ firstRunState: "transitioning", secondWaitedMs: 0, waitedMs: 5_000 });
+    }).toEqual({
+      firstReadGaps: Array.from({ length: 50 }, () => 100),
+      firstRunState: "transitioning",
+      secondWaitedMs: 0,
+      waitedMs: 5_000,
+    });
   });
 });
 
