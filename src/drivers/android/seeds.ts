@@ -42,8 +42,8 @@ import { errorMessage } from "../../shared/error-message/index.js";
 // the console's other commands; past this the emulator's console is taken as hung (#1138).
 const SNAPSHOT_SAVE_TIMEOUT_MS = 60_000;
 export const PROVISION_ESTIMATE_MS = 1_000;
-// why: making a seed is two cold boots, a power-off and a snapshot save.
-export const SEED_MAKE_ESTIMATE_MS = 150_000;
+// why: making a seed is two cold boots, a power-off and a snapshot save; one machine took 195 to 243 s with nothing else running (#2403).
+export const SEED_MAKE_ESTIMATE_MS = 240_000;
 export const BOOT_SNAPSHOT = "simlock_boot";
 const SOURCES_DIRECTORY = "sources";
 const SEED_COPY_TIMEOUT_MS = 600_000;
