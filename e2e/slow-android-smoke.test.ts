@@ -382,6 +382,16 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "a copy boots from the seed's snapshot",
             ).toBe(true);
           }
+          // why: B14: with `android.emulator.gpu` unset the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
+          if (process.platform === "darwin") {
+            for (const grant of [first, second]) {
+              const log = await readFile(
+                join(root, grant.device.driverDeviceId, "simlock.avd", "emulator.log"),
+                "utf8",
+              );
+              expect(log, "a copy draws on the host GPU").toMatch(/gles_mode_selected:host/);
+            }
+          }
           const touched = await adbOn(first, "shell", "touch", "/data/local/tmp/t2");
           expect(touched.code, touched.stderr).toBe(0);
 
