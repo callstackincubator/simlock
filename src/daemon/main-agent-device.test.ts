@@ -22,7 +22,7 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
 
-// why: the real worker takes its host platform from `process.platform`, and on a Mac its runner build would send `simctl` into a scripted runner that expects exactly the daemons' calls.
+// why: the real worker takes its host platform from `process.platform`, so its runner build would take part in these cases on a Mac and nowhere else; they are about the daemons alone.
 const noRunnerPrebuild = { run: () => Promise.resolve(), stop: () => Promise.resolve() };
 
 describe("startDaemon with the agent-device edge", () => {
