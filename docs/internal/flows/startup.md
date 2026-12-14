@@ -60,7 +60,7 @@ Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47
 20. Restore TTL timers for the leases left. One whose deadline passed expires
     through the ordinary expiry path. The physical watcher notes enrolled devices
     left in `reclaiming`.
-21. Core converge — `StartupConverger.converge(read)`, readable platforms only,
+21. Core converge — `StartupConverger.converge(read)`, readable platforms and backends only,
     unleased and unclaimed virtual devices only:
     1. Quarantine re-arm: retry timers of `quarantined` devices.
     2. Interrupted reclaims (`reclaiming`): with `deferredReclaimLeaseId` → full
@@ -99,8 +99,9 @@ HTTP fails to bind → the converge hook waits for the listener before step 22's
 |---|---|---|
 | `running` | kept; timer restored | unchanged |
 | `stopped` or `transitioning` | ended | background reclaim |
-| absent, platform readable | ended | marked missing in the same write (`device.deleted`, initiator `doctor`); no reclaim |
+| absent, platform and its backend readable | ended | marked missing in the same write (`device.deleted`, initiator `doctor`); no reclaim |
 | platform unreadable | ended | stays `reclaiming` with `deferredReclaimLeaseId`; no reclaim, no claim |
+| absent, its backend unreadable in a readable platform's listing | kept; timer restored | unchanged |
 
 An ended lease emits `lease.released` reason `device-lost`, or `lease.expired`
 when its deadline passed while no daemon ran. A later start that reads the
