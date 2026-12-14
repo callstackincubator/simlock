@@ -13,8 +13,8 @@
   §1, §3 and §4: the alerts module also subscribes to `worker.connected`
   when no destination lists it, and an alert destination is not sent a
   worker event stamped before that worker's latest connect. §3's reason for
-  leaving out two startup events (no replay) no longer holds; they stay out
-  because of that same line.
+  leaving out two startup events (no replay) no longer holds (the replay relays
+  them); they stay out only because they are not in the fixed list.
 
 ## Context
 
