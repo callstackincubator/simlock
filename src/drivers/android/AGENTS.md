@@ -16,7 +16,7 @@ Containment:
 
 Simlock's adb server:
 
-- It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so emulators that outlived the last daemon reattach. The first `listManaged` after it reads `adb devices` again every 100 ms while a serial is offline, for at most 5 s (#2357): adb lists an announced emulator offline until its handshake ends.
+- It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so emulators that outlived the last daemon reattach.
 - `drivers.android.adbServerPort` is never 5037.
 - The server is reaped by pid, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`. An unreadable one kills nothing.
 - `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: an emulator whose server is gone starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
