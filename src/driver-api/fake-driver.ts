@@ -125,6 +125,8 @@ export interface FakeDriverOptions {
   readonly saveRefusal?: (device: VirtualDriverDevice) => string | undefined;
   readonly knownModels?: readonly string[];
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
+  /** why: the levels the fake's catalog lists as tag-only per model (ADR 0118), which its resolve and a lease's level pick leave out for a request naming no tag. */
+  readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
   readonly defaultModels?: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly modelClasses?: Readonly<Record<string, DeviceClass>>;

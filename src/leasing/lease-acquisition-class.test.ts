@@ -638,6 +638,35 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
   });
 
+  describe("levels only an image tag can reach", () => {
+    const pixel9 = (options: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}) =>
+      new FakeDriver({
+        availableOsVersions: ["35", "36"],
+        clock: new FakeClock(1_000),
+        knownModels: ["Pixel 9"],
+        modelClasses: { "Pixel 9": "phone" },
+        modelRuntimes: { "Pixel 9": ["35", "36"] },
+        platform: "android",
+        tagOnlyRuntimes: { "Pixel 9": ["36"] },
+        ...options,
+      });
+
+    it("picks an untagged class or range lease's level among the levels it can use", async () => {
+      const requests = [
+        { class: "phone", osVersion: ">=35", platform: "android" },
+        { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+      ] as const;
+
+      for (const request of requests) {
+        const harness = await classHarness(pixel9(), { android: { phone: ["Pixel 9"] } });
+
+        const granted = await harness.coordinator.request(request, owner("agent"));
+
+        expect(granted.device.spec).toMatchObject({ model: "Pixel 9", osVersion: "35" });
+      }
+    });
+  });
+
   describe("creating a device for a class", () => {
     it("creates the first name on the class's list the catalog lists, and device.provisioned carries that model", async () => {
       const harness = await classHarness();

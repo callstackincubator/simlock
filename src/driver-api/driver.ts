@@ -184,6 +184,8 @@ export interface DriverCatalogEntry {
   readonly runtimes: readonly string[];
   readonly defaultRuntime: string | undefined;
   readonly modelRuntimes: Readonly<Record<string, readonly string[]>>;
+  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` where every fitting image needs its tag named, so an untagged lease must not take them; absent when no model has one. */
+  readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases: Readonly<Record<string, readonly string[]>>;
   readonly modelClasses: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
