@@ -116,6 +116,11 @@ describe("claim.mjs", { timeout: 30_000 }, () => {
     ["a bug:new issue to triage", { 5: { state: "open", labels: ["bug:new"] } }, ["--triage"]],
     ["a task with no dependency", { 5: task("none") }, []],
     [
+      "a request on the fast track",
+      { 5: { state: "open", labels: ["request:new", "fast-track"] } },
+      [],
+    ],
+    [
       "a task whose dependency closed",
       { 5: task("- #4"), 4: { state: "closed", labels: ["task:ready"] } },
       [],
@@ -167,6 +172,12 @@ describe("claim.mjs", { timeout: 30_000 }, () => {
       "triage takes a bug:new",
     ],
     ["a draft task", { state: "open", labels: ["task:draft"] }, [], "carries task:draft"],
+    [
+      "a request nobody put on the fast track",
+      { state: "open", labels: ["request:new"] },
+      [],
+      "carries request:new",
+    ],
     [
       "a planned feature",
       { state: "open", labels: ["feature:planned"] },

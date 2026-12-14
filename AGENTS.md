@@ -3,6 +3,16 @@
 Simlock leases iOS simulators and Android emulators to parallel coding
 agents.
 
+## Starting work
+
+Asked for work that no skill and no ready issue names ("add", "change",
+"fix", "improve", "do #N"): load the `route-work` skill before the first
+edit or issue. It sorts the work into its lane (feature, small change,
+bug, refactor, agent kit, upkeep) and starts that lane's skill; a small
+change needs no issue and no spec session
+([delivery rule 19](docs/internal/agent-rules/delivery.md)). A pipeline
+role and a routine are in their lane already.
+
 ## Every change
 
 - [always-in-scope.md](docs/internal/agent-rules/always-in-scope.md) is

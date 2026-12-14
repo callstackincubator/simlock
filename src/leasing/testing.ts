@@ -167,7 +167,7 @@ export function createTestEngine(options: TestEngineOptions): TestEngine {
     get ramBudget() {
       return core.capacityReader.ramBudget;
     },
-    listCatalog: (platform) => core.catalog.listCatalog(platform),
+    listCatalog: (platform, options) => core.catalog.listCatalog(platform, options),
     passthrough: (tool, device, args, context) =>
       core.catalog.passthrough(tool, device, args, context),
   };

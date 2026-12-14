@@ -173,6 +173,22 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(inputs(BUG, comments).read("triage.md")).toBe("## Simplest fix\nold\n");
   });
 
+  it("puts every Decision comment of a bug after the triage report in triage.md, page 2 included", () => {
+    const comments = [
+      ...plain(98),
+      comment("## Reproduction\nred\n\n## Simplest fix\na flat 2 s"),
+      comment("## Decision\n\nA tenth of the age instead."),
+      comment("Thanks."),
+      comment("## Decision taken\n\nNot a decision to follow."),
+      comment("## Decision\n\nFollow-up: capped at 2 s."),
+    ];
+    expect(inputs(BUG, comments).read("triage.md")).toBe(
+      "## Reproduction\nred\n\n## Simplest fix\na flat 2 s\n" +
+        "\n## Decision\n\nA tenth of the age instead.\n" +
+        "\n## Decision\n\nFollow-up: capped at 2 s.\n",
+    );
+  });
+
   it("writes no triage.md for a bug with no triage report", () => {
     expect(inputs(BUG, plain(3)).read("triage.md")).toBeNull();
     expect(inputs(BUG, [comment("## Simplest fix\nold")]).read("triage.md")).not.toBeNull();

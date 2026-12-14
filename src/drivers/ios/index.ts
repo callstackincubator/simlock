@@ -142,6 +142,7 @@ export class IosSimctlDriver implements Driver {
   readonly #marks: DeviceMarks;
   readonly #slimBoot: SlimBoot;
   readonly #catalog: SimulatorCatalog;
+  readonly #simulatorNames = new Map<string, string>();
   readonly #components: RuntimeComponents;
   readonly #seeds: Seeds;
   readonly #appDatabase: AppDatabaseWatch;
@@ -232,6 +233,7 @@ export class IosSimctlDriver implements Driver {
     this.#afterBoot = this.#afterBootFor(options);
     this.#slimByDefault = options.slimByDefault === true;
     this.#catalog = new SimulatorCatalog({
+      clock: options.clock,
       simctl: this.#simctl,
       slim: this.#slim,
       slimByDefault: this.#slimByDefault,
@@ -422,8 +424,11 @@ export class IosSimctlDriver implements Driver {
     return this.#catalog.resolveSpec(request);
   }
 
-  findComponent(component: string): Promise<InstalledComponent | undefined> {
-    return this.#components.findComponent(component);
+  async findComponent(component: string): Promise<InstalledComponent | undefined> {
+    const found = await this.#components.findComponent(component);
+    // why: a runtime found installed that no Simlock install put there (Xcode did) is one a kept catalog may not list yet.
+    if (found !== undefined) this.#catalog.forgetCatalog();
+    return found;
   }
 
   installComponent(
@@ -433,7 +438,9 @@ export class IosSimctlDriver implements Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult> {
-    return this.#components.installComponent(component, options);
+    return this.#components
+      .installComponent(component, options)
+      .finally(() => this.#catalog.forgetCatalog());
   }
 
   listComponents(): Promise<readonly DriverComponent[]> {
@@ -449,8 +456,12 @@ export class IosSimctlDriver implements Driver {
       platform: this.platform,
       receipt,
       remove: async (listed) => {
-        await this.#seeds.destroySeedsOf(listed.image.runtimeIdentifier);
-        return this.#components.removeImage(listed, options.signal);
+        try {
+          await this.#seeds.destroySeedsOf(listed.image.runtimeIdentifier);
+          return await this.#components.removeImage(listed, options.signal);
+        } finally {
+          this.#catalog.forgetCatalog();
+        }
       },
     });
   }
@@ -478,7 +489,10 @@ export class IosSimctlDriver implements Driver {
   ): Promise<DriverDevice> {
     requireIosPlatform(spec.platform);
     const resolved = await this.#catalog.resolvedSpec(spec);
-    return this.#seeds.provision(resolved, options);
+    const device = await this.#seeds.provision(resolved, options);
+    const data = iosDriverData(device);
+    this.#simulatorNames.set(data.udid, data.name);
+    return device;
   }
 
   async makeReady(
@@ -570,6 +584,7 @@ export class IosSimctlDriver implements Driver {
    * that fails or hangs is logged only: the lease must not wait on a cosmetic name.
    */
   async #rename(udid: string, name: string): Promise<void> {
+    if (this.#simulatorNames.get(udid) === name) return;
     const args = ["rename", udid, name];
     const warn = (reason: string): void =>
       this.#logger?.warn(`could not rename ${udid} to ${name}: ${reason}`);
@@ -579,10 +594,14 @@ export class IosSimctlDriver implements Driver {
         warn(`timed out after ${String(RENAME_TIMEOUT_MS)}ms`);
       } else if (outcome.result.code !== 0) {
         warn(outcome.result.stderr.trim());
+      } else {
+        this.#simulatorNames.set(udid, name);
+        return;
       }
     } catch (error: unknown) {
       warn(errorMessage(error));
     }
+    this.#simulatorNames.delete(udid);
   }
 
   async reclaim(
@@ -615,6 +634,7 @@ export class IosSimctlDriver implements Driver {
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
+    await this.#seeds.deleteLogFolder(data.udid);
   }
 
   /** why: the jail folder (S1-S3) outlives `simctl delete` like the overrides folder, so a failed removal is logged and never fails a destroy that already deleted the simulator. */
@@ -664,6 +684,7 @@ export class IosSimctlDriver implements Driver {
     await this.#simctl.invokeLegacy(["shutdown", udid], COMMAND_TIMEOUT_MS);
     await this.#simctl.runLegacy(["delete", udid], COMMAND_TIMEOUT_MS);
     await this.#slimBoot.removeOverrides(udid);
+    await this.#seeds.deleteLogFolder(udid);
   }
 
   async listPresentPhysical(
@@ -725,8 +746,8 @@ export class IosSimctlDriver implements Driver {
     return { devices, processes };
   }
 
-  listCatalog(): Promise<DriverCatalogEntry> {
-    return this.#catalog.listCatalog();
+  listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry> {
+    return this.#catalog.listCatalog(options);
   }
 
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number {

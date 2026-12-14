@@ -62,6 +62,8 @@ describe("inbox.mjs", () => {
           issue(14, ["bug:ready"], { state: "closed", pending: 2 }),
           issue(15, ["refactor:new"]),
           issue(16, ["bug:needs-info"]),
+          issue(17, ["request:new", "fast-track"]),
+          issue(18, ["request:new", "fast-track"], { assignees: ["agent"] }),
         ],
         { 12: [20, 21] },
       ),
@@ -77,6 +79,7 @@ describe("inbox.mjs", () => {
       "run#12",
       "decisions#14",
       "decide#15",
+      "run#17",
     ]);
   });
 
@@ -125,7 +128,7 @@ describe("inbox.mjs", () => {
         "Inbox: 2 items, 1 new, 1 gone. Changed: yes",
         "",
         "## session",
-        "  #7 2d request:new | spec-session, or close it | title 7",
+        "  #7 2d request:new | route-work, or close it | title 7",
         "+ #8 2d feature:spec | spec-session to finish the spec | title 8",
         "",
         "Gone: sort#8",
@@ -148,9 +151,9 @@ const REPORT = (oneFix: string) =>
     "## Risk",
     "x",
     "## Fast track",
-    "- Defect: yes",
     "- Fix tried: yes",
-    "- Nothing public added or broken: yes",
+    "- One component: yes",
+    "- Nothing public broken: yes",
     "- No ADR or rule changed: yes",
     `- One fix: ${oneFix}`,
   ].join("\n") + FOOTER;
