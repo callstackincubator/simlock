@@ -39,6 +39,7 @@ import {
   newestRuntime,
   requestedRange,
   requiredOs,
+  runtimeMissing,
   sameDownloadingProgress,
 } from "./acquisition-requests.js";
 import { type LeaseRequestOptions } from "./wait-queue.js";
@@ -406,7 +407,7 @@ export class AcquisitionSpecResolver {
       (candidate) => matchingRuntimes(entry, candidate, request, range).length > 0,
     );
     if (chosen === undefined) {
-      throw new RuntimeMissingError(request.platform, request.osVersion ?? "default");
+      throw runtimeMissing(entry, candidates, request, range, request.osVersion ?? "default");
     }
     return {
       ...this.#rangedTarget(
