@@ -1,9 +1,42 @@
-import type { VirtualDriverDevice } from "../../../driver-api/index.js";
+import type { DriverDevice, VirtualDriverDevice, VirtualSpec } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
 import type { TcpProbe } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
+import { Docker } from "./docker.js";
+import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import { LIBRARY_PROFILES } from "../profiles/index.js";
+
+const PORT_FIRST = 5700;
+const PORT_LAST = 5799;
+const ADB_TIMEOUT_MS = 10_000;
+const BOOT_POLL_MS = 1_000;
+
+/** why: what provision stores in the registry (S3) and every later verb reads back, never the engine. */
+export interface RedroidDriverData {
+  readonly container: string;
+  readonly image: string;
+  readonly port: number;
+  readonly serial: string;
+}
+
+function dataOf(device: DriverDevice): RedroidDriverData {
+  return device.driverData as RedroidDriverData;
+}
+
+function screenOf(model: string): { width: string; height: string; dpi: string } {
+  const lowered = model.toLowerCase();
+  const profile = LIBRARY_PROFILES.find((candidate) =>
+    candidate.names.some((name) => name.toLowerCase() === lowered),
+  );
+  const hardware = profile?.hardware ?? {};
+  return {
+    dpi: hardware["hw.lcd.density"] ?? "",
+    height: hardware["hw.lcd.height"] ?? "",
+    width: hardware["hw.lcd.width"] ?? "",
+  };
+}
 
 export interface RedroidBackendOptions {
   readonly adb: string;
@@ -22,8 +55,74 @@ function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
 
-export function createRedroidBackend(_options: RedroidBackendOptions): AndroidBackend {
-  const empty: VirtualDriverDevice = { address: "", deviceId: "", driverData: {}, physical: false };
+export function createRedroidBackend(options: RedroidBackendOptions): AndroidBackend {
+  const docker = new Docker({
+    baseEnv: options.baseEnv,
+    context: options.docker.context,
+    host: options.docker.host,
+    processRunner: options.processRunner,
+  });
+  const adbEnv = (): NodeJS.ProcessEnv => ({
+    ...options.baseEnv,
+    ANDROID_ADB_SERVER_PORT: String(options.adbServerPort),
+  });
+  const adb = async (args: readonly string[]) =>
+    await options.processRunner.run(options.adb, args, {
+      env: adbEnv(),
+      timeoutMs: ADB_TIMEOUT_MS,
+    });
+  const sleep = async (ms: number): Promise<void> =>
+    new Promise((resolve) => options.clock.setTimer(ms, resolve));
+
+  async function freePort(): Promise<number> {
+    const held = new Set((await docker.listAll()).map((row) => row.port));
+    for (let port = PORT_FIRST; port <= PORT_LAST; port += 1) {
+      if (!held.has(port) && !(await options.tcpProbe.isListening(port))) return port;
+    }
+    throw new Error(`No free Redroid port in ${PORT_FIRST}-${PORT_LAST}`);
+  }
+
+  async function provision(spec: VirtualSpec): Promise<VirtualDriverDevice> {
+    const deviceId = options.idGenerator.generate();
+    const port = await freePort();
+    const container = `simlock-${options.instanceId.slice(0, 8)}-${deviceId}`;
+    const image = `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[spec.osVersion] ?? ""}`;
+    const screen = screenOf(spec.model);
+    await docker.run([
+      "create",
+      "--name",
+      container,
+      "--privileged",
+      "--label",
+      `simlock.instance=${options.instanceId}`,
+      "--label",
+      "simlock.backend=redroid",
+      "--label",
+      `simlock.device=${deviceId}`,
+      "--label",
+      `simlock.port=${port}`,
+      "-p",
+      `127.0.0.1:${port}:5555`,
+      image,
+      `androidboot.redroid_width=${screen.width}`,
+      `androidboot.redroid_height=${screen.height}`,
+      `androidboot.redroid_dpi=${screen.dpi}`,
+    ]);
+    const data: RedroidDriverData = { container, image, port, serial: `127.0.0.1:${port}` };
+    return { address: data.serial, deviceId, driverData: data, physical: false };
+  }
+
+  async function makeReady(device: VirtualDriverDevice): Promise<VirtualDriverDevice> {
+    const data = dataOf(device);
+    await docker.run(["start", data.container]);
+    for (;;) {
+      await adb(["connect", data.serial]);
+      const boot = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
+      if (boot.stdout.trim() === "1") break;
+      await sleep(BOOT_POLL_MS);
+    }
+    return { ...device, address: data.serial };
+  }
   return {
     destroy: async () => unbuilt("destroy"),
     destroySource: async () => unbuilt("destroySource"),
@@ -32,9 +131,9 @@ export function createRedroidBackend(_options: RedroidBackendOptions): AndroidBa
     listCatalog: async () => unbuilt("listCatalog"),
     listManaged: async () => unbuilt("listManaged"),
     listSources: async () => [],
-    makeReady: async () => empty,
+    makeReady,
     passthrough: async () => unbuilt("passthrough"),
-    provision: async () => empty,
+    provision,
     resolveSpec: async () => unbuilt("resolveSpec"),
     saveSource: async () => unbuilt("saveSource"),
     shutdown: async () => unbuilt("shutdown"),

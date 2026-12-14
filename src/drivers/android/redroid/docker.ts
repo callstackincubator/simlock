@@ -1,0 +1,64 @@
+import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
+
+const DOCKER_TIMEOUT_MS = 60_000;
+
+/** why: I7: one row per container, the same for the port allocator and the device listing. */
+export const CONTAINER_LIST_FORMAT =
+  '{{.Names}} {{.State}} {{.Label "simlock.device"}} {{.Label "simlock.port"}}';
+
+export interface ContainerRow {
+  readonly name: string;
+  readonly state: string;
+  readonly deviceId: string;
+  readonly port: number;
+}
+
+export interface DockerOptions {
+  readonly baseEnv: Readonly<Record<string, string | undefined>>;
+  readonly context?: string | undefined;
+  readonly host?: string | undefined;
+  readonly processRunner: ProcessRunner;
+}
+
+/** why: every docker call goes through the process port, aimed at the operator's engine (`--context`, or `DOCKER_HOST`). */
+export class Docker {
+  readonly #options: DockerOptions;
+
+  constructor(options: DockerOptions) {
+    this.#options = options;
+  }
+
+  async run(args: readonly string[]): Promise<ProcessResult> {
+    const { baseEnv, context, host, processRunner } = this.#options;
+    return await processRunner.run(
+      "docker",
+      context === undefined ? args : ["--context", context, ...args],
+      {
+        env: host === undefined ? { ...baseEnv } : { ...baseEnv, DOCKER_HOST: host },
+        timeoutMs: DOCKER_TIMEOUT_MS,
+      },
+    );
+  }
+
+  /** why: the containers of every instance on this engine, so a port another instance holds is never handed out twice. */
+  async listAll(): Promise<readonly ContainerRow[]> {
+    const result = await this.run([
+      "ps",
+      "-a",
+      "--filter",
+      "label=simlock.backend=redroid",
+      "--format",
+      CONTAINER_LIST_FORMAT,
+    ]);
+    return result.stdout
+      .split("\n")
+      .map((line) => line.trim().split(" "))
+      .filter((fields) => fields.length === 4)
+      .map(([name = "", state = "", deviceId = "", port = ""]) => ({
+        deviceId,
+        name,
+        port: Number(port),
+        state,
+      }));
+  }
+}
