@@ -770,6 +770,11 @@ export class FakeDriver implements Driver {
     return readPhysical(device, id);
   }
 
+  /** why: the one backend this fake was given, as a driver of several would answer; none when it has none. */
+  backends(): readonly string[] {
+    return this.#backend === undefined ? [] : [this.#backend];
+  }
+
   async listCatalog(): Promise<DriverCatalogEntry> {
     await this.#beforeCall("listCatalog");
     const runtimes = [...this.#availableOsVersions].sort(compareVersions);

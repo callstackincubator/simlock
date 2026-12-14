@@ -486,6 +486,14 @@ describe("AndroidDriver defaultModels", () => {
   });
 });
 
+describe("AndroidDriver backends", () => {
+  it("runs the emulator backend alone", async () => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    expect(driver.backends()).toEqual(["avd"]);
+  });
+});
+
 describe("AndroidDriver custom profile fit from devices.xml", () => {
   it("resolveSpec with --os 30 and provision refuse a custom profile whose api-level is 31-", async () => {
     const images: readonly FitImage[] = [

@@ -29,6 +29,8 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
   readonly defaultTag?: true;
@@ -392,8 +394,15 @@ export interface Driver {
   listPresentPhysical(enrolled: readonly EnrolledPhysical[]): Promise<readonly PresentPhysical[]>;
   /** why: a read made beyond enrolled IDs; canonical IDs of the phones on USB in any state, sorted, no duplicates, and a throw (never an empty list) when the platform cannot be read. */
   listAttachedPhysical(): Promise<readonly string[]>;
-  /** why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. */
-  listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry>;
+  /**
+   * why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. `backend` answers that backend's own entry; without it a driver of several backends answers the merged one.
+   */
+  listCatalog(options?: {
+    readonly fresh?: boolean;
+    readonly backend?: string;
+  }): Promise<DriverCatalogEntry>;
+  /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
+  backends?(): readonly string[];
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,

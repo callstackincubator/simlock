@@ -257,9 +257,14 @@ export class DriverCatalog {
     return this.get(request.platform).resolveSpec(request);
   }
 
+  /** why: the running backends of a platform's driver, in order; none for a platform with no driver or one way to make devices. */
+  backends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.backends?.() ?? [];
+  }
+
   async listCatalog(
     platform?: Platform,
-    options?: { readonly fresh?: boolean },
+    options?: { readonly fresh?: boolean; readonly backend?: string },
   ): Promise<readonly PlatformCatalog[]> {
     const listed = await Promise.all(
       this.select(platform).map(async (driver): Promise<PlatformCatalog | undefined> => {

@@ -201,6 +201,22 @@ describe("DriverCatalog", () => {
     ).resolves.toEqual({ physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" });
   });
 
+  it("answers a platform's running backends from its driver, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
+    const clock = new FakeClock();
+    const android = new FakeDriver({ backend: "avd", clock, platform: "android" });
+    const ios = new FakeDriver({ clock, platform: "ios" });
+    const listed = vi.spyOn(android, "listCatalog");
+    const catalog = new DriverCatalog([android, ios]);
+
+    expect(catalog.backends("android")).toEqual(["avd"]);
+    expect(catalog.backends("ios")).toEqual([]);
+    expect(new DriverCatalog([ios]).backends("android")).toEqual([]);
+
+    await catalog.listCatalog("android", { backend: "avd" });
+
+    expect(listed).toHaveBeenCalledWith({ backend: "avd" });
+  });
+
   it("retains NoDriverError-compatible platform, name, and message", () => {
     const catalog = new DriverCatalog([]);
 
