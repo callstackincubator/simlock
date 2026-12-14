@@ -130,6 +130,8 @@ export class WorkerLink {
   #client: GatewayWorkerClient | undefined;
   #unsubscribeEvents: (() => Promise<void>) | undefined;
   #closed = false;
+  /** why: ADR 0109 §3: live pushes since the subscribe was sent, until the catch-up ends; `undefined` once it has. */
+  #held: RelayedEnvelope[] | undefined;
   #refreshing = false;
   #queuedRefresh: QueuedRefresh | undefined;
   /** why: P1/C-1: consecutive `status.get` timeouts, reset to 0 the instant any `status.get` answers
@@ -249,11 +251,15 @@ export class WorkerLink {
     // refresh is in flight then queues another one, instead of falling in a gap between the
     // two calls. It costs one extra `status.get` per connect, which is the cheapest call the
     // worker has.
+    this.#held = [];
     const subscription = client.subscribeEvents((push) => {
-      this.#onWorkerEvent(push.event);
+      if (this.#held === undefined) this.#onWorkerEvent(push.event);
+      else this.#held.push(push.event);
     });
+    let subscribed = false;
     try {
       this.#unsubscribeEvents = await this.#withTimeout(subscription, "events.subscribe");
+      subscribed = true;
     } catch (error: unknown) {
       // why: H4: a `WorkerCallTimeoutError` here is not a refusal -- the worker was never asked and
       // said no, its answer just did not arrive within `WORKER_CALL_TIMEOUT_MS`. Logging it as
@@ -272,7 +278,7 @@ export class WorkerLink {
         void subscription.then(
           (unsubscribe) => {
             this.#unsubscribeEvents = unsubscribe;
-            void this.refresh();
+            void this.#catchUpAndRelease(client).then(() => this.refresh());
           },
           () => undefined,
         );
@@ -285,10 +291,24 @@ export class WorkerLink {
           workerId: this.workerId,
           message: errorMessage(error),
         });
+        this.#releaseHeld(new Set());
       }
     }
-    await this.#catchUp(client);
+    if (subscribed) await this.#catchUpAndRelease(client);
     await this.refresh({ includeCatalog: true });
+  }
+
+  /** why: ADR 0109 §3: the pushes held since the subscribe go out after the catch-up, so a newer fact never lands before an older one. */
+  async #catchUpAndRelease(client: GatewayWorkerClient): Promise<void> {
+    this.#releaseHeld(await this.#catchUp(client));
+  }
+
+  #releaseHeld(caughtUp: ReadonlySet<string>): void {
+    const held = this.#held ?? [];
+    this.#held = undefined;
+    for (const envelope of held) {
+      if (!caughtUp.has(envelope.id)) this.#onWorkerEvent(envelope);
+    }
   }
 
   /**
@@ -296,9 +316,9 @@ export class WorkerLink {
    * from the worker's own history, back to the newest one this gateway relayed from it, and
    * republished oldest first through the same relay as a live event.
    */
-  async #catchUp(client: GatewayWorkerClient): Promise<void> {
+  async #catchUp(client: GatewayWorkerClient): Promise<ReadonlySet<string>> {
     const cursor = await this.options.relayCursors?.read(this.workerId);
-    if (cursor === undefined) return;
+    if (cursor === undefined) return new Set();
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
     for (;;) {
@@ -319,7 +339,9 @@ export class WorkerLink {
       if (reached || oldest === undefined) break;
       beforeId = oldest.id;
     }
-    for (const envelope of missed.flat()) this.#relay(envelope);
+    const caughtUp = missed.flat();
+    for (const envelope of caughtUp) this.#relay(envelope);
+    return new Set(caughtUp.map((envelope) => envelope.id));
   }
 
   /**
