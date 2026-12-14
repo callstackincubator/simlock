@@ -7,7 +7,7 @@ import { fitHostFacts, fitHostLoad } from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
-import { type Config, driverConfig } from "../core/config/index.js";
+import { type BackendDefinition, type Config, driverConfig } from "../core/config/index.js";
 import {
   type ModelPreferences,
   type ServiceCheck,
@@ -79,8 +79,8 @@ import { wakingQueueAfter } from "./enrollment-wake.js";
 import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
-import { discoverDrivers } from "./driver-discovery.js";
-import { driversWithDefaults } from "../driver-registry/index.js";
+import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
+import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -292,7 +292,12 @@ export async function composeWorker(
     timeoutMs: config.downloads.timeoutMs,
   });
   const modelPreferences = modelPreferenceWiring(config, drivers);
+  const listedBackends = new Set(listedAndroidBackends(config.android.virtualDevices));
   const core = createCore({
+    backendBytesPerDevice: backendRamFigures(
+      backendDefinitions.filter((definition) => listedBackends.has(definition.id)),
+      config.android,
+    ),
     ...(memoryPressure === undefined
       ? {}
       : {
@@ -919,5 +924,19 @@ export function processRunnerFor(
 function deviceRoots(drivers: readonly Driver[]): string[] {
   return drivers.flatMap((driver) =>
     "deviceRoot" in driver && typeof driver.deviceRoot === "string" ? [driver.deviceRoot] : [],
+  );
+}
+
+/** why: ADR 0102 §1: the bytes one device of each backend takes, for the resource capacity strategy. */
+export function backendRamFigures(
+  definitions: readonly BackendDefinition[],
+  settings: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, number>> {
+  return Object.fromEntries(
+    definitions.flatMap((definition) =>
+      definition.bytesPerDevice === undefined
+        ? []
+        : [[definition.id, definition.bytesPerDevice(settings)]],
+    ),
   );
 }

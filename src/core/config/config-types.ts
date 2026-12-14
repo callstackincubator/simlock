@@ -317,6 +317,8 @@ export interface BackendDefinition {
   readonly id: string;
   /** why: whether a lease request may name an image tag on this backend (`avd` only). */
   readonly imageTags: boolean;
+  /** why: ADR 0102 §1: the RAM one device of this backend takes, read from the worker's `android.*` settings, so the resource strategy counts a backend's devices at its own size; a backend that quotes none is counted at the platform's. */
+  readonly bytesPerDevice?: (settings: Readonly<Record<string, unknown>>) => number;
 }
 
 export interface ModuleConfigEntry {

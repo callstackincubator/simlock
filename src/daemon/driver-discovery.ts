@@ -451,7 +451,10 @@ async function discoverAndroidDriver(
   }
 }
 
-function listedBackends(virtualDevices: boolean | readonly string[] = true): readonly string[] {
+/** why: `android.virtualDevices` as the ids it lists in routing order: `true` is `["avd"]`, `false` none. */
+export function listedAndroidBackends(
+  virtualDevices: boolean | readonly string[] = true,
+): readonly string[] {
   if (typeof virtualDevices === "boolean") return virtualDevices ? [AVD_BACKEND] : [];
   return virtualDevices;
 }
@@ -468,7 +471,7 @@ async function startAndroidBackends(
   const factories = options.androidBackendFactories ?? androidBackendFactories;
   const running: AndroidBackendEntry[] = [];
   const rejections: BackendRejection[] = [];
-  for (const id of listedBackends(options.androidVirtualDevices)) {
+  for (const id of listedAndroidBackends(options.androidVirtualDevices)) {
     const factory = factories.find((candidate) => candidate.id === id);
     if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
     try {
