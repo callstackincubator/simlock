@@ -4,6 +4,7 @@ import {
   type DriverComponent,
   type InstalledComponent,
   removeListedComponent,
+  RuntimeMissingError,
 } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
@@ -19,9 +20,14 @@ export function isRedroidComponent(component: string): boolean {
   return component.startsWith(COMPONENT_PREFIX);
 }
 
-/** why: I12: the component that supplies an API level's image, `undefined` for a level simlock has no image of. */
-export function redroidComponentOf(level: string): string | undefined {
-  return REDROID_IMAGE_TAGS[level] === undefined ? undefined : COMPONENT_PREFIX + level;
+/** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
+export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
+  const known = level !== undefined && REDROID_IMAGE_TAGS[level] !== undefined;
+  return new RuntimeMissingError(
+    "android",
+    level ?? "",
+    known ? { component: COMPONENT_PREFIX + level } : undefined,
+  );
 }
 
 /** why: I12: the refusal for an id no worker serves, naming the ids it does (`known: none` when the engine is not running, so nothing is served). */

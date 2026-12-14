@@ -24,10 +24,10 @@ import { createRedroidComponents } from "./components.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 
-export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
+export { REDROID_IMAGE_TAGS };
 export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
 export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
-import { redroidComponentOf } from "./components.js";
+import { missingRedroidImage } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -223,13 +223,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     const levels = await installedLevels();
     const level = request.osVersion ?? levels.at(-1);
     if (level === undefined || !levels.includes(level)) {
-      // why: B21: a level simlock has an image of is a missing component a download can supply.
-      const component = level === undefined ? undefined : redroidComponentOf(level);
-      throw new RuntimeMissingError(
-        "android",
-        level ?? "",
-        component === undefined ? undefined : { component },
-      );
+      throw missingRedroidImage(level);
     }
     return {
       backend: "redroid",
