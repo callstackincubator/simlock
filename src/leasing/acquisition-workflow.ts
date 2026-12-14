@@ -58,7 +58,7 @@ export type AcquisitionWorkflowOptions = Pick<
   readonly outcomes: WaiterOutcomes;
 };
 
-/** why: the two ways a ready device is prepared under a `boot` claim differ only in these words and the grant kind, so `rebootReady` picks one set once. */
+/** why: the log text, step names and grant kind of the two ways a ready device is prepared under a `boot` claim, so `rebootReady` picks one set once. */
 const REBOOT_STEP = {
   noun: "Reboot",
   logMessage: "rebooting a warm device for a waiter failed",
@@ -549,7 +549,12 @@ export class AcquisitionWorkflow {
       handoff = ready;
     } catch (error: unknown) {
       this.options.outcomes.logFailure(step.logMessage, waiter, device, step.failedStep, error);
-      const retired = await this.destroyFailedBoot(waiter, device, "shutdown");
+      const retired = await this.destroyFailedBoot(
+        waiter,
+        device,
+        "shutdown",
+        restart ? "boot" : "be confirmed",
+      );
       // why: a confirmation that fails provisioned nothing for the request, and each failure that retires its device ends the plans, so it does not count toward `PROVISION_FAILED`; a reboot counts (ADR 0066 §3), and so does a confirmation whose device stayed `ready` (a failed registry write), which would be confirmed again forever.
       await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
@@ -588,6 +593,7 @@ export class AcquisitionWorkflow {
     waiter: AcquisitionWaiter,
     device: VirtualDevice,
     state: VirtualDevice["state"],
+    failedAt: "boot" | "be confirmed" = "boot",
   ): Promise<boolean> {
     let destroyed = true;
     let retired = false;
@@ -596,7 +602,7 @@ export class AcquisitionWorkflow {
         (await this.options.lifecycle.destroy(device, "lease-engine", "cleanup")) !== undefined;
     } catch (destroyError: unknown) {
       this.options.outcomes.logFailure(
-        "destroying a device that failed to boot failed",
+        `destroying a device that failed to ${failedAt} failed`,
         waiter,
         device,
         "destroy",
@@ -623,7 +629,7 @@ export class AcquisitionWorkflow {
         }
       } catch (quarantineError: unknown) {
         this.options.outcomes.logFailure(
-          "quarantining a device that failed to boot and to be destroyed failed",
+          `quarantining a device that failed to ${failedAt} and to be destroyed failed`,
           waiter,
           device,
           "quarantine",
