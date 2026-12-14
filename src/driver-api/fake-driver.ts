@@ -241,6 +241,7 @@ export class FakeDriver implements Driver {
   readonly #knownModels: Set<string> | undefined;
   readonly #modelRuntimes: FakeDriverOptions["modelRuntimes"];
   readonly #tagOnlyRuntimes: FakeDriverOptions["tagOnlyRuntimes"];
+  readonly #servesNothing: boolean;
   readonly #modelAliases: FakeDriverOptions["modelAliases"];
   readonly #modelClasses: FakeDriverOptions["modelClasses"];
   readonly #images: FakeDriverOptions["images"];
@@ -292,6 +293,7 @@ export class FakeDriver implements Driver {
     this.#knownModels = setOf(options.knownModels);
     this.#modelRuntimes = options.modelRuntimes;
     this.#tagOnlyRuntimes = options.tagOnlyRuntimes;
+    this.#servesNothing = options.servesNothing === true;
     this.#modelAliases = options.modelAliases;
     this.#modelClasses = options.modelClasses;
     this.#defaultModels = options.defaultModels;
@@ -372,6 +374,7 @@ export class FakeDriver implements Driver {
     const backendFake = this.#backendFor(request.backend);
     if (backendFake !== undefined) return backendFake.resolveSpec(request);
     this.#assertMatchingPlatform(request.platform);
+    if (this.#servesNothing) throw new RuntimeMissingError(this.platform, "unserved");
 
     if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
       throw new UnknownModelError(this.platform, request.model);
@@ -384,7 +387,7 @@ export class FakeDriver implements Driver {
 
     const osVersion =
       request.imageTag === undefined
-        ? this.#resolveOsVersion(request.osVersion)
+        ? this.#resolveUntaggedOsVersion(request)
         : this.#resolveTaggedOsVersion(request.osVersion, request.imageTag);
 
     return {
@@ -421,6 +424,28 @@ export class FakeDriver implements Driver {
       throw new RuntimeMissingError(this.platform, osVersion, { component: osVersion });
     }
     return osVersion;
+  }
+
+  /** why: ADR 0118: a request naming no tag never takes a level its catalog lists as tag-only for the model: no level is a refusal naming no component, an exact one a refusal a download of that level fixes. */
+  #resolveUntaggedOsVersion(request: ExactDeviceRequest): string {
+    const tagOnly = Object.hasOwn(this.#tagOnlyRuntimes ?? {}, request.model)
+      ? (this.#tagOnlyRuntimes?.[request.model] ?? [])
+      : [];
+    if (request.osVersion !== undefined) {
+      if (tagOnly.includes(request.osVersion)) {
+        throw new RuntimeMissingError(this.platform, request.osVersion, {
+          component: request.osVersion,
+        });
+      }
+      return this.#resolveOsVersion(request.osVersion);
+    }
+    const usable = newestVersion(
+      new Set([...this.#availableOsVersions].filter((level) => !tagOnly.includes(level))),
+    );
+    if (usable === undefined && tagOnly.length > 0) {
+      throw new RuntimeMissingError(this.platform, "default");
+    }
+    return this.#resolveOsVersion(usable);
   }
 
   #resolveTaggedOsVersion(requested: string | undefined, imageTag: string): string {
