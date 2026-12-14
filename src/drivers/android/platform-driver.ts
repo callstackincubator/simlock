@@ -9,6 +9,7 @@ import {
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
+import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import type { AndroidBackend, AndroidPlatformDriverOptions } from "./backend.js";
 
 /**
@@ -45,13 +46,13 @@ export function createAndroidPlatformDriver(options: AndroidPlatformDriverOption
       if (catalogOptions?.backend !== undefined) {
         return backendOf(catalogOptions.backend).listCatalog(catalogOptions);
       }
-      if (options.backends.length === 0) return phones.listCatalog(catalogOptions);
+      if (options.backends.length === 0) return PHONES_ONLY_CATALOG;
       const settled = await Promise.allSettled(
         options.backends.map((entry) => entry.backend.listCatalog(catalogOptions)),
       );
       const answered = settled.filter((result) => result.status === "fulfilled");
       if (answered.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
-      return answered[0]!.value;
+      return mergeBackendCatalogs(answered.map((result) => result.value));
     },
     listManaged: async (): Promise<DriverReality> => {
       const settled = await Promise.allSettled(
