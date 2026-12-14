@@ -1,7 +1,9 @@
 import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
-const DOCKER_TIMEOUT_MS: Readonly<Record<string, number>> = {
+type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "start" | "stop";
+
+const DOCKER_TIMEOUT_MS: Readonly<Record<DockerVerb, number>> = {
   create: 30_000,
   image: 30_000,
   info: 10_000,
@@ -38,14 +40,14 @@ export class Docker {
     this.#options = options;
   }
 
-  async run(args: readonly string[]): Promise<ProcessResult> {
+  async run(args: readonly [DockerVerb, ...string[]]): Promise<ProcessResult> {
     const { baseEnv, context, host, processRunner } = this.#options;
     return await processRunner.run(
       "docker",
       context === undefined ? args : ["--context", context, ...args],
       {
         env: host === undefined ? { ...baseEnv } : { ...baseEnv, DOCKER_HOST: host },
-        timeoutMs: DOCKER_TIMEOUT_MS[args[0] ?? ""] ?? 30_000,
+        timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
       },
     );
   }

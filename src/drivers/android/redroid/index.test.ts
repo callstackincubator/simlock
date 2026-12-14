@@ -325,6 +325,13 @@ describe("a Redroid port is taken only when nothing holds it", () => {
     const attempts = [
       { held: [], listening: [5700], expected: 5701 },
       {
+        held: Array.from({ length: 99 }, (_, index) =>
+          psRow(`simlock-ffffffff-${index}`, 5700 + index),
+        ),
+        listening: [],
+        expected: 5799,
+      },
+      {
         held: [psRow("simlock-ffffffff-x", 5700), psRow("simlock-ffffffff-y", 5701)],
         listening: [5702],
         expected: 5703,
