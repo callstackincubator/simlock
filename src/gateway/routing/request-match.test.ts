@@ -250,6 +250,79 @@ describe("matchRequest", () => {
   });
 });
 
+describe("a level only an image tag can reach", () => {
+  const specOf = (osVersion: string, imageTag?: string) =>
+    ({
+      model: "Pixel 9",
+      osVersion,
+      physical: false,
+      platform: "android",
+      ...(imageTag === undefined ? {} : { imageTag }),
+    }) as const;
+  const TAG_ONLY = {
+    images: [
+      { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
+      { abi: "arm64-v8a", runtime: "36", tag: "aosp_atd" },
+    ],
+    modelRuntimes: { "Pixel 9": ["35", "36"] },
+    models: ["Pixel 9"],
+    platform: "android" as const,
+    runtimes: ["35", "36"],
+    tagOnlyRuntimes: { "Pixel 9": ["36"] },
+  };
+  const request = { model: "Pixel 9", platform: "android" as const };
+  const host = { arch: "arm64", os: "darwin", osVersion: "15", tools: [] };
+  const baseline = {
+    mode: "full" as const,
+    model: "Pixel 9",
+    name: "checkout",
+    osVersion: "36",
+    platform: "android" as const,
+    savedAt: "2026-11-02T13:10:00Z",
+    version: 1,
+  };
+
+  it("matches an untagged request by the levels it can use, or by the worker's default tag", () => {
+    const view = worker(TAG_ONLY);
+    const { tagOnlyRuntimes: _none, ...unlisted } = TAG_ONLY;
+    const onlyAtd = {
+      ...TAG_ONLY,
+      images: [{ abi: "arm64-v8a", runtime: "36", tag: "aosp_atd" }],
+      modelRuntimes: { "Pixel 9": ["36"] },
+      runtimes: ["36"],
+    };
+    const defaulted = { ...onlyAtd, defaultImageTag: "aosp_atd" };
+    const otherCpu = { ...defaulted, images: [{ abi: "x86_64", runtime: "36", tag: "aosp_atd" }] };
+    const hosted = (entry: typeof onlyAtd) => ({ ...worker(entry), host });
+
+    expect(matchRequest(view, { ...request, osVersion: "35" })).toBe("Pixel 9");
+    expect(matchRequest(view, { ...request, osVersion: "36" })).toBeUndefined();
+    expect(matchRequest(view, request)).toBe("Pixel 9");
+    expect(matchRequest(view, { ...request, imageTag: "aosp_atd", osVersion: "36" })).toBe(
+      "Pixel 9",
+    );
+    expect(matchRequest(worker(unlisted), { ...request, osVersion: "36" })).toBe("Pixel 9");
+    expect(matchRequest(hosted(onlyAtd), request)).toBeUndefined();
+    expect(matchRequest(hosted(defaulted), request)).toBe("Pixel 9");
+    expect(matchRequest(hosted(otherCpu), request)).toBeUndefined();
+    expect(
+      matchRequest(
+        { ...view, baselines: [baseline] },
+        { baseline: "checkout", platform: "android" },
+      ),
+    ).toBe("Pixel 9");
+
+    const fitOf = (on: WorkerView) => {
+      const fit = deviceFit(on, request);
+      if (fit === undefined) throw new Error("expected the worker to serve the request");
+      return fit;
+    };
+    expect(fitOf(view)(specOf("35"))).toBe(true);
+    expect(fitOf(view)(specOf("36", "aosp_atd"))).toBe(false);
+    expect(fitOf(hosted(defaulted))(specOf("36", "aosp_atd"))).toBe(true);
+  });
+});
+
 describe("deviceFit: the runtime a model with no OS is expected to get", () => {
   const specOf = (platform: "android" | "ios", model: string, osVersion: string) =>
     ({ model, osVersion, physical: false, platform }) as const;
