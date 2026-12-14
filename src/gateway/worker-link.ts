@@ -321,8 +321,12 @@ export class WorkerLink {
     if (cursor === undefined) return new Set();
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
-    let failure: unknown;
-    for (;;) {
+    let gap: { readonly reason: CatchUpGap; readonly failure?: unknown } | undefined;
+    for (let calls = 0; ; calls += 1) {
+      if (calls === CATCH_UP_MAX_PAGES) {
+        gap = { reason: "page-cap" };
+        break;
+      }
       let page: readonly RelayedEnvelope[];
       try {
         page = await this.#withTimeout(
@@ -333,7 +337,7 @@ export class WorkerLink {
           "events.replay",
         );
       } catch (error: unknown) {
-        failure = error;
+        gap = { reason: "failed", failure: error };
         break;
       }
       // why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it.
@@ -342,20 +346,24 @@ export class WorkerLink {
       const newerAt = page.findIndex((envelope) => envelope.timestamp >= cursor.timestamp);
       const from = idAt >= 0 ? idAt + 1 : newerAt < 0 ? page.length : newerAt;
       missed.unshift(page.slice(from));
+      if (reached) break;
       const oldest = page[0];
-      if (reached || oldest === undefined) break;
+      if (oldest === undefined || page.length < CATCH_UP_PAGE_LIMIT) {
+        gap = { reason: "history-start" };
+        break;
+      }
       beforeId = oldest.id;
     }
     const caughtUp = missed.flat();
     for (const envelope of caughtUp) this.#relay(envelope);
-    if (failure !== undefined)
+    if (gap !== undefined)
       this.#logger.warn(
         "Could not catch up every event a worker emitted while away; earlier ones are lost",
         {
           workerId: this.workerId,
-          reason: "failed",
+          reason: gap.reason,
           caughtUp: caughtUp.length,
-          message: errorMessage(failure),
+          ...(gap.failure === undefined ? {} : { message: errorMessage(gap.failure) }),
         },
       );
     return new Set(caughtUp.map((envelope) => envelope.id));
@@ -711,6 +719,11 @@ interface RelayedEnvelope {
   readonly payload?: unknown;
   readonly module: string;
 }
+
+type CatchUpGap = "page-cap" | "history-start" | "failed";
+
+/** why: ADR 0109 §7: at most 40 pages of 500 per connect, so a long outage cannot keep the gateway reading one worker. */
+const CATCH_UP_MAX_PAGES = 40;
 
 /** why: the most one `events.replay` answers (`eventsPageQuery`'s bound). */
 const CATCH_UP_PAGE_LIMIT = 500;
