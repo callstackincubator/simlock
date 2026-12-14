@@ -528,14 +528,20 @@ export class AcquisitionWorkflow {
         restart,
         needsOption(waiter).needs,
       );
-      if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
+      if (ready === undefined) {
+        throw new Error(
+          `${restart ? "Reboot" : "Confirmation"} target is no longer safe: ${device.id}`,
+        );
+      }
       handoff = ready;
     } catch (error: unknown) {
       this.options.outcomes.logFailure(
-        "rebooting a warm device for a waiter failed",
+        restart
+          ? "rebooting a warm device for a waiter failed"
+          : "confirming a warm device for a waiter failed",
         waiter,
         device,
-        "reboot",
+        restart ? "reboot" : "confirm",
         error,
       );
       const retired = await this.destroyFailedBoot(waiter, device, "shutdown");
