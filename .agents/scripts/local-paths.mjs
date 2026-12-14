@@ -2,7 +2,7 @@
 // request is public, and such a path names a machine's folders and often its user.
 //
 // `localPaths(text)`: every absolute local path in it, as `{ path, at, oneName }`; `oneName` says
-// it is one name in `/tmp` or `/var/tmp` and no more. `withoutLocalPaths(value, projects)`: the text, or every text
+// it is one name in `/tmp` or `/var/tmp` and no more. `withoutLocalPaths(value, projects, own)`: the text, or every text
 // in an object or array, with each local path rewritten: inside one of the `projects` folders
 // (default `projectDirs()`, this checkout and every worktree of its clone), or inside a folder
 // worktree.sh made and has removed since, it becomes relative to that folder; a home folder
@@ -10,11 +10,11 @@
 //
 // A local path lies under a home folder (`/Users/<name>`, `/home/<name>`, `/root`), a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`, each also under
 // `/private`), `/Volumes`, a Windows drive (also as Git Bash
-// writes one, `/d/<folder>/...`) or a network share; withoutLocalPaths also takes this machine's own
-// home and temporary folders, wherever they are. Not one of them: `~/...`; a path that is the same
+// writes one, `/d/<folder>/...`) or a network share; withoutLocalPaths also takes `own`,
+// this machine's home and temporary folders unless a test gives others, wherever they are. Not one of them: `~/...`; a path that is the same
 // on every machine (`/usr/bin`, `/opt`, `C:\Windows`, `C:\Program Files`); one whose changing part
 // is a placeholder (`/Users/<user>/...`, `C:\...`, `/Users/me/...`), or a GitHub runner's
-// (`/home/runner/...`); a web address; a device's `/data/local/tmp`.
+// (`/home/runner/...`, unless `own` holds it); a web address; a device's `/data/local/tmp`.
 import { spawnSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 
@@ -92,16 +92,16 @@ function folder(dir) {
   return [start, ...rest.map(escaped)].join(SEP);
 }
 
-function fileName(found) {
+function fileName(found, home) {
   // why: the mark that ends a sentence is no part of the name, and a home folder's `~` is compared
   // without it.
   const path = found.replace(END_MARK, "");
-  return `${shortened(path)}${found.slice(path.length)}`;
+  return `${shortened(path, home)}${found.slice(path.length)}`;
 }
 
-function shortened(path) {
+function shortened(path, home) {
   const end = /[\\/]$/.test(path) ? "/" : "";
-  const own = parts(homedir()).join("/") === parts(path).join("/");
+  const own = parts(home).join("/") === parts(path).join("/");
   if (own || (HOME.test(path) && parts(path.replace(HOME, "")).length === 1)) return `~${end}`;
   const inside = WORKTREE.exec(path);
   if (inside !== null) return inside[1];
@@ -109,7 +109,7 @@ function shortened(path) {
   return `${SLUG.test(last) ? "<folder>" : last}${end}`;
 }
 
-function rewriter(projects) {
+function rewriter(projects, [home, temporary]) {
   const folders = projects
     .toSorted((a, b) => b.length - a.length)
     .map(folder)
@@ -120,15 +120,15 @@ function rewriter(projects) {
     folders.length === 0
       ? null
       : new RegExp(`(?:file://)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
-  const own = [homedir(), tmpdir()].map(folder).filter((f) => f !== null);
+  const own = [home, temporary].map(folder).filter((f) => f !== null);
   const known = new RegExp(
     `(?:file://)?(?:${own.join("|") || "(?!)"})${END}(?:${SEP}${CHAR}*)?`,
     "g",
   );
   return (text) =>
     (inProject === null ? text : text.replace(inProject, (_, slash) => (slash ? "" : ".")))
-      .replace(known, fileName)
-      .replace(new RegExp(PATH, "g"), (path) => (named(path) ? fileName(path) : path));
+      .replace(known, (path) => fileName(path, home))
+      .replace(new RegExp(PATH, "g"), (path) => (named(path) ? fileName(path, home) : path));
 }
 
 function mapped(value, rewrite) {
@@ -138,8 +138,8 @@ function mapped(value, rewrite) {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapped(v, rewrite)]));
 }
 
-export function withoutLocalPaths(value, projects = projectDirs()) {
-  return mapped(value, rewriter(projects));
+export function withoutLocalPaths(value, projects = projectDirs(), own = [homedir(), tmpdir()]) {
+  return mapped(value, rewriter(projects, own));
 }
 
 export function projectDirs() {

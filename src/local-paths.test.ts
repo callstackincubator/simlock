@@ -1,6 +1,3 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
 // @ts-expect-error why: a plain script with no types
@@ -15,6 +12,9 @@ describe("local-paths.mjs", () => {
     "/private/tmp/wt/one",
     "D:/dev/simlock",
   ];
+  // why: the result must not depend on the machine the test runs on, whose home may be one of the
+  // paths below (`/home/runner` in CI).
+  const OWN = ["/srv/homes/kim", "/scratch/kim"];
 
   it.each([
     ["in the checkout", "at /Users/jane/simlock/src/a.ts:12.", "at src/a.ts:12."],
@@ -58,7 +58,7 @@ describe("local-paths.mjs", () => {
     ["a home folder that ends a sentence", "is /Users/jane. In /home/jane: two", "is ~. In ~: two"],
     [
       "this machine's home at a sentence's end",
-      `is ${homedir()}. In ${homedir()}: two`,
+      "is /srv/homes/kim. In /srv/homes/kim: two",
       "is ~. In ~: two",
     ],
     ["a Windows home with an initial", "C:\\Users\\J. Doe\\a.log", "a.log"],
@@ -100,9 +100,10 @@ describe("local-paths.mjs", () => {
     ["Git Bash's form", "/c/Users/jane/a.log", "a.log"],
     ["a network share", "\\\\box\\share\\jane\\a.log", "a.log"],
     ["a folder named after a path", "/tmp/claude-501/-Users-jane-simlock", "<folder>"],
-    ["this machine's home, after a flag", `-I${join(homedir(), "lib", "a.h")}`, "-Ia.h"],
+    ["this machine's temporary folder", "/scratch/kim/x/a.log", "a.log"],
+    ["this machine's home, after a flag", "-I/srv/homes/kim/lib/a.h", "-Ia.h"],
   ])("rewrites a path %s", (_name, text, expected) => {
-    expect(withoutLocalPaths(text, PROJECTS)).toBe(expected);
+    expect(withoutLocalPaths(text, PROJECTS, OWN)).toBe(expected);
   });
 
   it("leaves what names no machine's folder, and rewrites every text in an object", () => {
@@ -112,8 +113,10 @@ describe("local-paths.mjs", () => {
       "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\. C:\\? C:\\Program Files\\nodejs /c/Windows/System32/x",
       "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
-    for (const text of kept) expect(withoutLocalPaths(text, PROJECTS)).toBe(text);
-    expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [])).toEqual({
+    for (const text of kept) expect(withoutLocalPaths(text, PROJECTS, OWN)).toBe(text);
+    const ci = "in /home/runner/work/a.ts, /home/runner.";
+    expect(withoutLocalPaths(ci, PROJECTS, ["/home/runner", "/tmp"])).toBe("in a.ts, ~.");
+    expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [], OWN)).toEqual({
       a: ["b"],
       n: 1,
       o: { z: null },

@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -154,7 +154,7 @@ function reviewed(hardwareLine = "hardware: none\n") {
 
 // why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
 // the two scripts' output are files in a folder of the case's own.
-function command(branch = "task/7", pr = "9", opened = false) {
+function command(branch = "task/7", pr = "9", opened = false, cwd = process.cwd()) {
   const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
   const file = (name: string, text: string) => {
     writeFileSync(join(dir, name), text);
@@ -171,7 +171,7 @@ function command(branch = "task/7", pr = "9", opened = false) {
     const out = spawnSync(
       process.execPath,
       [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
-      { encoding: "utf8" },
+      { cwd, encoding: "utf8" },
     );
     return {
       status: out.status,
@@ -192,6 +192,23 @@ function command(branch = "task/7", pr = "9", opened = false) {
     pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
     kept: join(dir, "pending", "9-findings.json"),
   };
+}
+
+// why: a clone of the case's own with a second worktree, so no result rests on where this checkout
+// lies. Its root is the folder's one real name, as git prints it: on Windows the temporary folder
+// also has a short form.
+function clone() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "deliver-step-clone-")));
+  const main = join(root, "main");
+  const other = join(root, "other");
+  mkdirSync(main);
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: main });
+  git("init", "-q");
+  git("config", "core.autocrlf", "true");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  git("worktree", "add", "-q", "--detach", other);
+  return { root, main, other };
 }
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
@@ -1285,9 +1302,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   });
 
   it("as a command, writes no local path into the Status: one inside the checkout is relative to it, any other is cut to its file name", () => {
-    const c = command();
-    const checkout = join(SCRIPTS, "..", "..");
-    const log = join(homedir(), "logs", "lane.log");
+    const { main: checkout } = clone();
+    const c = command("task/7", "9", false, checkout);
+    const log = "/home/jane/logs/lane.log";
     const fix = `R1 code: ${join(checkout, "src", "x.ts")}:12 leaks, see ${log}`;
     c.run("7", "--report", c.file("build.txt", BUILD));
     c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
@@ -1323,20 +1340,11 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(readState(c.status()).unknown).toEqual(["lane.log > boots (CI run 5)"]);
     c.run("7", "--decision", `keep ${log}`);
     expect(readState(c.status()).decisions).toEqual(["keep lane.log"]);
-    expect(c.status()).not.toContain(homedir());
+    expect(c.status()).not.toContain("jane");
   });
 
   it("as a command, names the same kept findings file in another worktree of the clone", () => {
-    const root = mkdtempSync(join(tmpdir(), "deliver-step-clone-"));
-    const main = join(root, "main");
-    const other = join(root, "other");
-    mkdirSync(main);
-    const git = (...args: string[]) =>
-      spawnSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: main });
-    git("init", "-q");
-    git("config", "core.autocrlf", "true");
-    git("commit", "-q", "--allow-empty", "-m", "one");
-    git("worktree", "add", "-q", "--detach", other);
+    const { root, main, other } = clone();
     const file = (name: string, text: string) => {
       writeFileSync(join(root, name), text);
       return join(root, name);
