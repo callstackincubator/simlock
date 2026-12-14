@@ -4,9 +4,15 @@
 - **Date:** 2026-12-13
 - **Issue:** [#2305](https://github.com/callstackincubator/simlock/issues/2305)
   (request [#2298](https://github.com/callstackincubator/simlock/issues/2298))
-- **Narrows:** [ADR 0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md)
+- **Narrows:** [ADR 0015](0015-a-lease-request-is-a-set-of-constraints.md)
+  §4, §5 and §8: for an untagged Android lease, the levels only an
+  automated test device image serves do not count when a class default,
+  a level or a worker match is chosen.
+  [ADR 0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md)
   §4: with no `--image-tag`, an automated test device image neither sets
-  the level nor is picked within it, nor counts as the level's component.
+  the level nor is picked within it, nor counts as the level's component;
+  §7: the newest runtime a worker pairs with a model, for a request that
+  names no OS, is the newest an untagged lease can use.
   [ADR 0078](0078-an-android-worker-tries-its-default-image-tag-first-and-falls-back-to-none.md)
   §3: a worker's default tag can now decide whether it can serve an
   untagged lease, when only an ATD image would.
@@ -81,7 +87,10 @@ under the usual download rules. So the installer does not count an ATD
 image as the level's component: `simlock component install android 36`
 installs `google_apis` beside it. With no exact level, the lease gets the
 newest level that has an image for it, or is refused. A refusal that only
-an ATD image would have met says to name the tag.
+an ATD image would have met says to name the tag, except on a worker
+whose operator puts another backend (Redroid) first: ADR 0102 §5's walk
+answers with the first backend's failure, and this decision does not
+change it, so that refusal is that backend's plain `Runtime missing`.
 
 ## Consequences
 
@@ -92,6 +101,10 @@ an ATD image would have met says to name the tag.
   so it can be newer than the level an untagged lease gets. It already
   ignores the worker's default tag.
 - One new catalog field: the protocol is bumped.
+- On a worker that runs Redroid before `avd`, an untagged lease that only
+  an ATD image could serve and no backend serves is refused with
+  Redroid's `Runtime missing`, which does not name the tag. `simlock
+  catalog` still lists the tag-only levels.
 - An idle device made from an ATD image under the old rule, with no tag,
   can still be granted to an untagged lease until it is gone. Seeds are
   kept by image, so the seed it came from stays and serves tagged leases.
