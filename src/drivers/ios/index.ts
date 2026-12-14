@@ -475,6 +475,10 @@ export class IosSimctlDriver implements Driver {
     return this.#seeds.ensureSeed(await this.#catalog.resolvedSpec(spec));
   }
 
+  async needsSeedMake(_spec: VirtualSpec): Promise<boolean> {
+    return false;
+  }
+
   listSources(): Promise<readonly DriverSource[]> {
     return this.#seeds.listSources();
   }

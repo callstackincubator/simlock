@@ -84,4 +84,51 @@ describe("IosSimctlDriver ensureSeed", () => {
       ).toEqual(script.map((step) => step.match.args.join(" ")));
     }
   });
+
+  it("answers whether a provision would make a new seed now, as the provision would act, and deletes and makes nothing", async () => {
+    const cases = [
+      { name: "none", planted: undefined, clone: true, needs: true },
+      {
+        name: "fresh",
+        planted: { ...quick, leases: 3, settled: true, sizeBytes: 7 },
+        clone: true,
+        needs: false,
+      },
+      {
+        name: "its runtime's build changed",
+        planted: { ...quick, runtimeBuild: "00A000" },
+        clone: true,
+        needs: true,
+      },
+      { name: "its simulator is gone from disk", planted: quick, clone: false, needs: true },
+      {
+        name: "a quick one without its language settings",
+        planted: { ...quick, languageSettings: 0 },
+        clone: true,
+        needs: true,
+      },
+    ] as const;
+    for (const { name, planted, clone, needs } of cases) {
+      const database = await memorySourceDatabase();
+      if (planted !== undefined) plantSource(database, planted);
+      const runner = new ScriptedProcessRunner([listed]);
+      const filesystem = new MemoryFilesystem();
+      await plantManagedDevice(filesystem);
+      if (clone) await plantSeedClone(filesystem);
+      const driver = await createDriver(runner, new FakeClock(), filesystem, database);
+      await plantLanguageSettings(filesystem);
+
+      const needsSeedMake = driver.needsSeedMake?.bind(driver);
+      if (needsSeedMake === undefined) throw new Error("the driver offers no needsSeedMake");
+      expect(await needsSeedMake(spec), name).toBe(needs);
+      expect(
+        runner.calls.map((call) => call.args.join(" ")),
+        `${name}: only the catalog was read`,
+      ).toEqual([listInvocation.args.join(" ")]);
+      expect(
+        database.prepare("SELECT COUNT(*) AS count FROM ios_source_data").get(),
+        `${name}: no row was deleted`,
+      ).toEqual({ count: planted === undefined ? 0 : 1 });
+    }
+  });
 });
