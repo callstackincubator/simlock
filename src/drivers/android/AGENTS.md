@@ -51,7 +51,7 @@ Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model; a devices.xml name the library shadows is advisory `device-profile-hidden`.
 - The sdkmanager catalog is never read. Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
-- Existing devices are not re-checked for fit. A component is an API level (`redroid-<API level>` on Redroid). A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
+- Existing devices are not re-checked for fit. A component is an API level (`redroid-<level>` on Redroid). A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
 
 Tunnels (`device-tcp.ts`):
 
