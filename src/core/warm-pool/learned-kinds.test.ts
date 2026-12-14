@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformCatalog } from "../driver-catalog.js";
-import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
+import {
+  BackendNotRunningError,
+  type VirtualDevice,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
 import type { StateDatabase } from "../../state/index.js";
 import { openMemoryState } from "../testing.js";
 import type { WarmTarget } from "./config.js";
@@ -565,6 +569,83 @@ describe("warm pool learned kinds", () => {
     await rig.pool.pass();
     await rig.pool.settle();
     expect(new LearnedKinds(state).kinds(rig.clock.now())).toHaveLength(0);
+  });
+
+  it("forgets an untagged learned kind on a level only an image tag reaches, judged on the entry of the backend the kind names, else on the platform's, and reads each backend once", async () => {
+    const pixel = (extra: Partial<PlatformCatalog> = {}): PlatformCatalog => ({
+      ...iosListing,
+      images: [{ abi: "arm64", runtime: "35", tag: "aosp_atd" }],
+      modelRuntimes: { "Pixel 8": ["35", "36"] },
+      models: ["Pixel 8"],
+      platform: "android",
+      runtimes: ["35", "36"],
+      ...extra,
+    });
+    const tagOnly = pixel({ tagOnlyRuntimes: { "Pixel 8": ["35"] } });
+    const kindAt = (osVersion: string, extra: Partial<VirtualSpec> = {}): VirtualSpec => ({
+      ...device("d2", "ready", 0, "android").spec,
+      osVersion,
+      ...extra,
+    });
+    const run = async (
+      kinds: readonly VirtualSpec[],
+      answers: {
+        readonly platform: PlatformCatalog;
+        readonly avd?: PlatformCatalog | "not running";
+      },
+    ) => {
+      const state = await openMemoryState([warmPoolOwner]);
+      kinds.forEach((spec, index) => {
+        new LearnedKinds(state).learn(spec, `l${index}`, now - minute);
+        new LearnedKinds(state).ended(`l${index}`, now - 30_000);
+      });
+      const listCatalog = vi.fn(
+        async (_platform?: string, options?: { readonly backend?: string }) => {
+          if (options?.backend === undefined) return [answers.platform];
+          if (answers.avd === undefined || answers.avd === "not running") {
+            throw new BackendNotRunningError("android", options.backend);
+          }
+          return [answers.avd];
+        },
+      );
+      const rig = harness([device("d1", "ready", 0)], {
+        baselines: { checkout: { version: 4 } },
+        catalog: listCatalog,
+        state,
+      });
+      await rig.pool.pass();
+      await rig.pool.settle();
+      await rig.pool.pass();
+      await rig.pool.settle();
+      return {
+        backendReads: listCatalog.mock.calls.filter(([, options]) => options?.backend === "avd")
+          .length,
+        kept: new LearnedKinds(state).kinds(rig.clock.now()).map((kind) => kind.spec.osVersion),
+      };
+    };
+    const noRead = { platform: pixel() };
+
+    expect((await run([kindAt("35")], noRead)).kept).toEqual(["35"]);
+    expect((await run([kindAt("35")], { platform: tagOnly })).kept).toEqual([]);
+    expect(
+      (await run([kindAt("35", { imageTag: "aosp_atd" })], { platform: tagOnly })).kept,
+    ).toEqual(["35"]);
+    expect((await run([kindAt("36")], { platform: tagOnly })).kept).toEqual(["36"]);
+    expect(
+      (
+        await run([kindAt("35", { baseline: { name: "checkout", version: 1 } })], {
+          platform: tagOnly,
+        })
+      ).kept,
+    ).toEqual(["35"]);
+
+    const avd = kindAt("35", { backend: "avd" });
+    const split = { avd: tagOnly, platform: pixel() };
+    expect((await run([avd], split)).kept).toEqual([]);
+    expect((await run([kindAt("35")], split)).kept).toEqual(["35"]);
+    expect((await run([avd], { avd: "not running", platform: tagOnly })).kept).toEqual([]);
+    expect((await run([avd], { avd: "not running", platform: pixel() })).kept).toEqual(["35"]);
+    expect((await run([avd, kindAt("36", { backend: "avd" })], split)).backendReads).toBe(2);
   });
 
   describe("with a learned kind beside the configured targets", () => {
