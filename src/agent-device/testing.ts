@@ -34,6 +34,8 @@ export interface FakeAgentDeviceRequest {
   readonly method: string;
   readonly path: string;
   readonly tenant: string | undefined;
+  // why: agent-device 0.22 serves a leased artifact or diagnostics record only to a request naming the lease that made it, in `x-agent-device-lease-id`.
+  readonly leaseHeader?: string;
   readonly rpcMethod?: string;
   readonly params?: Readonly<Record<string, unknown>>;
 }
@@ -515,12 +517,24 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       await this.#keepUpload(request);
       return Response.json({ ok: true });
     }
+    const leaseHeader = request.headers.get("x-agent-device-lease-id") ?? undefined;
+    const leased = leaseHeader === undefined ? {} : { leaseHeader };
     if (url.pathname.startsWith("/artifacts/")) {
-      this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
+      this.requests.push({
+        method: request.method,
+        path: url.pathname,
+        tenant: tenantHeader,
+        ...leased,
+      });
       return this.#artifactResponse();
     }
     if (url.pathname !== "/rpc") {
-      this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
+      this.requests.push({
+        method: request.method,
+        path: url.pathname,
+        tenant: tenantHeader,
+        ...leased,
+      });
       return new Response("Not found", { status: 404 });
     }
     return this.#rpc(request);
