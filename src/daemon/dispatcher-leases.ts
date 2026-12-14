@@ -245,14 +245,18 @@ function requireBaselineBackend(
   });
 }
 
-/** why: the backend a named baseline was saved on, none when the request names no baseline, the baseline is another platform's, or the platform has no backend concept. */
+/** why: the backend a named baseline was saved on, none when the request names no baseline, the baseline is another platform's, the platform makes no virtual device (ADR 0084 §2, left to the resolver's refusal), or it has no backend concept. */
 function baselineBackendOf(
   options: DispatcherOptions,
   input: { readonly baseline?: string | undefined; readonly platform: Platform },
 ): string | undefined {
   const current =
     input.baseline === undefined ? undefined : options.baselines?.current(input.baseline);
-  if (current?.platform !== input.platform || !options.catalog.hasBackends(input.platform)) {
+  if (
+    current?.platform !== input.platform ||
+    options.config[input.platform].virtualDevices === false ||
+    !options.catalog.hasBackends(input.platform)
+  ) {
     return undefined;
   }
   return current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);

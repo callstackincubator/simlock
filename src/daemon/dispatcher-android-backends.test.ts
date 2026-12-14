@@ -354,7 +354,7 @@ describe("Dispatcher: android backends", () => {
   it("leases a baseline from the backend that saved it, and refuses a requires naming another backend", async () => {
     const clock = new FakeClock(1_000);
     const platform = android(["avd", "fake"]);
-    const { dispatcher } = await buildDispatcher({
+    const { config, dispatcher, engine } = await buildDispatcher({
       clock,
       extraDrivers: [platform],
       virtualTags: { android: ["lab"] },
@@ -416,6 +416,13 @@ describe("Dispatcher: android backends", () => {
     await expect(fromBaseline(["fake"]), "requires its backend, not running").rejects.toMatchObject(
       { code: "CAPABILITY_MISSING", message: "This worker cannot serve fake" },
     );
+
+    // why: ADR 0084 §2: with `android.virtualDevices` off the baseline's backend is not listed as running, and the refusal is still the phones-only one, never a missing backend.
+    Object.assign(config.android, { virtualDevices: false });
+    Object.defineProperty(engine.core.drivers, "virtualDevices", { value: () => false });
+    const off = await fromBaseline().catch((error: unknown) => error);
+    expect(classifyError(off), "virtualDevices off").toBe("UNKNOWN_MODEL");
+    expect((off as Error).message).toContain("android.virtualDevices is false");
   });
 
   it("drops the backends that take no image tag before resolving a request that names one, refuses it as BAD_REQUEST when none is left, class requests included, and leaves an uninstalled tag on a backend that takes tags RUNTIME_MISSING", async () => {
