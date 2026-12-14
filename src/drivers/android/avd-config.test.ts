@@ -55,13 +55,13 @@ describe("AvdConfig", () => {
     await expect(hashWith({ headless: false, gpu: "auto" })).resolves.toBe("c3884f63");
     await expect(hashWith({ headless: true, gpu: "host" })).resolves.toBe("2be943cb");
 
-    const graphicsOfHash = (storedHash: string) =>
+    const graphicsOfHash = (storedHash: string, gpu = "auto") =>
       new AvdConfig({
         adb: "/sdk/adb",
         adbTools,
         filesystem,
         idGenerator: { generate: () => "id" },
-        graphics: { headless: false, gpu: "auto" },
+        graphics: { headless: false, gpu },
         cores: undefined,
         seedOnlyInputs: [],
       }).graphicsOf(
@@ -73,6 +73,11 @@ describe("AvdConfig", () => {
       );
     await expect(graphicsOfHash("8e6ae1fe")).resolves.toEqual({ headless: false, gpu: "auto" });
     await expect(graphicsOfHash("2be943cb")).resolves.toEqual({ headless: true, gpu: "host" });
+    const paddedHash = await hashWith({ headless: false, gpu: "host " });
+    await expect(graphicsOfHash(paddedHash, "host ")).resolves.toEqual({
+      headless: false,
+      gpu: "host",
+    });
     await expect(graphicsOfHash("00000000")).resolves.toBeUndefined();
   });
 });

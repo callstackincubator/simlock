@@ -56,8 +56,10 @@ export interface AvdConfigOptions {
 
 export class AvdConfig {
   readonly #options: AvdConfigOptions;
+  readonly #configuredGpu: string;
 
   constructor(options: AvdConfigOptions) {
+    this.#configuredGpu = options.graphics.gpu;
     // why: a record is read back trimmed, so the configured mode is trimmed once here, where the recorded, compared and hashed values all come from.
     this.#options = {
       ...options,
@@ -154,13 +156,14 @@ export class AvdConfig {
     const hashed = (graphics: Graphics, legacy: boolean) =>
       this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy }) === storedHash;
     if (recorded !== undefined) return hashed(recorded, false) ? recorded : undefined;
+    // why: a source made before the trim was hashed under the configured mode as written, padding included.
+    const modes = [...LEGACY_GPU_MODES, this.#options.graphics.gpu, this.#configuredGpu];
     const candidates = [
       LEGACY_GRAPHICS,
-      ...[true, false].flatMap((headless) =>
-        [...LEGACY_GPU_MODES, this.#options.graphics.gpu].map((gpu) => ({ headless, gpu })),
-      ),
+      ...[true, false].flatMap((headless) => modes.map((gpu) => ({ headless, gpu }))),
     ];
-    return candidates.find((graphics) => hashed(graphics, true));
+    const found = candidates.find((graphics) => hashed(graphics, true));
+    return found === undefined ? undefined : { ...found, gpu: found.gpu.trim() };
   }
 
   #hash(input: {
