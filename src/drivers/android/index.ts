@@ -804,10 +804,23 @@ export class AndroidDriver implements Driver {
     return [
       ...physical,
       ...(await this.#defaultImageTagAdvisories()),
+      ...(await this.#hostGpuAdvisories()),
       ...hidden.map(({ libraryName, userName }) => ({
         code: "device-profile-hidden",
         message: `"${userName}" in devices.xml is not used: Simlock's own ${libraryName} profile answers to that name`,
       })),
+    ];
+  }
+
+  // why: ADR 0120 §5: a worker whose host GPU check failed draws on the CPU, and says so with the reason the check kept.
+  async #hostGpuAdvisories(): Promise<readonly DriverAdvisory[]> {
+    const answer = await this.#hostGpu.notUsable();
+    if (answer === undefined) return [];
+    return [
+      {
+        code: "host-gpu-not-usable",
+        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail}. An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+      },
     ];
   }
 

@@ -73,6 +73,9 @@ async function hostGpuWorld(emulation: Emulation = {}) {
   const seedMakes = () =>
     runner.calls.filter((call) => call.command === binaries.avdmanager && call.args[0] === "create")
       .length;
+  const versionReads = () =>
+    runner.calls.filter((call) => call.command === binaries.emulator && call.args[0] === "-version")
+      .length;
   const checks = () =>
     diagnostics.filter(
       (diagnostic): diagnostic is HostGpuCheckedDiagnostic =>
@@ -90,6 +93,7 @@ async function hostGpuWorld(emulation: Emulation = {}) {
     seedRows,
     specOf,
     start,
+    versionReads,
   };
 }
 
@@ -472,5 +476,39 @@ describe("a worker on host-if-usable with no answer lists its seeds and baseline
     const bareRecord = await bare.world.filesystem.readFile(bare.config(`sources/${bareSaved}`));
     expect(bareRecord).toContain("simlock.headless=true");
     expect(bareRecord).toContain("simlock.gpu=auto");
+  });
+});
+
+describe("simlock doctor on a worker with a host GPU answer", () => {
+  const advisoryCode = "host-gpu-not-usable";
+  const message =
+    "Android emulators on this worker draw on the CPU, because the host GPU check failed with Android emulator version 36.1.9: the emulator's log names no renderer. An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.";
+
+  it("warns of a not usable answer for the current emulator version and headless value, and only then", async () => {
+    const world = await hostGpuWorld();
+    const hostAdvisories = async (driver: Awaited<ReturnType<typeof world.start>>) =>
+      (await driver.advisories()).filter(({ code }) => code === advisoryCode);
+    let ids = 0;
+    const reopened = (emulator: Emulation = {}) => world.start([`d${String(++ids)}`], emulator);
+
+    expect(await hostAdvisories(await reopened())).toEqual([]);
+
+    await world.driver.provision(await world.specOf("34"));
+
+    expect(await hostAdvisories(await reopened())).toEqual([{ code: advisoryCode, message }]);
+    expect(await hostAdvisories(await reopened({ headless: false }))).toEqual([]);
+    expect(await hostAdvisories(await reopened({ gpu: "auto" }))).toEqual([]);
+    expect(await hostAdvisories(await reopened({ gpu: "host" }))).toEqual([]);
+    world.host.version = "Android emulator version 36.5.11.0";
+    expect(await hostAdvisories(await reopened())).toEqual([]);
+
+    const usable = await hostGpuWorld();
+    usable.host.launchBehaviour = () => ({ log: appleLog });
+    await usable.driver.provision(await usable.specOf("34"));
+    const readsBefore = usable.versionReads();
+    const again = await usable.start(["u2"], {});
+
+    expect((await again.advisories()).filter(({ code }) => code === advisoryCode)).toEqual([]);
+    expect(usable.versionReads()).toBe(readsBefore);
   });
 });

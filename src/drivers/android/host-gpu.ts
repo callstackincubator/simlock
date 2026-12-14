@@ -1,7 +1,7 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Graphics } from "./avd-config.js";
 import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator.js";
-import type { AndroidHostGpuTable } from "./source-data.js";
+import type { AndroidHostGpuTable, HostGpuRow } from "./source-data.js";
 
 /** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
 export const HOST_IF_USABLE = "host-if-usable";
@@ -148,6 +148,19 @@ export class HostGpu {
     );
     if (answer === undefined) return undefined;
     return { headless: configured.headless, gpu: answer.usable ? "host" : "auto" };
+  }
+
+  /** why: I4: the "not usable" answer `doctor` warns of, for the current emulator version and `headless`; none when the mode is not `host-if-usable`, and no version is asked for while no such answer exists. */
+  async notUsable(): Promise<HostGpuRow | undefined> {
+    const { configured, table } = this.#options;
+    if (configured.gpu.trim() !== HOST_IF_USABLE || !table.hasNotUsable(configured.headless)) {
+      return undefined;
+    }
+    const answer = table.find(
+      hostGpuVersionKey(await this.#options.emulatorVersion()),
+      configured.headless,
+    );
+    return answer?.usable === false ? answer : undefined;
   }
 
   /** why: what an AVD with no record starts under: the wanted graphics, with no answer yet the configured window and `auto`. */

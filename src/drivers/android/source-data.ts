@@ -83,6 +83,17 @@ export class AndroidHostGpuTable {
         };
   }
 
+  /** why: `doctor` asks for the emulator's version only when a "not usable" answer exists for this `headless` value. */
+  hasNotUsable(headless: boolean): boolean {
+    return (
+      this.#database
+        .prepare(
+          "SELECT 1 AS found FROM android_host_gpu WHERE usable = 0 AND headless = ? LIMIT 1",
+        )
+        .all(headless ? 1 : 0).length > 0
+    );
+  }
+
   /** why: an existing row is kept, so two makes at once cannot disagree later. */
   insert(row: HostGpuRow): void {
     this.#database
