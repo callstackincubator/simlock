@@ -38,10 +38,10 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
   }
 
   commandLine(pid: number): Promise<string | undefined> {
-    return this.#readCommandLine(pid, undefined);
+    return this.#readCommandLine(pid, Infinity);
   }
 
-  async #readCommandLine(pid: number, cap: number | undefined): Promise<string | undefined> {
+  async #readCommandLine(pid: number, cap: number): Promise<string | undefined> {
     if (!isAddressablePid(pid)) {
       return undefined;
     }
@@ -51,10 +51,10 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     try {
       result = windows
         ? await this.#options.processRunner.run("powershell.exe", windowsCommandLineRead(pid), {
-            timeoutMs: Math.min(POWERSHELL_COMMAND_LINE_TIMEOUT_MS, cap ?? Infinity),
+            timeoutMs: Math.min(POWERSHELL_COMMAND_LINE_TIMEOUT_MS, cap),
           })
         : await this.#options.processRunner.run("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
-            timeoutMs: Math.min(PS_COMMAND_LINE_TIMEOUT_MS, cap ?? Infinity),
+            timeoutMs: Math.min(PS_COMMAND_LINE_TIMEOUT_MS, cap),
           });
     } catch {
       return undefined;
