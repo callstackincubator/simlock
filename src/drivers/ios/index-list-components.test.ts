@@ -56,6 +56,7 @@ describe("IosSimctlDriver listComponents()", () => {
       {
         foreignDevices: 0,
         receipt: { build: "22E238", image: "IMG-18.4-22E238" },
+        serves: { osVersion: "18.4" },
         sizeBytes: 8_963_458_461,
         variant: "22E238",
         version: "18.4",
@@ -63,6 +64,7 @@ describe("IosSimctlDriver listComponents()", () => {
       {
         foreignDevices: 0,
         receipt: { build: "23A343", image: "IMG-26.0-23A343" },
+        serves: { osVersion: "26.0" },
         sizeBytes: 9_100_000_000,
         variant: "23A343",
         version: "26.0",
@@ -227,6 +229,7 @@ describe("IosSimctlDriver listComponents()", () => {
       {
         foreignDevices: 0,
         receipt: { build: "22E238", image: "IMG-A" },
+        serves: { osVersion: "18.4" },
         variant: "22E238",
         version: "18.4",
       },

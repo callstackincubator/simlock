@@ -38,7 +38,7 @@ import {
 } from "../../driver-api/index.js";
 import { type AppFiles } from "../../driver-api/io/app-files/index.js";
 import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
-import { type ScreenCapture, ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
+import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -88,7 +88,14 @@ import {
 } from "./system-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
+import {
+  connectedRedroidSerials,
+  type RedroidBackendOptions,
+  type RedroidTunnels,
+} from "./redroid/index.js";
+import type { RedroidSettings } from "./redroid/definition.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
+import { emulatorScreenTarget } from "./screen-target.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
 
 export { AdbServerUnavailableError } from "./adb-server.js";
@@ -159,6 +166,8 @@ export interface AndroidDriverOptions {
   readonly pid?: number;
   /** why: the driver's own keys of the `android` config section; without it emulators launch with the section's defaults. */
   readonly config?: Partial<AndroidDriverConfig> | undefined;
+  /** why: the `android.redroid` settings the Redroid backend reads: which Docker engine it talks to. */
+  readonly redroid?: RedroidSettings | undefined;
   /** why: the worker's `android.defaultImageTag`, which `advisories` checks against the images installed for the host CPU. */
   readonly defaultImageTag?: string | undefined;
 }
@@ -182,11 +191,12 @@ type AndroidTargetFor = (
 export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   readonly confirmReadyBeforeGrant = true;
   readonly settlesSeedsEarly = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
+  readonly #adbPath: string;
+  readonly #options: AndroidDriverOptions;
   readonly #adbServerPort: number;
   readonly #adbTools: AdbTools;
   readonly #avdConfigPart: AvdConfig;
@@ -212,7 +222,7 @@ export class AndroidDriver implements Driver {
   readonly #defaultImageTag: string | undefined;
   readonly #hostAbi: string;
   readonly #seeds: Seeds;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly screenCapture: ScreenCapture | undefined;
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
@@ -229,6 +239,8 @@ export class AndroidDriver implements Driver {
   ) {
     this.#adbServer = adbServer;
     this.#adbServerPort = adbServerPort;
+    this.#options = options;
+    this.#adbPath = sdk.adb;
     this.#adbTools = new AdbTools({
       adb: sdk.adb,
       adbServerPort,
@@ -319,7 +331,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       register: (consolePort) => this.#emulator.register(consolePort),
     });
-    this.componentFootprint = { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: sdk.root };
+    this.#componentFootprint = { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: sdk.root };
     const deviceTarget = this.#deviceTargetFor(options, sdk.adb, adbServerPort);
     const targetFor = this.#screenTargetFor(options, deviceTarget);
     this.screenCapture = this.#screenCaptureFor(options, targetFor);
@@ -584,6 +596,39 @@ export class AndroidDriver implements Driver {
       : { ...this.virtualLeaseEnvironment(), ANDROID_SERIAL: device.address };
   }
 
+  // why: one owner of the Redroid tunnels for the daemon's life, shared by every start of the backend.
+  readonly #redroidTunnels: RedroidTunnels = {};
+
+  /** why: ADR 0102 §1: the Redroid backend runs on this driver's adb, adb server, clock and ports, so the factory that starts it asks for them here and the SDK is found once. */
+  redroidBackendOptions(): RedroidBackendOptions {
+    const options = this.#options;
+    const { context, cpus, host, memoryMiB } = options.redroid ?? {};
+    return {
+      adb: this.#adbPath,
+      adbServerPort: this.#adbServerPort,
+      baseEnv: options.env,
+      bootTimeoutMs: this.#bootTimeoutMs,
+      clock: options.clock,
+      docker: {
+        ...(context === undefined ? {} : { context }),
+        ...(host === undefined ? {} : { host }),
+      },
+      ...(options.scrcpyServerPath === undefined
+        ? {}
+        : { filesystem: options.filesystem, scrcpyServerPath: options.scrcpyServerPath }),
+      idGenerator: idGeneratorFor(options),
+      instanceId: options.instanceId,
+      limits: { cpus, memoryMiB },
+      processRunner: options.processRunner,
+      tcpProbe: options.tcpProbe,
+      tunnels: this.#redroidTunnels,
+      ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),
+      ...(options.tcpStreamConnector === undefined
+        ? {}
+        : { tcpStreamConnector: options.tcpStreamConnector }),
+    };
+  }
+
   readonly passthroughTools = ANDROID_PASSTHROUGH_TOOLS;
 
   async passthrough(
@@ -622,6 +667,7 @@ export class AndroidDriver implements Driver {
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
       if (result.code !== 0) return false;
+      if (connectedRedroidSerials(result.stdout).length > 0) return true;
       for (const port of portsFromAdbDevices(result.stdout)) {
         if (await consolePortsInUse(this.#tcpProbe, port)) return true;
       }
@@ -845,6 +891,12 @@ export class AndroidDriver implements Driver {
     return this.#deviceTable.listManaged();
   }
 
+  /** why: whether the SDK holds the emulator and the command-line tools: adb alone serves the phones, and the `avd` backend is then rejected. */
+  // fallow-ignore-next-line unused-class-member -- read by the avd backend factory through the phone part it starts from.
+  get sdkComplete(): boolean {
+    return this.#sdk.partial !== true;
+  }
+
   async listCatalog(): Promise<DriverCatalogEntry> {
     return this.#catalog.listCatalog();
   }
@@ -872,9 +924,12 @@ export class AndroidDriver implements Driver {
           : SNAPSHOT_RECLAIM_ESTIMATE_MS;
     }
   }
-  // fallow-ignore-next-line unused-class-member -- called through the Driver interface, and by its tests through a test-* harness.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return this.#systemImages.toolVersions();
+  }
+
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
@@ -971,6 +1026,7 @@ async function discoverSdk(options: AndroidDriverOptions): Promise<AndroidSdkPat
   if (location.kind === "complete") {
     return location.paths;
   }
+  if (location.adbOnly !== undefined) return location.adbOnly;
   throw new SdkMissingError(location.searched);
 }
 
@@ -993,33 +1049,6 @@ export function hostAbiFor(architecture: string): string {
   return architecture === "arm64" ? "arm64-v8a" : "x86_64";
 }
 
-// why: an emulator's capture target -- the same `adb -s <serial> …` with this driver's scoped env
-// that every other emulator call carries, and raw connections to Simlock's own adb server. A phone
-// gets its target from the physical handler, behind that server's version check; the capture itself
-// names neither a port nor a check.
-function emulatorScreenTarget(
-  processRunner: ProcessRunner,
-  adb: string,
-  tcp: TcpStreamConnector,
-  serverPort: number,
-  env: () => NodeJS.ProcessEnv,
-  serial: string,
-  device: VirtualDriverDevice,
-): ScreenTarget {
-  if (serial === "") {
-    throw new ScreenUnavailableError(
-      `${device.deviceId} is not running, so it has no screen to stream`,
-    );
-  }
-  return {
-    connect: async (timeoutMs) => await tcp.connect(serverPort, timeoutMs),
-    serial,
-    spawn: async (args) => processRunner.spawn(adb, ["-s", serial, ...args], { env: env() }),
-    run: async (args, timeoutMs) =>
-      await processRunner.run(adb, ["-s", serial, ...args], { env: env(), timeoutMs }),
-  };
-}
-
 export { androidDeviceDataTable } from "./device-data.js";
 export { androidSourceDataOwner } from "./source-data.js";
 export { androidPrerequisites } from "./prerequisites.js";
@@ -1027,3 +1056,8 @@ export { androidPrerequisites } from "./prerequisites.js";
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
+export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
+export { createAndroidPlatformDriver } from "./platform-driver.js";
+export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
+export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";
+export type { RedroidPrerequisitesOptions } from "./redroid/index.js";

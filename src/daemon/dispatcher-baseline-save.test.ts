@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { openTestState } from "../core/testing.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
@@ -49,10 +50,13 @@ describe("Dispatcher: baseline.save", () => {
     ).toMatchObject([{ leaseId: grant.lease.id, reason: "explicit" }]);
   });
 
-  it("records the image tag the saved device carries when its lease named none, so a lease naming that tag is granted and another tag is refused", async () => {
+  it("records the image tag and the backend the saved device carries when its lease named none, so a lease naming that tag is granted and another tag is refused", async () => {
+    const state = await openTestState();
     const { dispatcher } = await buildDispatcher({
+      state,
       driverOptions: {
         availableOsVersions: ["34"],
+        backend: "avd",
         defaultImageTag: "google_apis_playstore",
         images: [
           { abi: "arm64-v8a", runtime: "34", tag: "google_apis" },
@@ -86,6 +90,9 @@ describe("Dispatcher: baseline.save", () => {
       .catch((caught: unknown) => caught);
 
     expect(saved.baseline.imageTag).toBe("google_apis_playstore");
+    expect(state.database.prepare("SELECT name, backend FROM baselines").all()).toEqual([
+      { backend: "avd", name: "android-test" },
+    ]);
     expect(listed.baselines.map((entry) => entry.imageTag)).toEqual(["google_apis_playstore"]);
     expect(granted.device.spec.baseline).toEqual({ name: "android-test", version: 1 });
     expect(refused).toMatchObject({

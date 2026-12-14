@@ -4,12 +4,13 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
-import type {
-  DeviceRecord,
-  DeviceTransitionUpdate,
-  PhysicalDevice,
-  VirtualDevice,
-  VirtualSpec,
+import {
+  BackendNotRunningError,
+  type DeviceRecord,
+  type DeviceTransitionUpdate,
+  type PhysicalDevice,
+  type VirtualDevice,
+  type VirtualSpec,
 } from "../driver-api/index.js";
 import type { LeaseRecord } from "./domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
@@ -370,6 +371,20 @@ describe("ReclaimCoordinator", () => {
     ]);
   });
 
+  it("leaves an interrupted reclaim as it is, with no event and no throw, when its backend stopped answering", async () => {
+    const harness = await createHarness();
+    harness.driver.failOn("shutdown", 1, new BackendNotRunningError("ios", "redroid"));
+    const eventsBefore = harness.bus.replay();
+
+    await expect(harness.coordinator.recoverInterrupted(harness.reclaiming.id)).resolves.toBe(
+      false,
+    );
+
+    expect(harness.registry.snapshot.virtualDevices[0]?.state).toBe("reclaiming");
+    expect(harness.bus.replay()).toEqual(eventsBefore);
+    expect(harness.notifyAvailability).not.toHaveBeenCalled();
+  });
+
   describe("a device whose wipe a daemon start put off", () => {
     async function deferredHarness(identity: VirtualDevice["leaseIdentity"]) {
       const clock = new FakeClock(1_000);
@@ -478,6 +493,38 @@ describe("ReclaimCoordinator", () => {
         { attemptedStrategy: "delete", error: "Error: shutdown exploded", kind: "shutdown-failed" },
       ]);
     });
+
+    it.each([
+      [
+        "shutdown",
+        "BackendNotRunningError",
+        new BackendNotRunningError("android", "redroid"),
+        "reclaiming",
+        [],
+      ],
+      [
+        "destroy",
+        "BackendNotRunningError",
+        new BackendNotRunningError("android", "redroid"),
+        "shutdown",
+        [],
+      ],
+      ["shutdown", "any other error", new Error("boom"), "reclaiming", ["shutdown-failed"]],
+      ["destroy", "any other error", new Error("boom"), "shutdown", ["delete-failed"]],
+    ] as const)(
+      "leaves a device of a backend that is not running as it is, with no quarantine and no event: %s meets %s",
+      async (operation, _name, error, state, quarantineKinds) => {
+        const harness = await freshHarness("reclaiming");
+        harness.driver.failOn(operation, 1, error);
+        const eventsBefore = harness.bus.replay();
+
+        await harness.coordinator.reclaim(released(harness.target));
+
+        expect(harness.registry.snapshot.virtualDevices[0]?.state).toBe(state);
+        expect(harness.quarantined.map((failure) => failure.kind)).toEqual(quarantineKinds);
+        expect(harness.bus.replay()).toEqual(eventsBefore);
+      },
+    );
 
     it("is deleted by deleteSpent when found shutdown, while a reusable shutdown device is left alone", async () => {
       const harness = await freshHarness("shutdown");

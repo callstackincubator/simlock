@@ -432,6 +432,18 @@ export interface EventMap {
     readonly detail: string;
   };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
+  "driver.backend-rejected": {
+    readonly platform: "android";
+    readonly backend: string;
+    readonly reason:
+      | "sdk-incomplete"
+      | "docker-missing"
+      | "context-missing"
+      | "engine-unreachable"
+      | "engine-not-linux";
+    readonly message: string;
+  };
+  "driver.backend-started": { readonly platform: "android"; readonly backend: string };
 }
 
 export type EventName = keyof EventMap;

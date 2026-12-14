@@ -118,6 +118,7 @@ export function configFromLayers(
   fromFile: unknown,
   {
     authConfigs = authStrategyConfigs,
+    backends = [],
     driverSections = [],
     hostPlatform,
     modules = [],
@@ -139,7 +140,7 @@ export function configFromLayers(
       throw new ConfigError(MODE_KEY_REMOVED);
     }
   }
-  const validators = configValidators(strategy, modules, authConfigs, driverSections);
+  const validators = configValidators(strategy, modules, authConfigs, driverSections, backends);
 
   const fileConfig = normalizeLayer(
     validateConfigLayer(fromFile, "", warn, validators),

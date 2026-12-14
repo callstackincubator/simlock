@@ -1,6 +1,7 @@
 import { type OsRange } from "../contract/grammar/index.js";
 import { requestedClass } from "../contract/index.js";
 import {
+  AVD_BACKEND,
   BadDeviceRequestError,
   type DeviceRequest,
   type Driver,
@@ -23,6 +24,7 @@ import {
 import {
   BaselineMismatchError,
   BaselineStaleError,
+  NoDriverError,
   UnknownBaselineError,
 } from "../core/errors/index.js";
 import { type CurrentBaseline } from "../core/index.js";
@@ -59,6 +61,13 @@ interface ResolvedSpec {
   readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
+/** why: a missing runtime that a download could supply, named by its component. */
+function isInstallable(error: unknown): boolean {
+  return (
+    error instanceof RuntimeMissingError && error.downloadable && error.component !== undefined
+  );
+}
+
 /** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
 export class AcquisitionSpecResolver {
   constructor(private readonly options: AcquisitionSpecResolverOptions) {}
@@ -86,6 +95,80 @@ export class AcquisitionSpecResolver {
     if (request.baseline !== undefined) {
       return this.#resolveBaseline(driver, request.baseline, request);
     }
+    const candidates = this.#candidates(request, options);
+    if (candidates.length <= 1) {
+      const [only] = candidates;
+      const named = only === undefined ? request : { ...request, backend: only };
+      return this.#resolveOn(driver, named, options, onProgress, requireServed);
+    }
+    return this.#walk(driver, request, candidates, options, onProgress, requireServed);
+  }
+
+  /** why: ADR 0102 §5: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting, and answers its own error when downloads are off; with no such failure, the first candidate's error answers. */
+  async #walk(
+    driver: Driver,
+    request: DeviceRequest,
+    candidates: readonly string[],
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    requireServed: boolean,
+  ): Promise<ResolvedSpec> {
+    const offline = { ...options, allowDownload: false };
+    let firstError: unknown;
+    let installable: { readonly backend: string; readonly error: unknown } | undefined;
+    for (const backend of candidates) {
+      try {
+        return await this.#resolveOn(
+          driver,
+          { ...request, backend },
+          offline,
+          onProgress,
+          requireServed,
+        );
+      } catch (error: unknown) {
+        firstError ??= error;
+        if (isInstallable(error)) installable ??= { backend, error };
+      }
+    }
+    if (installable === undefined) throw firstError;
+    if (options.allowDownload !== true) throw installable.error;
+    return this.#resolveOn(
+      driver,
+      { ...request, backend: installable.backend },
+      options,
+      onProgress,
+      requireServed,
+    );
+  }
+
+  /** why: ADR 0102 §5: the backends a plain request may be made on, in the operator's order, narrowed to the one `requires` names; a platform with one way to make devices has none to choose. */
+  #candidates(request: DeviceRequest, options: LeaseRequestOptions): readonly string[] {
+    if (request.backend !== undefined) return [request.backend];
+    const running = this.options.catalog.backends(request.platform);
+    if (running.length === 0 && this.options.catalog.hasBackends(request.platform)) {
+      throw new NoDriverError(request.platform);
+    }
+    const named = running.filter((id) => options.requires?.includes(id) === true);
+    const narrowed = named.length === 0 ? running : named;
+    if (request.imageTag === undefined) return narrowed;
+    const taking = narrowed.filter((id) =>
+      this.options.catalog.backendTakesImageTags(request.platform, id),
+    );
+    if (taking.length > 0) return taking;
+    const [dropped] = narrowed;
+    if (dropped === undefined) return narrowed;
+    throw new BadDeviceRequestError(
+      `${request.platform} lease requests do not take an image tag on ${dropped}`,
+    );
+  }
+
+  async #resolveOn(
+    driver: Driver,
+    request: DeviceRequest,
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    requireServed: boolean,
+  ): Promise<ResolvedSpec> {
     const tag = this.#defaultTag(request);
     if (tag !== undefined) {
       try {
@@ -168,7 +251,7 @@ export class AcquisitionSpecResolver {
     if (range !== undefined) return this.#resolveRanged(request, mode, range, fresh);
     const exact = this.#exactTarget(request, mode);
     if (exact === undefined) return this.#resolveClass(request, mode, undefined, fresh);
-    if (fresh) await this.options.catalog.listCatalog(request.platform, { fresh });
+    if (fresh) await this.options.catalog.listCatalog(request.platform, catalogRead(request, true));
     return exact;
   }
 
@@ -274,7 +357,7 @@ export class AcquisitionSpecResolver {
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
     return this.#fromListing(
-      request.platform,
+      request,
       (entry) => this.#classTarget(entry, deviceClass, request, mode, range),
       fresh,
     );
@@ -282,17 +365,24 @@ export class AcquisitionSpecResolver {
 
   /** why: a driver may answer a listing from a kept read, and a runtime installed since must not refuse a request, so a refusal reached from a listing is tried once more from a fresh one. A request that is not refused reads no more. */
   async #fromListing(
-    platform: Platform,
+    request: DeviceRequest,
     build: (entry: DriverCatalogEntry | undefined) => ResolvedTarget,
     fresh: boolean,
   ): Promise<ResolvedTarget> {
-    if (fresh) return build((await this.options.catalog.listCatalog(platform, { fresh }))[0]);
+    const { platform } = request;
+    if (fresh) {
+      return build(
+        (await this.options.catalog.listCatalog(platform, catalogRead(request, true)))[0],
+      );
+    }
     try {
-      return build((await this.options.catalog.listCatalog(platform))[0]);
+      return build((await this.options.catalog.listCatalog(platform, catalogRead(request)))[0]);
     } catch (error: unknown) {
       if (!(error instanceof RuntimeMissingError || error instanceof UnknownModelError))
         throw error;
-      return build((await this.options.catalog.listCatalog(platform, { fresh: true }))[0]);
+      return build(
+        (await this.options.catalog.listCatalog(platform, catalogRead(request, true)))[0],
+      );
     }
   }
 
@@ -340,7 +430,7 @@ export class AcquisitionSpecResolver {
     if (request.model === undefined) return this.#resolveClass(request, mode, range, fresh);
     const model = request.model;
     return this.#fromListing(
-      request.platform,
+      request,
       (entry) => {
         if (entry === undefined) throw new UnknownModelError(request.platform, model);
         const listed = findCatalogModel(entry, model);
@@ -446,14 +536,24 @@ export class AcquisitionSpecResolver {
     readonly osVersion?: string;
     readonly imageTag?: string;
   }): Promise<VirtualSpec> {
+    const driver = this.options.drivers.get(request.platform);
     const { spec } = await this.resolveSpec(
-      this.options.drivers.get(request.platform),
-      { ...request, mode: "full" },
+      driver,
+      { ...request, ...this.#seedBackend(request.platform), mode: "full" },
       { allowDownload: false, ownerId: "seed", requesterId: "seed" },
       () => undefined,
       false,
     );
     return spec;
+  }
+
+  /** why: ADR 0102 §3: seeds stay with the `avd` backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. */
+  #seedBackend(platform: Platform): { readonly backend?: string } {
+    if (!this.options.catalog.hasBackends(platform)) return {};
+    if (!this.options.catalog.backends(platform).includes(AVD_BACKEND)) {
+      throw new Error(`no ${platform} driver settles seeds`);
+    }
+    return { backend: AVD_BACKEND };
   }
 
   async resolve(request: DeviceRequest): Promise<TargetResolution> {
@@ -481,6 +581,7 @@ export class AcquisitionSpecResolver {
 export function baselineSpec(current: CurrentBaseline): VirtualSpec {
   return {
     baseline: { name: current.name, version: current.version },
+    ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
     model: current.model,
     osVersion: current.osVersion,
     physical: false,
@@ -518,4 +619,15 @@ interface ResolvedTarget {
   readonly exact: ExactDeviceRequest;
   readonly requirement?: DeviceRequirement;
   readonly classOf?: (model: string) => DeviceClass | undefined;
+}
+
+/** why: a read of the catalog for a request that names a backend answers that backend's own entry. */
+function catalogRead(
+  request: DeviceRequest,
+  fresh = false,
+): { readonly fresh?: boolean; readonly backend?: string } {
+  return {
+    ...(fresh ? { fresh } : {}),
+    ...(request.backend === undefined ? {} : { backend: request.backend }),
+  };
 }

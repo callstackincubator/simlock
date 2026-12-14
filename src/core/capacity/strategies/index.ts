@@ -47,12 +47,17 @@ export function defaultCapacityOptions<Name extends CapacityStrategyName>(
 export function createCapacityStrategy(
   capacity: CapacityConfig,
   systemStats: SystemStats,
+  backendBytesPerDevice?: Readonly<Record<string, number>>,
 ): CapacityStrategy {
   const definition = capacityStrategies[capacity.strategy] as CapacityStrategyDefinition<
     CapacityStrategyName,
     unknown
   >;
-  return definition.create(capacity.config, systemStats);
+  const config =
+    capacity.strategy === "resource" && backendBytesPerDevice !== undefined
+      ? { ...capacity.config, backendBytesPerDevice }
+      : capacity.config;
+  return definition.create(config, systemStats);
 }
 
 export type { ResourceStrategyOptions } from "./resource/index.js";

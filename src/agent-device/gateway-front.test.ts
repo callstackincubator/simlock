@@ -70,6 +70,23 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
     expect(answers.map((answer) => answer.status)).toEqual([404, 404, 404, 404, 404]);
   });
 
+  it("/health through a gateway lists no lease-admission capability, top level or under `upstream`, and keeps the other capabilities", async () => {
+    const rig = await setUp();
+
+    const body = (await (await send(rig, "/health")).json()) as {
+      capabilities: string[];
+      upstream: { capabilities: string[] };
+    };
+
+    expect(body.upstream.capabilities).toEqual([
+      "script-artifacts",
+      "checked-rpc",
+      "android-dp-coordinates",
+      "session-lease-id",
+    ]);
+    expect(body.capabilities).toEqual(["checked-rpc"]);
+  });
+
   it("/health answers the proxy's health when a worker is capable, and the notAvailable reply naming `no worker connected to this gateway can serve agent-device`, with status 200, when none is; when the relay to the capable worker fails, it answers the notAvailable reply with status 200", async () => {
     const capable = await setUp();
     const health = await send(capable, "/health");

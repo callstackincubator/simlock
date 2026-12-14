@@ -17,7 +17,8 @@
 // `Round fix-check: <full sha> <trigger>`. The review fix-checks after the
 // first (REVIEW.md, the cap) are counted on a line `extension: <n>`. Then what
 // `review-metrics.mjs --pr <pr> [--issue <n>] --findings <file>` prints, in a code block, then
-// the findings file in a `json` code block, then `*Written by an agent.*`. It refuses (exit 2,
+// the findings file in a `json` code block, then `*Written by an agent.*`. Neither the comment nor the section
+// holds a local path (local-paths.mjs rewrites each). It refuses (exit 2,
 // nothing posted) a sha that is no commit after fetching the PR's head, a fix-check with no
 // trigger, a findings file review-metrics.mjs rejects, a finding with no `round` or a round no
 // --round names, and a finding whose `path` is not `path:line` (or `path:line-line`); it warns on stderr when a sha is not in the PR head's history. It updates
@@ -32,6 +33,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option } from "./cli-args.mjs";
+import { withoutLocalPaths } from "./local-paths.mjs";
 import { reviewSection } from "./review-section.mjs";
 
 const USAGE =
@@ -123,12 +125,12 @@ if (metrics.status !== 0) {
   refuse(`review-metrics.mjs rejected the findings: ${why.trim()}`);
 }
 // why: review-metrics.mjs wrote each normalised class back to the file, and the ledger posts those.
-findings = JSON.parse(readFileSync(findingsFile, "utf8"));
+findings = withoutLocalPaths(JSON.parse(readFileSync(findingsFile, "utf8")));
 
 const comment = [
   "## Review ledger",
   lines.join("\n"),
-  `\`\`\`\n${metrics.stdout.trim()}\n\`\`\``,
+  `\`\`\`\n${withoutLocalPaths(metrics.stdout.trim())}\n\`\`\``,
   `\`\`\`json\n${JSON.stringify(findings)}\n\`\`\``,
   "*Written by an agent.*",
 ].join("\n\n");
@@ -136,16 +138,18 @@ const usage = spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" })
 const fileText = (name) => (option(name) === null ? "" : readFileSync(option(name), "utf8"));
 let section;
 try {
-  section = reviewSection({
-    findings: Array.isArray(findings.findings) ? findings.findings : [],
-    rounds: rounds.map((r) => r.split(":")[0]),
-    skipped: (option("--skipped") ?? "").split(",").filter(Boolean),
-    notes: fileText("--notes"),
-    rejected: fileText("--rejected"),
-    incomplete: option("--incomplete"),
-    tokens: /tokens=([\d.]+)M/.exec(usage.stdout ?? "")?.[1],
-    runs: metrics.stdout.split("\n")[0].trim(),
-  });
+  section = withoutLocalPaths(
+    reviewSection({
+      findings: Array.isArray(findings.findings) ? findings.findings : [],
+      rounds: rounds.map((r) => r.split(":")[0]),
+      skipped: (option("--skipped") ?? "").split(",").filter(Boolean),
+      notes: fileText("--notes"),
+      rejected: fileText("--rejected"),
+      incomplete: option("--incomplete"),
+      tokens: /tokens=([\d.]+)M/.exec(usage.stdout ?? "")?.[1],
+      runs: metrics.stdout.split("\n")[0].trim(),
+    }),
+  );
 } catch (error) {
   refuse(error.message);
 }

@@ -45,6 +45,7 @@ export function hello(...tunnels: { kind: string; devicePort: number }[]): Uint8
 export async function setup(
   platform = "android",
   physical = false,
+  backend?: string,
 ): Promise<{
   readonly worker: WorkerModule;
   readonly deviceTcp: FakeDeviceTcp;
@@ -57,7 +58,7 @@ export async function setup(
   const touched: string[] = [];
   const registry = {
     snapshot: {
-      devices: [{ id: "dev_1", physical, spec: { platform } } as unknown as DeviceRecord],
+      devices: [{ id: "dev_1", physical, spec: { backend, platform } } as unknown as DeviceRecord],
       leases: [
         { deviceId: "dev_1", id: "L-1" } as unknown as LeaseRecord,
         { deviceId: "dev_1", id: "L-2" } as unknown as LeaseRecord,
@@ -71,7 +72,8 @@ export async function setup(
     deviceTcp: {
       connect: (_platform, device, port, signal) => deviceTcp.connect(device, port, signal),
       supports: (named) => named === "android",
-      supportsEmulatorPort: (named, device) => named === "android" && !device.physical,
+      supportsEmulatorPort: (named, device) =>
+        named === "android" && !device.physical && device.backend !== "redroid",
       connectEmulatorPort: (_platform, device, name, signal) =>
         deviceTcp.connectEmulatorPort(device, name, signal),
       reverse: (_platform, device, port, signal) => deviceTcp.reverse(device, port, signal),

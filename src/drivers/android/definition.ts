@@ -7,7 +7,7 @@ import {
   positiveInteger,
   positiveNumber,
 } from "../../shared/validation/index.js";
-import { type DriverConfigEntry } from "../../core/config/index.js";
+import { type BackendDefinition, type DriverConfigEntry } from "../../core/config/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it
@@ -32,6 +32,13 @@ export interface AndroidDriverConfig {
   /** why: ADR 0080 §1: a worker's opt-in to enrol, list and reconnect phones its adb server reaches over the network. */
   readonly networkDevices: boolean;
 }
+
+// why: the emulator backend's light half (ADR 0102 §1): the one backend that takes an image tag.
+export const avdBackendDefinition: BackendDefinition = {
+  id: "avd",
+  imageTags: true,
+  platform: "android",
+};
 
 export const DEFAULT_ADB_SERVER_PORT = 5038;
 

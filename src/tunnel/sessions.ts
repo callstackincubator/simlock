@@ -437,7 +437,12 @@ export function createTunnelSessions(options: {
       if (wantsEmulator && !options.deviceTcp.supportsEmulatorPort(device.spec.platform, target)) {
         refuse({
           code: "TUNNEL_UNSUPPORTED",
-          message: unsupportedEmulatorPortMessage("adb", device.spec.platform, target.physical),
+          message: unsupportedEmulatorPortMessage(
+            "adb",
+            device.spec.platform,
+            target.physical,
+            target.physical ? undefined : target.backend,
+          ),
         });
         return;
       }
