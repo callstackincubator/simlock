@@ -15,7 +15,7 @@ Does: a gateway sends chosen fleet events to webhook destinations (ADR 0035).
   `../gateway/dispatcher.ts` maps its result to the contract's errors.
 - Logs name the destination, never its URL or secret. A failed try is logged by code
   (`errorCode`), never by an error's message.
-- A relayed event (`isRelayedName`) stamped before its worker's latest `worker.connected` is not queued: it is a caught-up event, in the history only. The gateway's own events and live relays are queued as before.
+- A relayed event stamped before its worker's latest `worker.connected` is not queued.
 - The queue never names a format. A new format is a directory under `formats/`, an entry in
   `ALERT_FORMAT_REGISTRY` and one in core's `ALERT_FORMATS`.
 - In `formats/slack/messages.ts` every variable part goes through `part()`, which cuts and

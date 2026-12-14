@@ -10,14 +10,12 @@ The file:
 - The history deletes rows, never files. A damaged file is set aside by rename, never deleted: `-wal` and `-shm` first, the main file last. Then a fresh one opens.
 - A lock held past the busy timeout is never damage: nothing is set aside, and events are not written.
 - Only the socket-claim holder starts it, so a second daemon never opens, checks or renames the file.
-- The file lives on the real disk: the daemon builds the history with its own `NodeFilesystem`.
 - Never imports core, leasing, drivers or gateway.
 
 Start and stop:
 
 - The factory subscribes to the bus and touches no file. Until `start()` has opened the file, `replay` answers the ring.
 - Catch-up writes the ring's events in `seq` order, not time order (`INSERT OR IGNORE` by `id`). After a set-aside only the events seen since the factory ran are written.
-- `opened()` resolves once `start()` has opened the file and set it writing, before the ring catch-up, the start prune and any rebuild, or when the start ends without opening it. It never rejects.
 - A stored projection version above the code's, or a migration that throws, makes `start()` reject; nothing is dropped and the daemon stops (`history-refused`).
 - A `start()` still awaiting when `stop()` runs closes what it opened and returns.
 
@@ -51,8 +49,7 @@ The usage projection (`projections/usage/`):
 - A cut (`daemon.stopping`, a gateway's `worker.disconnected`) trims the row and sets `carryUntil`.
 - Nothing carries over a crash: the first step of a key in a run, and the start for the keys left, close the key's last open row. A start keeps the levels its convergence set before it.
 - A replay has no process start, so `apply` takes an envelope whose `seq` does not rise as a new run and forgets what the earlier run left. That makes a rebuild equal the live rows across a crash.
-- A step stamped before its key's last step counts at that step.
-- A relayed step stamped before its worker's latest `worker.connected` steps at that time (a caught-up event); the ledger keeps the event's own time.
+- A step stamped before its key's last step counts at that step; a relayed one before its worker's latest `worker.connected` counts at that time.
 - Counts (`waiting`, held leases) are restored from the tables on first use; `waiting` ignores probes.
 
 ## Known gaps

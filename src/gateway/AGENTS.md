@@ -9,9 +9,8 @@ This manual also covers the worker's end of the uplink.
 
 Trust in a worker:
 
-- A worker must not crash, stall or corrupt its gateway. A bad worker reply fails that call. Every view read is bounded; a link whose refreshes keep timing out is closed.
-- Only `WorkerLink` republishes onto the bus. It adds `workerId`, keeps the worker's event id, name and timestamp.
-- At each connect the link catches up (ADR 0109): between `events.subscribe` and the first refresh it pages the worker's `events.replay` back to the worker's relay cursor and republishes the missed events oldest first, in batches, through the same refusals as a live push. Live pushes are held from the subscribe until it ends. A worker with no cursor is relayed live only. A failed, capped or too-short catch-up logs the gap and goes on. A caught-up event triggers no refresh of its own; one follows the catch-up.
+- A worker must not crash, stall or corrupt its gateway. A bad reply fails that call. Every view read is bounded; a link whose refreshes keep timing out is closed.
+- Only `WorkerLink` republishes onto the bus. It adds `workerId`, keeps the worker's event id, name and timestamp. A connect first republishes what the worker emitted after its relay cursor (ADR 0109).
 - A worker event named like a fact only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`) is dropped; any other name is forwarded, known here or not. An event nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped.
 - Only a `worker` token pinned to the claimed worker id opens an uplink. A new uplink under a live worker id replaces the old. `token.revoke` closes the token's uplinks.
 - A protocol mismatch does not close the link: the view is `incompatible`, and that worker is asked only `daemon.update` with `query`.
@@ -19,7 +18,7 @@ Trust in a worker:
 
 Leases:
 
-- The gateway never decides a lease is gone; only the worker's relayed fact or answer ends it. It runs no TTL timer.
+- The gateway never decides a lease is gone; only the worker's fact or answer ends it. It runs no TTL timer.
 - Every `lease.request` carries `allowDownload: false` (ADR 0115).
 - No gateway request waits in a worker queue: every dispatch is `noWait: true`.
 - Only the gateway's prefix `gw:<instance id>:` marks its leases; the lease index (and so `release-all`) and retention read it.
@@ -27,14 +26,14 @@ Leases:
 - The lease index is rebuilt from each view's leases. An entry goes only when consecutive snapshots lack it; it is kept across a disconnect and forgotten with the view.
 - A lease the worker answered released or `UNKNOWN_LEASE` is not added back by a later snapshot that still lists it. A worker's `UNKNOWN_LEASE` drops the entry.
 - A refusal is remembered against the worker's `viewLoadKey`; the worker is asked again once its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`.
-- A worker's failure before its first progress push sends the request on to another worker or the queue. After one it ends `worker-failed`.
+- A worker's failure before its first progress push sends the request on; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, but not a lease past its last reported deadline on a disconnected worker.
 - `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
 State and reads:
 
-- Persisted: the drained ids, tokens, the ended chosen lease ids and each worker's relay cursor in `state.db`, `instance.json` and the event history. The lease index, views and fleet requests live in memory only.
+- Persisted: drained ids, tokens, ended chosen lease ids and relay cursors in `state.db`, `instance.json` and the event history. The lease index, views and fleet requests live in memory only.
 - The registry loads the drained ids before the uplink listener opens.
 - A disconnected view is kept for `gateway.disconnectedRetentionMs`, and while one of this gateway's leases on it is live.
 - Reads answer from the views, not a worker call. A `starting` view has no catalog and no baselines, and `routingViews` puts the last ones back.
@@ -48,7 +47,7 @@ Relay:
 - Every wait is bounded on the `Clock`: a deadline for the channel and head, then a silence bound on the body. At either limit: `WORKER_UNREACHABLE`, and `relay.cancel` to the worker.
 - A file upload (`upload` on the call) is bounded by `UPLOAD_STALLED` silence of the caller instead; its head deadline starts at the body's end.
 - A two-way relay keeps both directions open after a 2xx head; ending one ends only that one.
-- Its silence bound (`TWO_WAY_SILENCE_MS` in `relay.ts`) counts only bytes read from the worker. It pauses while the relay's read-ahead is full. A worker module keeps it alive with the heartbeat in `../modules/relay-channel.ts`.
+- Its silence bound (`TWO_WAY_SILENCE_MS` in `relay.ts`) counts only bytes read from the worker. It pauses while the relay's read-ahead is full.
 - On an uplink close the worker aborts that connection's relays. Leases, requests and exec keep running.
 
 ## Flow: a lease through a gateway
@@ -75,6 +74,5 @@ Relay:
 - **Local agents and the gateway share a worker's capacity.** A busy machine answers `NO_CAPACITY`. `worker drain` leaves it to the owner.
 - **`device.exec` backpressure through a gateway does not slow the worker's own process.** A slow fleet client is buffered in the gateway.
 - **A worker's future-stamped event keeps its own timestamp.** ADR 0014 §2 has the gateway republish the worker's `timestamp`; amending the ADR is the maintainer's call.
-- **Gateway warm hits miss some devices.** A slim-pool device that failed its slim pass reports `full`
-  and counts for `full`; a default-slim worker's full device on an unslimmable runtime is no hit for a
-  mode-less request; a `--mode slim` request there is no hit on a ready full device.
+- **Gateway warm hits miss some devices.** A slim-pool device that failed its slim pass counts as `full`; on an unslimmable runtime a default-slim
+  worker's full device is no hit for a mode-less request, and a `--mode slim` request misses a ready full device.
