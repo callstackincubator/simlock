@@ -143,7 +143,7 @@ The grant reports them beside the mode, on any device but a physical one:
 simlock lease --platform android --device "Pixel 8" --image-tag google_apis_playstore
 ```
 
-- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level.
+- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level, never an automated test device image.
 - With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag.
 - An image tag never downloads. If no image with that tag fits the API level and model, the lease fails with `RUNTIME_MISSING`.
 - Play Store images refuse `adb root` and `adb remount`. If you need them, pass `--image-tag google_apis`.
