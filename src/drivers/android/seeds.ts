@@ -784,10 +784,7 @@ export class Seeds {
     spec: VirtualSpec,
     signal?: AbortSignal,
   ): Promise<{ image: SystemImage; seed: SeedRecord }> {
-    const profile = await this.#catalog.profileFor(spec.model);
-    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
-    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
-    const specKey = `${spec.model}|${packageName}`;
+    const { image, packageName, profile, specKey } = await this.#seedKind(spec);
     if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) + 1);
     try {
       const seed = await this.#deviceTable.withLock(`seed:${specKey}`, async () => {
@@ -798,6 +795,28 @@ export class Seeds {
     } finally {
       if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) - 1);
     }
+  }
+
+  /** why: the image a spec resolves to and the key its seed is kept under, for a provision and for the question whether it would make one. */
+  async #seedKind(spec: VirtualSpec) {
+    const profile = await this.#catalog.profileFor(spec.model);
+    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
+    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
+    return { image, packageName, profile, specKey: `${spec.model}|${packageName}` };
+  }
+
+  /** why: ADR 0123: answers as `#findOrMakeSeed` would act, without its sweep, its removal of a stale seed or its make: a seed being made counts as none. */
+  async needsSeedMake(spec: VirtualSpec): Promise<boolean> {
+    this.#assertAndroidSpec(spec);
+    const { specKey } = await this.#seedKind(spec);
+    const ready = this.#sources.findReadySeed(specKey);
+    if (ready === undefined) return true;
+    const reason = await this.#staleReasonOf(
+      ready,
+      await this.#systemImages.installedImages(),
+      await this.#emulator.version(),
+    );
+    return reason !== undefined;
   }
 
   #unsignalledCount(specKey: string): number {
