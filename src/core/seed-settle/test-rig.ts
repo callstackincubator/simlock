@@ -1,5 +1,6 @@
 import { expect } from "vitest";
 
+import { businessEvent } from "../../test-support/events.js";
 import { FakeSystemStats } from "../../ports/stats/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
@@ -63,7 +64,11 @@ export const newDevicesPaused = { readingAt: 0, step: "new-devices-paused" } as 
 interface DriverRig {
   sources: DriverSource[];
   /** why: each call to `settleSeed` with the signal the settler gave it. */
-  readonly settles: { readonly sourceId: string; readonly signal: AbortSignal }[];
+  readonly settles: {
+    readonly sourceId: string;
+    readonly signal: AbortSignal;
+    readonly options: { readonly capAfterReadyMs?: number };
+  }[];
   settleSeed?: (sourceId: string, signal: AbortSignal) => Promise<DriverSettleResult>;
   listSources?: () => Promise<readonly DriverSource[]>;
   listCalls: number;
@@ -81,6 +86,8 @@ export interface RigOptions {
   readonly androidWithoutVerb?: boolean;
   /** why: an Android driver on the `avd` backend with this API level preinstalled, so a removal of it reaches its in-use check. */
   readonly androidApi?: string;
+  /** why: the real Android driver settles early (ADR 0119); a case that needs the quiet rule for Android too turns it off. */
+  readonly androidEarly?: boolean;
 }
 
 /** why: the settler with a real capacity coordinator, installer and decision gate, and a fake driver per platform. */
@@ -113,8 +120,14 @@ export async function settlerRig(options: RigOptions = {}) {
   const sink = new MemoryLogSink();
   const ios: DriverRig = { ensures: [], listCalls: 0, settles: [], sources: [] };
   const android: DriverRig = { ensures: [], listCalls: 0, settles: [], sources: [] };
-  const drive = (platform: "ios" | "android", rig: DriverRig, verb: boolean): SettlerDriver => ({
+  const drive = (
+    platform: "ios" | "android",
+    rig: DriverRig,
+    verb: boolean,
+    early = false,
+  ): SettlerDriver => ({
     platform,
+    ...(early ? { settlesSeedsEarly: true } : {}),
     listSources: async () => {
       rig.listCalls += 1;
       return rig.listSources === undefined ? [...rig.sources] : rig.listSources();
@@ -127,8 +140,9 @@ export async function settlerRig(options: RigOptions = {}) {
             const sourceId = `${spec.model}-seed`;
             return { leases: 0, settled: false, sourceId };
           },
-          settleSeed: async (sourceId, { signal }) => {
-            rig.settles.push({ signal, sourceId });
+          settleSeed: async (sourceId, settleOptions) => {
+            const { signal } = settleOptions;
+            rig.settles.push({ options: settleOptions, signal, sourceId });
             if (rig.settleSeed !== undefined) return rig.settleSeed(sourceId, signal);
             // why: a driver that settles replaces the quick seed, so the same seed is never listed again.
             rig.sources = rig.sources.filter((source) => source.id !== sourceId);
@@ -137,15 +151,21 @@ export async function settlerRig(options: RigOptions = {}) {
         }
       : {}),
   });
+  const decisions = new SerializedDecision();
   const settler: SeedSettler = createSeedSettler({
     capacity,
     clock: harness.clock,
     components: harness.installer,
-    decisions: new SerializedDecision(),
+    decisions,
     diskPressure: { freeBytesThreshold: THRESHOLD },
     drivers: [
       drive("ios", ios, true),
-      drive("android", android, options.androidWithoutVerb !== true),
+      drive(
+        "android",
+        android,
+        options.androidWithoutVerb !== true,
+        options.androidEarly !== false,
+      ),
     ],
     eventBus: harness.bus,
     filesystem: { diskFree: async () => disk.freeBytes },
@@ -163,6 +183,7 @@ export async function settlerRig(options: RigOptions = {}) {
     android,
     capacity,
     clock: harness.clock,
+    decisions,
     disk,
     harness,
     ios,
@@ -178,6 +199,35 @@ export async function settlerRig(options: RigOptions = {}) {
 }
 
 export type SettlerRig = Awaited<ReturnType<typeof settlerRig>>;
+
+/** why: a virtual device that boots the way a lease's does, so the settler stamps its boot. */
+export async function bootDevice(rig: SettlerRig): Promise<string> {
+  const { registry } = rig.harness;
+  const driverDeviceId = `phone-${String(registry.snapshot.devices.length)}`;
+  const device = await registry.registerDevice({
+    driverData: { fakeDeviceId: driverDeviceId },
+    driverDeviceId,
+    provisionDuration: 0,
+    spec: { model: "iPhone 17", osVersion: "26.5", physical: false, platform: "ios" },
+  });
+  await registry.transitionDevice(
+    device.id,
+    "ready",
+    businessEvent("device.ready", { bootDuration: 0, deviceId: device.id }),
+  );
+  return device.id;
+}
+
+/** why: the seed events the settler emitted, in order. */
+export function seedEvents(rig: SettlerRig) {
+  const seen: { event: string; payload: unknown }[] = [];
+  rig.harness.bus.subscribeAll((envelope) => {
+    if (envelope.event.startsWith("seed.")) {
+      seen.push({ event: envelope.event, payload: envelope.payload });
+    }
+  });
+  return seen;
+}
 
 export function expectSettled(rig: SettlerRig, expected: readonly string[], name: string): void {
   expect(
