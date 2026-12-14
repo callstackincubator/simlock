@@ -262,10 +262,14 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       throw new BackendRejectedError("engine-unreachable", rows.stderr.trim().split("\n")[0] ?? "");
     }
     const devices: ObservedDevice[] = [];
-    for (const row of parseContainerRows(rows.stdout)) {
+    const containers = parseContainerRows(rows.stdout);
+    const states = containers.some((row) => row.state === "running")
+      ? await adbStates()
+      : new Map<string, string>();
+    for (const row of containers) {
       const serial = `127.0.0.1:${row.port}`;
       const runState: ObservedDevice["runState"] =
-        row.state === "running" ? await connectedRunState(serial) : "stopped";
+        row.state === "running" ? await serialRunState(serial, states.get(serial)) : "stopped";
       devices.push({
         // why: Reconnaissance only: an observed device is never granted, and the registry's own row holds the image.
         address: "",
@@ -277,7 +281,26 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return { devices, processes: [] };
   }
 
-  async function connectedRunState(serial: string): Promise<ObservedDevice["runState"]> {
+  /** why: B31: the state simlock's adb server holds for each serial it knows, read once for a listing. */
+  async function adbStates(): Promise<ReadonlyMap<string, string>> {
+    const listed = await adb(["devices"]);
+    return new Map(
+      listed.stdout.split("\n").flatMap((line) => {
+        const [serial, state] = line.trim().split(/\s+/);
+        return serial !== undefined && state !== undefined && serial.includes(":")
+          ? [[serial, state] as const]
+          : [];
+      }),
+    );
+  }
+
+  /** why: B31: a running container is running only when its serial is a `device`; one that dropped off is connected again, and `offline` is a boot or a recovery on its way. */
+  async function serialRunState(
+    serial: string,
+    state: string | undefined,
+  ): Promise<ObservedDevice["runState"]> {
+    if (state === "device") return "running";
+    if (state === "offline") return "transitioning";
     const connected = await adb(["connect", serial]);
     return connected.stdout.includes("failed") ? "stopped" : "running";
   }
