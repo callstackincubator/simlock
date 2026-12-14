@@ -443,10 +443,8 @@ export class WorkerLink {
    * queued follow-up waits for that follow-up, not for the one already in flight. Never rejects.
    */
   async refresh(options: RefreshOptions = {}): Promise<void> {
-    if (this.#catchUpPaging) return;
-    if (this.#catchUpGate !== undefined) await this.#catchUpGate;
-    const client = this.#client;
-    if (client === undefined || this.#closed) return;
+    const client = await this.#clientAfterCatchUp();
+    if (client === undefined) return;
     if (this.#incompatible) return this.#queryUpdate(client);
     if (this.#refreshing) {
       this.#queuedRefresh = queueRefresh(this.#queuedRefresh, options);
@@ -478,6 +476,13 @@ export class WorkerLink {
         else void this.refresh(queued.options).then(queued.resolve);
       }
     }
+  }
+
+  /** why: a refresh asked while a catch-up pages reads nothing; one asked while it republishes waits for it. Answers the client to read, `undefined` for none. */
+  async #clientAfterCatchUp(): Promise<GatewayWorkerClient | undefined> {
+    if (this.#catchUpPaging) return undefined;
+    await this.#catchUpGate;
+    return this.#closed ? undefined : this.#client;
   }
 
   #countTimeout(error: unknown): void {
