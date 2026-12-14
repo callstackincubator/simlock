@@ -85,19 +85,18 @@ describe("AndroidDriver saveSource after a restart", () => {
   });
 
   it.each([
-    ["its process is recorded", {}],
-    ["no process of it is recorded", { recorded: lasting }],
-    ["the driver has no process table", { withTable: false }],
+    ["its process is recorded", {}, /(?:shell reboot -p|emu kill)$/],
+    ["no process of it is recorded", { recorded: lasting }, /(?:shell reboot -p|emu kill)$/],
+    ["the driver has no process table", { withTable: false }, /(?:shell reboot -p|emu kill)$/],
+    ["adb drops its serial at `emu kill` while its recorded process lives", {}, /shell reboot -p$/],
   ])(
     "makes no copy of a device whose emulator is still running after `reboot -p` and `emu kill`, when %s",
-    async (_case, options) => {
+    async (_case, options, ignored) => {
       const world = await restartedWorld(
         (runner) => ({
           ...runner,
           run: async (command, args, runOptions) =>
-            /(?:shell reboot -p|emu kill)$/.test(args.join(" "))
-              ? ok()
-              : runner.run(command, args, runOptions),
+            ignored.test(args.join(" ")) ? ok() : runner.run(command, args, runOptions),
         }),
         options,
       );
@@ -136,7 +135,7 @@ describe("AndroidDriver saveSource after a restart", () => {
     expect(world.copies()).toEqual([]);
   });
 
-  it("makes no copy of a device when the process table cannot be read after power-off", async () => {
+  it("keeps waiting, making no copy, when the process table cannot be read after power-off, and copies once a read shows its process gone", async () => {
     let failTable = (): void => undefined;
     const world = await restartedWorld((runner) => ({
       ...runner,
@@ -150,12 +149,16 @@ describe("AndroidDriver saveSource after a restart", () => {
 
     const saving = world.save();
     const state = promiseState(saving);
-    await advanceUntil(world.clock, () => state.state !== "pending" || world.copies().length > 0, {
+    await advanceUntil(world.clock, () => world.clock.now() >= 3_000, {
       stepMs: 1_000,
-      withinMs: 180_000,
+      withinMs: 3_000,
     });
-
     expect(world.copies(), "an unreadable table is not proof the emulator is gone").toEqual([]);
-    await expect(saving).rejects.toMatchObject({ name: "DriverCrashError" });
+    expect(state.state).toBe("pending");
+
+    world.table.set(lasting);
+    await advanceUntil(world.clock, saving, { stepMs: 1_000, withinMs: 5_000 });
+    await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
+    expect(world.copies()).toEqual([world.expectedCopy]);
   });
 });

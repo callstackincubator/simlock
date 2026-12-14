@@ -396,8 +396,8 @@ export class Seeds {
   /**
    * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
-   * (#52); an emulator that stays up past the limit is killed by its path and the save goes on, unless
-   * it has no process handle, when the save is refused (#2358).
+   * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
+   * gone. One with no process handle that is still running after that is refused (#2358).
    */
   async #powerOffForSave(
     data: AndroidDriverData,
