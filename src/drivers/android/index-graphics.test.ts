@@ -221,6 +221,11 @@ describe("AndroidDriver graphics of a source", () => {
     const host = { ...launch, gpu: "host", headless: true };
     const snapshot = ["-snapshot", "simlock_boot"];
 
+    const withoutAfterRewrite = async (rewrite: (config: string) => string) => {
+      const world = await madeUnder(launch, host);
+      await world.rewriteRecord(rewrite);
+      return await world.bootsWith(flagsOf(host));
+    };
     const table = {
       "saved under headless with swiftshader, config now the defaults": await (async () => {
         const world = await madeUnder(swiftshader, launch);
@@ -253,6 +258,15 @@ describe("AndroidDriver graphics of a source", () => {
         );
         return await world.bootsWith(flagsOf(host));
       })(),
+      "an unknown headless value": await withoutAfterRewrite((config) =>
+        config.replace("simlock.headless=false", "simlock.headless=maybe"),
+      ),
+      "one key missing": await withoutAfterRewrite((config) =>
+        config
+          .split("\n")
+          .filter((line) => !line.startsWith("simlock.gpu"))
+          .join("\n"),
+      ),
     };
 
     expect(table).toEqual({
@@ -263,6 +277,8 @@ describe("AndroidDriver graphics of a source", () => {
       "the record rewritten as the emulator writes it": [["-gpu", "host", ...snapshot]],
       "a recover boot": [["-no-window", "-gpu", "swiftshader_indirect", "-no-snapshot-load"]],
       "no record, config now headless with host": [["-no-window", "-gpu", "host", ...snapshot]],
+      "an unknown headless value": [["-no-window", "-gpu", "host", ...snapshot]],
+      "one key missing": [["-no-window", "-gpu", "host", ...snapshot]],
     });
   });
 
@@ -366,6 +382,12 @@ describe("AndroidDriver graphics of a source", () => {
         ["headless=false", "gpu=swiftshader_indirect"],
         ["-gpu", "swiftshader_indirect"],
       ),
+      "older, names the mode configured now, which no list holds": await outcome(
+        launch,
+        { ...launch, gpu: "custom_mode" },
+        ["headless=false", "gpu=custom_mode"],
+        ["-gpu", "custom_mode"],
+      ),
       "older, a hash no graphics match": await outcome(
         launch,
         host,
@@ -380,6 +402,9 @@ describe("AndroidDriver graphics of a source", () => {
       ],
       "older, names a mode that is neither the default nor the wanted one": [
         ["-gpu", "swiftshader_indirect", ...snapshot],
+      ],
+      "older, names the mode configured now, which no list holds": [
+        ["-gpu", "custom_mode", ...snapshot],
       ],
       "older, a hash no graphics match": changed,
     });
