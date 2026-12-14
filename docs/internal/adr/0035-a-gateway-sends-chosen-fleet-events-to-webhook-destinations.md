@@ -1,6 +1,6 @@
 # 0035. A gateway sends chosen fleet events to webhook destinations
 
-- **Status:** Accepted — not yet implemented; §1 (a subscription for listed events only), §3 (the startup events' exclusion) and §4 (which events reach a queue) narrowed by [0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md)
+- **Status:** Accepted; §1 (a subscription for listed events only), §3 (the startup events' exclusion) and §4 (which events reach a queue) narrowed by [0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md)
 - **Date:** 2026-10-19
 - **Issue:** [#707](https://github.com/callstackincubator/simlock/issues/707)
 - **Supersedes:** nothing. Leaves [ADR

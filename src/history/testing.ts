@@ -113,6 +113,7 @@ function answeredStatement(rows: Record<string, unknown>[]): SqliteStatement {
 
 export function fixedEventHistory(status: EventHistoryStatus): EventHistoryHandle {
   return {
+    opened: () => Promise.resolve(),
     replay: () => Promise.resolve([]),
     replayPage: () => Promise.resolve({ events: [], kind: "events" }),
     start: () => Promise.resolve(),
