@@ -102,7 +102,7 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
-  /** why: the RAM of a device of each backend that has its own figure, read from the backends' definitions at the daemon's start, whether the backend runs or not. */
+  /** why: the RAM of a device of each backend that has its own figure; no caller supplies it yet, and a backend without a figure counts the platform's. */
   readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 

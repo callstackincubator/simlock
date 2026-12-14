@@ -259,7 +259,7 @@ describe("ComponentInstaller.remove", () => {
     expect(harness.registry.snapshot.components).toHaveLength(1);
   });
 
-  it("matches a component's in-use count, its removal's block on new devices and its disk reservation by the backend and API level it serves, not by its version string", async () => {
+  it("matches a component's in-use count and its removal's block on new devices by the backend and API level it serves, not by its version string, and installs a component with no footprint without reserving disk", async () => {
     const serves = {
       "34": { backend: "avd", osVersion: "34" },
       "redroid-34": { backend: "redroid", osVersion: "34" },

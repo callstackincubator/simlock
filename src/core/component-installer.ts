@@ -167,7 +167,8 @@ export class ComponentInstaller {
    * why: The one record of each running removal (architecture rule 12), by the platform whose turn it
    * holds: while a platform is here no install on it starts (`#pump`). `marked` is set inside the
    * decision gate; from then until the removal leaves this map, on every exit, `claimProvision`
-   * refuses every device of `version`. `abort` ends the removal on `close()`.
+   * refuses every device on the backend and API level the removal's `serves` names. `abort`
+   * ends the removal on `close()`.
    */
   readonly #removals = new Map<Platform, Removal>();
   readonly #provisioning = new Map<string, number>();

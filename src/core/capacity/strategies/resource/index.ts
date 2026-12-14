@@ -35,7 +35,7 @@ export interface ResourceStrategyOptions {
     readonly androidBytesPerDevice: number;
     readonly androidSlimBytesPerDevice?: number;
   };
-  /** why: the RAM of a device of a backend that has its own figure; filled by the daemon from the backends' definitions, never an operator key. */
+  /** why: the RAM of a device of a backend that has its own figure, never an operator key; a backend with none counts the platform's. */
   readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
 }
 
