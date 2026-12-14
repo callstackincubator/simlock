@@ -305,6 +305,10 @@ class AndroidPlatformDriver implements Driver {
     return this.#backendOf(spec.backend).provision(spec, options);
   }
 
+  async needsSeedMake(_spec: VirtualSpec): Promise<boolean> {
+    return false;
+  }
+
   async listSources() {
     return this.#sourcesBackend()?.listSources() ?? [];
   }
