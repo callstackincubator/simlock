@@ -27,6 +27,7 @@ import {
 import {
   assertLibraryProfileWritable,
   iniValues,
+  readRecordedGraphics,
   sameGraphics,
   type AvdConfig,
   type Graphics,
@@ -378,7 +379,11 @@ export class Seeds {
         );
         const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
         await this.#avdConfig.applyCores(avdFolder);
-        const graphics = await this.#hostGpu.launchGraphics();
+        // why: ADR 0120 §3: with no answer yet the baseline keeps the graphics of the device it is saved from, and a device with no record has the ones its emulator started under.
+        const graphics =
+          (await this.#hostGpu.wanted()) ??
+          (await readRecordedGraphics(this.#filesystem, this.#adbTools.avdFolder(data))) ??
+          (await this.#hostGpu.launchGraphics());
         await this.#avdConfig.recordGraphics(avdFolder, graphics);
         await this.#snapshotSource(sourceId, {
           avdHome: folder,
