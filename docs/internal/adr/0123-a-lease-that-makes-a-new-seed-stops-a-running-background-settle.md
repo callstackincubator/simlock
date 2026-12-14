@@ -69,6 +69,12 @@ the whole settle.
 
 - The first lease of a kind no longer shares the machine with a whole
   settle. It happens about once per kind, so settles still finish.
+- That first lease is faster. With a prototype on one Mac (10 cores, iOS 27.2,
+  API 36), a first Android lease asked 8 s into an iOS settle was granted
+  after 87.7 s with the stop and after 247.9 s without it. It was one run
+  each, at a machine load of 48 to 67 when the lease was asked. The failure
+  of #2252 did not happen in either, so that the stop prevents it is
+  likely, not shown.
 - The work of the stopped settle is lost, at most one settle per new seed.
 - A lease that copies a seed still shares the machine with a settle, and
   on a full worker it still waits for the settle's slot (ADR 0119 §2).
