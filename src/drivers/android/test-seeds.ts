@@ -87,6 +87,7 @@ export function createPart(
     onDiagnostic: undefined,
     ownership,
     processRunner,
+    processTable: undefined,
     bootTimeoutMs: options.bootTimeoutMs ?? 300_000,
     tcpProbe: new FakeTcpProbe([adbServerPort]),
   });
