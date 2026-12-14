@@ -25,6 +25,18 @@ interface AdapterWatchOptions {
   readonly trial: AdapterTrial;
 }
 
+/** why: what `Emulator.start` asks of a trial's watch, so a start with no trial asks the same of one that never decides. */
+export interface TrialWatch {
+  run(active: () => boolean): Promise<never>;
+  conclude(cause: unknown): Promise<void>;
+}
+
+/** why: a boot that is no trial decides nothing about the GPU. */
+export const NO_WATCH: TrialWatch = {
+  conclude: () => Promise.resolve(),
+  run: () => new Promise<never>(() => undefined),
+};
+
 /** why: only a boot that is ready, exited or ran out of time says anything of the GPU; any other error is the boot's own. */
 function endsTheTrial(cause: unknown): boolean {
   return (
@@ -33,7 +45,7 @@ function endsTheTrial(cause: unknown): boolean {
 }
 
 /** why: ADR 0120 §5, I3: the trial boot of a host GPU check. The first whole `Graphics Adapter` line of the emulator's log decides: a GPU is recorded at once and the boot goes on, anything else (a software name, no name, an exit before the line, no line within the limit) refuses with `HostGpuRefused`. Any other end of the boot is the boot's own error and decides nothing. */
-export class AdapterWatch {
+export class AdapterWatch implements TrialWatch {
   readonly #options: AdapterWatchOptions;
   #decided = false;
 

@@ -18,7 +18,7 @@ import { GRPC_PORT_OFFSET } from "./console-ports.js";
 import type { AndroidDriverData } from "./data.js";
 import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
 import { readRecordedGraphics, type Graphics } from "./avd-config.js";
-import { AdapterWatch } from "./adapter-watch.js";
+import { AdapterWatch, NO_WATCH, type TrialWatch } from "./adapter-watch.js";
 import { adapterWatchLimit, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { EmulatorExitedError } from "./emulator-failures.js";
@@ -507,15 +507,13 @@ export class Emulator {
     exited.catch(() => undefined);
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
-    const watch =
-      trial === undefined ? undefined : this.#adapterWatch(trial, logPath, startedAt, signal);
-    const refusal = watch?.run(() => waiting);
-    refusal?.catch(() => undefined);
+    const watch: TrialWatch =
+      trial === undefined ? NO_WATCH : this.#adapterWatch(trial, logPath, startedAt, signal);
+    const refusal = watch.run(() => waiting);
+    refusal.catch(() => undefined);
     try {
-      await Promise.race(
-        refusal === undefined ? [readiness, exited] : [readiness, exited, refusal],
-      );
-      await watch?.conclude(undefined);
+      await Promise.race([readiness, exited, refusal]);
+      await watch.conclude(undefined);
     } catch (error: unknown) {
       waiting = false;
       const cause = await this.#causeOf(error, exitResult, data, logPath);
@@ -524,7 +522,7 @@ export class Emulator {
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
       if (signal?.aborted === true) throw signal.reason;
-      await watch?.conclude(cause);
+      await watch.conclude(cause);
       throw await this.#withLogTail(cause, data, logPath);
     }
     waiting = false;
