@@ -61,6 +61,13 @@ interface ResolvedSpec {
 }
 
 /** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
+/** why: a missing runtime that a download could supply, named by its component. */
+function isInstallable(error: unknown): boolean {
+  return (
+    error instanceof RuntimeMissingError && error.downloadable && error.component !== undefined
+  );
+}
+
 export class AcquisitionSpecResolver {
   constructor(private readonly options: AcquisitionSpecResolverOptions) {}
 
@@ -119,13 +126,7 @@ export class AcquisitionSpecResolver {
         );
       } catch (error: unknown) {
         firstError ??= error;
-        if (
-          error instanceof RuntimeMissingError &&
-          error.downloadable &&
-          error.component !== undefined
-        ) {
-          installable ??= { backend };
-        }
+        if (isInstallable(error)) installable ??= { backend };
       }
     }
     if (installable === undefined || options.allowDownload !== true) throw firstError;

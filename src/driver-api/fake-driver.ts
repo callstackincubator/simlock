@@ -162,6 +162,17 @@ export interface FakeDriverOptions {
   readonly addressIsDeviceId?: boolean;
 }
 
+/** why: each backend of a multi-backend fake is a fake of its own, with the catalog it names over the options they share. */
+function backendFakesOf(options: FakeDriverOptions): Map<string, FakeDriver> {
+  const { backends = [], ...single } = options;
+  return new Map(
+    backends.map(({ id, ...catalog }) => [
+      id,
+      new FakeDriver({ ...single, ...catalog, backend: id }),
+    ]),
+  );
+}
+
 export class FakeDriverUnknownDeviceError extends Error {
   constructor(readonly deviceId: string) {
     super(`Unknown fake driver device: ${deviceId}`);
@@ -254,13 +265,7 @@ export class FakeDriver implements Driver {
     this.#backend = options.backend;
     this.#drainedBackends = options.drainedBackends ?? [];
     this.#takesImageTags = options.imageTags !== false;
-    const { backends = [], ...single } = options;
-    this.#backendFakes = new Map(
-      backends.map(({ id, ...catalog }) => [
-        id,
-        new FakeDriver({ ...single, ...catalog, backend: id }),
-      ]),
-    );
+    this.#backendFakes = backendFakesOf(options);
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
