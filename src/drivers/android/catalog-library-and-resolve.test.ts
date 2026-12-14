@@ -451,4 +451,32 @@ describe("Catalog", () => {
       });
     });
   });
+
+  describe("an automated test device image beside others", () => {
+    const atdOnly = "only automated test device images (aosp_atd) do; name one with --image-tag";
+
+    it("resolves a request naming no image tag as if no automated test device image were installed, and a request naming one unchanged", async () => {
+      const beside = await fitHarness([
+        ["35", "google_apis", "arm64-v8a"],
+        ["36", "aosp_atd", "arm64-v8a"],
+      ]);
+      const alone = await fitHarness([["36", "aosp_atd", "arm64-v8a"]]);
+
+      expect(await beside.resolve("Pixel 9")).toMatchObject({ osVersion: "35" });
+      expect(await beside.refusal("Pixel 9", "36")).toMatchObject({
+        component: "36",
+        downloadable: true,
+        message: `No installed system image fits Pixel 9 at Android 36: ${atdOnly}`,
+      });
+      expect(await alone.refusal("Pixel 9")).toMatchObject({
+        component: undefined,
+        downloadable: false,
+        message: `No installed system image fits Pixel 9: ${atdOnly}`,
+      });
+      expect(await beside.resolve("Pixel 9", "36", "aosp_atd")).toMatchObject({
+        imageTag: "aosp_atd",
+        osVersion: "36",
+      });
+    });
+  });
 });
