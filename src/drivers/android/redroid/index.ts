@@ -351,7 +351,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     listManaged,
     listSources: async () => [],
     makeReady,
-    passthrough: async () => unbuilt("passthrough"),
+    passthrough: async () => ({ args: [], command: "", env: {} }),
     provision,
     resolveSpec,
     saveRefusal: () =>

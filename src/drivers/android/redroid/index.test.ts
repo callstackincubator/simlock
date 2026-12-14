@@ -557,3 +557,39 @@ describe("a Redroid device cannot be saved as a baseline", () => {
     );
   });
 });
+
+describe("a Redroid lease's commands, screen, input and tunnels work through simlock's adb server: the lease environment names the server port; passthrough is scoped to the serial and refuses emu", () => {
+  const leased = {
+    address: SERIAL,
+    backend: "redroid",
+    deviceId: "dev1",
+    driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+    physical: false,
+  } as const satisfies VirtualDriverDevice;
+  const adbFor = (args: readonly string[]) =>
+    backendOver(new ScriptedProcessRunner([])).passthrough?.("adb", leased, args);
+
+  it("names the server port in the lease environment, scopes adb to the serial, and refuses emu and a command naming another device", async () => {
+    const backend = backendOver(new ScriptedProcessRunner([]));
+
+    expect(backend.leaseEnvironment(leased)).toEqual({ ANDROID_ADB_SERVER_PORT: "5038" });
+    await expect(adbFor(["shell", "getprop"])).resolves.toEqual({
+      args: ["-P", "5038", "-s", SERIAL, "shell", "getprop"],
+      command: "/sdk/adb",
+      env: { ANDROID_ADB_SERVER_PORT: "5038" },
+    });
+    await expect(adbFor(["-s", SERIAL, "shell", "id"])).resolves.toMatchObject({
+      args: ["-P", "5038", "-s", SERIAL, "shell", "id"],
+    });
+    await expect(adbFor(["-s", "127.0.0.1:5701", "shell", "id"])).rejects.toThrow(
+      /names device 127\.0\.0\.1:5701, and this lease holds 127\.0\.0\.1:5700/,
+    );
+    for (const refused of [
+      ["emu", "kill"],
+      ["-s", SERIAL, "emu", "avd", "path"],
+      ["emu", "help"],
+    ]) {
+      await expect(adbFor(refused)).rejects.toThrow(/Refusing `simlock adb emu`/);
+    }
+  });
+});
