@@ -37,7 +37,11 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     this.#options = options;
   }
 
-  async commandLine(pid: number): Promise<string | undefined> {
+  commandLine(pid: number): Promise<string | undefined> {
+    return this.#readCommandLine(pid, undefined);
+  }
+
+  async #readCommandLine(pid: number, cap: number | undefined): Promise<string | undefined> {
     if (!isAddressablePid(pid)) {
       return undefined;
     }
@@ -47,10 +51,10 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     try {
       result = windows
         ? await this.#options.processRunner.run("powershell.exe", windowsCommandLineRead(pid), {
-            timeoutMs: POWERSHELL_COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: Math.min(POWERSHELL_COMMAND_LINE_TIMEOUT_MS, cap ?? Infinity),
           })
         : await this.#options.processRunner.run("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
-            timeoutMs: PS_COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: Math.min(PS_COMMAND_LINE_TIMEOUT_MS, cap ?? Infinity),
           });
     } catch {
       return undefined;
@@ -96,8 +100,8 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
       // why: depth 2 is the wrapper, its program and the program's children (the emulator's
       // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
       const { command, args } = windowsKillCommand(pid, 2);
-      // why: the fallback runs up to `TREE_KILL_TIMEOUT_MS` later, when the pid may belong to another process, so the wrapper's command line is read now and the fallback signals only a pid that still shows the same one. An unreadable line sends nothing, as `commandLine` says.
-      const before = this.commandLine(pid);
+      // why: the fallback runs up to `TREE_KILL_TIMEOUT_MS` later, when the pid may belong to another process, so the wrapper's command line is read now and the fallback signals only a pid that still shows the same one. An unreadable line sends nothing, as `commandLine` says. This read is capped at `TREE_KILL_TIMEOUT_MS`, so it never answers after the fallback's own window: a later answer could show a pid reused in between, and the wrapper's line it matched would be the stranger's.
+      const before = this.#readCommandLine(pid, TREE_KILL_TIMEOUT_MS);
       // why: `run` bounds the helper, which `spawn` would not; the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before, if the pid is still the wrapper. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
       const fallBack = () => {
         void this.#signalWrapper(pid, signal, before).catch(() => {

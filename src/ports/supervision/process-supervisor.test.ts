@@ -245,10 +245,12 @@ describe("NodeProcessSupervisor, a Windows tree kill through the real process ru
       // why: only the tree-kill run is the real runner's; the two command-line reads answer from a script, the wrapper's before the kill and the pid's after it.
       const real = new NodeProcessRunner();
       const reads = ["conhost.exe --headless adb", now];
+      const readBounds: number[] = [];
       const processRunner: ProcessRunner = {
         run: (command, args, options) =>
           args.includes("-Command")
-            ? Promise.resolve({ code: 0, stderr: "", stdout: `${reads.shift() ?? ""}\r\n` })
+            ? (readBounds.push(options.timeoutMs),
+              Promise.resolve({ code: 0, stderr: "", stdout: `${reads.shift() ?? ""}\r\n` }))
             : real.run(command, args, options),
         spawn: (command, args, options) => real.spawn(command, args, options),
         spawnStreaming: (command, args, options) => real.spawnStreaming(command, args, options),
@@ -259,12 +261,17 @@ describe("NodeProcessSupervisor, a Windows tree kill through the real process ru
       });
 
       expect(vi.mocked(spawn).mock.lastCall?.[0]).toBe("powershell.exe");
+      // why: the wrapper's read, started with the kill, may not answer after the fallback's 10 s window, when a reused pid would match it.
+      expect(readBounds).toEqual([10_000]);
       await vi.advanceTimersByTimeAsync(9_999);
       expect(sent).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
       expect(sent).toEqual(
         signalled ? ["PowerShell ended", `${signal} to ${String(wrapper)}`] : ["PowerShell ended"],
       );
+      expect(readBounds, "the pid's later read keeps the 15 s PowerShell bound").toEqual([
+        10_000, 15_000,
+      ]);
       // why: past the runner's own SIGKILL grace, nothing is sent twice.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sent).toHaveLength(signalled ? 2 : 1);
