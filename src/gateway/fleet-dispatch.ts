@@ -342,6 +342,18 @@ export class FleetDispatch {
       .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
   }
 
+  // why: ADR 0121 §3: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
+  #countAsBoot(waiter: FleetWaiter, decision: RoutingDecision): () => void {
+    if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return () => {};
+    const { workerId } = decision;
+    this.#unansweredBoots.set(workerId, (this.#unansweredBoots.get(workerId) ?? 0) + 1);
+    return () => {
+      const left = (this.#unansweredBoots.get(workerId) ?? 1) - 1;
+      if (left > 0) this.#unansweredBoots.set(workerId, left);
+      else this.#unansweredBoots.delete(workerId);
+    };
+  }
+
   /**
    * why: H2 (round 2 review): `markProcessing`'s own `false` return -- the waiter is already terminal
    * -- used to be ignored, issuing the RPC anyway. Masked in practice by every caller
@@ -350,18 +362,6 @@ export class FleetDispatch {
    * `#settleGrant` while `queue.resolve` quietly answers `false`, leaving an orphan lease no
    * client holds a reference to release.
    */
-  // why: ADR 0121 §3: the one place the gateway's own count of boots goes up and down: down as the wait settles, before any branch of `#attempt` runs (architecture rule 12). A request sent for a warm device or a phone boots nothing.
-  #countedAsBoot<T>(waiter: FleetWaiter, decision: RoutingDecision, wait: Promise<T>): Promise<T> {
-    if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return wait;
-    const { workerId } = decision;
-    this.#unansweredBoots.set(workerId, (this.#unansweredBoots.get(workerId) ?? 0) + 1);
-    return wait.finally(() => {
-      const left = (this.#unansweredBoots.get(workerId) ?? 1) - 1;
-      if (left > 0) this.#unansweredBoots.set(workerId, left);
-      else this.#unansweredBoots.delete(workerId);
-    });
-  }
-
   #beginAttempt(waiter: FleetWaiter, decision: RoutingDecision, rename: ModelName): void {
     if (!this.options.queue.markProcessing(waiter)) return;
     void this.#attempt(waiter, decision, rename);
@@ -441,11 +441,11 @@ export class FleetDispatch {
     // hook, checked here before either `announceDispatched()` or `notifyProgress` run.
     let detached = false;
     let grant: LeaseGrant;
+    const endCount = this.#countAsBoot(waiter, decision);
     try {
-      grant = await this.#countedAsBoot(
-        waiter,
-        decision,
-        this.options.forwarding.withLeaseRequestTimeout(
+      // why: the count ends as the wait settles, before any branch below runs, and without a promise hop that a walk would wait on (architecture rule 12).
+      try {
+        grant = await this.options.forwarding.withLeaseRequestTimeout(
           client.requestLease(
             {
               ...requestedDevice({ ...waiter.request, ...rename }),
@@ -492,8 +492,10 @@ export class FleetDispatch {
           () => {
             detached = true;
           },
-        ),
-      );
+        );
+      } finally {
+        endCount();
+      }
       // why: the grant crossed a wire; a worker must not be able to crash the gateway with an answer without a lease, so it fails this attempt like any other worker failure.
       if (typeof (grant as Partial<LeaseGrant> | null)?.lease?.id !== "string") {
         throw new DispatchError(
