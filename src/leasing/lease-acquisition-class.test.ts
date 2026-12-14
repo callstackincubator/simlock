@@ -665,6 +665,46 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         expect(granted.device.spec).toMatchObject({ model: "Pixel 9", osVersion: "35" });
       }
     });
+
+    it("refuses with the message naming --image-tag when only tag-only levels match, and as before when no level matches", async () => {
+      const tagOnlyMessage =
+        "only images that need their image tag named fit; list them with simlock catalog and pass --image-tag";
+      const phones = { android: { phone: ["Pixel 9"] } };
+      const refusals = [
+        {
+          driver: pixel9(),
+          message: `Runtime missing for android >=36: ${tagOnlyMessage}`,
+          request: { model: "Pixel 9", osVersion: ">=36", platform: "android" },
+        },
+        {
+          driver: pixel9(),
+          message: "Runtime missing for android >=40",
+          request: { model: "Pixel 9", osVersion: ">=40", platform: "android" },
+        },
+        {
+          driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
+          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          request: { class: "phone", platform: "android" },
+        },
+      ] as const;
+
+      const accepted = await (
+        await classHarness(pixel9(), phones)
+      ).coordinator.request(
+        { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+        owner("agent"),
+      );
+      expect(accepted.device.spec).toMatchObject({ osVersion: "35" });
+      for (const { driver, message, request } of refusals) {
+        const harness = await classHarness(driver, phones);
+
+        await expect(harness.coordinator.request(request, owner("agent"))).rejects.toMatchObject({
+          downloadable: false,
+          message,
+          name: "RuntimeMissingError",
+        });
+      }
+    });
   });
 
   describe("creating a device for a class", () => {
