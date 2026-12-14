@@ -93,7 +93,7 @@ export class AvdConfig {
   }
 
   /** why: a source records the graphics it was made under in its own `config.ini`, so every copy of it carries them (ADR 0120 §1). */
-  async recordGraphics(folder: string, graphics: Graphics = this.#options.graphics): Promise<void> {
+  async recordGraphics(folder: string, graphics: Graphics): Promise<void> {
     const { headless, gpu } = graphics;
     await this.#mergeConfigIniLines(folder, { [HEADLESS_KEY]: String(headless), [GPU_KEY]: gpu });
   }
@@ -112,10 +112,6 @@ export class AvdConfig {
   async applyCores(folder: string): Promise<void> {
     if (this.#options.cores === undefined) return;
     await this.#mergeConfigIniLines(folder, { "hw.cpu.ncore": String(this.#options.cores) });
-  }
-
-  get wantedGraphics(): Graphics {
-    return this.#options.graphics;
   }
 
   /**

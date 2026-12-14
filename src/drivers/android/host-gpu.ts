@@ -1,4 +1,22 @@
-/** why: ADR 0120 §5: the daemon log and `doctor` name the answer of a host GPU check, found usable or not. */
+import type { Clock } from "../../ports/clock/index.js";
+import type { Graphics } from "./avd-config.js";
+import type { AndroidHostGpuTable } from "./source-data.js";
+
+/** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
+export const HOST_IF_USABLE = "host-if-usable";
+
+const VERSION_KEY_MAX_LENGTH = 100;
+const DETAIL_MAX_LENGTH = 300;
+const SOFTWARE_ADAPTERS = [
+  "swiftshader",
+  "llvmpipe",
+  "lavapipe",
+  "softpipe",
+  "microsoft basic render",
+];
+const TRANSLATOR_PREFIX = "Android Emulator OpenGL ES Translator (";
+
+/** why: ADR 0120 §5: the answer of a host GPU check, as `doctor` and the daemon log name it. */
 export interface HostGpuCheckedDiagnostic {
   readonly kind: "host-gpu-checked";
   readonly usable: boolean;
@@ -6,4 +24,110 @@ export interface HostGpuCheckedDiagnostic {
   readonly emulatorVersion: string;
   /** why: up to 10 lines of the emulator's log, only after a boot that exited or hung. */
   readonly output?: readonly string[];
+}
+
+/** why: the two lines of the emulator's log the trial reads (I3): the renderer it selected for GLES, and the adapter it named. */
+export interface RendererLog {
+  readonly adapter: string | undefined;
+  readonly glesMode: string | undefined;
+}
+
+export type HostGpuVerdict =
+  | { readonly usable: true; readonly detail: string }
+  | { readonly usable: false; readonly reason: string };
+
+/** why: S2 keys an answer by the first line of `emulator -version` up to its build id, so a rebuild of one version keeps its answer. */
+export function hostGpuVersionKey(version: string): string {
+  const firstLine = version.split(/\r?\n/)[0] ?? "";
+  const buildId = firstLine.indexOf(" (build_id");
+  return (buildId < 0 ? firstLine : firstLine.slice(0, buildId)).slice(0, VERSION_KEY_MAX_LENGTH);
+}
+
+/** why: I3: what the emulator's log says of its renderer; the last `gles_mode_selected` and the last adapter line count, the vendor line before the adapter's is skipped. */
+export function readRendererLog(log: string): RendererLog {
+  const modes = [...log.matchAll(/gles_mode_selected:(\S+)/g)];
+  const adapters = [...log.matchAll(/^.*?Graphics Adapter (?!Vendor )(.+)$/gm)];
+  const adapter = adapters.at(-1)?.[1]?.trim();
+  return {
+    adapter:
+      adapter === undefined
+        ? undefined
+        : adapter.startsWith(TRANSLATOR_PREFIX) && adapter.endsWith(")")
+          ? adapter.slice(TRANSLATOR_PREFIX.length, -1)
+          : adapter,
+    glesMode: modes.at(-1)?.[1],
+  };
+}
+
+/** why: ADR 0120 §5: the host GPU is usable when the boot is ready, the log says the host was selected for GLES and no adapter it names is a software renderer. */
+export function judgeRendererLog(log: RendererLog): HostGpuVerdict {
+  const { adapter, glesMode } = log;
+  if (glesMode === undefined)
+    return { reason: "the emulator's log names no renderer", usable: false };
+  if (glesMode !== "host") return { reason: `the emulator chose ${glesMode}`, usable: false };
+  if (
+    adapter !== undefined &&
+    SOFTWARE_ADAPTERS.some((name) => adapter.toLowerCase().includes(name))
+  ) {
+    return { reason: `the emulator drew with ${adapter}`, usable: false };
+  }
+  return { detail: adapter ?? "host", usable: true };
+}
+
+export function cutDetail(text: string): string {
+  return text.slice(0, DETAIL_MAX_LENGTH);
+}
+
+export interface HostGpuOptions {
+  /** why: `android.emulator.headless` and `gpu` as configured, `gpu` possibly `host-if-usable`. */
+  readonly configured: Graphics;
+  readonly clock: Clock;
+  readonly emulatorVersion: () => Promise<string>;
+  readonly onChecked: ((diagnostic: HostGpuCheckedDiagnostic) => void) | undefined;
+  readonly table: AndroidHostGpuTable;
+}
+
+/** why: ADR 0120 §4: the one place `host-if-usable` becomes `host` or `auto`, from the answer kept for this emulator version and `headless`. */
+export class HostGpu {
+  readonly #options: HostGpuOptions;
+
+  constructor(options: HostGpuOptions) {
+    this.#options = options;
+  }
+
+  get headless(): boolean {
+    return this.#options.configured.headless;
+  }
+
+  /** why: the graphics the worker's settings ask for now; `undefined` when the mode is `host-if-usable` and no answer exists yet, so no seed is current and the next make is the trial. */
+  async wanted(): Promise<Graphics | undefined> {
+    const { configured } = this.#options;
+    const gpu = configured.gpu.trim();
+    if (gpu !== HOST_IF_USABLE) return { headless: configured.headless, gpu };
+    const answer = this.#options.table.find(
+      hostGpuVersionKey(await this.#options.emulatorVersion()),
+      configured.headless,
+    );
+    if (answer === undefined) return undefined;
+    return { headless: configured.headless, gpu: answer.usable ? "host" : "auto" };
+  }
+
+  /** why: what an AVD with no record starts under: the wanted graphics, with no answer yet the configured window and `auto`. */
+  async launchGraphics(): Promise<Graphics> {
+    return (await this.wanted()) ?? { headless: this.headless, gpu: "auto" };
+  }
+
+  /** why: the answer is kept and the check is announced, once per check. */
+  async record(usable: boolean, detail: string): Promise<void> {
+    const emulatorVersion = hostGpuVersionKey(await this.#options.emulatorVersion());
+    const kept = cutDetail(detail);
+    this.#options.table.insert({
+      checkedAt: this.#options.clock.now(),
+      detail: kept,
+      emulatorVersion,
+      headless: this.headless,
+      usable,
+    });
+    this.#options.onChecked?.({ detail: kept, emulatorVersion, kind: "host-gpu-checked", usable });
+  }
 }

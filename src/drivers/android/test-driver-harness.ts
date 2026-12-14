@@ -14,6 +14,7 @@ import {
   FakeTcpStreamConnector,
 } from "../../ports/tcp/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
+import { androidDriverConfig } from "./definition.js";
 import {
   AndroidDriver,
   type AndroidDriverDiagnostic,
@@ -62,6 +63,12 @@ export const PHYSICAL_DEVICE = {
   enrolledApps: ["com.example.kept"],
   physical: true,
 } as const;
+
+/** why: X10: the shared helpers launch with the emulator's own GPU choice unless a test names a mode, since `host-if-usable` would make every scripted seed start with a trial boot. */
+export const autoGpuLaunch: AndroidEmulatorLaunchOptions = {
+  ...androidDriverConfig.defaults.emulator,
+  gpu: "auto",
+};
 
 /** why: the arguments of every emulator start, in order. */
 export function emulatorLaunchArgs(runner: ScriptedProcessRunner): (readonly string[])[] {
@@ -221,7 +228,10 @@ function onlyProvided(options: {
       platform: options.platform,
       processTable: options.processTable,
     }),
-    config: omitUndefined({ emulator: options.emulator, bootTimeoutMs: options.bootTimeoutMs }),
+    config: omitUndefined({
+      emulator: options.emulator ?? autoGpuLaunch,
+      bootTimeoutMs: options.bootTimeoutMs,
+    }),
   };
 }
 

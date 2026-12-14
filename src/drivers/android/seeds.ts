@@ -37,6 +37,7 @@ import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
+import { judgeRendererLog, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -99,6 +100,15 @@ function savedKindOf(config: string):
   };
 }
 
+interface SeedMakeRequest {
+  readonly image: SystemImage;
+  readonly packageName: string;
+  readonly profile: DeviceProfile;
+  readonly spec: VirtualSpec;
+  readonly specKey: string;
+  readonly signal: AbortSignal;
+}
+
 export interface SeedsOptions {
   readonly adb: string;
   readonly adbTools: AdbTools;
@@ -113,6 +123,7 @@ export interface SeedsOptions {
   readonly deviceTable: DeviceTable;
   readonly emulator: Emulator;
   readonly filesystem: Filesystem;
+  readonly hostGpu: HostGpu;
   readonly idGenerator: IdGenerator;
   readonly logger?: Logger | undefined;
   readonly ownership: Ownership;
@@ -137,6 +148,7 @@ export class Seeds {
   readonly #deviceTable: DeviceTable;
   readonly #emulator: Emulator;
   readonly #filesystem: Filesystem;
+  readonly #hostGpu: HostGpu;
   readonly #idGenerator: IdGenerator;
   readonly #logger: Logger | undefined;
   readonly #ownership: Ownership;
@@ -170,6 +182,7 @@ export class Seeds {
     this.#deviceTable = options.deviceTable;
     this.#emulator = options.emulator;
     this.#filesystem = options.filesystem;
+    this.#hostGpu = options.hostGpu;
     this.#idGenerator = options.idGenerator;
     this.#logger = options.logger;
     this.#ownership = options.ownership;
@@ -297,10 +310,10 @@ export class Seeds {
   /** why: ADR 0120 §3: a seed is made again when its graphics differ from the wanted ones, a baseline only when no graphics fit its hash. */
   async #graphicsAreCurrent(row: SourceRow): Promise<boolean> {
     const graphics = await this.#graphicsOf(row);
-    return (
-      graphics !== undefined &&
-      (row.kind === "baseline" || sameGraphics(graphics, this.#avdConfig.wantedGraphics))
-    );
+    if (graphics === undefined) return false;
+    if (row.kind === "baseline") return true;
+    const wanted = await this.#hostGpu.wanted();
+    return wanted !== undefined && sameGraphics(graphics, wanted);
   }
 
   async #graphicsOf(row: SourceRow): Promise<Graphics | undefined> {
@@ -359,7 +372,8 @@ export class Seeds {
         );
         const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
         await this.#avdConfig.applyCores(avdFolder);
-        await this.#avdConfig.recordGraphics(avdFolder);
+        const graphics = await this.#hostGpu.launchGraphics();
+        await this.#avdConfig.recordGraphics(avdFolder, graphics);
         await this.#snapshotSource(sourceId, {
           avdHome: folder,
           avdName: SEED_AVD_NAME,
@@ -373,7 +387,7 @@ export class Seeds {
           kind.imageIdentity,
           "baseline",
           emulatorVersion,
-          this.#avdConfig.wantedGraphics,
+          graphics,
         );
         const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
         this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -555,7 +569,7 @@ export class Seeds {
         ),
       );
       const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
-      const graphics = (await this.#graphicsOf(quick)) ?? this.#avdConfig.wantedGraphics;
+      const graphics = (await this.#graphicsOf(quick)) ?? (await this.#hostGpu.launchGraphics());
       await this.#avdConfig.recordGraphics(avdFolder, graphics);
       const settled = await this.#settleCopy(processTable, settleId, quick, folder, options);
       const configHash = await this.#avdConfig.currentConfigHash(
@@ -978,14 +992,26 @@ export class Seeds {
    * snapshot, and never booted again (ADR 0061 §1). Its row is written `making` before any
    * folder exists, so a crash leaves a row that names the folder to clean.
    */
-  async #makeSeed(request: {
-    readonly image: SystemImage;
-    readonly packageName: string;
-    readonly profile: DeviceProfile;
-    readonly spec: VirtualSpec;
-    readonly specKey: string;
-    readonly signal: AbortSignal;
-  }): Promise<SeedRecord> {
+  async #makeSeed(request: SeedMakeRequest): Promise<SeedRecord> {
+    const wanted = await this.#hostGpu.wanted();
+    if (wanted !== undefined) return await this.#makeSeedUnder(request, wanted);
+    // why: ADR 0120 §5: with no answer yet, the seed's first boot is the trial, under `host`.
+    return await this.#makeSeedUnder(
+      request,
+      { headless: this.#hostGpu.headless, gpu: "host" },
+      async (booted) => {
+        const verdict = judgeRendererLog(await this.#emulator.rendererLog(booted));
+        if (!verdict.usable) throw new DriverCrashError(verdict.reason);
+        await this.#hostGpu.record(true, verdict.detail);
+      },
+    );
+  }
+
+  async #makeSeedUnder(
+    request: SeedMakeRequest,
+    graphics: Graphics,
+    afterFirstBoot?: (booted: AndroidDriverData) => Promise<void>,
+  ): Promise<SeedRecord> {
     const { image, packageName, profile, signal, spec, specKey } = request;
     if (profile.kind === "library") {
       assertLibraryProfileWritable(profile);
@@ -1034,7 +1060,7 @@ export class Seeds {
         await this.#avdConfig.applyLibraryProfile(avdFolder, profile, image);
       }
       await this.#avdConfig.applyCores(avdFolder);
-      await this.#avdConfig.recordGraphics(avdFolder);
+      await this.#avdConfig.recordGraphics(avdFolder, graphics);
       await this.#bootSeedTwice(
         sourceId,
         {
@@ -1046,6 +1072,7 @@ export class Seeds {
           serial: "",
         },
         signal,
+        afterFirstBoot,
       );
       signal.throwIfAborted();
       // why: taken after the boots, since the emulator normalizes the config.ini it boots from; a hash from before would read as a launch-settings change at once.
@@ -1054,7 +1081,7 @@ export class Seeds {
         imageIdentity,
         "seed",
         emulatorVersion,
-        this.#avdConfig.wantedGraphics,
+        graphics,
       );
       const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
       this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -1081,6 +1108,7 @@ export class Seeds {
     sourceId: string,
     seed: AndroidDriverData,
     signal: AbortSignal,
+    afterFirstBoot?: (booted: AndroidDriverData) => Promise<void>,
   ): Promise<void> {
     signal.throwIfAborted();
     const state = this.#coldState(seed);
@@ -1090,6 +1118,7 @@ export class Seeds {
     signal.addEventListener("abort", stop, { once: true });
     try {
       state.handle = await this.#startSeedEmulator(sourceId, "first boot", booted, signal);
+      await afterFirstBoot?.(booted);
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "sync"], {
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,

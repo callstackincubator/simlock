@@ -47,7 +47,7 @@ export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
   }),
   defaults: {
     bootTimeoutMs: 300_000,
-    emulator: { headless: false, gpu: "auto", audio: true, bootAnimation: true },
+    emulator: { headless: false, gpu: "host-if-usable", audio: true, bootAnimation: true },
     networkDevices: false,
   },
   validators: {

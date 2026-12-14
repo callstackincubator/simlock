@@ -56,7 +56,8 @@ import {
   WIFI_PER_EMULATOR_FLAGS,
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
-import type { HostGpuCheckedDiagnostic } from "./host-gpu.js";
+import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
+import { AndroidHostGpuTable } from "./source-data.js";
 import {
   type AndroidDriverConfig,
   DEFAULT_ADB_SERVER_PORT,
@@ -197,6 +198,7 @@ export class AndroidDriver implements Driver {
   readonly #deviceTable: DeviceTable;
   readonly #deviceRoot: string;
   readonly #filesystem: Filesystem;
+  readonly #hostGpu: HostGpu;
   readonly #legacyAvdHome: string;
   readonly #onDiagnostic: ((diagnostic: AndroidDriverDiagnostic) => void) | undefined;
   readonly #consolePorts: ConsolePorts;
@@ -236,15 +238,20 @@ export class AndroidDriver implements Driver {
       emulator: sdk.emulator,
       processRunner: options.processRunner,
     });
+    const launch = options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH;
+    this.#hostGpu = new HostGpu({
+      clock: options.clock,
+      configured: { headless: launch.headless, gpu: launch.gpu },
+      emulatorVersion: () => this.#emulator.version(),
+      onChecked: options.onDiagnostic,
+      table: new AndroidHostGpuTable(options.database),
+    });
     this.#avdConfigPart = new AvdConfig({
       adb: sdk.adb,
       adbTools: this.#adbTools,
       filesystem: options.filesystem,
       idGenerator: idGeneratorFor(options),
-      graphics: {
-        headless: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).headless,
-        gpu: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).gpu,
-      },
+      graphics: { headless: launch.headless, gpu: launch.gpu },
       cores: options.config?.emulator?.cores,
       seedOnlyInputs: seedOnlyInputs(),
     });
@@ -351,6 +358,7 @@ export class AndroidDriver implements Driver {
       deviceTable: this.#deviceTable,
       emulator: this.#emulator,
       filesystem: options.filesystem,
+      hostGpu: this.#hostGpu,
       idGenerator: idGeneratorFor(options),
       logger: options.logger,
       ownership: this.#ownership,
@@ -395,6 +403,7 @@ export class AndroidDriver implements Driver {
       emulator: sdk.emulator,
       emulatorLaunch: options.config?.emulator,
       filesystem: options.filesystem,
+      hostGpu: this.#hostGpu,
       onDiagnostic: options.onDiagnostic,
       ownership: this.#ownership,
       processRunner: options.processRunner,

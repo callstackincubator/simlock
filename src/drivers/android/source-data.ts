@@ -36,10 +36,69 @@ export const androidSourceDataOwner: SqliteSchemaOwner = {
     `ALTER TABLE android_source_data ADD COLUMN lease_count INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE android_source_data ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE android_source_data ADD COLUMN settle_of TEXT;`,
+    // why: ADR 0120 §5: whether the host GPU worked, found by a trial boot, one row per emulator version and `headless` value.
+    `CREATE TABLE android_host_gpu (
+       emulator_version TEXT NOT NULL,
+       headless INTEGER NOT NULL CHECK (headless IN (0, 1)),
+       usable INTEGER NOT NULL CHECK (usable IN (0, 1)),
+       detail TEXT NOT NULL,
+       checked_at INTEGER NOT NULL,
+       PRIMARY KEY (emulator_version, headless)
+     ) STRICT`,
   ],
   name: "android-source-data",
-  version: 3,
+  version: 4,
 };
+
+export interface HostGpuRow {
+  readonly emulatorVersion: string;
+  readonly headless: boolean;
+  readonly usable: boolean;
+  readonly detail: string;
+  readonly checkedAt: number;
+}
+
+/** why: the one place that reads or writes `android_host_gpu`; nothing outside the Android driver does (ADR 0036 §2). */
+export class AndroidHostGpuTable {
+  readonly #database: SqliteDatabase;
+
+  constructor(database: SqliteDatabase) {
+    this.#database = database;
+  }
+
+  find(emulatorVersion: string, headless: boolean): HostGpuRow | undefined {
+    const row = this.#database
+      .prepare(
+        "SELECT usable, detail, checked_at FROM android_host_gpu WHERE emulator_version = ? AND headless = ?",
+      )
+      .all(emulatorVersion, headless ? 1 : 0)[0];
+    return row === undefined
+      ? undefined
+      : {
+          checkedAt: row["checked_at"] as number,
+          detail: row["detail"] as string,
+          emulatorVersion,
+          headless,
+          usable: row["usable"] === 1,
+        };
+  }
+
+  /** why: an existing row is kept, so two makes at once cannot disagree later. */
+  insert(row: HostGpuRow): void {
+    this.#database
+      .prepare(
+        `INSERT OR IGNORE INTO android_host_gpu (emulator_version, headless, usable, detail, checked_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.emulatorVersion,
+        row.headless ? 1 : 0,
+        row.usable ? 1 : 0,
+        row.detail,
+        row.checkedAt,
+      );
+  }
+}
 
 export interface NewSourceRow {
   readonly sourceId: string;

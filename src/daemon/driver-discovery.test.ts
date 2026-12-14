@@ -606,7 +606,11 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         }),
       );
       const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-        androidConfig: { ...androidDriverConfig.defaults, bootTimeoutMs: 600_000 },
+        androidConfig: {
+          ...androidDriverConfig.defaults,
+          bootTimeoutMs: 600_000,
+          emulator: { ...androidDriverConfig.defaults.emulator, gpu: "auto" },
+        },
         clock,
         processRunner: runner,
       });

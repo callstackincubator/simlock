@@ -18,6 +18,7 @@ import { GRPC_PORT_OFFSET } from "./console-ports.js";
 import type { AndroidDriverData } from "./data.js";
 import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
 import { readRecordedGraphics, type Graphics } from "./avd-config.js";
+import { readRendererLog, type HostGpu, type RendererLog } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { emulatorHelpLists } from "./sdk-paths.js";
@@ -70,6 +71,7 @@ export interface EmulatorOptions {
   readonly emulator: string;
   readonly emulatorLaunch: AndroidEmulatorLaunchOptions | undefined;
   readonly filesystem: Filesystem;
+  readonly hostGpu: HostGpu;
   readonly onDiagnostic: ((diagnostic: SnapshotColdBootDiagnostic) => void) | undefined;
   readonly ownership: Ownership;
   readonly processRunner: ProcessRunner;
@@ -240,6 +242,15 @@ export class Emulator {
     }
   }
 
+  /** why: ADR 0120 §5: the renderer the booted emulator's own log names; a log that cannot be read names none. */
+  async rendererLog(data: AndroidDriverData): Promise<RendererLog> {
+    try {
+      return readRendererLog(await this.#options.filesystem.readFile(this.#logPath(data)));
+    } catch {
+      return { adapter: undefined, glesMode: undefined };
+    }
+  }
+
   /** why: an unreadable log counts as loaded, since a diagnostic about a snapshot must never fail a boot that succeeded. */
   async #snapshotLoaded(logPath: string): Promise<boolean> {
     try {
@@ -379,11 +390,12 @@ export class Emulator {
     // why: a stop that landed during the log write must not start `emulator -help`, which holds for 30 s and has no signal of its own; one that lands during it ends this wait at once, and the shared answer is kept for the next start.
     const crashReportFlags = await this.#untilAborted(() => this.#crashReportFlags(), signal);
     signal?.throwIfAborted();
-    // why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the configured ones.
-    const graphics = await readRecordedGraphics(
-      this.#options.filesystem,
-      this.#options.adbTools.avdFolder(data),
-    );
+    // why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the wanted ones.
+    const graphics =
+      (await readRecordedGraphics(
+        this.#options.filesystem,
+        this.#options.adbTools.avdFolder(data),
+      )) ?? (await this.#options.hostGpu.launchGraphics());
     signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
@@ -556,14 +568,14 @@ function bootPollIntervalMs(ageMs: number, afterWindowMs: number): number {
 
 function emulatorLaunchFlags(
   configured: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
-  graphics: Graphics | undefined,
+  graphics: Graphics,
 ): string[] {
   const launch = { ...configured, ...graphics };
   return [
     // why: #1586: a copy restores its seed's Wi-Fi MAC from the snapshot, so on netsim's one shared Wi-Fi network every copy but one is dropped; with the packet stream off each emulator has its own Wi-Fi router.
     ...WIFI_PER_EMULATOR_FLAGS,
     ...(launch.headless ? ["-no-window"] : []),
-    ...(launch.gpu === DEFAULT_EMULATOR_LAUNCH.gpu ? [] : ["-gpu", launch.gpu]),
+    ...(launch.gpu === "auto" ? [] : ["-gpu", launch.gpu]),
     ...(launch.audio ? [] : ["-no-audio"]),
     ...(launch.bootAnimation ? [] : ["-no-boot-anim"]),
   ];
