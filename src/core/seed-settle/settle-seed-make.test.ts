@@ -62,14 +62,25 @@ describe("seed settler: a lease that needs a new device", () => {
       });
       const events = seedEvents(rig);
       const answer = "answer" in row ? row.answer : true;
-      rig.ios.needsSeedMake = async () => answer;
-      rig.android.needsSeedMake = async () => answer;
+      let returned = false;
+      const askedBeforeReturn: boolean[] = [];
+      const answering = async () => {
+        askedBeforeReturn.push(!returned);
+        return answer;
+      };
+      rig.ios.needsSeedMake = answering;
+      rig.android.needsSeedMake = answering;
       if (!("idle" in row)) rig.ios.sources = [quick("seed", 3)];
       rig.ios.settleSeed = (_id, signal) => abortable(signal);
       await rig.started();
       await rig.advance(5 * minute);
       rig.settler.leaseNeedsDevice(row.spec);
+      returned = true;
       await flush();
+      expect(
+        askedBeforeReturn,
+        `${row.name}: the driver is asked after the call returned`,
+      ).not.toContain(true);
       expect(rig.ios.settles[0]?.signal.aborted ?? false, row.name).toBe(row.aborted);
       expect([...rig.ios.asked, ...rig.android.asked].length, `${row.name}: asked`).toBe(row.asked);
       const ended = events.filter((event) => event.event === "seed.settle-ended");
@@ -230,6 +241,13 @@ describe("seed settler: a lease that needs a new device", () => {
     once.settler.leaseNeedsDevice({ ...iphoneSpec, model: "iPhone 16" });
     await flush();
     expect(once.ios.asked, "another kind is asked too").toHaveLength(2);
+    once.settler.leaseNeedsDevice(androidSpec);
+    once.settler.leaseNeedsDevice({ ...androidSpec, backend: "redroid" });
+    await flush();
+    expect(
+      once.android.asked.map((asked) => asked.backend),
+      "another backend of the same model and version is another kind",
+    ).toEqual([AVD_BACKEND, "redroid"]);
 
     for (const failure of ["fails", "hangs"] as const) {
       const rig = await settlerRig();

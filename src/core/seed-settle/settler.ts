@@ -199,17 +199,32 @@ class SeedSettlerImpl implements SeedSettler {
     if (!this.#stoppable(running) || spec.baseline !== undefined) return;
     const driver = this.#driverOf(spec.platform);
     if (driver?.needsSeedMake === undefined) return;
-    const kind = [spec.platform, spec.model, spec.osVersion, spec.imageTag ?? ""].join("|");
+    // why: the backend is part of the kind: a Redroid answer says nothing about an avd lease of the same model and version.
+    const kind = [
+      spec.platform,
+      spec.backend ?? "",
+      spec.model,
+      spec.osVersion,
+      spec.imageTag ?? "",
+    ].join("|");
     if (running.asked.has(kind)) return;
     running.asked.add(kind);
-    void this.#askSeedMake(driver.needsSeedMake(spec), running, kind);
+    void this.#askSeedMake(driver.needsSeedMake.bind(driver), spec, running, kind);
   }
 
-  /** why: ADR 0123 §1: a question that fails or has no answer says nothing about a missing seed, so the settle goes on and the next need asks again. */
-  async #askSeedMake(answer: Promise<boolean>, running: Running, kind: string): Promise<void> {
+  /** why: ADR 0123 §1: a question that fails or has no answer says nothing about a missing seed, so the settle goes on and the next need asks again. `leaseNeedsDevice` runs inside the decision lock, so the driver is asked only after the lock has been taken and let go once more (no driver I/O in it). */
+  async #askSeedMake(
+    ask: (spec: VirtualSpec) => Promise<boolean>,
+    spec: VirtualSpec,
+    running: Running,
+    kind: string,
+  ): Promise<void> {
     let makes: boolean;
     try {
-      makes = await this.#bounded(answer, () => new NeedsSeedMakeTimeout());
+      makes = await this.#bounded(
+        this.options.decisions.run(() => undefined).then(() => ask(spec)),
+        () => new NeedsSeedMakeTimeout(),
+      );
     } catch (error: unknown) {
       running.asked.delete(kind);
       this.#logger.warn("could not tell whether a lease makes a new seed", {
