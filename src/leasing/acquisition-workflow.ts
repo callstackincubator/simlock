@@ -58,6 +58,20 @@ export type AcquisitionWorkflowOptions = Pick<
   readonly outcomes: WaiterOutcomes;
 };
 
+/** why: the log text, step names and grant kind of the two ways a ready device is prepared under a `boot` claim, so `rebootReady` picks one set once. */
+const REBOOT_STEP = {
+  noun: "Reboot",
+  logMessage: "rebooting a warm device for a waiter failed",
+  failedStep: "reboot",
+  grantStep: "reboot-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
+const CONFIRM_STEP = {
+  noun: "Confirmation",
+  logMessage: "confirming a warm device for a waiter failed",
+  failedStep: "confirm",
+  grantStep: "confirm-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
+
 /** why: the lease workflows that drive a waiter from plan to grant, one claimed device step at a time; they reach the outcomes, gates and admission through the options, and own only the in-flight sets. */
 export class AcquisitionWorkflow {
   readonly #activeWorkflows = new Set<Promise<void>>();
@@ -514,6 +528,7 @@ export class AcquisitionWorkflow {
     restart: boolean,
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
+    const step = restart ? REBOOT_STEP : CONFIRM_STEP;
     try {
       // why: a confirmation only probes the emulator and starts nothing, so only a restart is a boot the caller waits on.
       if (restart) {
@@ -531,16 +546,12 @@ export class AcquisitionWorkflow {
         restart,
         needsOption(waiter).needs,
       );
-      if (ready === undefined) throw new Error(`Reboot target is no longer safe: ${device.id}`);
+      if (ready === undefined) {
+        throw new Error(`${step.noun} target is no longer safe: ${device.id}`);
+      }
       handoff = ready;
     } catch (error: unknown) {
-      this.options.outcomes.logFailure(
-        "rebooting a warm device for a waiter failed",
-        waiter,
-        device,
-        "reboot",
-        error,
-      );
+      this.options.outcomes.logFailure(step.logMessage, waiter, device, step.failedStep, error);
       const retired = await this.destroyFailedBoot(
         waiter,
         device,
@@ -551,7 +562,7 @@ export class AcquisitionWorkflow {
       await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
-    await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
+    await this.grantHandoff(waiter, handoff, step.grantStep);
   }
 
   /** why: a rename is cosmetic, so a failure of it is logged and the lease is granted as it is. */

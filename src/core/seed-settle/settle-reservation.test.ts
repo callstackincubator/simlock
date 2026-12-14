@@ -102,6 +102,8 @@ describe("seed settler: reservation and claim", () => {
 
     expect(rig.android.settles).toHaveLength(1);
     await expect(dryRemoveAndroid()).rejects.toMatchObject({ name: "ComponentInUseError" });
+    // why: a settled seed leaves the listing, as the real driver's does; an early-settling driver would otherwise settle it again at once.
+    rig.android.sources = [];
     end.resolve(settledResult("seed"));
     await flush();
     await expect(dryRemoveAndroid()).resolves.toMatchObject({ outcome: "would-remove" });

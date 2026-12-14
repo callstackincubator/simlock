@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
@@ -53,6 +53,7 @@ import type {
   ScriptedObservedDevice,
   ScriptedProcessEntry,
 } from "./types.js";
+import { writeScriptFile } from "./write-script-file.js";
 
 type VirtualDriverDevice = DriverDevice & { readonly physical: false };
 
@@ -588,7 +589,7 @@ export class OutOfProcessFakeDriver implements Driver {
       ...parsed,
       [this.platform]: { ...platformScript, physicalDevices },
     };
-    await writeFile(this.#scriptPath, JSON.stringify(next, null, 2), "utf8");
+    await writeScriptFile(this.#scriptPath, JSON.stringify(next, null, 2));
   }
 
   reclaimStrategy(
