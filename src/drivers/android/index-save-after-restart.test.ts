@@ -106,4 +106,16 @@ describe("AndroidDriver saveSource after a restart", () => {
     expect(world.copies(), "the emulator still runs on the disk").toEqual([]);
     await expect(saving).rejects.toMatchObject({ name: "DriverCrashError" });
   });
+
+  it("refuses the save, leaving the device as it was, when the process table cannot be read before power-off", async () => {
+    const world = await restartedWorld();
+    world.table.failNext(new Error("ps timed out"));
+
+    await expect(world.save()).rejects.toMatchObject({ name: "DriverCrashError" });
+
+    expect(world.runner.calls.map(({ args }) => args.slice(2).join(" "))).not.toContain(
+      "shell reboot -p",
+    );
+    expect(world.copies()).toEqual([]);
+  });
 });
