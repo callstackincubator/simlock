@@ -352,11 +352,23 @@ const RUNNER_BUILT = [
   "agent-device: the iOS runner is already built",
 ];
 
-/** why: the build at start (#2268) is background work with no reply to wait on, so it is read from the worker's log, from the runner cache agent-device keeps in the user's home, and from the two simulator sets that must end without its throwaway. */
+/** why: a runner that was built again differs in its products folder or in the digest. */
+export interface BuiltRunner {
+  readonly xctestrunDigest?: string;
+  readonly xctestrunPath?: string;
+}
+
+interface RunnerCache {
+  readonly artifacts?: BuiltRunner;
+  readonly packageVersion?: string;
+  readonly xcodeVersion?: string;
+}
+
+/** why: the build at start (#2268) is background work with no reply to wait on, so it is read from the worker's log, from the runner cache agent-device keeps in the user's home, and from the build folder, which must hold no simulator set. */
 export async function assertRunnerPrebuilt(
   env: Pick<SharedTestEnv, "home" | "logPath">,
   entry: string,
-): Promise<void> {
+): Promise<readonly BuiltRunner[]> {
   await waitFor(
     async () => {
       const log = await readFile(env.logPath, "utf8");
@@ -364,6 +376,16 @@ export async function assertRunnerPrebuilt(
     },
     { interval: 2_000, label: "the worker's log says the iOS runner is built", timeout: 600_000 },
   );
+  const folder = await readdir(join(env.home, "agent-device-runner-build"));
+  expect(folder.sort(), "the build folder holds no simulator set").toEqual([
+    "config.json",
+    "state",
+  ]);
+  return builtRunners(entry);
+}
+
+/** why: the runners cached for this agent-device and the selected Xcode, of which an `open` uses one; an `open` that builds changes this list. */
+export async function builtRunners(entry: string): Promise<readonly BuiltRunner[]> {
   const agentDevice = execFileSync(process.execPath, [entry, "--version"], {
     encoding: "utf8",
     timeout: 60_000,
@@ -372,35 +394,25 @@ export async function assertRunnerPrebuilt(
     execFileSync("xcodebuild", ["-version"], { encoding: "utf8", timeout: 60_000 }),
   )?.[1];
   const derived = join(homedir(), ".agent-device", "apple-runner", "derived", "ios-simulator");
-  const caches = await Promise.all(
+  const caches: readonly RunnerCache[] = await Promise.all(
     (await readdir(derived)).map(async (name) => {
       try {
         return JSON.parse(
           await readFile(join(derived, name, ".agent-device-runner-cache.json"), "utf8"),
-        ) as { packageVersion?: string; xcodeVersion?: string };
+        ) as RunnerCache;
       } catch {
         return {};
       }
     }),
   );
-  expect(
-    caches.some((cache) => cache.packageVersion === agentDevice && cache.xcodeVersion === xcode),
-    `a runner cache for agent-device ${agentDevice} and Xcode ${String(xcode)}`,
-  ).toBe(true);
-  const privateSet = join(env.home, "agent-device-runner-build", "set");
-  await waitFor(
-    () => {
-      const listed = JSON.parse(
-        execFileSync("xcrun", ["simctl", "--set", privateSet, "list", "-j", "devices"], {
-          encoding: "utf8",
-          timeout: 60_000,
-        }),
-      ) as { devices: Record<string, unknown[]> };
-      return Object.values(listed.devices).every((devices) => devices.length === 0);
-    },
-    { interval: 2_000, label: "the private set holds no simulator", timeout: 60_000 },
+  const found = caches.flatMap(({ artifacts, packageVersion, xcodeVersion }) =>
+    artifacts !== undefined && packageVersion === agentDevice && xcodeVersion === xcode
+      ? [artifacts]
+      : [],
   );
   expect(
-    execFileSync("xcrun", ["simctl", "list", "devices"], { encoding: "utf8", timeout: 60_000 }),
-  ).not.toContain("simlock-runner-build");
+    found,
+    `a runner cache for agent-device ${agentDevice} and Xcode ${String(xcode)}`,
+  ).not.toEqual([]);
+  return found;
 }
