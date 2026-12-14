@@ -293,6 +293,8 @@ export interface PassthroughRulesOptions {
     ) => Promise<ProcessResult>;
   };
   readonly processRunner: ProcessRunner;
+  /** why: a Redroid device has no emulator console, so every `emu` command is refused, not the few that stop a device. */
+  readonly refusesEmu?: boolean;
 }
 
 export class PassthroughRules {
@@ -374,6 +376,16 @@ export class PassthroughRules {
       throw new PassthroughRefusedError(
         "adb",
         `Refusing \`simlock adb ${REFUSED_ADB_SUBCOMMAND}\`: it would detach other leased emulators, which adb treats as connections it can drop. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,
+      );
+    }
+    if (
+      this.#options.refusesEmu === true &&
+      walked.kind === "subcommand" &&
+      args[walked.index] === "emu"
+    ) {
+      throw new PassthroughRefusedError(
+        "adb",
+        `Refusing \`simlock adb emu\`: a Redroid device has no emulator console. ${RECLAIM_INSTEAD}`,
       );
     }
     const refusedSequence = refusedSequenceMessage(args);

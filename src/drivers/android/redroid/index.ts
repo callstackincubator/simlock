@@ -18,6 +18,7 @@ import type { TcpProbe } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import { PassthroughRules } from "../passthrough-rules.js";
 import { LIBRARY_PROFILES } from "../profiles/index.js";
 
 const PORT_FIRST = 5700;
@@ -341,17 +342,32 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return connected.stdout.includes("failed") ? "stopped" : "running";
   }
 
+  const rules = new PassthroughRules({
+    adb: options.adb,
+    adbServerPort: options.adbServerPort,
+    // why: only the virtual path of the rules runs here, and it reads neither the tools nor a phone.
+    adbTools: undefined as never,
+    physical: {
+      passthrough: async () => unbuilt("a phone's passthrough"),
+      runAdb: async () => unbuilt("a phone's adb"),
+    },
+    platform: "android",
+    processRunner: options.processRunner,
+    refusesEmu: true,
+  });
+
   return {
     check: async () => verifyEngine(docker),
     destroy,
     destroySource: async () => unbuilt("destroySource"),
     estimate: () => 0,
-    leaseEnvironment: () => ({}),
+    leaseEnvironment: () => ({ ANDROID_ADB_SERVER_PORT: String(options.adbServerPort) }),
     listCatalog,
     listManaged,
     listSources: async () => [],
     makeReady,
-    passthrough: async () => ({ args: [], command: "", env: {} }),
+    passthrough: async (_tool, device, args, context) =>
+      await rules.passthrough(device, args, context),
     provision,
     resolveSpec,
     saveRefusal: () =>

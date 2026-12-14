@@ -582,7 +582,7 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
       args: ["-P", "5038", "-s", SERIAL, "shell", "id"],
     });
     await expect(adbFor(["-s", "127.0.0.1:5701", "shell", "id"])).rejects.toThrow(
-      /names device 127\.0\.0\.1:5701, and this lease holds 127\.0\.0\.1:5700/,
+      /names device -s 127\.0\.0\.1:5701, and this lease holds 127\.0\.0\.1:5700/,
     );
     for (const refused of [
       ["emu", "kill"],
