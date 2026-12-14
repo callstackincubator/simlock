@@ -97,6 +97,10 @@ export interface FakeDriverOptions {
   readonly taggedRefusals?: readonly string[];
   readonly clock: Clock;
   readonly componentFootprint?: { readonly path: string; readonly bytes: number };
+  /** why: the backend and API level a component serves, by component id; a component not listed serves its own version on no backend. */
+  readonly componentServes?: Readonly<Record<string, { backend?: string; osVersion: string }>>;
+  /** why: components whose install reserves no disk space, as a Docker image's does. */
+  readonly componentsWithoutFootprint?: readonly string[];
   readonly installProgress?: readonly number[];
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;

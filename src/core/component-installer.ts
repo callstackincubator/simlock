@@ -418,7 +418,7 @@ export class ComponentInstaller {
    * Simlock device in `list` and in a removal's checks, so a removal cannot start under a
    * device the registry does not hold yet (ADR 0010 §8).
    */
-  claimProvision(spec: Pick<DeviceSpec, "osVersion" | "platform">): () => void {
+  claimProvision(spec: Pick<DeviceSpec, "backend" | "osVersion" | "platform">): () => void {
     const key = componentKey(spec.platform, spec.osVersion);
     const removal = this.#removals.get(spec.platform);
     if (removal?.marked === true && removal.version === spec.osVersion) {
