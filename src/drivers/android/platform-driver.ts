@@ -25,6 +25,22 @@ import {
 
 type AnyDevice = VirtualDriverDevice | PhysicalDriverDevice;
 
+/** why: a channel is offered when any part has it, and each call is then routed by the device's owner. */
+function routedChannels(
+  owners: readonly ChannelOwner[],
+  route: (device: AnyDevice) => ChannelOwner,
+  channelsOf: Parameters<typeof routedDeviceTcp>[2],
+): Pick<Driver, "screenCapture" | "input" | "deviceTcp"> {
+  const readiness = owners.find((owner) => owner.screenCapture !== undefined)?.screenCapture;
+  return {
+    screenCapture: readiness === undefined ? undefined : routedScreenCapture(route, readiness),
+    input: owners.some((owner) => owner.input !== undefined) ? routedInput(route) : undefined,
+    deviceTcp: owners.some((owner) => owner.deviceTcp !== undefined)
+      ? routedDeviceTcp(route, owners, channelsOf)
+      : undefined,
+  };
+}
+
 /**
  * why: the Android platform driver (ADR 0102 §1) names every verb of `Driver` and says for each one where it goes: the device's own backend, the `avd` backend (seeds, their settles and their sources), or the phone part. A verb is never reached by a lookup of its name, so a virtual verb nobody routed is a compile error here, not a silent call to the emulator.
  */
@@ -73,15 +89,14 @@ class AndroidPlatformDriver implements Driver {
     // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
     if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
     if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
-    const owners: readonly ChannelOwner[] = [phones, ...options.backends.map((e) => e.backend)];
-    const route = (device: AnyDevice): ChannelOwner => this.#ownerOf(device);
-    const readiness = owners.find((owner) => owner.screenCapture !== undefined)?.screenCapture;
-    this.screenCapture =
-      readiness === undefined ? undefined : routedScreenCapture(route, readiness);
-    this.input = owners.some((owner) => owner.input !== undefined) ? routedInput(route) : undefined;
-    this.deviceTcp = owners.some((owner) => owner.deviceTcp !== undefined)
-      ? routedDeviceTcp(route, owners, (device) => this.#channelsOf(device))
-      : undefined;
+    const channels = routedChannels(
+      [phones, ...options.backends.map((e) => e.backend)],
+      (device) => this.#ownerOf(device),
+      (device) => this.#channelsOf(device),
+    );
+    this.screenCapture = channels.screenCapture;
+    this.input = channels.input;
+    this.deviceTcp = channels.deviceTcp;
   }
 
   #backendOf(id: string | undefined): AndroidBackend {

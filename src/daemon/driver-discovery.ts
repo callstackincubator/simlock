@@ -513,16 +513,27 @@ async function loadDrainedBackends(
   const notRunning: string[] = [];
   for (const id of options.recordedBackends?.get("android") ?? []) {
     if (listed.has(id) || running.some((entry) => entry.id === id)) continue;
-    const factory = factories.find((candidate) => candidate.id === id);
-    try {
-      if (factory === undefined) throw new BackendRejectedError("engine-unreachable", id);
-      loaded.push({ backend: await (factory.startDrained ?? factory.start)(phones), id });
-    } catch (error: unknown) {
-      if (!(error instanceof BackendRejectedError)) throw error;
-      notRunning.push(id);
-    }
+    const backend = await startDrainedBackend(factories, phones, id);
+    if (backend === undefined) notRunning.push(id);
+    else loaded.push({ backend, id });
   }
   return { loaded, notRunning };
+}
+
+/** why: a drained backend that cannot start (unknown, or its engine is unreachable) is skipped, never an error. */
+async function startDrainedBackend(
+  factories: readonly AndroidBackendFactory[],
+  phones: AndroidDriver,
+  id: string,
+): Promise<AndroidBackendEntry["backend"] | undefined> {
+  const factory = factories.find((candidate) => candidate.id === id);
+  if (factory === undefined) return undefined;
+  try {
+    return await (factory.startDrained ?? factory.start)(phones);
+  } catch (error: unknown) {
+    if (error instanceof BackendRejectedError) return undefined;
+    throw error;
+  }
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {

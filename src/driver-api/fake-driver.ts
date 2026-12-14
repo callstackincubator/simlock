@@ -295,13 +295,11 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by the lifecycle.
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
@@ -857,7 +855,6 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the Driver interface by the worker composition.
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }
