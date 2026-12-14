@@ -162,6 +162,11 @@ export interface FakeDriverOptions {
   readonly addressIsDeviceId?: boolean;
 }
 
+/** why: an option left out stays absent, and one given is a set. */
+function setOf<T>(values: readonly T[] | undefined): Set<T> | undefined {
+  return values === undefined ? undefined : new Set(values);
+}
+
 /** why: each backend of a multi-backend fake is a fake of its own, with the catalog it names over the options they share. */
 function backendFakesOf(options: FakeDriverOptions): Map<string, FakeDriver> {
   const { backends = [], ...single } = options;
@@ -268,11 +273,9 @@ export class FakeDriver implements Driver {
     this.#backendFakes = backendFakesOf(options);
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
-    this.#slimCategories =
-      options.slimCategories === undefined ? undefined : new Set(options.slimCategories);
+    this.#slimCategories = setOf(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
-    this.#knownModels =
-      options.knownModels === undefined ? undefined : new Set(options.knownModels);
+    this.#knownModels = setOf(options.knownModels);
     this.#modelRuntimes = options.modelRuntimes;
     this.#modelAliases = options.modelAliases;
     this.#modelClasses = options.modelClasses;
@@ -283,9 +286,9 @@ export class FakeDriver implements Driver {
     this.#customModels = options.customModels;
     this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
-    this.#leaseEnvironment = options.leaseEnvironment ?? {};
-    this.#agentDeviceEnvironment = options.agentDeviceEnvironment ?? {};
-    this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
+    this.#leaseEnvironment = { ...options.leaseEnvironment };
+    this.#agentDeviceEnvironment = { ...options.agentDeviceEnvironment };
+    this.#legacyDevices = new Map(Object.entries({ ...options.legacyDevices }));
     this.passthroughTools = options.passthroughTools;
     this.screenCapture = options.screenCapture;
     this.input = options.input;
