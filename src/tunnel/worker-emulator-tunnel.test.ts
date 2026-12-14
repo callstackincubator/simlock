@@ -187,6 +187,14 @@ describe("a worker's HELLO with an emulator tunnel", () => {
         tunnel: emulator,
       },
       {
+        backend: "redroid",
+        code: "TUNNEL_UNSUPPORTED",
+        message:
+          "emulator adb: the lease is on a Redroid device; emulator ports need an Android emulator",
+        platform: "android",
+        tunnel: emulator,
+      },
+      {
         code: "TUNNEL_UNSUPPORTED",
         message:
           "emulator adb: the lease is on an iOS simulator; emulator ports need an Android emulator",
@@ -202,7 +210,7 @@ describe("a worker's HELLO with an emulator tunnel", () => {
       },
     ];
     for (const refused of refusals) {
-      const { worker: other } = await setup(refused.platform, refused.physical);
+      const { worker: other } = await setup(refused.platform, refused.physical, refused.backend);
       const socket = await attach(other);
       socket.receive(send(refused.tunnel));
       await vi.waitFor(() =>
