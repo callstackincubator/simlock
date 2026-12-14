@@ -53,7 +53,7 @@ Service broken: com.callstack.simlock.worker (launchd) names missing /Users/dana
 | `orphan-process` | A simulator or emulator runs that Simlock has no record of. | Nothing. |
 | `warm-pool-target-unreachable` | A warm pool target can never be filled: its runtime is not installed, its model is unknown, `<platform>.virtualDevices` is `false`, its mode is not in `ios.modes` (`mode-unavailable`), or it asks for more than capacity allows. | Nothing. Fix or remove the target. See [Make leases start faster](/simlock/docs/worker/warm-pool#when-it-fails). |
 | `driver-unavailable` | A platform's driver was refused at start, so the platform is off. It carries a `reason` and a `detail` that says what to run, and prints as `Unavailable [<platform>] <reason>: <detail>` on stderr. | Nothing. See [iOS or Android stays off](#ios-or-android-stays-off). |
-| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
+| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
 | `module-unavailable` | An optional feature that is on cannot run on this machine. The remedy says why. | Nothing. |
 | `module-advisory` | An optional feature works and tells you something worth acting on. It prints as `Warning [<module>] <message> <remedy>`, for example [`fseventsd` using too much memory](#fseventsd-uses-too-much-memory). | Nothing. |
 ## The daemon will not start
@@ -210,6 +210,16 @@ This does not cover physical phones: they use the machine's normal adb, not Siml
 **Cause.** No installed system image built for this machine's CPU has the tag the setting names, for example after a typo, or with an image installed only for another CPU. The message lists the tags installed for this CPU, or `none`.
 
 **Fix.** Install an image with that tag, such as `sdkmanager "system-images;android-35;google_apis_playstore;arm64-v8a"` (use your CPU's ABI), or correct `android.defaultImageTag`.
+
+**Check:** `simlock doctor` no longer prints the warning.
+
+## host-gpu-not-usable
+
+**Symptom.** `simlock doctor` prints `Warning [android] host-gpu-not-usable`, and Android emulators on this worker draw on the CPU. An emulator whose screen changes can use several CPU cores.
+
+**Cause.** With `android.emulator.gpu` at its default, `host-if-usable`, Simlock boots the first emulator of a kind under the host GPU once. The GPU was not used if the emulator exited, did not finish booting in time, named no renderer, chose another mode, or drew with a software renderer such as SwiftShader. The message gives the emulator version and the reason. Simlock keeps the answer for that version and window setting, and checks again when either changes.
+
+**Fix.** Set `android.emulator.gpu` to `host` to use the GPU anyway, or to `auto` to stop the warning. See [Change a setting](/simlock/docs/worker/change-a-setting#run-android-emulators-without-a-window).
 
 **Check:** `simlock doctor` no longer prints the warning.
 
