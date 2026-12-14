@@ -108,9 +108,7 @@ describe.skipIf(process.platform !== "darwin")(
           );
           figures.answeredAfterMs = Date.now() - figures.askedAt;
           figures.exitCode = android.code;
-          figures.errorCode = (
-            android.json as { error?: { code?: string } } | undefined
-          )?.error?.code;
+          figures.errorCode = android.error?.code;
           figures.androidOs = (
             android.json as { device?: { spec?: { osVersion?: string } } } | undefined
           )?.device?.spec?.osVersion;
