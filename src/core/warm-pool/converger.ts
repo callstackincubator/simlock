@@ -87,7 +87,10 @@ export interface WarmPoolOptions {
   readonly hasDriver: (platform: Platform) => boolean;
   readonly idle: { readonly shutdownAfterMs: number };
   /** why: the pool reads the catalog of a platform with a learned kind, to forget a kind whose model or runtime is gone. */
-  readonly catalog: Pick<DriverCatalog, "backends" | "listCatalog" | "virtualDevices">;
+  readonly catalog: Pick<
+    DriverCatalog,
+    "backendTakesImageTags" | "backends" | "listCatalog" | "virtualDevices"
+  >;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "shutdown">;
   readonly logger?: Logger;
   /** why: ADR 0068 §3: the pool starts nothing at `warming-paused` and sheds one idle device per reading. */
@@ -217,8 +220,10 @@ export class WarmPool {
   forgetKinds(match: LearnedKindMatch): VirtualSpec[] {
     const forgotten = this.#learned.forgetMatching(match, (spec) => this.#newestVersion(spec));
     for (const spec of forgotten) {
-      if (!this.#resolved.some((configured) => sameSpec(configured.spec, spec)))
-        this.#schedule.succeeded(spec);
+      // why: the pool plans and fails a plain Android kind on its first running backend (`#onFirstRunning`), so the count is reset under that spec.
+      const planned = this.#onFirstRunning(spec);
+      if (!this.#resolved.some((configured) => sameSpec(configured.spec, planned)))
+        this.#schedule.succeeded(planned);
       this.#logger.info("a warm pool learned kind was forgotten by the operator", kindFields(spec));
     }
     if (forgotten.length > 0) this.#trigger();
@@ -265,7 +270,14 @@ export class WarmPool {
   /** why: ADR 0102 §4: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
   #onFirstRunning(spec: VirtualSpec): VirtualSpec {
     if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
-    const [first] = this.options.catalog.backends(spec.platform);
+    const running = this.options.catalog.backends(spec.platform);
+    // why: a lease naming an image tag is made only on a backend that takes tags, so a tagged kind is warmed on the first of those.
+    const first =
+      spec.imageTag === undefined
+        ? running[0]
+        : running.find((backend) =>
+            this.options.catalog.backendTakesImageTags(spec.platform, backend),
+          );
     return first === undefined ? spec : { ...spec, backend: first };
   }
 

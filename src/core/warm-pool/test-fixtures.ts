@@ -196,6 +196,8 @@ export function harness(
     baselines?: Readonly<Record<string, BaselineFixture>>;
     /** why: the ids of the platform's running backends, in order; by default none, as a platform with one way to make devices. */
     backends?: readonly string[];
+    /** why: the running backends that take no image tag; by default every backend takes tags. */
+    tagless?: readonly string[];
     /** why: what a platform's catalog read answers; by default a catalog that lists nothing. */
     catalog?: (platform?: Platform) => Promise<readonly PlatformCatalog[]>;
     /** why: the worker's memory pressure; by default none, so no step is held. */
@@ -328,6 +330,7 @@ export function harness(
       },
     },
     catalog: {
+      backendTakesImageTags: (_platform, backend) => options.tagless?.includes(backend) !== true,
       backends: () => options.backends ?? [],
       listCatalog: options.catalog ?? (async () => []),
       virtualDevices: () => true,
