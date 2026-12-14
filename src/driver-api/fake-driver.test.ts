@@ -335,6 +335,36 @@ describe("FakeDriver", () => {
     ]);
   });
 
+  it("refuses a request naming no tag a level its catalog lists as tag-only, by exact level or by default", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["35", "36"],
+      clock: new FakeClock(),
+      knownModels: ["Pixel 9"],
+      platform: "android",
+      tagOnlyRuntimes: { "Pixel 9": ["36"] },
+    });
+    const only = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(),
+      knownModels: ["Pixel 9"],
+      platform: "android",
+      tagOnlyRuntimes: { "Pixel 9": ["36"] },
+    });
+
+    await expect(
+      driver.resolveSpec({ model: "Pixel 9", osVersion: "35", platform: "android" }),
+    ).resolves.toMatchObject({ osVersion: "35" });
+    await expect(
+      driver.resolveSpec({ model: "Pixel 9", osVersion: "36", platform: "android" }),
+    ).rejects.toMatchObject({ component: "36", name: "RuntimeMissingError" });
+    await expect(
+      driver.resolveSpec({ model: "Pixel 9", platform: "android" }),
+    ).resolves.toMatchObject({ osVersion: "35" });
+    await expect(only.resolveSpec({ model: "Pixel 9", platform: "android" })).rejects.toMatchObject(
+      { name: "RuntimeMissingError" },
+    );
+  });
+
   it("reports its known models and installed runtimes, marking the newest as default", async () => {
     const driver = new FakeDriver({
       availableOsVersions: ["18.4", "26.5"],
