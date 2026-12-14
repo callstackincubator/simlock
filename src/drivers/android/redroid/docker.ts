@@ -50,16 +50,7 @@ export class Docker {
       "--format",
       CONTAINER_LIST_FORMAT,
     ]);
-    return result.stdout
-      .split("\n")
-      .map((line) => line.trim().split(" "))
-      .filter((fields) => fields.length === 4)
-      .map(([name = "", state = "", deviceId = "", port = ""]) => ({
-        deviceId,
-        name,
-        port: Number(port),
-        state,
-      }));
+    return parseContainerRows(result.stdout);
   }
 
   /** why: I7: an image is installed when `docker image inspect` finds it, and absent when it exits 1. */
@@ -67,4 +58,18 @@ export class Docker {
     const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
     return result.code === 0;
   }
+}
+
+/** why: I7: one row per container, the same for the port allocator and the device listing. */
+export function parseContainerRows(stdout: string): readonly ContainerRow[] {
+  return stdout
+    .split("\n")
+    .map((line) => line.trim().split(" "))
+    .filter((fields) => fields.length === 4)
+    .map(([name = "", state = "", deviceId = "", port = ""]) => ({
+      deviceId,
+      name,
+      port: Number(port),
+      state,
+    }));
 }

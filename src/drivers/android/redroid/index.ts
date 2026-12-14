@@ -4,6 +4,7 @@ import {
   type DriverDevice,
   type DriverReality,
   type ExactDeviceRequest,
+  type ObservedDevice,
   RuntimeMissingError,
   UnsupportedRequestOptionError,
   type VirtualDriverDevice,
@@ -14,7 +15,7 @@ import type { IdGenerator } from "../../../ports/ids/index.js";
 import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
 import type { TcpProbe } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
-import { CONTAINER_LIST_FORMAT, Docker } from "./docker.js";
+import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 import { LIBRARY_PROFILES } from "../profiles/index.js";
 
@@ -260,7 +261,25 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     if (rows.code !== 0) {
       throw new BackendRejectedError("engine-unreachable", rows.stderr.trim().split("\n")[0] ?? "");
     }
-    return { devices: [], processes: [] };
+    const devices: ObservedDevice[] = [];
+    for (const row of parseContainerRows(rows.stdout)) {
+      const serial = `127.0.0.1:${row.port}`;
+      const runState: ObservedDevice["runState"] =
+        row.state === "running" ? await connectedRunState(serial) : "stopped";
+      devices.push({
+        // why: Reconnaissance only: an observed device is never granted, and the registry's own row holds the image.
+        address: "",
+        deviceId: row.deviceId,
+        driverData: { container: row.name, image: "", port: row.port, serial },
+        runState,
+      });
+    }
+    return { devices, processes: [] };
+  }
+
+  async function connectedRunState(serial: string): Promise<ObservedDevice["runState"]> {
+    const connected = await adb(["connect", serial]);
+    return connected.stdout.includes("failed") ? "stopped" : "running";
   }
 
   return {
