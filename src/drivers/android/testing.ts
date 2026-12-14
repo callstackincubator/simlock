@@ -82,13 +82,26 @@ export { locateSdk, withWindowsExtension, type AndroidSdkPaths } from "./sdk-pat
 /** why: a backend `fake` for discovery tests: a factory that starts a `FakeDriver` answering for the id it is given, or rejects as a backend whose engine is not there. */
 export function fakeBackendFactory(
   id: string,
-  options: { readonly rejectWith?: BackendRejectedError } = {},
+  options: {
+    readonly rejectWith?: BackendRejectedError;
+    /** why: a test reaches the fake a start made, by the backend's id. */
+    readonly started?: Map<string, FakeDriver>;
+    readonly models?: readonly string[];
+  } = {},
 ): AndroidBackendFactory {
   return {
     id,
     start: async () => {
       if (options.rejectWith !== undefined) throw options.rejectWith;
-      return new FakeDriver({ backend: id, clock: new FakeClock(), platform: "android" });
+      const started = new FakeDriver({
+        availableOsVersions: ["14"],
+        backend: id,
+        clock: new FakeClock(),
+        knownModels: options.models ?? ["Pixel 8"],
+        platform: "android",
+      });
+      options.started?.set(id, started);
+      return started;
     },
   };
 }

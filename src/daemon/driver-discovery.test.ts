@@ -6,7 +6,8 @@ import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-r
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { binaries, fakeBackendFactory, installedImage } from "../drivers/android/testing.js";
 import { androidBackendFactories } from "../drivers/android/index.js";
-import { BackendRejectedError, type Driver } from "../driver-api/index.js";
+import { BackendNotRunningError, BackendRejectedError, type Driver } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
@@ -28,6 +29,17 @@ import {
 import { SIMLOCK_HOME, start, stopDaemons, writeModule } from "./test-main.js";
 
 afterEach(stopDaemons);
+
+function backendsOf(driver: Driver | undefined): readonly string[] {
+  if (driver?.backends === undefined) throw new Error("the platform driver lists no backends");
+  return driver.backends();
+}
+
+function drainedOf(driver: Driver | undefined): readonly string[] {
+  if (driver?.drainedBackends === undefined)
+    throw new Error("the platform driver lists no drained backends");
+  return driver.drainedBackends();
+}
 
 // why: a part of a decomposed module (ADR 0063 §2): driver discovery and the worker's wiring helpers are `driver-discovery.ts` and `worker-composition.ts`, parts of the daemon's composition root.
 describe("discoverDrivers", () => {
@@ -346,10 +358,6 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const driver = found.drivers.find((candidate) => candidate.platform === "android");
       return { driver, rejected: found.backendRejections.map((rejection) => rejection.payload) };
     };
-    const backendsOf = (driver: Driver | undefined): readonly string[] => {
-      if (driver?.backends === undefined) throw new Error("the platform driver lists no backends");
-      return driver.backends();
-    };
     const cases = [
       ["unset", {}, ["avd"], []],
       ["true", { androidVirtualDevices: true }, ["avd"], []],
@@ -387,6 +395,62 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
 
     expect((await start({}, ["adb"])).driver).toBeUndefined();
+  });
+
+  it("loads a backend taken off the list while records name it as drained: it serves the cleanup verbs only, is in no catalog, and one whose engine is down is unreadable and never rejected", async () => {
+    const started = new Map<string, FakeDriver>();
+    const gone = new BackendRejectedError("engine-unreachable", "the engine does not answer");
+    const factories = [
+      fakeBackendFactory("fake", { models: ["Pixel 8"], started }),
+      fakeBackendFactory("old", { models: ["Old Phone"], started }),
+      fakeBackendFactory("down", { rejectWith: gone }),
+    ];
+    const start = async (listed: readonly string[], recorded: readonly string[]) => {
+      const filesystem = await androidSdk();
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+        androidBackendFactories: factories,
+        androidVirtualDevices: listed,
+        recordedBackends: new Map([["android", recorded]]),
+      });
+      const driver = found.drivers.find((candidate) => candidate.platform === "android");
+      if (driver === undefined) throw new Error("no Android platform driver");
+      return { driver, rejected: found.backendRejections };
+    };
+
+    const withOld = await start(["fake"], ["fake", "old", "down"]);
+    expect(drainedOf(withOld.driver)).toEqual(["old", "down"]);
+    expect(backendsOf(withOld.driver)).toEqual(["fake"]);
+    expect(withOld.rejected).toEqual([]);
+    expect([...started.keys()].sort()).toEqual(["fake", "old"]);
+
+    const old = started.get("old")!;
+    const device = await old.provision(
+      await old.resolveSpec({ model: "Old Phone", platform: "android" }),
+    );
+    const owned = { ...device, backend: "old", physical: false } as const;
+    await withOld.driver.shutdown(owned);
+    await withOld.driver.destroy(owned);
+    expect(old.calls.map((call) => call.operation)).toEqual([
+      "resolveSpec",
+      "provision",
+      "shutdown",
+      "destroy",
+    ]);
+    await expect(
+      withOld.driver.provision(await old.resolveSpec({ model: "Old Phone", platform: "android" })),
+    ).rejects.toBeInstanceOf(BackendNotRunningError);
+    expect((await withOld.driver.listCatalog()).models).toEqual(["Pixel 8"]);
+    expect((await withOld.driver.listManaged()).unreadableBackends).toEqual(["down"]);
+
+    started.clear();
+    const unrecorded = await start(["fake"], ["fake"]);
+    expect(drainedOf(unrecorded.driver)).toEqual([]);
+    expect([...started.keys()]).toEqual(["fake"]);
   });
 
   it.each([
@@ -748,6 +812,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       Pick<
         DriverDiscoveryContext,
         | "androidVirtualDevices"
+        | "recordedBackends"
         | "androidBackendFactories"
         | "androidConfig"
         | "clock"

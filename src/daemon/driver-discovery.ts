@@ -107,6 +107,8 @@ export interface DriverDiscoveryContext {
   readonly androidConfig?: AndroidDriverConfig;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
+  /** why: ADR 0102 §5: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
+  readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
   /** why: how each backend id starts; production lists only `avd`, and a test names a backend of its own. */
   readonly androidBackendFactories?: readonly AndroidBackendFactory[];
 }

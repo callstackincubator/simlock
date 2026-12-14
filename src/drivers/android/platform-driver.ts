@@ -99,6 +99,10 @@ class AndroidPlatformDriver implements Driver {
     return this.#entries.map((entry) => entry.id);
   }
 
+  drainedBackends(): readonly string[] {
+    return [];
+  }
+
   async revalidateRoot(): Promise<void> {
     return this.#phones.revalidateRoot();
   }
