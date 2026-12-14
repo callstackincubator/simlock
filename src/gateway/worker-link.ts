@@ -299,12 +299,23 @@ export class WorkerLink {
   async #catchUp(client: GatewayWorkerClient): Promise<void> {
     const cursor = await this.options.relayCursors?.read(this.workerId);
     if (cursor === undefined) return;
-    const page = await this.#withTimeout(
-      client.replayEvents({ limit: CATCH_UP_PAGE_LIMIT }),
-      "events.replay",
-    );
-    const cursorAt = page.findIndex((envelope) => envelope.id === cursor.id);
-    for (const envelope of page.slice(cursorAt + 1)) this.#relay(envelope);
+    const missed: RelayedEnvelope[][] = [];
+    let beforeId: string | undefined;
+    for (;;) {
+      const page = await this.#withTimeout(
+        client.replayEvents({
+          limit: CATCH_UP_PAGE_LIMIT,
+          ...(beforeId === undefined ? {} : { beforeId }),
+        }),
+        "events.replay",
+      );
+      const cursorAt = page.findIndex((envelope) => envelope.id === cursor.id);
+      missed.unshift(page.slice(cursorAt + 1));
+      const oldest = page[0];
+      if (cursorAt >= 0 || oldest === undefined) break;
+      beforeId = oldest.id;
+    }
+    for (const envelope of missed.flat()) this.#relay(envelope);
   }
 
   /**
