@@ -30,6 +30,13 @@ export interface CliResult {
   readonly error: CliError | undefined;
 }
 
+function formatTimeoutOutput(stdout: string, stderr: string): string {
+  const parts: string[] = [];
+  if (stdout.trim()) parts.push(`stdout:\n${stdout.trimEnd()}`);
+  if (stderr.trim()) parts.push(`stderr:\n${stderr.trimEnd()}`);
+  return parts.length > 0 ? `\n${parts.join("\n")}` : "";
+}
+
 export function cli(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
@@ -49,7 +56,11 @@ export function cli(
         ? undefined
         : setTimeout(() => {
             child.kill("SIGKILL");
-            reject(new Error(`simlock ${args.join(" ")} timed out after ${options.timeout}ms`));
+            reject(
+              new Error(
+                `simlock ${args.join(" ")} timed out after ${options.timeout}ms${formatTimeoutOutput(stdout, stderr)}`,
+              ),
+            );
           }, options.timeout);
 
     child.stdout.on("data", (chunk: Buffer) => {
