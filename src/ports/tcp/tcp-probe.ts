@@ -17,8 +17,9 @@ export interface TcpProbe {
    * Deliberately dumb: what the bytes mean belongs to the caller (adb's host-service
    * framing is the Android driver's business), while opening a loopback socket is an
    * external API and so belongs behind a port like every other one (architecture rule 9).
-   * Rejects only when the connection itself failed, because a caller cannot tell "the
-   * server said nothing" from "there was no server" if both resolve the same way.
+   * Rejects only when the connection itself failed, or was not open within 5 s, because a
+   * caller cannot tell "the server said nothing" from "there was no server" if both resolve
+   * the same way. `timeoutMs` counts from the open connection, not from the call.
    */
   send(port: number, payload: string, timeoutMs?: number): Promise<string>;
 }
@@ -29,6 +30,9 @@ export interface TcpProbe {
  * server to come up, so a generous timeout would slow that loop down for no information.
  */
 const DEFAULT_TIMEOUT_MS = 250;
+
+/** why: Bounds `send`'s connect alone (architecture rule 11); generous because a starved host, not the peer, is what makes a loopback connect slow. */
+const CONNECT_TIMEOUT_MS = 5_000;
 
 export class NodeTcpProbe implements TcpProbe {
   async isListening(
@@ -90,15 +94,30 @@ export class NodeTcpProbe implements TcpProbe {
       };
 
       socket.setEncoding("utf8");
-      socket.setTimeout(timeoutMs);
-      socket.once("connect", () => socket.write(payload));
+      // why: The silence timeout must not start before the connection is open. A host starved
+      // for longer than it runs its timers before it polls the socket the kernel has already
+      // connected, so a timeout armed here resolves `""` with the payload never written, and
+      // the caller takes that for an answer of silence. The connect gets its own, longer bound.
+      socket.setTimeout(CONNECT_TIMEOUT_MS);
+      socket.once("connect", () => {
+        socket.setTimeout(timeoutMs);
+        socket.write(payload);
+      });
       socket.on("data", (chunk: string) => {
         received += chunk;
       });
       // why: A peer that answers and then holds the connection open is the normal case for the
-      // one service this carries, so the timeout is a completion condition rather than a
-      // failure: whatever arrived by then is the answer.
-      socket.once("timeout", () => settle(() => resolve(received)));
+      // one service this carries, so a timeout once connected is a completion condition rather
+      // than a failure: whatever arrived by then is the answer. One while still connecting
+      // means nothing was sent, which must not read as an answer of silence.
+      socket.once("timeout", () => {
+        const connecting = socket.connecting;
+        settle(() =>
+          connecting
+            ? reject(new Error(`connect to 127.0.0.1:${String(port)} timed out`))
+            : resolve(received),
+        );
+      });
       socket.once("close", () => settle(() => resolve(received)));
       socket.once("error", (error) => settle(() => reject(error)));
     });
