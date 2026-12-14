@@ -27,6 +27,7 @@ import {
   androidDeviceDataTable,
   androidBackendFactories,
   androidPrerequisites,
+  BackendSupervisor,
   createAndroidPlatformDriver,
   type AndroidBackendEntry,
   type AndroidBackendFactory,
@@ -421,16 +422,16 @@ async function discoverAndroidDriver(
       pid: process.pid,
     });
     const started = await startAndroidBackends(phones, options, logger);
-    const drained = await loadDrainedBackends(phones, options, started.running);
+    const drained = await loadDrainedBackends(phones, options, started.supervisor.entries());
     logger.info("Discovered driver", { platform: "android" });
     return {
       backendRejections: started.rejections,
       driver: createAndroidPlatformDriver({
-        backends: started.running,
+        backends: [],
         drained: drained.loaded,
         drainedNotRunning: drained.notRunning,
-        notRunning: started.rejections.map((rejection) => rejection.payload.backend),
         phones,
+        supervisor: started.supervisor,
       }),
     };
   } catch (error: unknown) {
@@ -467,42 +468,40 @@ export function listedAndroidBackends(
   return virtualDevices;
 }
 
-/** why: ADR 0102 §1: each listed backend starts in list order; one that cannot start is named in a `driver.backend-rejected` and the others, and the phones, run. */
+/** why: ADR 0102 §1 and §4: each listed backend starts in list order under a supervisor, so one that cannot start (or whose engine stops) costs only itself, is tried again every 30 s, and says when it starts again (`driver.backend-started` and the sink core resumes from). */
 async function startAndroidBackends(
   phones: AndroidDriver,
   options: DriverDiscoveryContext,
   logger: Logger,
 ): Promise<{
-  readonly running: readonly AndroidBackendEntry[];
+  readonly supervisor: BackendSupervisor;
   readonly rejections: readonly BackendRejection[];
 }> {
   const factories = options.androidBackendFactories ?? androidBackendFactories;
-  const running: AndroidBackendEntry[] = [];
-  const rejections: BackendRejection[] = [];
-  for (const id of listedAndroidBackends(options.androidVirtualDevices)) {
+  const starters = listedAndroidBackends(options.androidVirtualDevices).map((id) => {
     const factory = factories.find((candidate) => candidate.id === id);
     if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
-    try {
-      running.push({
-        backend: await factory.start(phones),
-        id,
-        imageTags: factory.imageTags === true,
-      });
-    } catch (error: unknown) {
-      if (!(error instanceof BackendRejectedError)) throw error;
-      logger.warn("Skipped Android backend", { backend: id, reason: error.reason });
-      rejections.push({
-        event: "driver.backend-rejected",
-        payload: {
-          backend: id,
-          message: error.message,
-          platform: "android",
-          reason: error.reason,
-        },
-      });
-    }
+    return { id, imageTags: factory.imageTags === true, start: async () => factory.start(phones) };
+  });
+  const supervisor = new BackendSupervisor({
+    clock: options.clock,
+    onRejected: (payload) =>
+      options.eventBus.emit("driver.backend-rejected", payload, "driver-diagnostics"),
+    onStarted: (backend) => {
+      options.eventBus.emit(
+        "driver.backend-started",
+        { backend, platform: "android" },
+        "driver-diagnostics",
+      );
+      options.backendStartSink?.start("android", backend);
+    },
+    starters,
+  });
+  const rejections = await supervisor.start();
+  for (const { payload } of rejections) {
+    logger.warn("Skipped Android backend", { backend: payload.backend, reason: payload.reason });
   }
-  return { rejections, running };
+  return { rejections, supervisor };
 }
 
 /** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only, and says nothing when it cannot be loaded: its devices are unreadable until it can. */
