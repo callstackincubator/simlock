@@ -494,7 +494,7 @@ export class Seeds {
   async settleSeed(
     processTable: ProcessTable,
     sourceId: string,
-    options: { readonly signal: AbortSignal },
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult> {
     const settleId = `seed_${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, settleId);
@@ -534,7 +534,7 @@ export class Seeds {
           "copy an Android seed for a settle",
         ),
       );
-      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options.signal);
+      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options);
       const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
       const configHash = await this.#avdConfig.currentConfigHash(
         avdFolder,
@@ -582,7 +582,7 @@ export class Seeds {
     settleId: string,
     quick: SourceRow,
     folder: string,
-    signal: AbortSignal,
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<{ reason: "idle" | "cap"; settledAfterMs: number }> {
     const copy: AndroidDriverData = {
       avdHome: folder,
@@ -609,7 +609,7 @@ export class Seeds {
         booted.serial,
         state.handle.pid,
         readyAt,
-        signal,
+        options,
         network.has,
         () => {
           if (exited) {
@@ -690,13 +690,17 @@ export class Seeds {
     serial: string,
     rootPid: number,
     readyAt: number,
-    signal: AbortSignal,
+    {
+      signal,
+      capAfterReadyMs,
+    }: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
     hasDefaultNetwork: () => Promise<boolean>,
     throwIfExited: () => void,
   ): Promise<"idle" | "cap"> {
     const watch = new IdleWatch({
       idleCores: ANDROID_IDLE_CORES,
       readyAt,
+      ...(capAfterReadyMs === undefined ? {} : { capAfterReadyMs }),
       root: (processes) => processes.find((entry) => entry.pid === rootPid),
       signal: {
         everyMs: JOBS_POLL_MS,

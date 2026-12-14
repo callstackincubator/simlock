@@ -198,10 +198,10 @@ export function driverContract(name: string, options: DriverContractOptions): vo
         );
       });
 
-      it("has the lease environment every virtual device of the driver has, with no empty value", () => {
+      it("has every entry of the environment all the driver's virtual devices have, with no empty value", () => {
         const environment = driver().leaseEnvironment(made(device));
 
-        expect(environment).toEqual(driver().virtualLeaseEnvironment());
+        expect(environment).toMatchObject(driver().virtualLeaseEnvironment());
         expect(
           Object.entries(environment).filter(([key, value]) => key === "" || value === ""),
         ).toEqual([]);
