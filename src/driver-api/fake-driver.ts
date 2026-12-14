@@ -90,10 +90,11 @@ export interface FakeDriverCall {
   readonly operation: FakeDriverOperation;
 }
 
-export type FakeDriverBackend = { readonly id: string } & Pick<
-  FakeDriverOptions,
-  "availableOsVersions" | "knownModels" | "modelRuntimes"
->;
+export type FakeDriverBackend = {
+  readonly id: string;
+  /** why: false for a backend that takes no image tag, as Redroid; the default is a backend that does. */
+  readonly imageTags?: boolean;
+} & Pick<FakeDriverOptions, "availableOsVersions" | "knownModels" | "modelRuntimes">;
 
 export interface FakeDriverOptions {
   readonly availableOsVersions?: readonly string[];

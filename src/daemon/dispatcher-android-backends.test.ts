@@ -9,19 +9,25 @@ describe("Dispatcher: android backends", () => {
   const LEASE = { model: "Pixel 7", osVersion: "34", platform: "android" } as const;
 
   function android(
-    backends: readonly (string | { readonly id: string; readonly runtimes: readonly string[] })[],
+    backends: readonly (
+      | string
+      | { readonly id: string; readonly runtimes: readonly string[] }
+      | { readonly id: string; readonly imageTags: false }
+    )[],
   ): FakeDriver {
     return new FakeDriver({
       availableOsVersions: ["34"],
       backends: backends.map((backend) =>
         typeof backend === "string"
           ? { id: backend }
-          : {
-              availableOsVersions: backend.runtimes,
-              id: backend.id,
-              knownModels: ["Pixel 7"],
-              modelClasses: { "Pixel 7": "phone" },
-            },
+          : "imageTags" in backend
+            ? backend
+            : {
+                availableOsVersions: backend.runtimes,
+                id: backend.id,
+                knownModels: ["Pixel 7"],
+                modelClasses: { "Pixel 7": "phone" },
+              },
       ),
       clock: new FakeClock(0),
       knownModels: ["Pixel 7"],
@@ -184,5 +190,38 @@ describe("Dispatcher: android backends", () => {
       code: "CAPABILITY_MISSING",
       message: "Baseline app was saved on fake; it cannot serve avd",
     });
+  });
+
+  it("drops the backends that take no image tag before resolving a request that names one, and refuses it as BAD_REQUEST when none is left", async () => {
+    const tagless = { id: "fake", imageTags: false } as const;
+    const rows = [
+      { backends: [tagless, "avd"], requires: undefined, expected: "avd" },
+      { backends: ["avd", tagless], requires: ["avd"], expected: "avd" },
+      { backends: [tagless, "avd"], requires: ["fake"], dropped: "fake" },
+      { backends: [tagless], requires: undefined, dropped: "fake" },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({ extraDrivers: [android(row.backends)] });
+      const request = dispatcher.dispatch(
+        "lease.request",
+        {
+          ...LEASE,
+          imageTag: "google_apis",
+          requesterId: "a",
+          ...(row.requires === undefined ? {} : { requires: [...row.requires] }),
+        },
+        session(),
+      );
+
+      if ("dropped" in row) {
+        await expect(request, JSON.stringify(row)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: `android lease requests do not take an image tag on ${row.dropped}`,
+        });
+      } else {
+        expect((await request).device.spec.backend, JSON.stringify(row)).toBe(row.expected);
+      }
+    }
   });
 });
