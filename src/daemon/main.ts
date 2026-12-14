@@ -94,7 +94,10 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  historyRelayCursor,
   isGatewayOwnEventName,
+  relayCursorsOwner,
+  stateRelayCursors,
 } from "../gateway/index.js";
 import {
   createUpgradeRouter,
@@ -193,7 +196,7 @@ export function stateOwners(
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
-    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner]
+    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
     : [
         registryOwner,
         warmPoolOwner,
@@ -470,6 +473,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     leaseMaxTtlMs: config.lease.maxTtlMs,
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
+    relayCursors: stateRelayCursors({
+      database: state.database,
+      fallback: historyRelayCursor(eventHistory),
+      historyWriting: () => eventHistory.status().writing,
+      logger: logger.child("gateway"),
+    }),
     retentionMs: config.gateway.disconnectedRetentionMs,
     uplinkSession: gatewayUplinkSession,
     uplinks,
