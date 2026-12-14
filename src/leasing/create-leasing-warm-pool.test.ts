@@ -120,6 +120,110 @@ describe("createLeasing warm pool", () => {
     expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
   });
 
+  it("logs a ready device that fails before its grant by what was done to it: a confirmation that gets no answer or loses its device names no reboot, and a reboot for an except list does (#2349)", async () => {
+    const slim = { ...request, mode: "slim", except: ["store"] } as const;
+    const slimSpec = { ...request, mode: "slim", physical: false } as const;
+    const warningsOf = async (ask: "android" | "ios", fault: "no-answer" | "gone") => {
+      const sink = new MemoryLogSink();
+      const clock = new FakeClock(1_000);
+      const driver = new FakeDriver(
+        ask === "android"
+          ? { availableOsVersions: ["36"], clock, platform: "android" }
+          : {
+              availableOsVersions: ["26.5"],
+              clock,
+              platform: "ios",
+              slimmableOsVersions: ["26.5"],
+            },
+      );
+      const harness = await createHarness({
+        driver,
+        iosModes: ["full", "slim"],
+        limits: {
+          android: { maxDevices: 2, maxRunning: 2 },
+          ios: { maxDevices: 2, maxRunning: 2 },
+          maxRunning: 2,
+        },
+        logger: new JsonLinesLogger({ clock, sink }),
+      });
+      const warm =
+        ask === "android"
+          ? await seedReady(harness, androidSpec)
+          : await seedReady(harness, slimSpec, "slim");
+      const before = driver.calls.length;
+      const makeReady = driver.makeReady.bind(driver);
+      vi.spyOn(driver, "makeReady").mockImplementationOnce(async (device, options) => {
+        if (fault === "no-answer") throw new DriverCrashError("the device does not answer");
+        await harness.registry.markDeviceMissing(warm.id, "doctor");
+        return makeReady(device, options);
+      });
+      await harness.engine.request(ask === "android" ? androidRequest : slim, {
+        ownerId: "a",
+        requesterId: "a",
+      });
+      return {
+        // why: a reboot starts with a shutdown, so the count says which of the two ran.
+        shutdowns: driver.calls.slice(before).filter((call) => call.operation === "shutdown")
+          .length,
+        warnings: sink.records
+          .filter((record) => record.level === "warn")
+          .map(({ fields, message }) => ({
+            error: String(fields?.error).replace(warm.id, "<warm>"),
+            message,
+            step: fields?.step,
+          })),
+      };
+    };
+
+    expect({
+      confirmGone: await warningsOf("android", "gone"),
+      confirmNoAnswer: await warningsOf("android", "no-answer"),
+      rebootGone: await warningsOf("ios", "gone"),
+      rebootNoAnswer: await warningsOf("ios", "no-answer"),
+    }).toEqual({
+      confirmGone: {
+        shutdowns: 0,
+        warnings: [
+          {
+            error: "Error: Confirmation target is no longer safe: <warm>",
+            message: "confirming a warm device for a waiter failed",
+            step: "confirm",
+          },
+        ],
+      },
+      confirmNoAnswer: {
+        shutdowns: 0,
+        warnings: [
+          {
+            error: "DriverCrashError: the device does not answer",
+            message: "confirming a warm device for a waiter failed",
+            step: "confirm",
+          },
+        ],
+      },
+      rebootGone: {
+        shutdowns: 1,
+        warnings: [
+          {
+            error: "Error: Reboot target is no longer safe: <warm>",
+            message: "rebooting a warm device for a waiter failed",
+            step: "reboot",
+          },
+        ],
+      },
+      rebootNoAnswer: {
+        shutdowns: 1,
+        warnings: [
+          {
+            error: "DriverCrashError: the device does not answer",
+            message: "rebooting a warm device for a waiter failed",
+            step: "reboot",
+          },
+        ],
+      },
+    });
+  });
+
   it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
     const harness = await createHarness({
       limits: {
