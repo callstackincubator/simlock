@@ -186,9 +186,10 @@ describe.skipIf(process.platform !== "darwin")(
           }
           if (platform === "ios") {
             for (const seconds of settledMinutes.slice(2)) {
-              expect(seconds / 60, "cores used by the settled iOS copy from minute 3").toBeLessThan(
-                0.3,
-              );
+              expect(
+                seconds / 60,
+                `cores used by the settled iOS copy from minute 3: quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}, seed answered ${seeded.stdout.trim()}`,
+              ).toBeLessThan(0.3);
             }
           }
         } finally {
