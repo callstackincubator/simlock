@@ -192,6 +192,8 @@ export interface DriverCatalogEntry {
   readonly modelDetails?: Readonly<Record<string, DriverModelDetail>>;
   /** why: ADR 0066 §5: the iOS driver names the categories it slims, so a gateway routes an `except` lease by them. */
   readonly slimCategories?: readonly string[];
+  /** why: `false` from a platform driver none of whose virtual backends runs, so its phones still route (ADR 0084 §3). */
+  readonly virtualDevices?: false;
 }
 
 export interface DriverModelDetail {

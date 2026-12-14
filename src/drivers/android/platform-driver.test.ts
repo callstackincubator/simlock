@@ -6,7 +6,9 @@ import {
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
-import { FakeDriver, type FakeDriverOptions } from "../../driver-api/testing.js";
+import { FakeDriver } from "../../driver-api/testing.js";
+
+type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
 import { createAndroidPlatformDriver } from "./index.js";
 
 function spec(backend: string): VirtualSpec {
@@ -103,5 +105,57 @@ describe("the Android platform driver", () => {
     other.failOn("listCatalog", 3, new Error("engine unreachable"));
     avd.failOn("listCatalog", 2, new Error("sdk gone"));
     await expect(driver.listCatalog()).rejects.toThrow("sdk gone");
+  });
+
+  it("answers one android catalog entry made from every running backend's, and the platform's phones-only entry when none runs", async () => {
+    const clock = new FakeClock();
+    const backend = (id: string, options: Partial<FakeDriverOptions>) =>
+      new FakeDriver({ backend: id, clock, platform: "android", ...options });
+    const avd = backend("avd", {
+      availableOsVersions: ["13", "14"],
+      customModels: ["Mine"],
+      images: [{ abi: "arm64-v8a", runtime: "14", tag: "google_apis" }],
+      knownModels: ["Pixel 8", "Pixel Tablet"],
+      modelClasses: { "Pixel 8": "phone", "Pixel Tablet": "tablet" },
+    });
+    const second = backend("fake", {
+      availableOsVersions: ["14", "15"],
+      knownModels: ["Pixel 8", "Fold"],
+      modelClasses: { "Pixel 8": "phone", Fold: "phone" },
+      modelRuntimes: { Fold: ["15"], "Pixel 8": ["15"] },
+    });
+    const platform = (...running: readonly [string, FakeDriver][]) =>
+      createAndroidPlatformDriver({
+        backends: running.map(([id, own]) => ({ backend: own, id })),
+        phones: backend("avd", {}),
+      });
+
+    const merged = await platform(["avd", avd], ["fake", second]).listCatalog();
+
+    expect(merged).toMatchObject({
+      customModels: ["Mine"],
+      defaultRuntime: "14",
+      images: [{ abi: "arm64-v8a", runtime: "14", tag: "google_apis" }],
+      modelClasses: { Fold: "phone", "Pixel 8": "phone", "Pixel Tablet": "tablet" },
+      modelRuntimes: { Fold: ["15"], "Pixel 8": ["13", "14", "15"], "Pixel Tablet": ["13", "14"] },
+      models: ["Pixel 8", "Pixel Tablet", "Fold"],
+      runtimes: ["13", "14", "15"],
+    });
+
+    avd.failOn("listCatalog", 2, new Error("sdk gone"));
+    expect((await platform(["avd", avd], ["fake", second]).listCatalog()).models).toEqual([
+      "Pixel 8",
+      "Fold",
+    ]);
+
+    expect(await platform().listCatalog()).toEqual({
+      defaultRuntime: undefined,
+      modelAliases: {},
+      modelClasses: {},
+      modelRuntimes: {},
+      models: [],
+      runtimes: [],
+      virtualDevices: false,
+    });
   });
 });
