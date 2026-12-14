@@ -5,9 +5,14 @@ import { advanceUntil } from "../../../test-support/advance-until.js";
 import type { VirtualDriverDevice, VirtualSpec } from "../../../driver-api/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
-import { ScriptedProcessRunner } from "../../../ports/process/testing.js";
-import { FakeTcpProbe } from "../../../ports/tcp/index.js";
-import { createRedroidBackend } from "./index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../../ports/process/testing.js";
+import { FakeTcpProbe, FakeTcpStreamConnector } from "../../../ports/tcp/index.js";
+import { createRedroidBackend, type RedroidBackendOptions } from "./index.js";
+import type { AndroidBackend } from "../backend.js";
+import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 
 const spec: VirtualSpec = {
   backend: "redroid",
@@ -17,8 +22,13 @@ const spec: VirtualSpec = {
   platform: "android",
 };
 
-function backendOver(runner: ProcessRunner, probe = new FakeTcpProbe()) {
+function backendOver(
+  runner: ProcessRunner,
+  probe = new FakeTcpProbe(),
+  channels: Partial<RedroidBackendOptions> = {},
+) {
   return createRedroidBackend({
+    ...channels,
     adb: "/sdk/adb",
     adbServerPort: 5038,
     baseEnv: {},
@@ -569,7 +579,7 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
   const adbFor = (args: readonly string[]) =>
     backendOver(new ScriptedProcessRunner([])).passthrough?.("adb", leased, args);
 
-  it("names the server port in the lease environment, scopes adb to the serial, and refuses emu and a command naming another device", async () => {
+  it("names the server port in the lease environment, scopes adb to the serial, refuses emu and a command naming another device, and aims the screen and the input at that serial on that server", async () => {
     const backend = backendOver(new ScriptedProcessRunner([]));
 
     expect(backend.leaseEnvironment(leased)).toEqual({ ANDROID_ADB_SERVER_PORT: "5038" });
@@ -590,6 +600,39 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
       ["emu", "help"],
     ]) {
       await expect(adbFor(refused)).rejects.toThrow(/Refusing `simlock adb emu`/);
+    }
+
+    const serverPath = "/simlock/vendor/scrcpy-server-v5.0.1";
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock/vendor");
+    await filesystem.writeFileAtomic(serverPath, "jar");
+    const pushed = (): ScriptedProcessExpectation => ({
+      match: { command: "/sdk/adb", args: ["-s", SERIAL, "push", serverPath, /simlock-scrcpy-/] },
+      result: { code: 1, stderr: "error: closed", stdout: "" },
+    });
+    const removed = (): ScriptedProcessExpectation => ({
+      match: { command: "/sdk/adb", args: ["-s", SERIAL, "shell", "rm", "-f", /simlock-scrcpy-/] },
+    });
+    const settings = { bitrateKbps: 1500, fps: 30, maxDimension: 720 };
+    const signal = new AbortController().signal;
+    for (const open of [
+      async (backend: AndroidBackend) =>
+        await backend.screenCapture?.open(leased, settings, signal),
+      async (backend: AndroidBackend) => await backend.input?.open(leased, signal),
+    ]) {
+      const runner = new ScriptedProcessRunner([pushed(), removed()]);
+      const backend = backendOver(runner, new FakeTcpProbe(), {
+        filesystem,
+        scrcpyServerPath: serverPath,
+        tcpStreamConnector: new FakeTcpStreamConnector(),
+      });
+
+      expect([backend.screenCapture, backend.input]).not.toContain(undefined);
+      await expect(open(backend)).rejects.toThrow(/error: closed/);
+      expect(runner.calls.map((call) => call.options.env?.ANDROID_ADB_SERVER_PORT)).toEqual([
+        "5038",
+        "5038",
+      ]);
     }
   });
 });

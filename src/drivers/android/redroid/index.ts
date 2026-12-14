@@ -14,7 +14,8 @@ import {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
 import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
-import type { TcpProbe } from "../../../ports/tcp/index.js";
+import type { Filesystem } from "../../../ports/filesystem/index.js";
+import type { TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
@@ -69,6 +70,10 @@ export interface RedroidBackendOptions {
   readonly instanceId: string;
   readonly processRunner: ProcessRunner;
   readonly tcpProbe: TcpProbe;
+  /** why: the screen and the input ride on the scrcpy server, so the backend offers them only when its path, a filesystem to read it from and a connector are given. */
+  readonly filesystem?: Filesystem;
+  readonly scrcpyServerPath?: string;
+  readonly tcpStreamConnector?: TcpStreamConnector;
 }
 
 function unbuilt(verb: string): never {
