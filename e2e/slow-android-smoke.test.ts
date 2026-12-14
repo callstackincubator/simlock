@@ -39,6 +39,9 @@ async function bootedFromSnapshot(deviceRoot: string, driverDeviceId: string): P
   return log.includes("Successfully loaded snapshot 'simlock_boot'");
 }
 
+// why: the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = auto`), and Simlock reads either form (`avd-config.ts` `iniValues`).
+const autoRecord = /^simlock\.gpu\s*=\s*auto\s*$/m;
+
 /** why: I3 names these as software renderers; the check reads the emulator's own log, never the mode line, which says `host` under `-gpu host` also when the emulator draws in software. */
 const SOFTWARE_ADAPTERS = [
   "swiftshader",
@@ -528,8 +531,8 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "software-check",
               "--detach",
             ],
-            // why: the first lease makes the seed under `host`, stops it at its adapter line, and makes it again under `auto`: four boots.
-            { timeout: DEVICE_READY_MS * 2 },
+            // why: the seed takes three starts (the trial under `host`, stopped at its adapter line within seconds, then the two boots of a seed under `auto`) and the lease's copy a fourth: the whole boots are those of any first lease, `DEVICE_READY_MS`, plus a minute for the trial.
+            { timeout: DEVICE_READY_MS + 60_000 },
           );
           expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
           const grant = granted.json as {
@@ -544,7 +547,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
             if (existsSync(config)) made.push(await readFile(config, "utf8"));
           }
           expect(made, "one seed").toHaveLength(1);
-          expect(made[0], "the seed was made under auto").toContain("simlock.gpu=auto");
+          expect(made[0], "the seed was made under auto").toMatch(autoRecord);
 
           expect(await bootedFromSnapshot(root, grant.device.driverDeviceId)).toBe(true);
           expect(
@@ -553,7 +556,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "utf8",
             ),
             "the copy starts under auto",
-          ).toContain("simlock.gpu=auto");
+          ).toMatch(autoRecord);
 
           const log = await readFile(env.logPath, "utf8");
           expect(log, "the daemon log says the check found software").toMatch(

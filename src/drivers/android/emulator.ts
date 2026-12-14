@@ -243,11 +243,11 @@ export class Emulator {
     }
   }
 
-  /** why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one. */
+  /** why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one. Its limit counts from the emulator's own start, not from the `-help` probe before it. */
   #adapterWatch(
     trial: AdapterTrial,
     logPath: string,
-    startedAt: number,
+    spawnedAt: number,
     signal: AbortSignal | undefined,
   ): AdapterWatch {
     return new AdapterWatch({
@@ -256,7 +256,7 @@ export class Emulator {
       limitMs: adapterWatchLimit(this.#options.bootTimeoutMs),
       readLog: () => this.#readLog(logPath),
       signal,
-      startedAt,
+      startedAt: spawnedAt,
       tail: () => this.#logLines(logPath),
       trial,
     });
@@ -490,6 +490,7 @@ export class Emulator {
       { env: this.#env(data), killChildren: true, outlivesCaller: true, stdio: { file: logPath } },
     );
     handle.unref();
+    const spawnedAt = this.#options.clock.now();
     // why: No announcement here, deliberately. adb answers `host:emulator:<port>` by connecting
     // *out* to that port, and the emulator has not opened it yet a millisecond after the
     // spawn -- so a call here could only ever fail, and with the scanner off nothing drains
@@ -508,7 +509,7 @@ export class Emulator {
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
     const watch: TrialWatch =
-      trial === undefined ? NO_WATCH : this.#adapterWatch(trial, logPath, startedAt, signal);
+      trial === undefined ? NO_WATCH : this.#adapterWatch(trial, logPath, spawnedAt, signal);
     const refusal = watch.run(() => waiting);
     refusal.catch(() => undefined);
     try {

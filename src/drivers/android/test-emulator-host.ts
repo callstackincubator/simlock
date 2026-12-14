@@ -55,6 +55,8 @@ export class EmulatorHost {
   snapshotListing = "simlock_boot\n";
   /** why: what each launch does, told by its arguments; every launch boots with an empty log unless a test says otherwise. */
   launchBehaviour: (args: readonly string[]) => LaunchBehaviour = () => ({});
+  /** why: `emulator -help` answers once this settles, so a test makes the probe before a launch take as long as it likes; `undefined` answers at once. */
+  helpGate: Promise<unknown> | undefined;
   /** why: the first line `emulator -version` prints. */
   version = "Android emulator version 36.1.9";
   /** why: `emulator -version` exits 1 with this error; `undefined` leaves it answering. */
@@ -123,6 +125,7 @@ export class EmulatorHost {
     env: NodeJS.ProcessEnv | undefined,
   ): Promise<ProcessResult> {
     await Promise.all(this.#logWrites);
+    if (command === binaries.emulator && args[0] === "-help") await this.helpGate;
     const result =
       command === binaries.avdmanager
         ? await this.#avdmanager(args, env?.["ANDROID_AVD_HOME"] ?? avdDirectory)

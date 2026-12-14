@@ -37,7 +37,7 @@ const appleLog = [
 
 type Emulation = Partial<AndroidEmulatorLaunchOptions>;
 
-async function hostGpuWorld(emulation: Emulation = {}) {
+async function hostGpuWorld(emulation: Emulation = {}, bootTimeoutMs?: number) {
   const filesystem = await androidFilesystem({
     images: [
       ["34", "google_apis", "arm64-v8a"],
@@ -53,6 +53,7 @@ async function hostGpuWorld(emulation: Emulation = {}) {
   const start = (ids: readonly string[], emulator: Emulation = emulation) =>
     createDriver(filesystem, runner, {
       clock,
+      ...(bootTimeoutMs === undefined ? {} : { bootTimeoutMs }),
       database,
       emulator: { ...hostIfUsable, ...emulator },
       ids,
@@ -231,6 +232,53 @@ describe("a worker on host-if-usable with no answer", () => {
     await making;
     expect(world.checks()).toHaveLength(1);
   });
+
+  it("counts the adapter limit from the emulator's own start, not from the probe before it", async () => {
+    const world = await hostGpuWorld();
+    let release!: () => void;
+    world.host.helpGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let finishLine!: () => void;
+    const lineWritten = new Promise<void>((resolve) => {
+      finishLine = resolve;
+    });
+    world.host.launchBehaviour = () => ({
+      ends: "hangs",
+      later: { text: `${translator("Apple M3 Pro")}\n`, when: lineWritten },
+      log: `${hostMode}\n`,
+    });
+    const controller = new AbortController();
+    const making = outcome(
+      world.driver.provision(await world.specOf("34"), { signal: controller.signal }),
+    );
+    await advanceUntil(world.clock, () => world.clock.now() >= 30_000, {
+      stepMs: 5_000,
+      withinMs: 40_000,
+    });
+    release();
+    await advanceUntil(world.clock, () => world.launches().length === 1, {
+      stepMs: 250,
+      withinMs: 10_000,
+    });
+    const launchedAt = world.clock.now();
+    await advanceUntil(world.clock, () => world.clock.now() - launchedAt >= 2_000, {
+      stepMs: 250,
+      withinMs: 10_000,
+    });
+    finishLine();
+    await advanceUntil(world.clock, () => world.checks().length === 1, {
+      stepMs: 250,
+      withinMs: 10_000,
+    });
+
+    expect(world.checks()).toEqual([
+      { detail: "Apple M3 Pro", emulatorVersion, kind: "host-gpu-checked", usable: true },
+    ]);
+
+    controller.abort(new Error("the caller gave up"));
+    await making;
+  });
 });
 
 describe("a worker on host-if-usable with no answer, on a host whose GPU does not work", () => {
@@ -239,6 +287,8 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
     readonly trial: LaunchBehaviour;
     readonly reason: string;
     readonly output?: readonly string[];
+    /** why: the worker's boot timeout, when the case runs under one below the adapter limit. */
+    readonly bootTimeoutMs?: number;
     /** why: the fake time the trial may take: a software adapter ends it at its first read, a log with no adapter at the limit. */
     readonly stoppedBy?: number;
   }[] = [
@@ -288,6 +338,21 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
         log: trialLog(hostMode, "Graphics Adapter Vendor Google (Software)", translator(adapter)),
       },
     })),
+    {
+      // why: ADR 0120 §5: the first boot ends the watch at the boot's own time limit, which a worker may set below the adapter limit; the refusal then names that limit.
+      name: "the log names no adapter and the boot timeout is below the adapter limit",
+      bootTimeoutMs: 10_000,
+      output: [hostMode],
+      reason: `the emulator's log named no graphics adapter within 10000 ms; its log ends: ${hostMode}`,
+      stoppedBy: 11_000,
+      trial: { ends: "hangs", log: trialLog(hostMode) },
+    },
+    {
+      // why: the exit is seen beside the software adapter line; the refusal for the adapter is what the make acts on, never the exit.
+      name: "the first boot names a software adapter and exits",
+      reason: "the emulator drew with Apple Software Renderer",
+      trial: { ends: "exits", log: softwareLog },
+    },
     ...["N/A", ""].map((adapter) => ({
       name: `the adapter is ${adapter === "" ? "empty" : adapter}`,
       reason: "the emulator's log names no graphics adapter",
@@ -310,8 +375,8 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
   ];
 
   it("serves the lease from a seed made under auto and records not usable with its reason", async () => {
-    for (const { name, output, reason, stoppedBy, trial } of cases) {
-      const world = await hostGpuWorld();
+    for (const { bootTimeoutMs, name, output, reason, stoppedBy, trial } of cases) {
+      const world = await hostGpuWorld({}, bootTimeoutMs);
       // why: only the trial boot is told to use the host GPU; the boots under `auto` all work.
       world.host.launchBehaviour = (args) => (gpuOf(args) === "host" ? trial : {});
       const made = (async () => {
@@ -648,6 +713,14 @@ describe("a worker on host-if-usable with no answer lists its seeds and baseline
     const launchesBefore = seeded.world.launches().length;
     await afterSeed.provision(await seeded.world.specOf("34"));
     expect(seeded.world.launches().slice(launchesBefore).map(gpuOf)).toEqual(["host", "host"]);
+
+    // why: ADR 0102 §4: a backend with no emulator program lists its sources unjudged, whichever graphics are wanted.
+    const unjudged = await madeUnder({ gpu: "auto", headless: false });
+    await unjudged.world.filesystem.rm(binaries.emulator);
+    const afterUnjudged = await restart(unjudged.world, unset);
+    expect((await afterUnjudged.listSources()).map(({ staleReason }) => staleReason)).toEqual([
+      undefined,
+    ]);
 
     const baselined = await madeUnder({ gpu: "auto", headless: false });
     const ready = await baselined.world.driver.makeReady(baselined.copy);

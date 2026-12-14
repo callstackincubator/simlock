@@ -101,6 +101,10 @@ function savedKindOf(config: string):
   };
 }
 
+function isProgramMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
 /** why: ADR 0120 §5: what a make does around its first boot: `trial` has the boot watched for the adapter its log names, `ready` runs once that boot is ready. */
 interface FirstBoot {
   readonly trial?: AdapterTrial;
@@ -290,7 +294,7 @@ export class Seeds {
     try {
       return await this.#emulator.version();
     } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if (isProgramMissing(error)) return undefined;
       throw error;
     }
   }
@@ -329,8 +333,14 @@ export class Seeds {
     const graphics = await this.#graphicsOf(row);
     if (graphics === undefined) return false;
     if (row.kind === "baseline") return true;
-    const wanted = await this.#hostGpu.wanted();
-    return wanted !== undefined && sameGraphics(graphics, wanted);
+    try {
+      const wanted = await this.#hostGpu.wanted();
+      return wanted !== undefined && sameGraphics(graphics, wanted);
+    } catch (error: unknown) {
+      // why: ADR 0102 §4: with no emulator program the wanted graphics cannot be read, and the source is listed unjudged, as its emulator's version is.
+      if (isProgramMissing(error)) return true;
+      throw error;
+    }
   }
 
   async #graphicsOf(row: SourceRow): Promise<Graphics | undefined> {
