@@ -30,6 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { reportedPaths } from "./local-paths.mjs";
 import { semanticLines } from "./semantic-lines.mjs";
 
 const OWED = "spawn the lenses this round owes";
@@ -299,14 +300,12 @@ function lensCount(lens) {
   return value ?? "";
 }
 
-// why: the path is the first word after the key, or the whole line when the path has spaces; a
-// first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
+// why: a first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
 function findingsFileDefect() {
   const value = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
-  const first = /^[`'"]?([^\s`'"]+)/.exec(value)?.[1] ?? "";
-  const onDisk = (file) => file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file));
-  if (onDisk(first) || onDisk(value)) return null;
-  const named = /\.\w+$|[\\/].*[\\/]/.test(first);
+  const paths = reportedPaths(value);
+  if (paths.some((file) => fs.existsSync(path.resolve(input.cwd ?? ".", file)))) return null;
+  const named = /\.\w+$|[\\/].*[\\/]/.test(paths[0] ?? "");
   if (!named && (!/^Assessment: complete\b/m.test(message) || cleanLaterCheck())) return null;
   return (
     "Your report's `Findings file:` names no file on disk. Write the findings file REVIEW.md " +

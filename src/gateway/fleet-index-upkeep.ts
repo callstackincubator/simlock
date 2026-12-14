@@ -8,7 +8,7 @@ export interface FleetIndexUpkeepOptions {
   readonly clock: Clock;
   readonly endedLeaseIds: EndedLeaseIds;
   readonly leaseIndex: FleetLeaseIndex;
-  readonly views: Pick<FleetViews, "views">;
+  readonly views: Pick<FleetViews, "isCatchingUp" | "views">;
 }
 
 export class FleetIndexUpkeep {
@@ -61,7 +61,9 @@ export class FleetIndexUpkeep {
       // holds for that worker until the worker answers `running`.
       if (view.leases === undefined) continue;
       if (this.#lastReconciledLeases.get(view.id) === view.leases) continue;
-      this.options.leaseIndex.rebuildFromWorker(view.id, view.leases, view.devices);
+      this.options.leaseIndex.rebuildFromWorker(view.id, view.leases, view.devices, {
+        addOnly: this.options.views.isCatchingUp(view.id),
+      });
       this.#lastReconciledLeases.set(view.id, view.leases);
     }
     for (const workerId of this.#knownWorkerIds) {

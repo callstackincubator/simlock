@@ -224,7 +224,11 @@ rings and both streams, and the two can be joined by it.
 envelope. A relayed line's time is when the fact happened on the worker, so a
 worker's clock skew shows in the gateway's order, and `--since` on the gateway
 filters by that time. `simlock events`, `events.replay`, `GET /v1/events` and
-the console's buffer present a replay by `timestamp`, then `seq`;
+the console's buffer present a replay by `timestamp`, then `seq`. At a worker's
+reconnect the gateway pages the worker's `events.replay` back to the newest event
+it relayed from that worker (its cursor in `state.db`, ADR 0109) and republishes
+the missed ones the same way, in batches; an alert skips a relayed event stamped
+before that worker's latest `worker.connected`;
 `simlock events --follow` prints live pushes, and the pushes buffered during its
 replay, in arrival order, so a relayed event from a worker whose clock is behind
 prints after a later gateway event. A worker's `id` and

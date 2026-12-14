@@ -1,6 +1,6 @@
-import type { EventBus } from "../bus/index.js";
+import type { EventBus, EventEnvelope } from "../bus/index.js";
 import type { AlertDestination } from "../core/config/index.js";
-import { ALERT_EVENTS } from "../core/config/index.js";
+import { ALERT_EVENTS, type AlertEventName } from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -23,6 +23,8 @@ export function createAlerts(options: {
   idGenerator: IdGenerator;
   logger: Logger;
   version: string;
+  /** why: whether a name is one the gateway republishes from a worker; the alerts module may not import the gateway, so `main.ts` hands the rule in. */
+  isRelayedName(name: string): boolean;
   workerLabel(workerId: string): string | undefined;
 }): Alerts {
   const { destinations, eventBus, poster, clock, idGenerator, logger, version } = options;
@@ -33,10 +35,29 @@ export function createAlerts(options: {
       new DestinationQueue({ destination, poster, clock, logger, version, workerLabel }),
   );
 
-  const unsubscribes = ALERT_EVENTS.filter((name) =>
-    destinations.some((destination) => destination.events.includes(name)),
-  ).map((name) =>
+  // why: ADR 0109 §6: an event a worker emitted before its latest connect reaches the bus only as a caught-up one, and the operator was told of that stretch by the disconnect, so it is in the history and sends no alert.
+  const connectedAt = new Map<string, number>();
+  const isStale = (name: string, envelope: EventEnvelope): boolean => {
+    if (!options.isRelayedName(name)) return false;
+    const workerId = (envelope.payload as { workerId?: unknown } | null)?.workerId;
+    if (typeof workerId !== "string") return false;
+    const since = connectedAt.get(workerId);
+    return since !== undefined && envelope.timestamp < since;
+  };
+  const listed = (name: string) =>
+    destinations.some((destination) => (destination.events as readonly string[]).includes(name));
+  const subscribed = ALERT_EVENTS.filter(listed);
+  const names: readonly AlertEventName[] =
+    destinations.length > 0 && !subscribed.includes("worker.connected")
+      ? [...subscribed, "worker.connected"]
+      : subscribed;
+  const unsubscribes = names.map((name) =>
     eventBus.subscribe(name, (envelope) => {
+      if (name === "worker.connected") {
+        const workerId = (envelope.payload as { workerId?: unknown } | null)?.workerId;
+        if (typeof workerId === "string") connectedAt.set(workerId, envelope.timestamp);
+      }
+      if (isStale(name, envelope)) return;
       for (const queue of queues) {
         if (queue.destination.events.includes(name)) queue.enqueue(envelope);
       }
