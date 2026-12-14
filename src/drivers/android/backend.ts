@@ -27,6 +27,8 @@ export type AndroidBackend = Pick<
 export interface AndroidBackendEntry {
   readonly id: string;
   readonly backend: AndroidBackend;
+  /** why: whether a lease request may name an image tag on this backend (`avd` only); a backend that leaves it out takes none. */
+  readonly imageTags?: boolean;
 }
 
 export interface AndroidPlatformDriverOptions {
@@ -35,7 +37,7 @@ export interface AndroidPlatformDriverOptions {
   readonly backends: readonly AndroidBackendEntry[];
   /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
   readonly notRunning?: readonly string[];
-  /** why: ADR 0102 §5: backends taken off the list while records name them, loaded for cleanup only: they take `shutdown` and `destroy` of the devices they made and nothing else. */
+  /** why: ADR 0102 §5: backends taken off the list while records name them, loaded for cleanup only: they make no devices, and serve the verbs of the devices they made, to the end of the leases (shutdown, destroy, channels, passthrough, lease environment), and the sources when it is `avd`. */
   readonly drained?: readonly AndroidBackendEntry[];
   /** why: drained ids whose backend could not be loaded: their devices are unreadable, never gone. */
   readonly drainedNotRunning?: readonly string[];

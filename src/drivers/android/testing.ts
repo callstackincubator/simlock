@@ -84,6 +84,8 @@ export function fakeBackendFactory(
   id: string,
   options: {
     readonly rejectWith?: BackendRejectedError;
+    /** why: whether a lease request may name an image tag on this backend; by default it takes none. */
+    readonly imageTags?: boolean;
     /** why: a test reaches the fake a start made, by the backend's id. */
     readonly started?: Map<string, FakeDriver>;
     readonly models?: readonly string[];
@@ -91,6 +93,7 @@ export function fakeBackendFactory(
 ): AndroidBackendFactory {
   return {
     id,
+    ...(options.imageTags === undefined ? {} : { imageTags: options.imageTags }),
     start: async () => {
       if (options.rejectWith !== undefined) throw options.rejectWith;
       const started = new FakeDriver({

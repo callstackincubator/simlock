@@ -63,7 +63,7 @@ function rig() {
   const old = fake(44, "old");
   const driver = createAndroidPlatformDriver({
     backends: [
-      { backend: avd, id: "avd" },
+      { backend: avd, id: "avd", imageTags: true },
       { backend: other, id: "fake" },
     ],
     drained: [{ backend: old, id: "old" }],
@@ -77,7 +77,7 @@ function rig() {
 
 describe("the Android platform driver", () => {
   it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
-    const { avd, driver, operations, other, phones, screens } = rig();
+    const { avd, driver, old, operations, other, phones, screens } = rig();
     const lifecycle = [
       "resolveSpec",
       "provision",
@@ -170,6 +170,29 @@ describe("the Android platform driver", () => {
     expect(operations(avd)).toEqual(lifecycle);
     expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical", "reclaim"]);
     expect(driver.deviceTcp!.supports(stranded)).toBe(false);
+
+    const drained: VirtualDriverDevice = {
+      ...(await old.provision(spec("old"))),
+      backend: "old",
+      physical: false,
+    };
+    expect(driver.leaseEnvironment(drained)).toEqual({ WHO: "old" });
+    expect(driver.deviceTcp!.supports(drained)).toBe(true);
+    await driver.screenCapture!.open(drained, SCREEN, signal);
+    await driver.input!.open(drained, signal);
+    await driver.deviceTcp!.reverse(drained, 8081, signal);
+    expect(screens.at(-1)).toBe(`old:${drained.deviceId}`);
+    expect((old.input as FakeInputFactory).opens).toBe(1);
+    expect((old.deviceTcp as FakeDeviceTcp).reverseLog).toEqual([8081]);
+    expect((await driver.passthrough!("adb", drained, [])).command).toBe("old");
+    await driver.shutdown(drained);
+    await driver.destroy(drained);
+    expect(operations(old)).toEqual(["provision", "shutdown", "destroy"]);
+    await expect(driver.provision(spec("old"))).rejects.toBeInstanceOf(BackendNotRunningError);
+
+    expect(driver.estimate({ operation: "provision" }, spec("redroid"))).toBe(33);
+    expect(driver.backendTakesImageTags!("avd")).toBe(true);
+    expect(driver.backendTakesImageTags!("fake")).toBe(false);
   });
 
   it("lists the backends that answer, a drained one's too, and names the one that fails or is not running unreadable, and the catalog leaves the failed one out", async () => {
@@ -186,8 +209,13 @@ describe("the Android platform driver", () => {
       ["avd-1", "fake-1", "old-1"],
       ["redroid", "down"],
     ]);
+    expect((await driver.listManaged()).devices.map((device) => device.backend)).toEqual([
+      "avd",
+      "fake",
+      "old",
+    ]);
 
-    other.failOn("listManaged", 2, new Error("engine unreachable"));
+    other.failOn("listManaged", 3, new Error("engine unreachable"));
     expect(await ids()).toEqual([
       ["avd-1", "old-1"],
       ["fake", "redroid", "down"],
@@ -289,5 +317,26 @@ describe("the Android platform driver", () => {
     expect(without.settleSeed).toBeUndefined();
     expect(without.ensureSeed).toBeUndefined();
     expect(operations(other)).toEqual([]);
+
+    const drainedAvd = createAndroidPlatformDriver({
+      backends: [],
+      drained: [{ backend: avd, id: "avd" }],
+      phones,
+    });
+    await drainedAvd.listSources();
+    await drainedAvd.destroySource("seed-2");
+    expect(operations(avd)).toEqual([
+      "listSources",
+      "destroySource",
+      "listSources",
+      "destroySource",
+    ]);
+
+    for (const unreadable of [{ notRunning: ["avd"] }, { drainedNotRunning: ["avd"] }]) {
+      const down = createAndroidPlatformDriver({ backends: [], phones, ...unreadable });
+      await expect(down.listSources()).rejects.toBeInstanceOf(BackendNotRunningError);
+      await expect(down.destroySource("seed-3")).rejects.toMatchObject({ backend: "avd" });
+    }
+    await expect(without.destroySource("seed-4")).rejects.toBeInstanceOf(BackendNotRunningError);
   });
 });

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { baselinesOwner } from "../core/index.js";
+import { androidSourceDataOwner } from "../drivers/android/testing.js";
+import { openMemoryState } from "../state/testing.js";
 import type { BackendDefinition } from "../core/config/index.js";
 import type { VirtualDevice } from "../driver-api/index.js";
 import {
   backendRamFigures,
   recordedAndroidBackends,
+  recordedSourceBackends,
   workerTagSources,
 } from "./worker-composition.js";
 
@@ -66,5 +70,49 @@ describe("recordedAndroidBackends", () => {
         device("simulator", "ready", "ios"),
       ]),
     ).toEqual(["avd", "redroid"]);
+  });
+});
+
+// why: ADR 0102 §3 and I16: a seed or a saved baseline on disk is a record that names a backend, so the sources stay reachable when the list leaves avd out.
+describe("recordedSourceBackends", () => {
+  const baseline = (platform: string, backend: string | null): string =>
+    `INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id, backend)
+     VALUES ('b-${platform}-${backend}', 1, '${platform}', 'model', '1', 'full', 'now', 'src-${platform}-${backend}', ${backend === null ? "NULL" : `'${backend}'`})`;
+  const seed = `INSERT INTO android_source_data (source_id, kind, state, spec_key, model, os_version,
+       image_tag, folder, avd_name, image_identity, emulator_version, created_at)
+     VALUES ('seed-1', 'seed', 'ready', 'key', 'Pixel 9', '15', 'google_apis', '/sources/seed-1', 'simlock', 'image', '36.1', 1)`;
+
+  it.each([
+    { name: "an empty state names none", rows: [], expected: [] },
+    { name: "a seed names avd", rows: [seed], expected: ["avd"] },
+    {
+      name: "an Android baseline names its backend",
+      rows: [baseline("android", "fake")],
+      expected: ["fake"],
+    },
+    {
+      name: "an Android baseline that names none is avd's",
+      rows: [baseline("android", null)],
+      expected: ["avd"],
+    },
+    { name: "an iOS baseline names none", rows: [baseline("ios", null)], expected: [] },
+  ])("$name", async ({ rows, expected }) => {
+    const state = await openMemoryState([androidSourceDataOwner, baselinesOwner]);
+    try {
+      for (const row of rows) state.database.exec(row);
+
+      expect([...recordedSourceBackends(state.database)].sort()).toEqual(expected);
+    } finally {
+      state.close();
+    }
+  });
+
+  it("names none when the state holds neither table", async () => {
+    const state = await openMemoryState([]);
+    try {
+      expect(recordedSourceBackends(state.database)).toEqual([]);
+    } finally {
+      state.close();
+    }
   });
 });

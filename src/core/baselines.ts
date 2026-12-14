@@ -5,6 +5,7 @@ import type { Logger } from "../ports/logging/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { assertVirtual } from "./domain/index.js";
 import {
+  BackendNotRunningError,
   type Platform,
   type VirtualDevice,
   type Driver,
@@ -234,7 +235,7 @@ export class BaselineService {
       const sizeBytes = sources.get(String(row.source_id))?.sizeBytes;
       const platform = String(row.platform) as Platform;
       const staleReason = unavailable.has(platform)
-        ? `the ${platform} driver is not available on this worker`
+        ? unavailable.get(platform)
         : row.stale_reason === null
           ? undefined
           : String(row.stale_reason);
@@ -307,18 +308,21 @@ export class BaselineService {
   /** why: a platform with no driver on this worker cannot be read, which is not the same as its sources being gone. */
   async #readSources(rows: readonly Record<string, unknown>[]): Promise<{
     readonly sources: ReadonlyMap<string, DriverSource>;
-    readonly unavailable: ReadonlySet<Platform>;
+    readonly unavailable: ReadonlyMap<Platform, string>;
   }> {
     const sources = new Map<string, DriverSource>();
-    const unavailable = new Set<Platform>();
+    const unavailable = new Map<Platform, string>();
     for (const platform of new Set(rows.map((row) => String(row.platform) as Platform))) {
       try {
         for (const source of await this.options.drivers.get(platform).listSources()) {
           sources.set(source.id, source);
         }
       } catch (error: unknown) {
-        if (!(error instanceof NoDriverError)) throw error;
-        unavailable.add(platform);
+        if (error instanceof BackendNotRunningError) {
+          unavailable.set(platform, `the ${error.backend} backend of ${platform} is not running`);
+        } else if (error instanceof NoDriverError) {
+          unavailable.set(platform, `the ${platform} driver is not available on this worker`);
+        } else throw error;
       }
     }
     return { sources, unavailable };
@@ -376,9 +380,12 @@ export class BaselineService {
    * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
    * source is tried; the names whose rows went are answered with the first failure, if any.
    */
-  async removeAll(
-    platform?: Platform,
-  ): Promise<{ readonly failure?: unknown; readonly names: readonly string[] }> {
+  async removeAll(platform?: Platform): Promise<{
+    readonly failure?: unknown;
+    /** why: the sources whose delete failed, which nuke names; they stay on disk for `doctor` to list. */
+    readonly left?: readonly string[];
+    readonly names: readonly string[];
+  }> {
     const { database } = this.options.state;
     const [where, key] = platform === undefined ? ["", []] : [" WHERE platform = ?", [platform]];
     const rows = database
@@ -388,6 +395,7 @@ export class BaselineService {
       .all(...key);
     database.prepare(`DELETE FROM baselines${where}`).run(...key);
     let failure: unknown;
+    const left: string[] = [];
     for (const row of rows) {
       this.options.eventBus.emit(
         "baseline.removed",
@@ -400,10 +408,11 @@ export class BaselineService {
           .destroySource(String(row.source_id));
       } catch (error: unknown) {
         failure ??= error;
+        left.push(String(row.source_id));
       }
     }
     const names = [...new Set(rows.map((row) => String(row.name)))];
-    return failure === undefined ? { names } : { failure, names };
+    return failure === undefined ? { names } : { failure, left, names };
   }
 
   /** why: the in-use check and the claim on each idle device run in one decision-gate section, so a lease cannot be granted on a device in between. */

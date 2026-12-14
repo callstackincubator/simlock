@@ -480,7 +480,11 @@ async function startAndroidBackends(
     const factory = factories.find((candidate) => candidate.id === id);
     if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
     try {
-      running.push({ backend: await factory.start(phones), id });
+      running.push({
+        backend: await factory.start(phones),
+        id,
+        imageTags: factory.imageTags === true,
+      });
     } catch (error: unknown) {
       if (!(error instanceof BackendRejectedError)) throw error;
       logger.warn("Skipped Android backend", { backend: id, reason: error.reason });

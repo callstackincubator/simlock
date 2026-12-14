@@ -90,7 +90,7 @@ class AndroidPlatformDriver implements Driver {
     if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
     if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
     const channels = routedChannels(
-      [phones, ...options.backends.map((e) => e.backend)],
+      [phones, ...[...options.backends, ...this.#drained].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
       (device) => this.#channelsOf(device),
     );
@@ -105,14 +105,16 @@ class AndroidPlatformDriver implements Driver {
     return backend;
   }
 
-  /** why: a phone is the phone part's; a virtual device is its backend's, and a backend not running is `BackendNotRunningError`. */
+  /** why: a phone is the phone part's; a virtual device is its backend's, a drained one's too, and a backend not running is `BackendNotRunningError`. */
   #ownerOf(device: AnyDevice): AndroidBackend | Driver {
-    return device.physical ? this.#phones : this.#backendOf(device.backend);
+    return device.physical ? this.#phones : this.#servingBackendOf(device.backend);
   }
 
   /** why: the same as `#ownerOf` for a read that must not throw: a device of a backend not running has no channels. */
   #channelsOf(device: AnyDevice): ChannelOwner | undefined {
-    return device.physical ? this.#phones : this.#running.get(device.backend ?? AVD_BACKEND);
+    if (device.physical) return this.#phones;
+    const id = device.backend ?? AVD_BACKEND;
+    return this.#running.get(id) ?? this.#drainedById.get(id);
   }
 
   /** why: the ids of the backends that run, in the operator's order. */
@@ -125,9 +127,24 @@ class AndroidPlatformDriver implements Driver {
     return [...this.#drained.map((entry) => entry.id), ...this.#drainedNotRunning];
   }
 
-  /** why: a drained backend serves the cleanup verbs of the devices it made, beside the running ones. */
-  #cleanupBackendOf(id: string | undefined): AndroidBackend {
+  /** why: a drained backend serves the verbs of the devices it made (their lease's end included) beside the running ones, and makes none. */
+  #servingBackendOf(id: string | undefined): AndroidBackend {
     return this.#drainedById.get(id ?? AVD_BACKEND) ?? this.#backendOf(id);
+  }
+
+  /** why: ADR 0102 §3: seeds and baseline sources are the `avd` backend's, running or drained; when it cannot load, the sources are unreadable, never gone. */
+  #sourcesBackend(): AndroidBackend | undefined {
+    const emulator = this.#running.get(AVD_BACKEND) ?? this.#drainedById.get(AVD_BACKEND);
+    if (emulator !== undefined) return emulator;
+    if ([...this.#notRunning, ...this.#drainedNotRunning].includes(AVD_BACKEND)) {
+      throw new BackendNotRunningError("android", AVD_BACKEND);
+    }
+    return undefined;
+  }
+
+  /** why: ADR 0102 §1: whether a lease request may name an image tag on this running backend. */
+  backendTakesImageTags(backend: string): boolean {
+    return this.#entries.find((entry) => entry.id === backend)?.imageTags === true;
   }
 
   async revalidateRoot(): Promise<void> {
@@ -163,12 +180,13 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async listSources() {
-    const emulator = this.#running.get(AVD_BACKEND);
-    return emulator === undefined ? [] : emulator.listSources();
+    return this.#sourcesBackend()?.listSources() ?? [];
   }
 
   async destroySource(sourceId: string) {
-    return this.#backendOf(AVD_BACKEND).destroySource(sourceId);
+    const emulator = this.#sourcesBackend();
+    if (emulator === undefined) throw new BackendNotRunningError("android", AVD_BACKEND);
+    return emulator.destroySource(sourceId);
   }
 
   async saveSource(device: VirtualDriverDevice) {
@@ -188,18 +206,19 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async shutdown(device: VirtualDriverDevice) {
-    return this.#cleanupBackendOf(device.backend).shutdown(device);
+    return this.#servingBackendOf(device.backend).shutdown(device);
   }
 
   async destroy(device: VirtualDriverDevice) {
-    return this.#cleanupBackendOf(device.backend).destroy(device);
+    return this.#servingBackendOf(device.backend).destroy(device);
   }
 
   async listManaged(): Promise<DriverReality> {
     const loaded = [...this.#entries, ...this.#drained];
     const settled = await Promise.allSettled(loaded.map((entry) => entry.backend.listManaged()));
-    const readings = settled.flatMap((result) =>
-      result.status === "fulfilled" ? [result.value] : [],
+    // why: a listed device names the backend that listed it, so a verb on it (an orphan's purge) goes to that backend and not to `avd`.
+    const readings = settled.flatMap((result, index) =>
+      result.status === "fulfilled" ? [named(result.value, loaded[index]!.id)] : [],
     );
     const failed = loaded.flatMap((entry, index) =>
       settled[index]!.status === "rejected" ? [entry.id] : [],
@@ -241,9 +260,11 @@ class AndroidPlatformDriver implements Driver {
   ): number | Promise<number>;
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number;
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number | Promise<number> {
+    // why: an estimate is only a number, and status and doctor ask it of a device whose backend is not running: the phone part answers it then, instead of failing the read.
+    const id = this.#deviceOf(estimate)?.backend ?? spec.backend ?? AVD_BACKEND;
     const owner = spec.physical
       ? this.#phones
-      : this.#backendOf(this.#deviceOf(estimate)?.backend ?? spec.backend);
+      : (this.#running.get(id) ?? this.#drainedById.get(id) ?? this.#phones);
     if (estimate.operation === "boot" && estimate.device !== undefined) {
       return owner.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec);
     }
@@ -301,6 +322,16 @@ class AndroidPlatformDriver implements Driver {
   async toolVersions() {
     return this.#phones.toolVersions?.() ?? [];
   }
+}
+
+function named(reading: DriverReality, backend: string): DriverReality {
+  const own = <Device extends DriverDevice>(device: Device): Device =>
+    device.backend === undefined ? { ...device, backend } : device;
+  return {
+    ...reading,
+    devices: reading.devices.map(own),
+    processes: reading.processes.map(own),
+  };
 }
 
 export function createAndroidPlatformDriver(options: AndroidPlatformDriverOptions): Driver {

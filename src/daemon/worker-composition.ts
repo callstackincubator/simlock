@@ -27,6 +27,7 @@ import {
   type DeviceClass,
   type DeviceMode,
   type Platform,
+  AVD_BACKEND,
   DEVICE_CLASSES,
   type DeviceDataTable,
   type Driver,
@@ -36,6 +37,7 @@ import {
   toDriverDevice,
 } from "../driver-api/index.js";
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
+import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
@@ -222,7 +224,12 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const recordedBackends = recordedAndroidBackends(registry.snapshot.virtualDevices);
+  const recordedBackends = [
+    ...new Set([
+      ...recordedAndroidBackends(registry.snapshot.virtualDevices),
+      ...recordedSourceBackends(state.database),
+    ]),
+  ];
   const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
@@ -967,6 +974,33 @@ export function backendRamFigures(
         : [[definition.id, definition.bytesPerDevice(settings)]],
     ),
   );
+}
+
+/** why: ADR 0102 §5 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+export function recordedSourceBackends(
+  database: Pick<SqliteDatabase, "prepare">,
+): readonly string[] {
+  const exists = (table: string): boolean =>
+    database
+      .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) !== undefined;
+  const backends = new Set<string>();
+  if (
+    exists("android_source_data") &&
+    database.prepare("SELECT 1 AS found FROM android_source_data LIMIT 1").get() !== undefined
+  ) {
+    backends.add(AVD_BACKEND);
+  }
+  if (exists("baselines")) {
+    for (const row of database
+      .prepare(
+        "SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = 'android'",
+      )
+      .all(AVD_BACKEND)) {
+      backends.add(String(row.backend));
+    }
+  }
+  return [...backends];
 }
 
 /** why: ADR 0102 §5: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
