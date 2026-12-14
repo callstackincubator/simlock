@@ -445,6 +445,31 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     );
   });
 
+  it("reopens a recorded request off the fast track on a second run, never as bug:blocked, when the request has left the inbox since", () => {
+    const second = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "change/30", body: "Closes #30" } },
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      bugComments: { 77: [marker(88, "", "30", "off the fast track")] },
+      openIssue: [30],
+      labels: { 30: ["feature:new"] },
+    });
+
+    expect(second.out).toBe(
+      "red-main: run 9 is #77, still open; nothing filed; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened off the fast track\n",
+    );
+    expect(second.calls).toContain(
+      "The revert is #88; this request is off the fast track and waits for the maintainer.",
+    );
+    expect(second.calls).not.toContain("bug:blocked");
+  });
+
   it("records a request as off the fast track, never as bug:blocked, when a second run reopens the bug the same merge closed", () => {
     const both = "as `bug:blocked`, a request off the fast track";
     const second = script("red-main.mjs", {
