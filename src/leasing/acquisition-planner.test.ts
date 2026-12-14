@@ -50,7 +50,12 @@ function planner(
   const capacity = new CapacityCoordinator(
     createCapacityStrategy(capacityConfig, new FakeSystemStats({ cpuCount: 8, totalRamBytes })),
   );
-  return { claims, planner: new AcquisitionPlanner(capacity, claims, () => undefined) };
+  const told: VirtualSpec[] = [];
+  return {
+    claims,
+    planner: new AcquisitionPlanner(capacity, claims, (needed) => told.push(needed)),
+    told,
+  };
 }
 
 function plan(
@@ -140,6 +145,40 @@ describe("AcquisitionPlanner", () => {
       expect(claims.operationFor(ready.id), label).toBe(
         expected === "confirm-ready" || expected === "reboot-ready" ? "boot" : undefined,
       );
+    }
+  });
+
+  it("tells the seed settler of each request that goes on to a new device, with its spec, and of none that does not", () => {
+    const leased = device("leased", "leased");
+    const idleOther = device("other", "shutdown", { ...spec, model: "iPhone SE" });
+    const cases = [
+      { name: "a creation is reserved", devices: [], told: 1 },
+      { name: "it waits for a slot", devices: [leased], leases: [leaseOn(leased)], told: 1 },
+      { name: "it evicts an idle device for room", devices: [idleOther], told: 1 },
+      {
+        name: "refused with noWait",
+        devices: [leased],
+        leases: [leaseOn(leased)],
+        noWait: true,
+        told: 0,
+      },
+      { name: "a ready device", devices: [device("ready", "ready")], told: 0 },
+      { name: "a shut-down device", devices: [device("shutdown", "shutdown")], told: 0 },
+      {
+        name: "a device on its way",
+        devices: [device("on-its-way", "provisioning")],
+        claimed: true,
+        told: 0,
+      },
+    ] as const;
+    for (const row of cases) {
+      const { claims, planner: acquisitionPlanner, told } = planner();
+      if ("claimed" in row) claims.tryClaim(row.devices[0]!.id, "boot");
+      plan(acquisitionPlanner, row.devices, {
+        ...("leases" in row ? { leases: row.leases } : {}),
+        ...("noWait" in row ? { noWait: row.noWait } : {}),
+      });
+      expect(told, row.name).toEqual(row.told === 1 ? [spec] : []);
     }
   });
 
