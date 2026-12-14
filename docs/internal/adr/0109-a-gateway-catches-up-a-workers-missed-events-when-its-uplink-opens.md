@@ -1,6 +1,6 @@
 # 0109. A gateway catches up a worker's missed events when its uplink opens
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-07
 - **Issue:** [#2186](https://github.com/callstackincubator/simlock/issues/2186) (from bug [#2156](https://github.com/callstackincubator/simlock/issues/2156))
 - **Narrows:** [ADR 0005](0005-gateway-and-worker-modes.md) requirement 7
