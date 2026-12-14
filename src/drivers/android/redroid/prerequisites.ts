@@ -74,9 +74,13 @@ export async function missingRedroidPrerequisites(
       "binder",
       "/proc/filesystems",
     ]);
+    if (result.endedBy === "timeout") {
+      return [binderUnknown(`it did not finish within ${String(BINDER_LIMIT_SECONDS)} s`)];
+    }
     if (result.code === 0) return [];
     const firstLine = result.stderr.trim().split("\n")[0] ?? "";
-    if (result.code === 1 && firstLine === "") {
+    // why: `docker run` exits with the container's code and grep's is 1 for no match, whatever the pull printed to stderr before it; docker's own failures are 125 and above.
+    if (result.code === 1) {
       const remedy =
         options.hostPlatform === "linux"
           ? `sudo ${BINDER_PACKAGES} && sudo ${BINDER_MODULE}`
@@ -88,9 +92,6 @@ export async function missingRedroidPrerequisites(
           remedy,
         },
       ];
-    }
-    if (result.code === null) {
-      return [binderUnknown(`it did not finish within ${String(BINDER_LIMIT_SECONDS)} s`)];
     }
     return [
       binderUnknown(firstLine === "" ? `docker run exited ${String(result.code)}` : firstLine),

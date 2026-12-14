@@ -138,8 +138,28 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
       ],
     ],
     [
-      "the alpine run exits 1 with an error line",
-      new ScriptedProcessRunner([linux, { match: BINDER, result: fails("grep: unreadable\n", 1) }]),
+      "binder is missing on the first run, which pulled alpine",
+      new ScriptedProcessRunner([
+        linux,
+        {
+          match: BINDER,
+          result: fails(
+            "Unable to find image 'alpine:3.20' locally\n3.20: Pulling from library/alpine\n",
+          ),
+        },
+      ]),
+      [
+        {
+          message: "the Docker engine's kernel has no binder, so no Redroid device can boot",
+          prerequisite: "redroid-binder-missing",
+          remedy: COLIMA_FIX,
+        },
+      ],
+      "darwin",
+    ],
+    [
+      "the alpine run exits 2 with an error line",
+      new ScriptedProcessRunner([linux, { match: BINDER, result: fails("grep: unreadable\n", 2) }]),
       [
         {
           message: "could not check binder: grep: unreadable",
@@ -165,7 +185,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
       "the alpine run does not finish",
       new ScriptedProcessRunner([
         linux,
-        { match: BINDER, result: { code: null, endedBy: "timeout", stderr: "", stdout: "" } },
+        { match: BINDER, result: { code: 143, endedBy: "timeout", stderr: "", stdout: "" } },
       ]),
       [
         {
