@@ -478,5 +478,47 @@ describe("Catalog", () => {
         osVersion: "36",
       });
     });
+
+    it("names every fitting automated test device tag sorted, keeps another image at the level, and takes a tag that only has atd inside a word", async () => {
+      const arm = "arm64-v8a";
+      const atdTags = await fitHarness([
+        ["36", "google_atd", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const withGoogleApis = await fitHarness([
+        ["36", "google_apis", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const withPlay = await fitHarness([
+        ["36", "google_apis_playstore", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const oldAndAtd = await fitHarness([
+        ["33", "google_apis", arm],
+        ["36", "aosp_atd", arm],
+      ]);
+      const wordInside = await fitHarness([["36", "atdx_foo", arm]]);
+      const atdForTelevision = await fitHarness([["36", "aosp_atd", arm]]);
+
+      expect(await atdTags.refusal("Pixel 9")).toMatchObject({
+        message:
+          "No installed system image fits Pixel 9: only automated test device images (aosp_atd, google_atd) do; name one with --image-tag",
+      });
+      expect(await withGoogleApis.resolve("Pixel 9", "36")).toMatchObject({ osVersion: "36" });
+      expect(await withPlay.resolve("Pixel 9", "36")).toMatchObject({ osVersion: "36" });
+      expect(await withPlay.refusal("Pixel 6", "36")).toMatchObject({
+        downloadable: false,
+        message: `No installed system image fits Pixel 6 at Android 36: ${atdOnly}`,
+      });
+      expect(await oldAndAtd.refusal("Pixel 9")).toMatchObject({
+        downloadable: false,
+        message: `No installed system image fits Pixel 9: ${atdOnly}`,
+      });
+      expect(await wordInside.resolve("Pixel 9")).toMatchObject({ osVersion: "36" });
+      expect(await atdForTelevision.refusal("Television (1080p)")).toMatchObject({
+        downloadable: false,
+        message: expect.not.stringContaining("automated test device"),
+      });
+    });
   });
 });
