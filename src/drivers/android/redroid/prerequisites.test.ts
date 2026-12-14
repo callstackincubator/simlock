@@ -28,8 +28,9 @@ const CONTEXT_MISSING =
 const UNREACHABLE = "failed to connect to the docker API at unix:///colima.sock; check the path";
 
 describe("the Redroid prerequisites name what keeps Redroid from booting, with a fix", () => {
+  // why: `colima ssh -- ... $(uname -r)` would be expanded by the Mac's shell, so the Colima fix quotes it for the VM's.
   const COLIMA_FIX =
-    "colima ssh -- sudo apt-get install -y linux-modules-extra-$(uname -r) && colima ssh -- sudo modprobe binder_linux devices=binder,hwbinder,vndbinder";
+    "colima ssh -- sudo sh -c 'apt-get install -y linux-modules-extra-$(uname -r)' && colima ssh -- sudo modprobe binder_linux devices=binder,hwbinder,vndbinder";
   const LINUX_FIX =
     "sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe binder_linux devices=binder,hwbinder,vndbinder";
   const cases: readonly (readonly [

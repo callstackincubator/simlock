@@ -80,7 +80,7 @@ export async function missingRedroidPrerequisites(
       const remedy =
         options.hostPlatform === "linux"
           ? `sudo ${BINDER_PACKAGES} && sudo ${BINDER_MODULE}`
-          : `colima ssh -- sudo ${BINDER_PACKAGES} && colima ssh -- sudo ${BINDER_MODULE}`;
+          : `colima ssh -- sudo sh -c '${BINDER_PACKAGES}' && colima ssh -- sudo ${BINDER_MODULE}`;
       return [
         {
           message: "the Docker engine's kernel has no binder, so no Redroid device can boot",
