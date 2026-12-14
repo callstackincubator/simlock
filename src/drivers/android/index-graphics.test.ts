@@ -360,10 +360,16 @@ describe("AndroidDriver graphics of a source", () => {
         ["headless=true", "gpu=host"],
         ["-no-window", "-gpu", "host"],
       ),
+      "older, names a mode that is neither the default nor the wanted one": await outcome(
+        launch,
+        host,
+        ["headless=false", "gpu=swiftshader_indirect"],
+        ["-gpu", "swiftshader_indirect"],
+      ),
       "older, a hash no graphics match": await outcome(
         launch,
         host,
-        ["headless=true", "gpu=auto"],
+        ["headless=true", "gpu=bogus"],
         [],
       ),
     }).toEqual({
@@ -371,6 +377,9 @@ describe("AndroidDriver graphics of a source", () => {
       "older, names no graphics, config headless with host": [snapshot],
       "older, names headless and host, config the same": [
         ["-no-window", "-gpu", "host", ...snapshot],
+      ],
+      "older, names a mode that is neither the default nor the wanted one": [
+        ["-gpu", "swiftshader_indirect", ...snapshot],
       ],
       "older, a hash no graphics match": changed,
     });

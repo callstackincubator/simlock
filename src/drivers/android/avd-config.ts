@@ -19,6 +19,18 @@ const GPU_KEY = "simlock.gpu";
 /** why: ADR 0120 §2: a source made before the record has the defaults of its time, a window and `gpu: auto`, whatever today's defaults are. */
 const LEGACY_GRAPHICS: Graphics = { headless: false, gpu: "auto" };
 
+/** why: ADR 0120 §2: the modes a source made before the record may have been made under, besides the configured one; the stored hash cannot be read back, so each is tried against it. */
+const LEGACY_GPU_MODES = [
+  "auto",
+  "host",
+  "software",
+  "lavapipe",
+  "swiftshader",
+  "swangle",
+  "swiftshader_indirect",
+  "angle_indirect",
+];
+
 export function sameGraphics(left: Graphics, right: Graphics): boolean {
   return left.headless === right.headless && left.gpu === right.gpu;
 }
@@ -120,8 +132,9 @@ export class AvdConfig {
 
   /**
    * why: ADR 0120 §1 and §2: the graphics a source has. One that records them has those, when its
-   * hash still holds; one made before the record has the defaults of that time or the ones wanted
-   * now, whichever its hash was made under, and none when neither matches (it is stale).
+   * hash still holds; one made before the record has the graphics its hash was made under, among
+   * the defaults of that time and every window and mode of ADR 0120 §2, and none when no one
+   * matches (it is stale).
    */
   async graphicsOf(
     folder: string,
@@ -137,7 +150,13 @@ export class AvdConfig {
     const hashed = (graphics: Graphics, legacy: boolean) =>
       this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy }) === storedHash;
     if (recorded !== undefined) return hashed(recorded, false) ? recorded : undefined;
-    return [LEGACY_GRAPHICS, this.#options.graphics].find((graphics) => hashed(graphics, true));
+    const candidates = [
+      LEGACY_GRAPHICS,
+      ...[true, false].flatMap((headless) =>
+        [...LEGACY_GPU_MODES, this.#options.graphics.gpu].map((gpu) => ({ headless, gpu })),
+      ),
+    ];
+    return candidates.find((graphics) => hashed(graphics, true));
   }
 
   #hash(input: {

@@ -7,51 +7,53 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 Containment:
 
-- Ownership is root membership, proven at boot and in running observations by `emu avd path` against the device's own folder, never a name. Every copy's AVD is named `simlock`, so the name is never evidence.
+- Ownership is root membership, proven at boot and in running observations by `emu avd path` against the device's own folder. Every copy's AVD is named `simlock`, so a name is never evidence.
 - The gate (`ownership.ts`): before any `emu kill`, `adb emu avd path` must name this device's own AVD folder. It is asked every time, never cached; unreachable, timed out or another path sends nothing.
-- Every `adb`, `emulator` and `avdmanager` call carries `ANDROID_AVD_HOME` (the root; a seed's or settle's folder while it is made; a copy's at its boot) and `ANDROID_ADB_SERVER_PORT`. Without them a call reaches the user's AVD home and the shared adb server.
-- The user's AVD home and devices.xml are only read, except `destroyLegacy` for an AVD the registry names (safety rule 1).
-- A stored port is not trusted after a restart (#52). A `destroy` after a restart stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, and another path is left alone.
+- Every `adb`, `emulator` and `avdmanager` call has `ANDROID_AVD_HOME` (the root; a seed's or settle's folder while it is made; a copy's at its boot) and `ANDROID_ADB_SERVER_PORT`. Without them a call reaches the user's AVD home and the shared adb server.
+- The user's AVD home and devices.xml are only read, except `destroyLegacy` of a registered AVD (safety rule 1).
+- A stored port is not trusted after a restart (#52): `destroy` stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, another path is left alone.
 - `listManaged` never lists `<root>/sources/`: a seed is never a device.
 
 Simlock's adb server:
 
 - It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so emulators that outlived the last daemon reattach.
 - `drivers.android.adbServerPort` is never 5037.
-- The server is reaped by pid, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`. An unreadable one kills nothing.
+- The server is reaped by pid, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`. Unreadable: nothing is killed.
 - `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: an emulator whose server is gone starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
-- A server that cannot start is `AdbServerUnavailableError`: Android is skipped with `driver.adb-server-rejected`. No SDK is `SdkMissingError`: Android is absent.
+- A server that cannot start is `AdbServerUnavailableError`: Android is skipped with `driver.adb-server-rejected`. No SDK: `SdkMissingError`, Android absent.
 
 Seeds and copies (ADR 0061):
 
 - Every device is a copy of its kind's seed, or of the ready baseline source a lease names (`options.source`). A stale baseline source is refused, never copied.
-- A seed is never leased or booted after its snapshot save; a copy of it boots (ADR 0090 §3).
-- A seed is judged stale on every provision (image, emulator version, cores, graphics), then destroyed and made again; a baseline never for its graphics. `listSources` reports the reason, which clears when things match.
-- A source records its `headless` and `gpu` in `config.ini` (ADR 0120); copies carry them and a start reads them from the AVD it boots. None: the configured ones, or an older source's, named by its hash (none named: a window, `auto`).
+- A seed is never leased or booted after its snapshot save; its copy boots (ADR 0090 §3).
+- A seed is judged stale on every provision (image, emulator version, cores, graphics), then destroyed and made again; a baseline never for its graphics. `listSources` reports the reason.
+- `removeComponent` destroys the image's seeds after the uninstall; a failed one stays, listed stale.
+- A source records its `headless` and `gpu` in `config.ini` (ADR 0120); copies carry them and a start reads them from the AVD it boots. None: the configured ones, or an older source's, found by trying each known pair against its hash (no pair named: a window, `auto`).
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's own copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time. `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
-- A `making` row of an earlier process, or a make's older than any make takes, is swept at the next listing or make of its kind; its emulator is stopped by its path first.
-- The driver counts the user's own AVDs that name an image (`foreignDevices`), and core refuses the removal while there are any.
+- A `making` row of an earlier process, or older than any make takes, is swept at the next listing or make of its kind; its emulator is stopped by its path first.
+- The driver counts the user's own AVDs naming an image (`foreignDevices`); core refuses the removal while any exist.
 
 Boot:
 
-- A copy boots from `simlock_boot`. A snapshot that does not load cold-boots the same disk: only the diagnostic `snapshot-cold-boot`, when `emulator.log` lacks `Successfully loaded snapshot '`.
+- A copy boots from `simlock_boot`. A snapshot that does not load cold-boots the same disk, with only the diagnostic `snapshot-cold-boot` (`emulator.log` lacks `Successfully loaded snapshot '`).
 - Never `-wipe-data`, except once for a device made before copies. Always `-no-snapshot-save`. A recovery boot never wipes and never loads a snapshot.
-- `-grpc` always goes with `-port` (else no gRPC endpoint and no `avd/running` file), so a console port claims three ports: itself, the adb port above it and the gRPC port (`GRPC_PORT_OFFSET`).
-- `-crash-report-mode never` (a stale dump opens a boot-blocking dialog) is passed only when `emulator -help` lists it: 36.1.9 exits on it (#1297). It deletes the dumps in the database the emulator reads, so `ANDROID_EMU_CRASH_REPORTING_DATABASE` names a file in the root.
+- `-grpc` always goes with `-port` (else no gRPC endpoint and no `avd/running` file), so a console port claims three: itself, the adb port above it and the gRPC port (`GRPC_PORT_OFFSET`).
+- `-crash-report-mode never` (a stale dump opens a boot-blocking dialog) is passed only when `emulator -help` lists it: 36.1.9 exits on it (#1297). It deletes the dumps in the emulator's database, so `ANDROID_EMU_CRASH_REPORTING_DATABASE` names a file in the root.
 - `-feature -WiFiPacketStream` is on every launch (#1586): copies share their seed's Wi-Fi MAC, so on netsim's one Wi-Fi network all but one are dropped. A seed made without it is stale.
 - Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer, since after a snapshot load the boot properties pass before `pm` does.
 - `android.emulator.cores` goes into `config.ini`, never `-cores`: a snapshot does not load under another count.
+- No slim: `resolveSpec` ignores `mode`.
 
 Physical phones:
 
-- The 5037 server is never started, stopped or adopted on purpose. A physical `adb` command, `listAttachedPhysical`'s `devices -l` included, may start it when nothing listens. Under `android.networkDevices` (ADR 0080) a phone is its `ro.serialno`, not its address.
-- Before every command `DefaultAdbServerGate.check`: the 5037 server's protocol must equal Simlock's `adb version`; nothing listening is open. A mismatch or an unreadable answer sends no command and shows as advisory `adb-protocol-mismatch`.
+- The 5037 server is never started, stopped or adopted on purpose. A physical `adb` command (`listAttachedPhysical`'s `devices -l` too) may start it when nothing listens. Under `android.networkDevices` (ADR 0080) a phone is its `ro.serialno`, not its address.
+- Before every command `DefaultAdbServerGate.check`: the 5037 server's protocol must equal Simlock's `adb version`; nothing listening is open. A mismatch or unreadable answer sends no command: advisory `adb-protocol-mismatch`.
 
 Profiles and components:
 
-- Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model. A devices.xml name the library shadows is advisory `device-profile-hidden`.
-- Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
+- Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model. A devices.xml name the library shadows: advisory `device-profile-hidden`.
+- Catalog `legacy` is the SDK device definition's `deprecated` flag, from the cmdline-tools jar.
 - A component is an API level. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`: licence consent is never implied by download permission.
 
 Tunnels (`device-tcp.ts`):
