@@ -185,4 +185,41 @@ describe("GatewayService catch-up of a worker's missed events", () => {
       await harness.service.stop();
     }
   });
+
+  it("a catch-up republishes in batches that let the event loop run, and stops at a batch boundary once its link is closed", async () => {
+    const harness = fleet({
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_100));
+    let looped = false;
+    let loopedBeforeLast = false;
+    let stopped: Promise<void> | undefined;
+    harness.eventBus.subscribeAll((event) => {
+      if (event.id === "evt_2") setImmediate(() => (looped = true));
+      if (event.id === "evt_1100") loopedBeforeLast = looped;
+    });
+
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    expect(loopedBeforeLast).toBe(true);
+
+    const cursors = memoryRelayCursors({ wrk_2: { id: "evt_1", timestamp: 10 } });
+    const second = fleet({ relayCursors: cursors });
+    await second.service.start();
+    const other = new ScriptedWorkerClient();
+    other.replayLog.push(...numbered(1, 1_100));
+    second.eventBus.subscribeAll((event) => {
+      if (event.id === "evt_101") stopped = second.service.stop();
+    });
+    await second.join("wrk_2", other);
+    await vi.waitFor(() => expect(stopped).toBeDefined());
+    await stopped;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(second.events.filter((event) => event.event === "queue.changed")).toHaveLength(100);
+    expect(await cursors.read("wrk_2")).toEqual({ id: "evt_101", timestamp: 1_010 });
+
+    await harness.service.stop();
+  });
 });
