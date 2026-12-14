@@ -10,6 +10,7 @@ import {
   createDriver,
   EmulatorExitingRunner,
   emulatorLaunchArgs,
+  legacyHash,
   makingTheSeed,
   markWriteExpectation,
   memoryAndroidSourceDatabase,
@@ -33,16 +34,6 @@ const flagsOf = (graphics: AndroidEmulatorLaunchOptions): string[] => [
   ...(graphics.headless ? ["-no-window"] : []),
   ...(graphics.gpu === "auto" ? [] : ["-gpu", graphics.gpu]),
 ];
-
-/** why: the hash a version before the record stored: FNV-1a over the parts it took, because no public surface writes an old hash. */
-function legacyHash(parts: readonly string[]): string {
-  let hash = 0x811c9dc5;
-  for (const character of parts.join("\u0000")) {
-    hash ^= character.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
 
 /** why: a seed made under `made`, a copy of it leased, and the daemon after a restart under `now`: the harness of the tests of the graphics a source keeps. */
 async function madeUnder(

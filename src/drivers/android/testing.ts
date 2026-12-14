@@ -45,6 +45,7 @@ export {
   fitHarness,
   seedConfig,
   libraryHarness,
+  legacyHash,
   markWriteExpectation,
   createdFromPackage,
   taggedHarness,
