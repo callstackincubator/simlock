@@ -182,6 +182,7 @@ export class WorkerRegistry {
     else this.#catchingUp.delete(workerId);
   }
 
+  // fallow-ignore-next-line unused-class-member -- called through the gateway's views port by the lease index's upkeep.
   isCatchingUp(workerId: string): boolean {
     return this.#catchingUp.has(workerId);
   }
