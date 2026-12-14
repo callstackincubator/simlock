@@ -38,7 +38,7 @@ import {
 } from "../../driver-api/index.js";
 import { type AppFiles } from "../../driver-api/io/app-files/index.js";
 import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
-import { type ScreenCapture, ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
+import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -89,6 +89,7 @@ import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
 import { connectedRedroidSerials } from "./redroid/index.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
+import { emulatorScreenTarget } from "./screen-target.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
 
 export { AdbServerUnavailableError } from "./adb-server.js";
@@ -985,33 +986,6 @@ function seedOnlyInputs(): string[] {
 
 export function hostAbiFor(architecture: string): string {
   return architecture === "arm64" ? "arm64-v8a" : "x86_64";
-}
-
-// why: an emulator's capture target -- the same `adb -s <serial> …` with this driver's scoped env
-// that every other emulator call carries, and raw connections to Simlock's own adb server. A phone
-// gets its target from the physical handler, behind that server's version check; the capture itself
-// names neither a port nor a check.
-function emulatorScreenTarget(
-  processRunner: ProcessRunner,
-  adb: string,
-  tcp: TcpStreamConnector,
-  serverPort: number,
-  env: () => NodeJS.ProcessEnv,
-  serial: string,
-  device: VirtualDriverDevice,
-): ScreenTarget {
-  if (serial === "") {
-    throw new ScreenUnavailableError(
-      `${device.deviceId} is not running, so it has no screen to stream`,
-    );
-  }
-  return {
-    connect: async (timeoutMs) => await tcp.connect(serverPort, timeoutMs),
-    serial,
-    spawn: async (args) => processRunner.spawn(adb, ["-s", serial, ...args], { env: env() }),
-    run: async (args, timeoutMs) =>
-      await processRunner.run(adb, ["-s", serial, ...args], { env: env(), timeoutMs }),
-  };
 }
 
 export { androidDeviceDataTable } from "./device-data.js";

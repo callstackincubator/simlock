@@ -8,6 +8,7 @@ import {
   type ObservedDevice,
   RuntimeMissingError,
   UnsupportedRequestOptionError,
+  type PhysicalDriverDevice,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../../driver-api/index.js";
@@ -19,6 +20,11 @@ import type { TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
+import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
+import { createAndroidDeviceInput } from "../input/index.js";
+import { createAndroidScreenCapture } from "../screen/index.js";
+import { emulatorScreenTarget } from "../screen-target.js";
 import { PassthroughRules } from "../passthrough-rules.js";
 import { LIBRARY_PROFILES } from "../profiles/index.js";
 
@@ -361,8 +367,35 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     refusesEmu: true,
   });
 
+  const targetFor = async (device: VirtualDriverDevice | PhysicalDriverDevice) =>
+    emulatorScreenTarget(
+      options.processRunner,
+      options.adb,
+      options.tcpStreamConnector as TcpStreamConnector,
+      options.adbServerPort,
+      adbEnv,
+      dataOf(device).serial,
+      device as VirtualDriverDevice,
+    );
+  const { filesystem, scrcpyServerPath, tcpStreamConnector } = options;
+  const channelsOffered =
+    filesystem !== undefined && scrcpyServerPath !== undefined && tcpStreamConnector !== undefined;
+  const screenCapture: ScreenCapture | undefined = channelsOffered
+    ? createAndroidScreenCapture({
+        clock: options.clock,
+        filesystem,
+        serverPath: scrcpyServerPath,
+        targetFor,
+      })
+    : undefined;
+  const input: DeviceInputFactory | undefined = channelsOffered
+    ? createAndroidDeviceInput({ clock: options.clock, serverPath: scrcpyServerPath, targetFor })
+    : undefined;
+
   return {
     check: async () => verifyEngine(docker),
+    input,
+    screenCapture,
     destroy,
     destroySource: async () => unbuilt("destroySource"),
     estimate: () => 0,

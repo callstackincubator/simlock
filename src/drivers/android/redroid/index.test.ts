@@ -615,12 +615,26 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     });
     const settings = { bitrateKbps: 1500, fps: 30, maxDimension: 720 };
     const signal = new AbortController().signal;
-    for (const open of [
-      async (backend: AndroidBackend) =>
-        await backend.screenCapture?.open(leased, settings, signal),
-      async (backend: AndroidBackend) => await backend.input?.open(leased, signal),
-    ]) {
-      const runner = new ScriptedProcessRunner([pushed(), removed()]);
+    const size: ScriptedProcessExpectation = {
+      match: {
+        command: "/sdk/adb",
+        args: ["-s", SERIAL, "shell", "dumpsys", "window", "displays"],
+      },
+      stdoutLines: ["    cur=1080x2400 app=1080x2300 rng=1080x1000-2300x2300"],
+    };
+    const cases = [
+      {
+        open: async (backend: AndroidBackend) =>
+          await backend.screenCapture?.open(leased, settings, signal),
+        script: [pushed(), removed()],
+      },
+      {
+        open: async (backend: AndroidBackend) => await backend.input?.open(leased, signal),
+        script: [size, pushed(), removed()],
+      },
+    ];
+    for (const { open, script } of cases) {
+      const runner = new ScriptedProcessRunner(script);
       const backend = backendOver(runner, new FakeTcpProbe(), {
         filesystem,
         scrcpyServerPath: serverPath,
@@ -629,10 +643,9 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
 
       expect([backend.screenCapture, backend.input]).not.toContain(undefined);
       await expect(open(backend)).rejects.toThrow(/error: closed/);
-      expect(runner.calls.map((call) => call.options.env?.ANDROID_ADB_SERVER_PORT)).toEqual([
-        "5038",
-        "5038",
-      ]);
+      expect(
+        new Set(runner.calls.map((call) => call.options.env?.ANDROID_ADB_SERVER_PORT)),
+      ).toEqual(new Set(["5038"]));
     }
   });
 });
