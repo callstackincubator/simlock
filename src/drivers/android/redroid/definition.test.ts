@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { driverConfig, loadConfig } from "../../../core/config/index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { FakeSystemStats } from "../../../ports/stats/index.js";
-import { redroidDriverConfig } from "./definition.js";
+import { redroidBackendDefinition, redroidDriverConfig } from "./definition.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -31,6 +31,12 @@ describe("the android.redroid settings", () => {
     await expect(load({ host: "unix:///var/run/docker.sock", bytesPerDevice: 5 })).resolves.toEqual(
       { bytesPerDevice: 5, host: "unix:///var/run/docker.sock" },
     );
+
+    // why: I9: the capacity strategy counts a Redroid device at this figure, so the definition quotes it from the section the loader built.
+    const quoted = async (redroid: unknown) =>
+      redroidBackendDefinition.bytesPerDevice?.({ redroid: await load(redroid) });
+    await expect(quoted({})).resolves.toBe(1024 ** 3);
+    await expect(quoted({ bytesPerDevice: 5 })).resolves.toBe(5);
 
     const atTheBound: readonly (readonly [unknown, object])[] = [
       [{ context: "a".repeat(64) }, { context: "a".repeat(64) }],

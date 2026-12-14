@@ -8,12 +8,7 @@ import {
   type Validator,
 } from "../../../shared/validation/index.js";
 
-// why: the Redroid backend's light half (ADR 0102 §1): an image is chosen by API level, so a lease request names no image tag.
-export const redroidBackendDefinition: BackendDefinition = {
-  id: "redroid",
-  imageTags: false,
-  platform: "android",
-};
+const DEFAULT_BYTES_PER_DEVICE = 1024 ** 3;
 
 export interface RedroidSettings {
   readonly bytesPerDevice: number;
@@ -22,6 +17,16 @@ export interface RedroidSettings {
   readonly host?: string;
   readonly memoryMiB?: number;
 }
+
+// why: the Redroid backend's light half (ADR 0102 §1): an image is chosen by API level, so a lease request names no image tag, and its devices count at the operator's `android.redroid.bytesPerDevice`.
+export const redroidBackendDefinition: BackendDefinition = {
+  bytesPerDevice: (settings) =>
+    (settings["redroid"] as Partial<RedroidSettings> | undefined)?.bytesPerDevice ??
+    DEFAULT_BYTES_PER_DEVICE,
+  id: "redroid",
+  imageTags: false,
+  platform: "android",
+};
 
 const contextName: Validator = (value, path) => {
   const text = stringValue(value, path);
@@ -55,7 +60,7 @@ export const redroidDriverConfig: DriverConfigEntry<{ readonly redroid: RedroidS
       throw invalidValue("android.redroid", "context or host, not both");
     }
   },
-  defaults: { redroid: { bytesPerDevice: 1024 ** 3 } },
+  defaults: { redroid: { bytesPerDevice: DEFAULT_BYTES_PER_DEVICE } },
   platform: "android",
   validators: {
     redroid: objectValidator({
