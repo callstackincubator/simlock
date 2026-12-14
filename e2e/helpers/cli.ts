@@ -49,7 +49,11 @@ export function cli(
         ? undefined
         : setTimeout(() => {
             child.kill("SIGKILL");
-            reject(new Error(`simlock ${args.join(" ")} timed out after ${options.timeout}ms`));
+            reject(
+              new Error(
+                `simlock ${args.join(" ")} timed out after ${options.timeout}ms; stdout: ${stdout.trim() || "(empty)"}; stderr: ${stderr.trim() || "(empty)"}`,
+              ),
+            );
           }, options.timeout);
 
     child.stdout.on("data", (chunk: Buffer) => {

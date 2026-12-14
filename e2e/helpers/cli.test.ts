@@ -1,10 +1,53 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { withDaemon } from "./env.js";
+
+describe("cli timeout", () => {
+  it("rejects with what the command had printed to stdout and to stderr when it passes its timeout", async () => {
+    const env = await withDaemon({ mode: "auto" });
+    const dir = mkdtempSync(join(tmpdir(), "cli-timeout-"));
+    const printed = join(dir, "printed");
+    const entry = join(dir, "hangs.cjs");
+    // why: it exits on its own after 30 s, so a test that fails early leaves nothing running.
+    writeFileSync(
+      entry,
+      `const fs = require("node:fs");
+      fs.writeSync(1, "Installing 0.0.1-b\\nRestarting the daemon\\n");
+      fs.writeSync(2, "npm warn old lockfile\\n");
+      fs.writeFileSync(${JSON.stringify(printed)}, "");
+      setTimeout(() => {}, 30_000);`,
+    );
+    // why: the command is real and only its timeout is on a fake clock, so a loaded host that
+    // starts it late cannot make the timeout come before the output.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const outcome = env.cli(["update"], { entry, timeout: 60_000 }).then(
+        (result) => `exited with code ${result.code}`,
+        (error: Error) => error.message,
+      );
+      const nextLoopTurn = () => new Promise((resolve) => setImmediate(resolve));
+      while (!existsSync(printed)) await nextLoopTurn();
+      // why: both writes are in the pipes by now. A turn that starts in the middle of an event-loop
+      // iteration can end before that iteration's poll phase reads them, and the turn after it
+      // always begins with a poll phase, so two turns read both pipes however late this ran.
+      await nextLoopTurn();
+      await nextLoopTurn();
+      vi.advanceTimersByTime(60_000);
+
+      expect(await outcome).toBe(
+        "simlock update timed out after 60000ms; " +
+          "stdout: Installing 0.0.1-b\nRestarting the daemon; stderr: npm warn old lockfile",
+      );
+    } finally {
+      vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("cliBackground firstStdoutLine", () => {
   it("rejects with the exit code and stderr, not the timeout, when the process exits without a stdout line", async () => {
