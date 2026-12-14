@@ -8,7 +8,7 @@ loop ends with one review over all of them.
 
 1. **Read the failure first.** The log's `SLOW ERROR` line, the test's own
    output, and the daemon logs in its home. `scripts/slow-e2e.sh status`
-   names the last run's log.
+   names the last run's log; one named in `fixes` is a file in `$TMPDIR`.
 2. **Fix only `reach`.** `fixes` holds `reach` and `unsorted` lines. Sort
    an `unsorted` one first: its printed rerun from `.agents/scripts/worktree.sh
    --detach <merge base> --prepare`, then `triage --base-log <that log>`. A

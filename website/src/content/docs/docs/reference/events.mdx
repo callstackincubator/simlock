@@ -88,8 +88,13 @@ A gateway records its own events about the fleet, and relays every event from ea
 
 - A relayed event keeps the worker's `id`, `timestamp`, name and `module`, and gets `workerId` added to
   its payload. `seq` is the gateway's own.
-- A gateway relays only what happens while the worker is connected. Events from before it connected,
-  or while it was away, stay on the worker.
+- When a worker connects again, the gateway fetches the events the worker emitted since the last one it
+  relayed and relays them with their real times, up to 20,000 of them. If it cannot fetch them all (the
+  worker no longer keeps them, more were missed, or the worker stopped answering), the gateway's log
+  says some are lost, not which. A worker the gateway has never
+  relayed an event from is relayed live only: its past from before it first joined stays on the worker.
+  An event from before a worker's latest connect is in the gateway's history and sends no
+  [alert](/simlock/docs/gateway/alerts).
 - A relayed event's time is the worker's clock, so a worker whose clock is off shows that in the
   gateway's order.
 - A gateway writes relayed events to its own `history.db`, so `simlock --gateway events --since`

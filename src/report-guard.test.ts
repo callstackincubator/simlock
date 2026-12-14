@@ -18,6 +18,7 @@ const REVIEWS =
   "Spec review: 1 findings (0 blocking)  Code review: 2 findings (1 blocking)  Claims review: skipped";
 const CWD = mkdtempSync(join(tmpdir(), "report-guard-"));
 writeFileSync(join(CWD, "findings.json"), '{"findings": []}');
+writeFileSync(join(CWD, "the findings.json"), '{"findings": []}');
 const REVIEWER = `PR: #456  Round: 2  Kind: full  Commit: abc\nAssessment: complete\nRisk: routine — x\n${REVIEWS}\nFix: none\nRerun: none\nFindings file: findings.json`;
 
 function stop(agentType: string, lastMessage: string, extra: object = {}): string {
@@ -569,6 +570,10 @@ describe("report-guard.mjs", () => {
       REVIEWER.replace("findings.json", "findings.json (unchanged; no new entries)"),
     ],
     ["the findings file in backticks", REVIEWER.replace("findings.json", "`findings.json`.")],
+    [
+      "a findings file with a space, in backticks",
+      REVIEWER.replace("findings.json", "`the findings.json`."),
+    ],
     [
       "no findings file and an incomplete assessment",
       REVIEWER.replace(

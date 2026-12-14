@@ -254,6 +254,56 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(check(uncounted).lines).toEqual([]);
   });
 
+  it("fails a local path anywhere in the body, a code block included, naming its line and what to write instead", () => {
+    const at = (line: string) => valid.replace("Closes #12", `Closes #12\n${line}`);
+    const refused = [
+      ["log `/var/folders/ab/c1/T/lane.log`", "lane.log"],
+      ["```\n/Users/jane/work/simlock/src/a.ts:3\n```", "a.ts:3"],
+      ["in C:\\Users\\Jane Doe\\out.txt", "out.txt"],
+      ["see /tmp/review-9/findings.json", "findings.json"],
+    ] as const;
+    for (const [line, name] of refused) {
+      const result = check(at(line));
+      expect(result.status, line).toBe(1);
+      expect(result.lines, line).toEqual([
+        expect.stringMatching(
+          /^pr-body: line [23] holds a local path, ending "(.+)": write it relative to the project directory \(`src\/a\.ts`\), or only its file name; in an example the user is a placeholder: `\/Users\/<user>\/\.\.\.`, `~\/\.\.\.` \(delivery rule 12\)$/,
+        ),
+      ]);
+      expect(result.lines[0]).toContain(`ending "${name}"`);
+    }
+
+    const examples = [
+      "`/Users/<user>/.simlock`, `/home/me/x`, `~/.simlock/config.json`, `C:\\Users\\you\\x`, `C:\\...`",
+      "`pnpm openapi > /tmp/openapi.json`, the lock `/tmp/simlock-<uid>`, `/private/var/tmp/com.apple.x`, `/usr/bin/xcrun`",
+      "https://example.com/home/jane/x and src/tmp/a.ts",
+    ];
+    expect(check(at(examples.join("\n")))).toEqual({ status: 0, lines: [] });
+  });
+
+  it("only warns on a local path in the Status of a PR opened before deliver-step.mjs kept it out, naming the command that cleans it", () => {
+    const body = valid
+      .replace("Implement: done", 'State: {"findings":"/tmp/review-9/findings.json"}')
+      .replace("Closes #12", "No issue.");
+    const pull = (created_at: string, text = body) =>
+      fromGitHub({ body: text, created_at, head: { ref: "chore/x" } });
+
+    expect(pull("2026-12-01T00:00:00Z")).toEqual({
+      status: 0,
+      lines: [
+        expect.stringMatching(
+          /^pr-body: warning: line 4 holds .*; `node \.agents\/scripts\/deliver-step\.mjs 7` from a checkout of main rewrites the Status without it$/,
+        ),
+      ],
+    });
+    expect(pull("2027-01-01T00:00:00Z").status).toBe(1);
+    const prose = body.replace("No issue.", "Log /tmp/review-9/a.log.");
+    expect(pull("2026-12-01T00:00:00Z", prose)).toMatchObject({
+      status: 1,
+      lines: [expect.stringContaining("line 4"), expect.stringContaining("line 1 holds")],
+    });
+  });
+
   it("reads a PR's body and branch from the repo-scoped REST pulls endpoint, a null body as empty", () => {
     const bare = `## Review\n\n${COUNTS}\nRounds: 1. Tokens: 1.0M.\n\n${FOOTER}\n`;
     expect(fromGitHub({ body: bare, head: { ref: "chore/x" } })).toEqual({ status: 0, lines: [] });
