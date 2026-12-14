@@ -327,7 +327,7 @@ describe("StartupConverger", () => {
     },
   );
 
-  it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, and the devices of every other backend and platform", async () => {
+  it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, deletes a leased one once its lease ended, and leaves the devices of every other backend and platform", async () => {
     const devices = [
       device("drained-ready", "android", "ready", 1, "redroid"),
       device("drained-leased", "android", "ready", 3, "redroid"),
@@ -347,6 +347,16 @@ describe("StartupConverger", () => {
     expect(harness.order.filter((step) => step.startsWith("delete-idle:"))).toEqual([
       "delete-idle:drained-ready",
     ]);
+
+    expect(harness.order).not.toContain("delete-spent:drained-leased");
+
+    // why: B35: the leased device is served to its end, and the next convergence finds it spent and deletes it.
+    harness.leases.splice(0);
+    const ended = harness.devices.findIndex((item) => item.id === "drained-leased");
+    harness.devices[ended] = { ...harness.devices[ended]!, state: "shutdown" };
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order).toContain("delete-spent:drained-leased");
   });
 
   it("is idempotent after recovery", async () => {

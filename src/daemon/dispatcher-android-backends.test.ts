@@ -16,6 +16,7 @@ describe("Dispatcher: android backends", () => {
           readonly id: string;
           readonly runtimes: readonly string[];
           readonly models?: readonly string[];
+          readonly classes?: Readonly<Record<string, "phone" | "tablet">>;
         }
       | { readonly id: string; readonly imageTags: false }
     )[],
@@ -31,7 +32,7 @@ describe("Dispatcher: android backends", () => {
                 availableOsVersions: backend.runtimes,
                 id: backend.id,
                 knownModels: backend.models ?? ["Pixel 7"],
-                modelClasses: { "Pixel 7": "phone" },
+                modelClasses: backend.classes ?? { "Pixel 7": "phone" },
               },
       ),
       clock: new FakeClock(0),
@@ -155,6 +156,70 @@ describe("Dispatcher: android backends", () => {
         });
       }
       expect(installs, JSON.stringify(row)).toHaveLength("installed" in row ? row.installed : 0);
+    }
+  });
+
+  it("routes a class request to the first backend that has a model of the class, refuses a model the backend named by requires does not know as UNKNOWN_MODEL, and gives the default image tag to the emulator only", async () => {
+    const tablets = (first: string, second: string) =>
+      [
+        { id: first, runtimes: ["34"], models: ["Pad 1"], classes: { "Pad 1": "tablet" } },
+        { id: second, runtimes: ["34"], models: ["Pad 1"], classes: { "Pad 1": "tablet" } },
+      ] as const;
+    const rows = [
+      {
+        name: "class tablet, emulator first",
+        backends: tablets("avd", "fake"),
+        request: { class: "tablet", osVersion: "34" },
+        backend: "avd",
+      },
+      {
+        name: "class tablet, the other backend first",
+        backends: tablets("fake", "avd"),
+        request: { class: "tablet", osVersion: "34" },
+        backend: "fake",
+      },
+      {
+        name: "a model the named backend does not know",
+        backends: ["avd", "fake"],
+        request: { model: "TV (1080p)", osVersion: "34", requires: ["fake"] },
+        refused: "UNKNOWN_MODEL",
+      },
+      {
+        name: "the default image tag, a tagless backend first",
+        backends: [{ id: "fake", imageTags: false }, "avd"],
+        request: LEASE,
+        defaultImageTags: { android: "google_apis" },
+        backend: "fake",
+      },
+      {
+        name: "the default image tag, an emulator that has it",
+        backends: ["avd", { id: "fake", imageTags: false }],
+        request: LEASE,
+        defaultImageTags: { android: "google_apis" },
+        backend: "avd",
+      },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({
+        engine: {
+          defaultImageTags: "defaultImageTags" in row ? row.defaultImageTags : {},
+          modelPreferences: { android: { phone: ["Pixel 7"], tablet: ["Pad 1"] } },
+        },
+        extraDrivers: [android(row.backends)],
+      });
+      const request = dispatcher.dispatch(
+        "lease.request",
+        { platform: "android", requesterId: "a", ...row.request },
+        session(),
+      );
+
+      if ("refused" in row) {
+        const refusal = await request.catch((error: unknown) => error);
+        expect(classifyError(refusal), row.name).toBe(row.refused);
+      } else {
+        expect((await request).device.spec.backend, row.name).toBe(row.backend);
+      }
     }
   });
 

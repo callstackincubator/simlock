@@ -240,7 +240,7 @@ export async function buildDispatcher(
     readonly extraDrivers?: readonly FakeDriver[];
     readonly engine?: Pick<
       Parameters<typeof createTestEngine>[0],
-      "defaultModes" | "logger" | "modelPreferences"
+      "defaultImageTags" | "defaultModes" | "logger" | "modelPreferences"
     >;
     readonly physicalDevices?: readonly SeededPhysicalDevice[];
     /** why: rows a test writes to `state.db` before the registry loads. */
