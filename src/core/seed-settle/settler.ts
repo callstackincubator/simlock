@@ -182,7 +182,7 @@ class SeedSettlerImpl implements SeedSettler {
   }
 
   leaseNeedsDevice(spec: VirtualSpec): void {
-    if (this.#running === undefined) return;
+    if (this.#running === undefined || spec.baseline !== undefined) return;
     const driver = this.#driverOf(spec.platform);
     if (driver?.needsSeedMake === undefined) return;
     void driver.needsSeedMake(spec).then((makes) => {
