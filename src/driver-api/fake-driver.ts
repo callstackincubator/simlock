@@ -94,7 +94,10 @@ export type FakeDriverBackend = {
   readonly id: string;
   /** why: false for a backend that takes no image tag, as Redroid; the default is a backend that does. */
   readonly imageTags?: boolean;
-} & Pick<FakeDriverOptions, "availableOsVersions" | "knownModels" | "modelRuntimes">;
+} & Pick<
+  FakeDriverOptions,
+  "availableOsVersions" | "knownModels" | "modelRuntimes" | "servesNothing" | "tagOnlyRuntimes"
+>;
 
 export interface FakeDriverOptions {
   readonly availableOsVersions?: readonly string[];
@@ -127,6 +130,8 @@ export interface FakeDriverOptions {
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
   /** why: the levels the fake's catalog lists as tag-only per model (ADR 0118), which its resolve and a lease's level pick leave out for a request naming no tag. */
   readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
+  /** why: a backend that serves no request, as Redroid's `resolveSpec` for one it cannot take: it refuses each with a `RuntimeMissingError` that names no component. */
+  readonly servesNothing?: boolean;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
   readonly defaultModels?: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
