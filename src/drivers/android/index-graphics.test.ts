@@ -114,26 +114,23 @@ async function madeUnder(
     });
     return { driver: reopened, runner };
   };
-  /** why: a seed an older version made has no record, and its hash names the graphics only when they were not the defaults of the time; no public surface writes one, so the hash is rebuilt with the same FNV-1a over the parts that version took. */
+  /** why: a seed an older version made has no record, and its hash names the graphics only when they were not the defaults of the time. */
   const madeByOlderVersion = async (graphicsInputs: readonly string[]) => {
     const row = database
       .prepare("SELECT image_identity, emulator_version FROM android_source_data")
       .get() as { image_identity: string; emulator_version: string };
     await rewriteRecord(withoutRecord);
-    let hash = 0x811c9dc5;
-    for (const character of [
-      row.image_identity,
-      row.emulator_version,
-      "hw.ramSize=2048",
-      ...graphicsInputs,
-      "wifi=-feature -WiFiPacketStream",
-    ].join("\u0000")) {
-      hash ^= character.charCodeAt(0);
-      hash = Math.imul(hash, 0x01000193);
-    }
     database
       .prepare("UPDATE android_source_data SET config_hash = ?")
-      .run((hash >>> 0).toString(16).padStart(8, "0"));
+      .run(
+        legacyHash([
+          row.image_identity,
+          row.emulator_version,
+          "hw.ramSize=2048",
+          ...graphicsInputs,
+          "wifi=-feature -WiFiPacketStream",
+        ]),
+      );
   };
   return {
     bootsWith,
