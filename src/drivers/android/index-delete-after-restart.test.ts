@@ -154,4 +154,49 @@ describe("AndroidDriver deletes after a restart", () => {
     await expect(retry).resolves.toBeUndefined();
     expect(await kept()).toBe(false);
   });
+
+  it("counts a process table that cannot be read as the emulator still running, before the kill and while waiting", async () => {
+    const before = await runningDevice();
+    before.world.table.failNext(new Error("ps timed out"));
+    await expect(before.driver.destroy(before.device)).rejects.toThrow(
+      "the process table could not be read",
+    );
+    expect(
+      {
+        folderKept: await before.world.filesystem.exists(before.folder),
+        stillListed: before.world.host.pathAnswering(serial) !== undefined,
+      },
+      "nothing is stopped or deleted on a table that cannot be read",
+    ).toEqual({ folderKept: true, stillListed: true });
+
+    const { clock, device, driver, folder, world } = await runningDevice();
+    const removing = driver.destroy(device);
+    const state = promiseState(removing);
+    await advanceUntil(clock, () => world.host.pathAnswering(serial) === undefined, {
+      stepMs: 1_000,
+      withinMs: 10_000,
+    });
+    world.table.failNext(new Error("ps timed out"));
+    await advanceUntil(clock, () => state.state !== "pending", {
+      stepMs: 1_000,
+      withinMs: 200_000,
+    });
+    expect(await world.filesystem.exists(folder), "the table cannot say the process is gone").toBe(
+      true,
+    );
+    await expect(removing).rejects.toThrow("did not exit");
+  });
+
+  it("deletes the AVD folder of a device whose emulator is gone from the process table", async () => {
+    const { clock, device, driver, folder, world } = await runningDevice();
+    world.table.set(lasting);
+    const removing = driver.destroy(device);
+    const state = promiseState(removing);
+    await advanceUntil(clock, () => state.state !== "pending", {
+      stepMs: 1_000,
+      withinMs: 10_000,
+    });
+    await expect(removing).resolves.toBeUndefined();
+    expect(await world.filesystem.exists(folder)).toBe(false);
+  });
 });
