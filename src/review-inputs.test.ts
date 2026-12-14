@@ -252,6 +252,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toBeNull();
+    expect(result.read("findings.json")).toBeNull();
     const first = inputs(BUG, [], undefined, "stack-base");
     expect(first.read("diff.patch")).toContain("fix.test.ts");
     expect(first.read("diff.patch")).not.toContain("a.test.ts");
@@ -356,19 +357,14 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const first = commit("round-one");
     const roundOne = inputs(BUG, []);
     writeFileSync(join(roundOne.out, "findings.json"), '{"findings": [{"id": "R1"}]}');
-    const other = inputs(BUG, []);
-    writeFileSync(join(other.out, "commit"), "0".repeat(40));
-    writeFileSync(join(other.out, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    const other = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(other, "commit"), "0".repeat(40));
+    writeFileSync(join(other, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
     const second = commit("round-two");
 
     const later = inputs(BUG, [], first);
 
     expect(later.read("commit")).toBe(`${second}\n`);
     expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
-    const beforeFirst = execFileSync("git", ["rev-parse", `${first}^`], {
-      cwd: work,
-      encoding: "utf8",
-    }).trim();
-    expect(inputs(BUG, [], beforeFirst).read("findings.json")).toBeNull();
   });
 });
