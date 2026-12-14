@@ -52,6 +52,8 @@ class Projector implements ProjectionHandle {
   readonly #queues = new Map<string, { plain: number; physical: number }>();
   readonly #levels = new Map<string, Map<string, Map<UsageValue, number>>>();
   readonly #connected = new Set<string>();
+  /** why: ADR 0109 §5: the time of each worker's latest `worker.connected`; a relayed step stamped before it steps there, so the disconnected stretch keeps its gap. */
+  readonly #connectedAt = new Map<string, number>();
   #lastSeq: number | undefined;
 
   readonly #routes = new Map<string, Route>([
@@ -85,6 +87,11 @@ class Projector implements ProjectionHandle {
     const payload = payloadOf(envelope.payload);
     if (envelope.event === "worker.disconnected") {
       if (this.#options.fleet) this.#disconnected(payload, at);
+      return;
+    }
+    if (envelope.event === "worker.connected") {
+      const worker = text(payload.workerId);
+      if (this.#options.fleet && worker !== undefined) this.#connectedAt.set(worker, at);
       return;
     }
     const origin = this.#originOf(payload);
@@ -126,6 +133,7 @@ class Projector implements ProjectionHandle {
     this.#minutes.forget();
     this.#levels.clear();
     this.#connected.clear();
+    this.#connectedAt.clear();
     this.#queues.clear();
   }
 
@@ -151,6 +159,7 @@ class Projector implements ProjectionHandle {
     this.#minutes.forget();
     this.#levels.clear();
     this.#connected.clear();
+    this.#connectedAt.clear();
     this.#queues.clear();
     this.#loaded = false;
   }
@@ -351,7 +360,16 @@ class Projector implements ProjectionHandle {
     this.#level(origin, "all", value, total, at);
   }
 
-  #level(origin: Origin, platform: string, value: UsageValue, level: number, at: number): void {
+  #level(
+    origin: Origin,
+    platform: string,
+    value: UsageValue,
+    level: number,
+    eventAt: number,
+  ): void {
+    const at = origin.relayed
+      ? Math.max(eventAt, this.#connectedAt.get(origin.worker) ?? eventAt)
+      : eventAt;
     this.#minutes.step(origin.worker, platform, value, level, at);
     if (!this.#options.fleet) return;
     if (!origin.relayed) {

@@ -21,6 +21,7 @@ import {
   requested,
   granted,
   capacity,
+  figure,
 } from "./test-usage.js";
 import { eventPayload } from "../../../test-support/events.js";
 
@@ -227,6 +228,86 @@ describe("usage projection: rebuild", () => {
     expect(third.history.status()).not.toHaveProperty("rebuiltAt");
     expect(third.history.status()).not.toHaveProperty("rebuildFailed");
     await third.history.stop();
+  });
+
+  it("a caught-up lease end keeps its own time for the held time and steps the charts at its worker's latest worker.connected time, and a rebuild gives the same rows", async () => {
+    const play = async (restart: boolean) => {
+      const r = await rig({ eventRetention: DAY, fleet: true });
+      r.emit("lease.requested", requested("X1"));
+      r.relay("w1", "capacity.changed", capacity({ global: [1, 0, 4], ios: [1, 0, 2] }), T0);
+      r.relay("w1", "lease.granted", granted("WL1", "X1"), T0);
+      r.emit(
+        "request.granted",
+        eventPayload("request.granted", {
+          leaseId: "G-X1",
+          requestId: "X1",
+          worker: "w1",
+          workerLeaseId: "WL1",
+        }),
+      );
+      r.at(T0 + MIN);
+      r.emit(
+        "worker.disconnected",
+        eventPayload("worker.disconnected", { leaseCount: 1, workerId: "w1" }),
+      );
+      if (restart) {
+        r.at(T0 + 2 * MIN);
+        r.emit("daemon.stopping", eventPayload("daemon.stopping", { reason: "signal" }));
+        r.at(T0 + 3 * MIN);
+        r.emit(
+          "daemon.started",
+          eventPayload("daemon.started", { configSnapshot: {}, version: "1" }),
+        );
+      }
+      r.relay("w1", "worker.connected", {}, T0 + 5 * MIN);
+      r.relay(
+        "w1",
+        "lease.expired",
+        { deviceId: "dev-WL1", leaseId: "WL1", ownerId: "alice" },
+        T0 + 2 * MIN,
+      );
+      r.relay(
+        "w1",
+        "capacity.changed",
+        capacity({ global: [0, 0, 4], ios: [0, 0, 2] }),
+        T0 + 6 * MIN,
+      );
+      return r;
+    };
+    const read = async (r: Rig) => ({
+      held: await count(r, "SELECT count(*) AS n FROM held_leases"),
+      heldMs: row(await rowsOf(r), "X1").heldMs,
+      star: await buckets(r, { from: T0, platform: "ios", to: T0 + 7 * MIN, workerId: "*" }),
+      worker: await buckets(r, { from: T0, platform: "ios", to: T0 + 7 * MIN, workerId: "w1" }),
+    });
+    const minute = (buckets: readonly { start: number }[]) =>
+      buckets.map((bucket) => (bucket.start - T0) / MIN);
+
+    for (const restart of [false, true]) {
+      const live = await play(restart);
+      const seen = await read(live);
+      expect(seen.held).toBe(0);
+      expect(seen.heldMs).toBe(2 * MIN);
+      expect(minute(seen.worker)).toEqual([0, 5, 6]);
+      expect(
+        figure(
+          seen.worker.find((b) => b.start === T0 + 5 * MIN),
+          "leasesHeld",
+        )?.peak,
+      ).toBe(0);
+      expect(minute(seen.star).filter((m) => m > 1 && m < 5)).toEqual(restart ? [] : [2, 3, 4]);
+      await live.history.stop();
+      await breakMinuteTable(live.path);
+
+      const rebuilt = await rig({
+        at: T0 + 8 * MIN,
+        directory: live.directory,
+        eventRetention: DAY,
+        fleet: true,
+      });
+      expect(await read(rebuilt)).toEqual(seen);
+      await rebuilt.history.stop();
+    }
   });
 
   it("a stop mid-rebuild leaves the mark and the next start rebuilds", async () => {
