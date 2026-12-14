@@ -135,4 +135,23 @@ describe("GatewayService catch-up of a worker's missed events", () => {
 
     await harness.service.stop();
   });
+
+  it("each event the link republishes, live or caught up, records that worker's cursor, and an event the relay refuses leaves it", async () => {
+    const cursors = memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } });
+    const harness = fleet({ relayCursors: cursors });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_101));
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_1101", timestamp: 11_010 });
+
+    worker.pushEvent(workerEvent(1_102));
+    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_1102", timestamp: 11_020 });
+
+    worker.pushEvent(workerEvent(1_103, "request.granted"));
+    expect(await cursors.read("wrk_1")).toEqual({ id: "evt_1102", timestamp: 11_020 });
+
+    await harness.service.stop();
+  });
 });
