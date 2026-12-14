@@ -32,6 +32,8 @@ import {
   succeeds,
   waitFor,
   waitForFree,
+  SEED_SETTLE_MS,
+  settleSeedOfWarmUp,
   warmUp,
   withSharedDaemon,
   withinBudget,
@@ -153,8 +155,9 @@ function defineSuite(target: Target): void {
     });
     sharedEnvs.add(worker);
     await waitForAvailable();
+    await settleSeedOfWarmUp(worker, target);
     await warmUp(worker, target, 1);
-  }, 420_000);
+  }, 420_000 + SEED_SETTLE_MS);
 
   afterAll(async () => {
     await Promise.allSettled([worker?.teardown(), gateway?.teardown()]);
