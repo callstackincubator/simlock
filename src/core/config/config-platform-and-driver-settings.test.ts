@@ -88,7 +88,7 @@ describe("loadConfig", () => {
     }
   });
 
-  it("loads <platform>.virtualDevices as true when unset, false when set, refuses a non-boolean naming the key, and ignores it with a warning on a gateway", async () => {
+  it("loads <platform>.virtualDevices as true when unset, false when set, refuses a non-boolean iOS value naming the key, and ignores it with a warning on a gateway", async () => {
     const load = async (file: unknown, role: "gateway" | "worker" = "worker") => {
       const filesystem = new MemoryFilesystem();
       const warn = vi.fn();
@@ -111,8 +111,8 @@ describe("loadConfig", () => {
     const ios = (await load({ ios: { virtualDevices: false } })).config;
     expect([ios.android.virtualDevices, ios.ios.virtualDevices]).toEqual([true, false]);
     for (const value of ["no", 0]) {
-      await expect(load({ android: { virtualDevices: value } }), String(value)).rejects.toThrow(
-        'Invalid config value for "android.virtualDevices": expected a boolean',
+      await expect(load({ ios: { virtualDevices: value } }), String(value)).rejects.toThrow(
+        'Invalid config value for "ios.virtualDevices": expected a boolean',
       );
     }
     const gateway = await load({ ios: { virtualDevices: false } }, "gateway");

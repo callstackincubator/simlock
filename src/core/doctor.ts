@@ -561,7 +561,7 @@ export class Doctor {
       unreachableTarget(
         target,
         catalogs.get(target.platform),
-        this.options.config[target.platform].virtualDevices,
+        this.options.config[target.platform].virtualDevices !== false,
         ios.modes,
       ),
     );

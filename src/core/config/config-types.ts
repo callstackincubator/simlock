@@ -197,8 +197,8 @@ export interface Config {
     readonly defaultModels: DefaultModels;
     /** why: ADR 0092 §2: tags every emulator of this worker carries, which a lease's `requires` may name. */
     readonly virtualTags: readonly string[];
-    /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1). */
-    readonly virtualDevices: boolean;
+    /** why: false makes this worker serve only enrolled physical Android devices (ADR 0084 §1); a list names the backends it runs in routing order (ADR 0102 §1), and `true` stands for `["avd"]`. */
+    readonly virtualDevices: boolean | readonly string[];
   } & DriverConfigSection;
   /**
    * why: ADR 0005 §3/§6. Both sides of the fleet live under one key, and which half is read depends

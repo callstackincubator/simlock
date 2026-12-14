@@ -254,7 +254,7 @@ export function createCore(options: CoreOptions): Core {
     logger: options.logger,
     preferences: options.modelPreferences,
     virtualDevices: {
-      android: options.config.android.virtualDevices,
+      android: options.config.android.virtualDevices !== false,
       ios: options.config.ios.virtualDevices,
     },
   });
