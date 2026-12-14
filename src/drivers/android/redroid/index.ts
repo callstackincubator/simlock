@@ -157,8 +157,18 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return { ...device, address: data.serial };
   }
 
+  async function destroy(device: VirtualDriverDevice): Promise<void> {
+    const data = dataOf(device);
+    await adb(["disconnect", data.serial]);
+    const stopped = await docker.run(["stop", "-t", "2", data.container]);
+    if (stopped.code !== 0 && !stopped.stderr.includes("No such container")) {
+      throw new Error(`docker stop ${data.container} failed: ${stopped.stderr.trim()}`);
+    }
+    await docker.run(["rm", "-f", data.container]);
+  }
+
   return {
-    destroy: async () => unbuilt("destroy"),
+    destroy,
     destroySource: async () => unbuilt("destroySource"),
     estimate: () => 0,
     leaseEnvironment: () => ({}),
