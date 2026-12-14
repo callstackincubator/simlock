@@ -47,10 +47,10 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     try {
       result = windows
         ? await this.#options.processRunner.run("powershell.exe", windowsCommandLineRead(pid), {
-            timeoutMs: COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: POWERSHELL_COMMAND_LINE_TIMEOUT_MS,
           })
         : await this.#options.processRunner.run("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
-            timeoutMs: COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: PS_COMMAND_LINE_TIMEOUT_MS,
           });
     } catch {
       return undefined;
@@ -193,8 +193,10 @@ export class FakeProcessSupervisor implements ProcessSupervisor {
   }
 }
 
-/** why: PowerShell's first start on a cold host takes seconds, and `ps` answers in milliseconds; one bound covers both. */
-const COMMAND_LINE_TIMEOUT_MS = 5_000;
+/** why: `ps` answers in milliseconds, so a hung one is ended at 5 s rather than held longer. */
+const PS_COMMAND_LINE_TIMEOUT_MS = 5_000;
+/** why: PowerShell's start on a loaded Windows host takes seconds: nine CI runs took 3.1 s to 4.1 s when they passed and were ended at 5 s when they did not (#2342). */
+const POWERSHELL_COMMAND_LINE_TIMEOUT_MS = 15_000;
 const TREE_KILL_TIMEOUT_MS = 10_000;
 
 /**

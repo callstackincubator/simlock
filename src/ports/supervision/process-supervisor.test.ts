@@ -294,6 +294,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
   it.each([
     {
       args: posixRead,
+      boundMs: 5000,
       command: "ps",
       line: "/opt/node/bin/node /opt/ad/daemon.js --simlock-home=/home/a b/.simlock",
       platform: "linux",
@@ -301,6 +302,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: posixRead,
+      boundMs: 5000,
       command: "ps",
       line: "/sdk/platform-tools/adb -P 5038 nodaemon server",
       platform: "darwin",
@@ -308,6 +310,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\Program Files\nodejs\node.exe C:\ad\daemon.js --simlock-home=C:\Users\John Smith\.simlock`,
       platform: "win32",
@@ -317,6 +320,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\Sdk/platform-tools/adb.exe -P 5038 nodaemon server`,
       platform: "win32",
@@ -324,19 +328,20 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\x.exe a"b c\ d\e  f`,
       platform: "win32",
       stdout: String.raw`C:\x.exe "a\"b" "c\\" d\e "" f` + "\r\n",
     },
   ] as const)(
-    "reads a $platform pid's arguments through $command, bounded at 5 s, and answers them unquoted, joined by single spaces: $line",
-    async ({ args, command, line, platform, stdout }) => {
+    "reads a $platform pid's arguments through $command, bounded at $boundMs ms, and answers them unquoted, joined by single spaces: $line",
+    async ({ args, boundMs, command, line, platform, stdout }) => {
       const runner = answering(command, args, { stdout });
       const supervisor = new NodeProcessSupervisor({ platform, processRunner: runner });
 
       await expect(supervisor.commandLine(4242)).resolves.toBe(line);
-      expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([5_000]);
+      expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([boundMs]);
     },
   );
 
