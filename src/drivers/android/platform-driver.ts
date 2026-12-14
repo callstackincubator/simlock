@@ -1,6 +1,53 @@
-import type { Driver } from "../../driver-api/index.js";
-import type { AndroidPlatformDriverOptions } from "./backend.js";
+import {
+  AVD_BACKEND,
+  BackendNotRunningError,
+  type DeviceSpec,
+  type Driver,
+  type DriverDevice,
+  type DriverEstimate,
+  type VirtualDriverDevice,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
+import type { AndroidBackend, AndroidPlatformDriverOptions } from "./backend.js";
 
+/**
+ * why: the Android platform driver (ADR 0102 §1) answers every verb as its phone part does, except the virtual verbs of a device, which go to the backend its record's spec names. A proxy keeps the phone part's own private state reachable and leaves each verb it does not route untouched.
+ */
 export function createAndroidPlatformDriver(options: AndroidPlatformDriverOptions): Driver {
-  return options.phones;
+  const { phones } = options;
+  const running = new Map(options.backends.map((entry) => [entry.id, entry.backend]));
+
+  function backendOf(id: string | undefined): AndroidBackend {
+    const backend = running.get(id ?? AVD_BACKEND);
+    if (backend === undefined) throw new BackendNotRunningError("android", id ?? AVD_BACKEND);
+    return backend;
+  }
+
+  function ownerOf(device: DriverDevice): AndroidBackend {
+    return backendOf(device.backend);
+  }
+
+  const routed = {
+    destroy: async (device: VirtualDriverDevice) => ownerOf(device).destroy(device),
+    estimate: (estimate: DriverEstimate, spec: DeviceSpec) => {
+      const device = "device" in estimate ? estimate.device : undefined;
+      const owner = spec.physical
+        ? phones
+        : backendOf(device?.backend ?? (spec as VirtualSpec).backend);
+      return owner.estimate(estimate as never, spec);
+    },
+    makeReady: async (device: VirtualDriverDevice, options: Parameters<Driver["makeReady"]>[1]) =>
+      ownerOf(device).makeReady(device, options),
+    provision: async (spec: VirtualSpec, ...rest: unknown[]) =>
+      backendOf(spec.backend).provision(spec, ...(rest as [never])),
+    shutdown: async (device: VirtualDriverDevice) => ownerOf(device).shutdown(device),
+  };
+
+  return new Proxy(phones, {
+    get(target, key) {
+      if (key in routed) return routed[key as keyof typeof routed];
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
