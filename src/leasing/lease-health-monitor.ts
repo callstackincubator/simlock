@@ -21,6 +21,7 @@ export interface HealthMonitorRegistry {
   };
   markRecoveryAttempt(deviceId: string, at: number): Promise<DeviceRecord>;
   clearRecovery(deviceId: string): Promise<DeviceRecord>;
+  forgetRecoveryAttempt(deviceId: string): Promise<DeviceRecord>;
 }
 
 export interface HealthMonitorLifecycle {
@@ -341,12 +342,14 @@ export class LeaseHealthMonitor {
       recovered = await this.options.lifecycle.recoverLeased(device, lease.id);
     } catch (error: unknown) {
       if (error instanceof BackendNotRunningError) {
-        // why: ADR 0102 §7: a backend whose engine stopped answering after the listing is a wait, not a failed reboot: the lease runs on, and the markers clear so the attempt is not counted.
+        // why: ADR 0102 §7: a backend whose engine stopped answering after the listing is a wait, not a failed reboot: the lease runs on, and the attempt is taken back so it is not counted while earlier failed ones stay.
         this.#logger.warn("recovery waits: the device's backend is not running", {
           attempt,
           deviceId: device.id,
         });
-        await this.options.decisions.run(() => this.options.registry.clearRecovery(device.id));
+        await this.options.decisions.run(() =>
+          this.options.registry.forgetRecoveryAttempt(device.id),
+        );
         return;
       }
       this.#logger.warn("recovery reboot attempt failed", {

@@ -485,9 +485,9 @@ describe("LeaseHealthMonitor", () => {
     expect(
       harness.eventBus.replay().filter((event) => event.event === "device.recovery-failed"),
     ).toEqual([]);
-    expect(harness.registry.snapshot.devices.find((d) => d.id === device.id)).not.toHaveProperty(
-      "recoveryAttempts",
-    );
+    expect(harness.registry.snapshot.devices.find((d) => d.id === device.id)).toMatchObject({
+      recoveryAttempts: 2,
+    });
     harness.monitor.dispose();
   });
 
