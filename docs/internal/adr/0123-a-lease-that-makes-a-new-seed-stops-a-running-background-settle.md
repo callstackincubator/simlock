@@ -1,6 +1,6 @@
 # 0123. A lease that makes a new seed stops a running background settle
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Issue:** [#2403](https://github.com/callstackincubator/simlock/issues/2403) (request [#2252](https://github.com/callstackincubator/simlock/issues/2252))
 - **Narrows:** [ADR 0090](0090-a-seed-is-settled-in-the-background-and-replaced-by-its-settled-copy.md)
