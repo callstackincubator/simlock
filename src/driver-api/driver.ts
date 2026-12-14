@@ -51,6 +51,8 @@ export interface DriverDevice {
   readonly driverData: unknown;
   readonly address: string;
   readonly mode?: DeviceMode;
+  /** why: the backend its record's spec names, so a platform driver of several backends sends a verb to the one that made it. */
+  readonly backend?: string;
 }
 
 export type VirtualDriverDevice = DriverDevice & { readonly physical: false };
@@ -95,7 +97,11 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
         physical: true,
       }
-    : { ...base, physical: false };
+    : {
+        ...base,
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
+        physical: false,
+      };
 }
 
 export function uninstallPlan(

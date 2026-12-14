@@ -1019,3 +1019,9 @@ export { androidPrerequisites } from "./prerequisites.js";
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
+export type {
+  AndroidBackend,
+  AndroidBackendEntry,
+  AndroidPlatformDriverOptions,
+} from "./backend.js";
+export { createAndroidPlatformDriver } from "./platform-driver.js";

@@ -1,0 +1,26 @@
+import type { Driver } from "../../driver-api/index.js";
+
+/** why: the virtual verbs of a `Driver` that one Android backend (the emulator, a container engine) answers for the devices it made; the phone verbs stay with the platform driver's phone part. */
+export type AndroidBackend = Pick<
+  Driver,
+  | "resolveSpec"
+  | "provision"
+  | "makeReady"
+  | "shutdown"
+  | "destroy"
+  | "listManaged"
+  | "listCatalog"
+  | "estimate"
+>;
+
+/** why: one running backend of the platform driver, in the operator's order. */
+export interface AndroidBackendEntry {
+  readonly id: string;
+  readonly backend: AndroidBackend;
+}
+
+export interface AndroidPlatformDriverOptions {
+  /** why: serves every phone verb, and the platform-wide ones (root, components, seeds, tools). */
+  readonly phones: Driver;
+  readonly backends: readonly AndroidBackendEntry[];
+}
