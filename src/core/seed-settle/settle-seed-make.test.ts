@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AVD_BACKEND, type VirtualSpec } from "../../driver-api/index.js";
 import {
   deferred,
+  bootDevice,
   flush,
   iphoneSpec,
   minute,
@@ -187,23 +188,31 @@ describe("seed settler: a lease that needs a new device", () => {
 
     const ending = await settlerRig();
     const answer = deferred<boolean>();
-    ending.ios.sources = [quick("seed", 3), quick("other", 2, { model: "iPhone 16" })];
-    ending.ios.needsSeedMake = () => answer.promise;
+    ending.android.sources = [
+      quick("pixel-seed", 3, { model: "Pixel 9", osVersion: "36" }),
+      quick("other-seed", 2, { model: "Pixel 8", osVersion: "36" }),
+    ];
+    ending.android.needsSeedMake = () => answer.promise;
+    const firstEnds = deferred<void>();
     let first = true;
-    ending.ios.settleSeed = (sourceId, signal) => {
+    ending.android.settleSeed = async (sourceId, signal) => {
       if (!first) return abortable(signal);
       first = false;
-      ending.ios.sources = ending.ios.sources.filter((source) => source.id !== sourceId);
-      return Promise.resolve(settledResult(sourceId));
+      await firstEnds.promise;
+      ending.android.sources = ending.android.sources.filter((source) => source.id !== sourceId);
+      return settledResult(sourceId);
     };
     await ending.started();
-    await ending.advance(5 * minute);
-    ending.settler.leaseNeedsDevice(iphoneSpec);
-    await ending.advance(5 * minute);
+    await ending.advance(4 * minute);
+    await bootDevice(ending);
+    await ending.advance(minute);
+    ending.settler.leaseNeedsDevice(androidSpec);
+    firstEnds.resolve();
+    await flush();
     answer.resolve(true);
     await flush();
     expect(
-      ending.ios.settles.map((call) => call.signal.aborted),
+      ending.android.settles.map((call) => call.signal.aborted),
       "the settle that ended is not aborted, nor the next one",
     ).toEqual([false, false]);
 
