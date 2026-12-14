@@ -1,4 +1,4 @@
-import { createServer, type Server, type Socket } from "node:net";
+import { createServer, Socket as NetSocket, type Server, type Socket } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -94,6 +94,41 @@ describe("NodeTcpProbe.send", () => {
     await expect(new NodeTcpProbe().send(port, "ping", 50)).resolves.toBe("");
   });
 
+  it("delivers the payload to a listening peer when the process is held past the timeout before the connection opens (#2363)", async () => {
+    const received: string[] = [];
+    const port = await listen();
+    const peerClosed = new Promise<void>((resolve) => {
+      server?.on("connection", (socket) => {
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => received.push(chunk));
+        socket.on("error", () => undefined);
+        socket.on("close", () => resolve());
+      });
+    });
+
+    // why: a starved host runs no callback for longer than the timeout. Held from the check
+    // phase, as a daemon busy in an I/O callback is, the loop's next turn runs its timers before
+    // it polls the socket that the kernel has meanwhile connected.
+    const outcome = await new Promise<{ readonly reply: string } | { readonly error: string }>(
+      (resolve) => {
+        setImmediate(() => {
+          const sending = new NodeTcpProbe().send(port, "0012host:emulator:5589", 50);
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+          sending.then(
+            (reply) => resolve({ reply }),
+            (error: unknown) => resolve({ error: String(error) }),
+          );
+        });
+      },
+    );
+    await peerClosed;
+
+    expect({ outcome, received }).toEqual({
+      outcome: { reply: "" },
+      received: ["0012host:emulator:5589"],
+    });
+  });
+
   it("rejects when there was no peer to send to", async () => {
     const port = await listen();
     await close();
@@ -101,5 +136,61 @@ describe("NodeTcpProbe.send", () => {
     // why: A refused connection must not read like a server that answered nothing: the caller
     // decides what to do about a failed registration, and cannot if both look identical.
     await expect(new NodeTcpProbe().send(port, "ping", 50)).rejects.toThrow();
+  });
+
+  // why: a connect held open cannot be made with a real loopback socket, so these two claims
+  // are read from a socket the test drives by hand: what `send` arms and when it settles.
+  describe("on a socket held before it opens", () => {
+    class HeldSocket extends NetSocket {
+      readonly timeouts: number[] = [];
+      readonly writes: string[] = [];
+
+      override setTimeout(ms: number): this {
+        this.timeouts.push(ms);
+        return this;
+      }
+
+      override write(data: string): boolean {
+        this.writes.push(data);
+        return true;
+      }
+    }
+
+    function probeOver(socket: HeldSocket): NodeTcpProbe {
+      return new NodeTcpProbe({ connect: () => socket, connectTimeoutMs: 7_000 });
+    }
+
+    it("arms the silence timeout and writes the payload only once the connection opens", async () => {
+      const socket = new HeldSocket();
+      const sending = probeOver(socket).send(4242, "0012host:emulator:5589", 50);
+
+      expect({ timeouts: socket.timeouts, writes: socket.writes }).toEqual({
+        timeouts: [7_000],
+        writes: [],
+      });
+
+      socket.emit("connect");
+      socket.emit("data", "OKAY");
+      socket.emit("timeout");
+
+      await expect(sending).resolves.toBe("OKAY");
+      expect({ timeouts: socket.timeouts, writes: socket.writes }).toEqual({
+        timeouts: [7_000, 50],
+        writes: ["0012host:emulator:5589"],
+      });
+    });
+
+    it("rejects, rather than resolving empty, when the connection is not open within the connect limit", async () => {
+      const socket = new HeldSocket();
+      const sending = probeOver(socket).send(4242, "0012host:emulator:5589", 50);
+
+      socket.emit("timeout");
+
+      await expect(sending).rejects.toThrow("connect to 127.0.0.1:4242 timed out");
+      expect({ destroyed: socket.destroyed, writes: socket.writes }).toEqual({
+        destroyed: true,
+        writes: [],
+      });
+    });
   });
 });
