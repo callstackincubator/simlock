@@ -42,6 +42,11 @@ export interface VirtualSpec {
    */
   readonly imageTag?: string;
   /**
+   * why: the Android backend that made this device (`avd` for every one today), part of spec
+   * identity so devices of two backends never share a pool; absent on iOS.
+   */
+  readonly backend?: string;
+  /**
    * why: the baseline version this device was copied from (ADR 0061 §5): part of spec identity, so
    * a plain request never gets a copy and a request for a baseline never gets another's. Absent on
    * a device not made from a baseline.
@@ -65,6 +70,7 @@ export interface PhysicalSpec {
   readonly class: PhysicalClass;
   readonly mode?: undefined;
   readonly imageTag?: undefined;
+  readonly backend?: undefined;
   readonly baseline?: undefined;
 }
 
