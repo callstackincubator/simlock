@@ -156,6 +156,10 @@ export function cliBackground(
     });
   });
   const exit = (): Promise<CliResult> => exited;
+  const timedOut = (timeout: number, awaited: string): Error =>
+    new Error(
+      `simlock ${args.join(" ")} timed out after ${timeout}ms waiting for ${awaited}; stdout: ${stdout.trim() || "(empty)"}; stderr: ${stderr.trim() || "(empty)"}`,
+    );
 
   return {
     pid: child.pid,
@@ -166,7 +170,7 @@ export function cliBackground(
       if (exitedWithoutLine !== undefined) throw exitedWithoutLine;
       return new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => {
-          reject(new Error(`Timed out after ${timeout}ms waiting for first stdout line`));
+          reject(timedOut(timeout, "first stdout line"));
         }, timeout);
         stdoutWaiters.push({
           resolve(line) {
@@ -185,10 +189,7 @@ export function cliBackground(
       return Promise.race([
         exit(),
         new Promise<CliResult>((_resolve, reject) => {
-          setTimeout(
-            () => reject(new Error(`Timed out after ${timeout}ms waiting for exit`)),
-            timeout,
-          );
+          setTimeout(() => reject(timedOut(timeout, "exit")), timeout);
         }),
       ]);
     },
