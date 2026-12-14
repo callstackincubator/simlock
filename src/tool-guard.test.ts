@@ -669,8 +669,9 @@ describe("tool-guard.mjs", () => {
       "only the orchestrator marks a PR ready",
     );
     expect(
-      bash(`gh pr create --draft --head bug/5-repro --body-file ${body}`, "a1", "bug-triager")
-        .stderr,
+      bash(`gh pr create --draft --head bug/5-repro --body-file ${body}`, "a1", "bug-triager", {
+        cwd: checkout("task/1"),
+      }).stderr,
     ).toContain("opens no pull request");
     expect(
       bash(`gh pr create --draft --body-file ${body}`, "a1", "bug-triager", {
