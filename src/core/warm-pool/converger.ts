@@ -12,6 +12,7 @@ import type { MemoryPressureReader } from "../core-ports.js";
 import type { DeviceOperationClaims } from "../device-operation-claims.js";
 import type { DeviceProvisioner } from "../device-provisioner.js";
 import {
+  AVD_BACKEND,
   type DeviceMode,
   type VirtualDevice,
   type VirtualSpec,
@@ -300,6 +301,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
+      ...(current.platform === "android" ? { backend: AVD_BACKEND } : {}),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },

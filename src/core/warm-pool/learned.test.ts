@@ -174,10 +174,11 @@ describe("LearnedKinds", () => {
   });
 
   it("forgetMatching forgets every kind of the model on its platform, narrowed by the OS, mode and image tag given, and answers them", async () => {
-    const pixel36 = spec("Pixel", { osVersion: "36", platform: "android" });
-    const pixel35 = spec("Pixel", { osVersion: "35", platform: "android" });
-    const tagged = spec("Pixel", { imageTag: "google_apis", osVersion: "35", platform: "android" });
-    const slim = spec("Pixel", { mode: "slim", osVersion: "36", platform: "android" });
+    const avd = { backend: "avd", platform: "android" } as const;
+    const pixel36 = spec("Pixel", { osVersion: "36", ...avd });
+    const pixel35 = spec("Pixel", { osVersion: "35", ...avd });
+    const tagged = spec("Pixel", { imageTag: "google_apis", osVersion: "35", ...avd });
+    const slim = spec("Pixel", { mode: "slim", osVersion: "36", ...avd });
     const fill = async () => {
       const opened = await open();
       opened.kinds.learn(pixel36, "a", T0);
