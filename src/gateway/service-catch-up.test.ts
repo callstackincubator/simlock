@@ -47,6 +47,7 @@ type Hold = "subscribe-answer" | "cursor-read" | "late-subscribe-answer";
 /** why: a connect with a cursor at `evt_1` whose pushes arrive while the catch-up has not started: before the subscribe answer, before the cursor answer, or after the subscribe's 10 s deadline. */
 async function connectWithHeldPushes(options: {
   readonly hold: Hold;
+  readonly logger?: RecordingLogger;
   readonly log: readonly EventEnvelope[];
   readonly pushes: readonly EventEnvelope[];
 }) {
@@ -56,6 +57,7 @@ async function connectWithHeldPushes(options: {
     openCursor = resolve;
   });
   const harness = fleet({
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
     relayCursors: {
       read: async (workerId) => {
         if (options.hold === "cursor-read") await cursorGate;
@@ -82,6 +84,8 @@ async function connectWithHeldPushes(options: {
   const ids = () =>
     harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id);
   await vi.waitFor(() => expect(ids()).toContain(last));
+  if (options.logger !== undefined)
+    await vi.waitFor(() => expect(options.logger?.warnings).not.toEqual([]));
   await harness.service.stop();
   return { ids: ids(), worker };
 }
@@ -173,6 +177,29 @@ describe("GatewayService catch-up of a worker's missed events", () => {
       pushes: [workerEvent(3), workerEvent(5)],
     });
     expect(alsoCaughtUp.ids).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
+
+    const limit = 20_000;
+    const flood = numbered(1_000, 1_000 + limit + 1);
+    const logger = new RecordingLogger();
+    const overflowed = await connectWithHeldPushes({
+      hold: "subscribe-answer",
+      log: numbered(1, 4),
+      logger,
+      pushes: flood,
+    });
+    expect(overflowed.ids).toEqual(flood.map((push) => push.id));
+    expect(logger.warnings).toEqual([
+      {
+        fields: {
+          caughtUp: 0,
+          message: `a worker pushed more than ${limit} events before the catch-up ended`,
+          reason: "failed",
+          workerId: "wrk_1",
+        },
+        message:
+          "Could not catch up every event a worker emitted while away; earlier ones are lost",
+      },
+    ]);
   });
 
   it("a push that arrives while the catch-up pages follows every caught-up event, and a refused subscribe relays the held push with no catch-up", async () => {
@@ -328,6 +355,24 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     expect(withReleases.filter((call) => call === "status.get")).toHaveLength(
       plain.filter((call) => call === "status.get").length,
     );
+
+    const ticking = fleet({
+      refreshIntervalMs: 3_000,
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await ticking.service.start();
+    const hung = new ScriptedWorkerClient();
+    hung.replayLog.push(...numbered(1, 1_000));
+    hung.hangReplayAt = 2;
+    await ticking.join("wrk_1", hung);
+    await vi.waitFor(() => expect(hung.replayRequests).toHaveLength(2));
+    const statusReads = () => hung.calls.filter((call) => call === "status.get").length;
+    const before = statusReads();
+    ticking.clock.advance(3_000);
+    expect(statusReads()).toBe(before);
+    ticking.clock.advance(WORKER_CALL_TIMEOUT_MS);
+    await vi.waitFor(() => expect(hung.calls).toContain("list.get:devices"));
+    await ticking.service.stop();
   });
 
   it("owner-routed pushes follow a caught-up lease end or crash notice for a lease the index holds, and none for a local lease or an index without it", async () => {
@@ -530,5 +575,22 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     await closing;
     await new Promise((resolve) => setImmediate(resolve));
     expect(third.events.filter((event) => event.event === "queue.changed")).toEqual([]);
+
+    const logger = new RecordingLogger();
+    const fourth = fleet({
+      logger,
+      relayCursors: memoryRelayCursors({ wrk_4: { id: "evt_1", timestamp: 10 } }),
+    });
+    await fourth.service.start();
+    const pending = new ScriptedWorkerClient();
+    pending.replayLog.push(...numbered(1, 3));
+    pending.hangReplayAt = 1;
+    await fourth.join("wrk_4", pending);
+    await vi.waitFor(() => expect(pending.replayRequests).toHaveLength(1));
+    const closingFourth = fourth.service.stop();
+    fourth.clock.advance(WORKER_CALL_TIMEOUT_MS);
+    await closingFourth;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(logger.warnings).toEqual([]);
   });
 });

@@ -59,12 +59,16 @@ class RecordingErrors extends NoopLogger {
 function historyOver(
   dataDirectory: string,
   projections: readonly HistoryProjectionDefinition[] = [],
+  limits: { readonly now: number; readonly retention: number } = {
+    now: 1_000,
+    retention: Number.MAX_SAFE_INTEGER,
+  },
 ) {
   const bus = new EventBus(new FakeClock(1_000));
   const history = createEventHistory({
     bus,
-    clock: new FakeClock(1_000),
-    config: { maxBytes: Number.MAX_SAFE_INTEGER, retention: Number.MAX_SAFE_INTEGER },
+    clock: new FakeClock(limits.now),
+    config: { maxBytes: Number.MAX_SAFE_INTEGER, retention: limits.retention },
     dataDirectory,
     filesystem: new NodeFilesystem(),
     logger: new NoopLogger(),
@@ -150,9 +154,38 @@ describe("the relay cursor stores", () => {
 
     await rig.history.stop();
     expect(await historyRelayCursor(rig.history)("wrk_1")).toBeUndefined();
+
+    const answersAtOnce = async (pending: Promise<unknown>) =>
+      Promise.race([
+        pending.then(() => "answered"),
+        new Promise<string>((resolve) => setImmediate(() => resolve("waiting"))),
+      ]);
+    const stoppedFirst = historyOver(await directory());
+    const beforeStop = historyRelayCursor(stoppedFirst.history)("wrk_1");
+    await stoppedFirst.history.stop();
+    expect(await answersAtOnce(beforeStop)).toBe("answered");
+    expect(await beforeStop).toBeUndefined();
+
+    const refusedDirectory = await directory();
+    const versioned = (version: number): HistoryProjectionDefinition => ({
+      check: () => true,
+      create: () => ({ apply: () => undefined, prune: () => undefined, rebuild: () => undefined }),
+      migrations: [],
+      name: "versioned",
+      version,
+    });
+    const written = historyOver(refusedDirectory, [versioned(1)]);
+    await written.history.start();
+    await written.history.stop();
+    const refused = historyOver(refusedDirectory, [versioned(0)]);
+    const refusedStart = refused.history.start();
+    const refusedFallback = historyRelayCursor(refused.history)("wrk_1");
+    await expect(refusedStart).rejects.toThrow();
+    expect(await answersAtOnce(refusedFallback)).toBe("answered");
+    expect(await refusedFallback).toBeUndefined();
   });
 
-  it("a cursor row outlives a reopen, is written only while the history writes, and a failed read or write logs one error and leaves the relay going", async () => {
+  it("a cursor row outlives a reopen and a history prune, is written only while the history writes, and a failed read or write logs one error and leaves the relay going", async () => {
     const dataDirectory = await directory();
     let writing = true;
     const first = await stateDatabase(dataDirectory);
@@ -206,5 +239,22 @@ describe("the relay cursor stores", () => {
     expect(logger.errors).toHaveLength(4);
     const last = stateRelayCursors({ database: reopened.database, historyWriting: () => true });
     expect(await last.read("wrk_2")).toEqual({ id: "evt_5", timestamp: 50 });
+
+    const prunedDirectory = await directory();
+    const pruned = historyOver(prunedDirectory, [], { now: 1_000_000, retention: 100 });
+    const prunedState = await stateDatabase(prunedDirectory);
+    pruned.relay("wrk_1", "queue.changed", 1);
+    stateRelayCursors({ database: prunedState.database, historyWriting: () => true }).record(
+      "wrk_1",
+      { id: "evt_1", timestamp: 10 },
+    );
+    await pruned.history.start();
+    expect(await historyRelayCursor(pruned.history)("wrk_1")).toBeUndefined();
+    const afterPrune = stateRelayCursors({
+      database: prunedState.database,
+      fallback: historyRelayCursor(pruned.history),
+      historyWriting: () => true,
+    });
+    expect(await afterPrune.read("wrk_1")).toEqual({ id: "evt_1", timestamp: 10 });
   });
 });

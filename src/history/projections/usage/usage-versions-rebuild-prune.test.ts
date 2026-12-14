@@ -295,6 +295,12 @@ describe("usage projection: rebuild", () => {
           "leasesHeld",
         )?.peak,
       ).toBe(0);
+      expect(
+        figure(
+          seen.star.find((b) => b.start === T0 + 5 * MIN),
+          "leasesHeld",
+        )?.peak,
+      ).toBe(0);
       expect(minute(seen.star).filter((m) => m > 1 && m < 5)).toEqual(restart ? [] : [2, 3, 4]);
       await live.history.stop();
       await breakMinuteTable(live.path);

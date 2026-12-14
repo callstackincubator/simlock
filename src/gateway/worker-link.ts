@@ -132,6 +132,10 @@ export class WorkerLink {
   #closed = false;
   /** why: ADR 0109 §3: live pushes since the subscribe was sent, until the catch-up ends; `undefined` once it has. */
   #held: RelayedEnvelope[] | undefined;
+  /** why: ADR 0109 §3: set when the held pushes passed `HELD_PUSH_LIMIT` and the hold ended early, so the catch-up in flight republishes nothing more. */
+  #holdOverflowed = false;
+  /** why: ADR 0109 §3: open while a catch-up runs; a refresh asked meanwhile waits for it, so a snapshot never reads a lease the catch-up is about to end. */
+  #catchUpGate: Promise<void> | undefined;
   #refreshing = false;
   #queuedRefresh: QueuedRefresh | undefined;
   /** why: P1/C-1: consecutive `status.get` timeouts, reset to 0 the instant any `status.get` answers
@@ -252,9 +256,16 @@ export class WorkerLink {
     // two calls. It costs one extra `status.get` per connect, which is the cheapest call the
     // worker has.
     this.#held = [];
+    this.#holdOverflowed = false;
     const subscription = client.subscribeEvents((push) => {
       if (this.#held === undefined) this.#onWorkerEvent(push.event);
-      else this.#held.push(push.event);
+      else if (this.#held.length < HELD_PUSH_LIMIT) this.#held.push(push.event);
+      else {
+        // why: ADR 0109 §3: a worker that keeps pushing and never answers must not grow this list without bound; past the limit the hold ends and every push goes out in arrival order.
+        this.#holdOverflowed = true;
+        this.#releaseHeld(new Set());
+        if (!this.#superseded()) this.#onWorkerEvent(push.event);
+      }
     });
     let subscribed = false;
     try {
@@ -300,7 +311,16 @@ export class WorkerLink {
 
   /** why: ADR 0109 §3: the pushes held since the subscribe go out after the catch-up, so a newer fact never lands before an older one. */
   async #catchUpAndRelease(client: GatewayWorkerClient): Promise<void> {
-    this.#releaseHeld(await this.#catchUp(client));
+    let open!: () => void;
+    this.#catchUpGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    try {
+      this.#releaseHeld(await this.#catchUp(client));
+    } finally {
+      this.#catchUpGate = undefined;
+      open();
+    }
   }
 
   #releaseHeld(caughtUp: ReadonlySet<string>): void {
@@ -321,14 +341,26 @@ export class WorkerLink {
     const cursor = await this.options.relayCursors?.read(this.workerId);
     if (cursor === undefined) return new Set();
     const { caughtUp, gap } = await this.#pageBack(client, cursor);
+    if (this.#superseded()) return new Set();
+    if (this.#holdOverflowed) return this.#stopForOverflow([]);
     for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
       // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
       if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
       if (this.#superseded()) return new Set();
+      if (this.#holdOverflowed) return this.#stopForOverflow(caughtUp.slice(0, from));
       for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
     }
     this.#logCatchUp(caughtUp.length, gap);
     return new Set(caughtUp.map((envelope) => envelope.id));
+  }
+
+  /** why: the hold ended early, so the pushes already went out; the catch-up stops where it is and says it left a gap. */
+  #stopForOverflow(republished: readonly RelayedEnvelope[]): ReadonlySet<string> {
+    this.#logCatchUp(republished.length, {
+      reason: "failed",
+      failure: new Error(HELD_PUSH_LIMIT_MESSAGE),
+    });
+    return new Set(republished.map((envelope) => envelope.id));
   }
 
   /** why: pages the worker's history newest first until a page holds the cursor, and answers what came after it, oldest first, with why it stopped early when it did. */
@@ -339,6 +371,7 @@ export class WorkerLink {
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
     for (let calls = 0; ; calls += 1) {
+      if (this.#holdOverflowed || this.#superseded()) return { caughtUp: [] };
       if (calls === CATCH_UP_MAX_PAGES)
         return { caughtUp: missed.flat(), gap: { reason: "page-cap" } };
       let page: readonly RelayedEnvelope[];
@@ -394,6 +427,7 @@ export class WorkerLink {
    * queued follow-up waits for that follow-up, not for the one already in flight. Never rejects.
    */
   async refresh(options: RefreshOptions = {}): Promise<void> {
+    if (this.#catchUpGate !== undefined) await this.#catchUpGate;
     const client = this.#client;
     if (client === undefined || this.#closed) return;
     if (this.#incompatible) return this.#queryUpdate(client);
@@ -763,6 +797,11 @@ const CATCH_UP_BATCH = 100;
 
 /** why: the most one `events.replay` answers (`eventsPageQuery`'s bound). */
 const CATCH_UP_PAGE_LIMIT = 500;
+
+/** why: ADR 0109 §3: as many pushes as one catch-up can return (`CATCH_UP_MAX_PAGES` pages of `CATCH_UP_PAGE_LIMIT`); the push after that ends the hold. */
+const HELD_PUSH_LIMIT = CATCH_UP_MAX_PAGES * CATCH_UP_PAGE_LIMIT;
+
+const HELD_PUSH_LIMIT_MESSAGE = `a worker pushed more than ${HELD_PUSH_LIMIT} events before the catch-up ended`;
 
 interface RefreshOptions {
   readonly includeCatalog?: boolean;
