@@ -228,7 +228,7 @@ export class Seeds {
       const sizeBytes = await this.#sizeOf(cloneUdid);
       this.#sources.markReady(sourceId, sizeBytes, record);
       // why: ADR 0076: the lease is destroyed next, and `simctl delete` leaves its log folder behind for the baseline's copies to inherit.
-      await this.#deleteLogFolder(data.udid);
+      await this.deleteLogFolder(data.udid);
       return { sourceId, ...(sizeBytes === undefined ? {} : { sizeBytes }) };
     } catch (error: unknown) {
       const clone = cloneUdid;
@@ -886,8 +886,9 @@ export class Seeds {
   async #deleteSeedSimulator(udid: string): Promise<void> {
     await this.#simctl.bestEffortShutdown(udid, this.#sourcesSet);
     await this.#deleteIn(udid, this.#sourcesSet);
-    // why: the overrides folder lives outside the device set, so `simctl delete` leaves it; a failed delete throws before this and keeps it.
+    // why: the overrides and log folders live outside the device set, so `simctl delete` leaves them; a failed delete throws before this and keeps them.
     await this.#slimBoot.removeOverrides(udid);
+    await this.deleteLogFolder(udid);
   }
 
   /** why: ADR 0076 §1: the throwaway lives in the device set and is deleted only through the `making` row that names it (ADR 0001 §6), with its log folder, which `simctl delete` leaves behind. */
@@ -895,11 +896,13 @@ export class Seeds {
     if (shutdownFirst) await this.#simctl.bestEffortShutdown(udid);
     await this.#deleteIn(udid, undefined);
     if (!this.#ownsDeviceSet) await this.#deviceHub.removePasteboardPreference(udid);
-    await this.#deleteLogFolder(udid);
+    await this.deleteLogFolder(udid);
   }
 
-  async #deleteLogFolder(udid: string): Promise<void> {
-    if (this.#logsRoot === undefined) return;
+  /** why: `simctl delete` leaves the simulator's CoreSimulator log folder behind, so every deletion removes it; a failed removal is logged and never fails a delete that already succeeded. */
+  async deleteLogFolder(udid: string): Promise<void> {
+    // why: safety: the UDID is joined onto the logs root and deleted, so a value that is not a UDID (an empty one names the root itself, `../..` its grandparent) removes nothing.
+    if (this.#logsRoot === undefined || !UDID_PATTERN.test(udid)) return;
     const path = join(this.#logsRoot, udid);
     try {
       await this.#filesystem.rm(path);

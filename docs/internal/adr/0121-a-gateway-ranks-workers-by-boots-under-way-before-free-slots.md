@@ -24,8 +24,10 @@ slim leases at once, granted the first after 5.7 s and the last after
 33.1 s.
 
 A worker already reports what is needed: `capacity.global.reserved` on its
-status counts each creation and boot under way, from the moment the worker
-takes the slot until the device is ready or has failed.
+status counts each creation and boot under way that holds a reservation, from
+the moment the worker takes the slot until the device is ready or has failed.
+A reboot of a ready, unleased device holds none, so it is not counted
+(`src/leasing/acquisition-planner.ts:186`).
 
 The gateway reads that figure from a view that can be seconds old. Four
 requests that arrive together at a gateway with two equal idle workers all
