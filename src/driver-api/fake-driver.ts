@@ -134,6 +134,8 @@ export interface FakeDriverOptions {
     context?: PassthroughContext,
   ) => PassthroughCommand;
   readonly platform: Platform;
+  /** why: the backend an Android fake's resolved specs name, as the real driver's does. */
+  readonly backend?: string;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
@@ -175,6 +177,7 @@ export class FakeDriver implements Driver {
   readonly #estimateMs: FakeDriverOptions["estimateMs"];
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
+  readonly #backend: string | undefined;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -226,6 +229,7 @@ export class FakeDriver implements Driver {
     this.#clock = options.clock;
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
+    this.#backend = options.backend;
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
@@ -327,6 +331,7 @@ export class FakeDriver implements Driver {
       osVersion,
       physical: false,
       platform: this.platform,
+      ...(this.#backend === undefined ? {} : { backend: this.#backend }),
       ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
       ...(request.mode === "slim" && this.#slimmableOsVersions.has(osVersion)
         ? { mode: "slim" as const }
