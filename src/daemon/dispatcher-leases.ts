@@ -226,11 +226,7 @@ function requireBaselineBackend(
     readonly requires?: readonly string[] | undefined;
   },
 ): void {
-  if (input.baseline === undefined) return;
-  const current = options.baselines?.current(input.baseline);
-  if (current === undefined || current.platform !== input.platform) return;
-  if (!options.catalog.hasBackends(input.platform)) return;
-  const backend = current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);
+  const backend = baselineBackendOf(options, input);
   if (backend === undefined) return;
   const running = options.catalog.backends(input.platform);
   const others = (input.requires ?? []).filter(
@@ -247,4 +243,17 @@ function requireBaselineBackend(
   throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${backend}`, {
     capabilities: [backend],
   });
+}
+
+/** why: the backend a named baseline was saved on, none when the request names no baseline, the baseline is another platform's, or the platform has no backend concept. */
+function baselineBackendOf(
+  options: DispatcherOptions,
+  input: { readonly baseline?: string | undefined; readonly platform: Platform },
+): string | undefined {
+  const current =
+    input.baseline === undefined ? undefined : options.baselines?.current(input.baseline);
+  if (current?.platform !== input.platform || !options.catalog.hasBackends(input.platform)) {
+    return undefined;
+  }
+  return current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);
 }
