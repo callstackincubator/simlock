@@ -341,11 +341,17 @@ export class FakeDriver implements Driver {
       osVersion,
       physical: false,
       platform: this.platform,
-      ...(this.#backend === undefined ? {} : { backend: this.#backend }),
-      ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
+      ...this.#taggedFields(request),
       ...(request.mode === "slim" && this.#slimmableOsVersions.has(osVersion)
         ? { mode: "slim" as const }
         : {}),
+    };
+  }
+
+  #taggedFields(request: ExactDeviceRequest): Pick<VirtualSpec, "backend" | "imageTag"> {
+    return {
+      ...(this.#backend === undefined ? {} : { backend: this.#backend }),
+      ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
     };
   }
 
