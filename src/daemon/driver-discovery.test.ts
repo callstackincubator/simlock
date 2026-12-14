@@ -402,6 +402,11 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       expect(backendsOf(found.driver), name).toEqual(running);
       expect(found.driver?.deviceRoot, name).toBe(ANDROID_ROOT);
       expect(found.rejected, name).toEqual(rejected);
+      for (const id of running) {
+        expect(found.driver!.backendTakesImageTags!(id), `${name}: ${id} takes image tags`).toBe(
+          id === "avd",
+        );
+      }
       expect((await found.driver!.listManaged()).unreadableBackends, name).toEqual(
         expect.arrayContaining(rejected.map((rejection) => rejection.backend)),
       );
