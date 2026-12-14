@@ -460,3 +460,117 @@ describe("the warm-then-free policy for a physical request", () => {
     );
   });
 });
+
+describe("the boots-under-way rank of the warm-then-free policy", () => {
+  const policy = createRoutingPolicy("warm-then-free");
+  const ANDROID = {
+    physical: false,
+    model: "Pixel 9",
+    osVersion: "35",
+    platform: "android" as const,
+  };
+
+  interface Spec {
+    readonly slots: number;
+    readonly booting?: number;
+    readonly leased?: number;
+    /** why: boots a worker reports on the other platform: only `global.reserved` holds them. */
+    readonly elsewhere?: number;
+  }
+
+  function worker(id: string, spec: Spec, platform: "ios" | "android" = "ios"): WorkerView {
+    const base = statusFixture().capacity;
+    const booting = spec.booting ?? 0;
+    const leased = spec.leased ?? 0;
+    return view(id, {
+      capacity: {
+        ...base,
+        global: {
+          ...base.global,
+          maxRunning: spec.slots,
+          reserved: booting + (spec.elsewhere ?? 0),
+          running: leased,
+        },
+        [platform]: {
+          ...base[platform],
+          maxRunning: spec.slots,
+          reserved: booting,
+          running: leased,
+        },
+      },
+      catalog:
+        platform === "ios"
+          ? view(id).catalog
+          : catalogFixture([{ models: ["Pixel 9"], platform: "android", runtimes: ["35"] }])
+              .platforms,
+    });
+  }
+
+  it("picks the worker with the fewest boots under way whatever its free slots, then the fewest unanswered requests, then the most free slots, then the first id", () => {
+    const rows: readonly {
+      readonly name: string;
+      readonly workers: readonly [WorkerView, WorkerView];
+      readonly request?: typeof REQUEST | typeof ANDROID;
+      readonly picked: string;
+      readonly stage: string;
+    }[] = [
+      {
+        name: "3 booting beside 3 leased at equal slots",
+        picked: "wrk_b",
+        stage: "boots-under-way",
+        workers: [
+          worker("wrk_a", { booting: 3, slots: 8 }),
+          worker("wrk_b", { leased: 3, slots: 8 }),
+        ],
+      },
+      {
+        name: "3 booting with more slots beside an idle worker with fewer",
+        picked: "wrk_b",
+        stage: "boots-under-way",
+        workers: [worker("wrk_a", { booting: 3, slots: 8 }), worker("wrk_b", { slots: 4 })],
+      },
+      {
+        name: "1 booting with 7 free beside 1 free",
+        picked: "wrk_b",
+        stage: "boots-under-way",
+        workers: [
+          worker("wrk_a", { booting: 1, slots: 8 }),
+          worker("wrk_b", { leased: 1, slots: 2 }),
+        ],
+      },
+      {
+        name: "equal boots, so the free slots decide",
+        picked: "wrk_a",
+        stage: "free-capacity",
+        workers: [
+          worker("wrk_a", { booting: 1, slots: 8 }),
+          worker("wrk_b", { booting: 1, slots: 4 }),
+        ],
+      },
+      {
+        name: "equal boots and slots, so the first id decides, whatever the order given",
+        picked: "wrk_a",
+        stage: "free-capacity",
+        workers: [worker("wrk_b", { slots: 4 }), worker("wrk_a", { slots: 4 })],
+      },
+      {
+        name: "an Android request, with the boots on iOS",
+        picked: "wrk_b",
+        request: ANDROID,
+        stage: "boots-under-way",
+        workers: [
+          worker("wrk_a", { elsewhere: 2, slots: 8 }, "android"),
+          worker("wrk_b", { slots: 4 }, "android"),
+        ],
+      },
+    ];
+
+    for (const row of rows) {
+      expect(policy.select(row.request ?? REQUEST, row.workers), row.name).toEqual({
+        reason: "free-capacity",
+        stage: row.stage,
+        workerId: row.picked,
+      });
+    }
+  });
+});
