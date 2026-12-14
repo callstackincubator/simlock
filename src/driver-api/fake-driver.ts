@@ -374,16 +374,7 @@ export class FakeDriver implements Driver {
     const backendFake = this.#backendFor(request.backend);
     if (backendFake !== undefined) return backendFake.resolveSpec(request);
     this.#assertMatchingPlatform(request.platform);
-    if (this.#servesNothing) throw new RuntimeMissingError(this.platform, "unserved");
-
-    if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
-      throw new UnknownModelError(this.platform, request.model);
-    }
-    this.#assertTaggedFits(request);
-    const unknownCategory = request.except?.find((name) => !this.#slimCategories?.has(name));
-    if (this.#slimCategories !== undefined && unknownCategory !== undefined) {
-      throw new BadDeviceRequestError(`unknown slim category "${unknownCategory}"`);
-    }
+    this.#assertResolvable(request);
 
     const osVersion =
       request.imageTag === undefined
@@ -407,6 +398,18 @@ export class FakeDriver implements Driver {
       ...(this.#backend === undefined ? {} : { backend: this.#backend }),
       ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
     };
+  }
+
+  #assertResolvable(request: ExactDeviceRequest): void {
+    if (this.#servesNothing) throw new RuntimeMissingError(this.platform, "unserved");
+    if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
+      throw new UnknownModelError(this.platform, request.model);
+    }
+    this.#assertTaggedFits(request);
+    const unknownCategory = request.except?.find((name) => !this.#slimCategories?.has(name));
+    if (this.#slimCategories !== undefined && unknownCategory !== undefined) {
+      throw new BadDeviceRequestError(`unknown slim category "${unknownCategory}"`);
+    }
   }
 
   #assertTaggedFits(request: ExactDeviceRequest): void {
