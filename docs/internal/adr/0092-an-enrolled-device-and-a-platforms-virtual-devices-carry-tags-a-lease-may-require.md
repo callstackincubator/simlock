@@ -1,6 +1,6 @@
 # 0092. An enrolled device and a platform's virtual devices carry tags a lease may require
 
-- **Status:** Accepted. §2 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): the virtual devices of one backend share tags, and each carries its backend's id.
+- **Status:** Accepted. §2 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): the virtual devices of one backend share tags, and each carries its backend's id. §3 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): a tag equal to a backend id names that backend.
 - **Date:** 2026-11-27
 - **Feature:** #1894 (request #1542). The names' bounds, the messages, the
   stored column and the operation's shape are in the feature's design

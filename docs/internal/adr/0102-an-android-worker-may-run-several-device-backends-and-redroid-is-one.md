@@ -7,7 +7,20 @@
   (`android.virtualDevices` is a boolean) and [ADR 0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) §2
   ("every virtual device of one platform has the same tags").
 - **Narrows:** [ADR 0019](0019-startup-ends-every-lease-whose-device-is-not-running.md) §2
-  (a backend, not only a platform, can be unreadable).
+  (for a backend that is not running, on a platform that is itself
+  readable, a lease is not ended).
+- **Narrows:** [ADR 0001](0001-simlock-owned-device-roots.md) §2 (root
+  membership as the proof of ownership) and [ADR 0061](0061-every-virtual-device-is-a-copy-of-a-source-and-a-baseline-is-a-named-source.md) §1
+  (a device is a copy of a source: on Redroid the image is the source).
+  It is an exception to safety rules 1 and 8, as [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) §2 is for a
+  durable mark, `purge-orphans` included; `docs/internal/agent-rules/safety.md`
+  gains the exception when the Redroid backend lands (#2051).
+- **Narrows:** [ADR 0010](0010-components-have-one-owner-in-the-core.md) §1 and §8 (a
+  component names a backend and an API level, and in-use counts match on
+  those), [ADR 0091](0091-an-operator-names-a-workers-tags-and-a-lease-may-require-them.md) §2 and
+  [ADR 0092](0092-an-enrolled-device-and-a-platforms-virtual-devices-carry-tags-a-lease-may-require.md) §3
+  (a tag equal to a backend id names that backend) and [ADR 0078](0078-an-android-worker-tries-its-default-image-tag-first-and-falls-back-to-none.md) §2
+  (its two attempts run inside one backend, not across them).
 - **Supersedes:** the draft ADR 0072 of closed PR #1497, which was never accepted.
 
 ## Context
@@ -52,9 +65,11 @@ config keys, read by the daemon and the CLI) and its code inside the
 driver. Core and leasing know a backend only as an opaque id on a spec, a
 record, a baseline and a catalog, never by name; the one id they write
 themselves is the platform definition's default backend, which the Android
-definition sets to `avd`. A component stays a platform and a version (ADR
-0010 §1): the driver chooses which backend's image a version means, and
-removal errs towards refusing (ADR 0010 §8). Adding a backend touches its
+definition sets to `avd`. A component names the backend and the API level it serves (ADR 0010 §1
+narrowed): `redroid` images are the components `redroid-<API level>`, and a
+component's in-use count, its removal's block on new devices and the
+provision claim match devices on that backend and level, never on the
+version string (ADR 0010 §8 narrowed). Adding a backend touches its
 own folder and one line in each list.
 
 ### 2. Phones belong to the platform
@@ -88,21 +103,19 @@ only while a record names it.
 
 A running backend's id is a tag that each of its devices carries. A lease
 that requires `redroid` or `avd` gets only that backend. A lease that
-names neither runs the spec resolver's two attempts of ADR 0078 §2
-over the backends in order: first the request as if it named the default
-image tag, with downloads off, backend by backend (a backend with no default
-tag runs the request as it came, downloads off); if every backend refuses it
-as a missing runtime, the request as it came, backend by backend, with the
-download it may ask for. The first backend that can make it takes it. A
+names neither goes through the backends in order: per backend,
+the whole resolution (ADR 0078 §2's default-tag attempt included) with
+downloads off; the first success takes it. Else the first backend whose
+failure is a missing component runs again with the lease's download setting.
+ADR 0078 §2's two attempts therefore run inside one backend, not across
+them. `android.defaultImageTag` belongs to `avd` only. A
 backend that is not running is not advertised, so a lease that requires it
 is refused at once. The contract gains no new lease field, and the gateway
 routes on the tags it already routes on, rereading a worker's catalog when
-one of its backends starts or stops. A worker tag an
-operator configured with a backend's id stays an ordinary worker tag (ADR
-0091 §2, ADR 0092 §3): it meets a `requires` for every device of the
-worker, whatever backend made it. Doctor warns when the worker does not run
-that backend, because a lease that requires the tag then gets a device of
-another one.
+one of its backends starts or stops. A configured worker tag or
+`android.virtualTags` entry equal to a backend id names that backend (ADR
+0091 §2 and ADR 0092 §3 narrowed for those ids): only that backend's devices
+carry it, and doctor warns when the worker does not run the backend.
 
 ### 6. One private adb server for every Android virtual backend
 
@@ -116,8 +129,7 @@ from them.
 ### 7. Redroid: the upstream image, the `docker` CLI, a fixed port
 
 - simlock pulls `redroid/redroid` images at run time, on the first lease
-  that needs one, as a component like an emulator system image (a platform and an API level,
-ADR 0010 §1). It never
+  that needs one, as the component `redroid-<API level>`, like an emulator system image. It never
   builds, ships or mirrors an image and never bundles kernel modules. The
   images hold GPL parts and Google's proprietary `libndk_translation`, so
   redistribution would carry obligations simlock cannot meet.
@@ -127,22 +139,22 @@ ADR 0010 §1). It never
   operator installs the engine and makes binder available in its kernel;
   doctor reports what is missing. A backend whose engine does not answer
   at start, or stops answering later, is not running and is retried every
-  30 s. It is unreadable meanwhile: its devices follow ADR 0019 §2's row for
-  an unreadable platform (their leases end, the devices wait in
-  `reclaiming` with no reclaim started), and a driver reports it apart from
-  a backend whose devices are gone.
-- A container runs `--privileged` and carries simlock's labels, which are
-  cosmetic. Its `/data` is a copy of a source (ADR 0061 §1: a data
-  directory made by one boot of the image and then stopped) bind-mounted from
-  a directory inside the backend's validly marked Simlock root (ADR 0001
-  §2). Ownership is that membership, never a label or a name (safety
-  rule 8). The engine must be able to mount the root: Colima shares the
-  home directory, and doctor reports a root it cannot see.
+  30 s. Its devices are unreadable meanwhile: their leases run to their TTL,
+  and a lease that ends waits with its device in `reclaiming`, which keeps
+  its state and its capacity slot until the backend starts again. Startup
+  ends none of those leases, ADR 0019 §2's "ended" notwithstanding, and the
+  driver reports the backend apart from one whose devices are gone.
+- A container runs `--privileged` and carries the label `simlock.instance`
+  naming this instance, with `simlock.backend`, `simlock.device` and
+  `simlock.port`. Ownership of a container is that label, never its name,
+  and there is no root: `/data` stays inside the container and nothing is
+  bind-mounted. Each lease gets a new container from the image, so the image
+  is the source (ADR 0061 §1 narrowed) and v1 has no seed or baseline on
+  Redroid. This is the exception to safety rules 1 and 8 named above.
 - simlock gives each device a fixed loopback port when it creates it, and
   every start reuses it, so a device keeps one adb serial for its life.
 - `--model` takes simlock's shipped Android profiles for screen size and
   density.
-- No baselines on Redroid in v1.
 
 ## Consequences
 
@@ -157,8 +169,8 @@ ADR 0010 §1). It never
   is not a v1 host.
 - An ADC backend can return later as another backend on the same seam.
 - A platform driver must report a backend it could not read apart from one
-  whose devices are gone, so ADR 0019 can treat the first as unreadable and
-  the second as absent.
+  whose devices are gone, so startup leaves the first alone and treats the
+  second as absent (ADR 0019 §2).
 
 ## Alternatives considered
 
