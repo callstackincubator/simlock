@@ -37,7 +37,7 @@ interface SeedEvent {
 interface AskFigures {
   askedAt?: number;
   answeredAfterMs?: number;
-  exitCode?: number;
+  exitCode?: number | null;
   errorCode?: string | undefined;
   load?: number | undefined;
   androidOs?: string | undefined;
