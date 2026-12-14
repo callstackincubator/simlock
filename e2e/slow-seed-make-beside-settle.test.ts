@@ -37,8 +37,8 @@ interface SeedEvent {
 interface AskFigures {
   askedAt?: number;
   grantedAfterMs?: number;
-  load?: number;
-  androidOs?: string;
+  load?: number | undefined;
+  androidOs?: string | undefined;
 }
 
 const seedEvents = async (env: TestEnv): Promise<readonly SeedEvent[]> =>
