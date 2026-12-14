@@ -79,4 +79,27 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     );
     expect(refused.map((event) => event.id)).toEqual(["evt_1", "evt_4"]);
   });
+
+  it("live pushes from the moment events.subscribe is sent until the catch-up ends are republished after it, in arrival order, without the ids it already republished", async () => {
+    const harness = fleet({
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 4));
+    const answer = worker.holdSubscribe();
+
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.subscribed).toBe(true));
+    worker.pushEvent(workerEvent(5));
+    answer();
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+
+    expect(
+      harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id),
+    ).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
+    expect(worker.replayRequests).toEqual([{ limit: 500 }]);
+
+    await harness.service.stop();
+  });
 });
