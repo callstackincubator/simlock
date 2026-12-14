@@ -2,7 +2,7 @@ import type { Platform } from "../driver-api/index.js";
 
 type Resume = (platform: Platform, backend: string) => void;
 
-/** why: a backend can start before `core.connect` has handed core its ports, so a start waits for the resume and runs once it is bound (ADR 0102 §4). */
+/** why: a backend can start before `core.connect` has handed core its ports, so a start waits for the resume and runs once it is bound (ADR 0102 §7). */
 export interface BackendStartSink {
   start(platform: Platform, backend: string): void;
   bind(resume: Resume): void;

@@ -586,7 +586,7 @@ export type DriverRejection =
   | DriverRefusal<"driver.adb-server-rejected">
   | DriverRefusal<"driver.sandbox-rejected">;
 
-/** why: ADR 0102 §4: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
+/** why: ADR 0102 §7: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
 export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
 
 /** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */

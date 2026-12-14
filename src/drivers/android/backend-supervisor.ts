@@ -29,7 +29,7 @@ function rejectionOf(id: string, error: BackendRejectedError): BackendRejection 
   };
 }
 
-/** why: ADR 0102 §4: a backend that cannot start costs only itself, and is tried again every 30 s; a running one is checked as often; each says why it is not running once per reason, and says when it starts. */
+/** why: ADR 0102 §7: a backend that cannot start costs only itself, and is tried again every 30 s; a running one is checked as often; each says why it is not running once per reason, and says when it starts. */
 export class BackendSupervisor {
   readonly #options: BackendSupervisorOptions;
   readonly #running = new Map<string, AndroidBackend>();

@@ -135,7 +135,7 @@ never enforce them only inside an individual rule or driver.
    it. Never treat a name, a prefix, or a serial-to-name attribution as
    evidence of ownership — a user can create a device with any name. A Redroid
    container is Simlock's because it carries this instance's `simlock.instance`
-   label, never because of its name ([ADR 0102](../adr/0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) §6). Under iOS
+   label, never because of its name ([ADR 0102](../adr/0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) §7). Under iOS
    `deviceSet: "default"` the proof is the device's durable mark naming this
    instance, not root membership (ADR 0048 §2). A
    physical device is Simlock's because an admin enrolled it, or the worker did under

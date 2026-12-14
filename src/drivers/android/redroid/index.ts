@@ -112,7 +112,7 @@ function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
 
-/** why: ADR 0102 §4: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
+/** why: ADR 0102 §7: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
 async function verifyEngine(docker: Docker): Promise<void> {
   let info;
   try {

@@ -114,9 +114,9 @@ export interface DriverDiscoveryContext {
   readonly androidVirtualDevices?: boolean | readonly string[];
   /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
   readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
-  /** why: how each backend id starts; production lists only `avd`, and a test names a backend of its own. */
+  /** why: how each backend id starts; production lists `avd` and `redroid` (`androidBackendFactories`), and a test names a backend of its own. */
   readonly androidBackendFactories?: readonly AndroidBackendFactory[];
-  /** why: ADR 0102 §4: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
+  /** why: ADR 0102 §7: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
   readonly backendStartSink?: BackendStartSink;
 }
 
@@ -472,7 +472,7 @@ export function listedAndroidBackends(
   return virtualDevices;
 }
 
-/** why: ADR 0102 §1 and §4: each listed backend starts in list order under a supervisor, so one that cannot start (or whose engine stops) costs only itself, is tried again every 30 s, and says when it starts again (`driver.backend-started` and the sink core resumes from). */
+/** why: ADR 0102 §1 and §7: each listed backend starts in list order under a supervisor, so one that cannot start (or whose engine stops) costs only itself, is tried again every 30 s, and says when it starts again (`driver.backend-started` and the sink core resumes from). */
 async function startAndroidBackends(
   phones: AndroidDriver,
   options: DriverDiscoveryContext,

@@ -1,4 +1,4 @@
-/** why: ADR 0102 §6: the repository simlock pulls at run time and ships none of. */
+/** why: ADR 0102 §7: the repository simlock pulls at run time and ships none of. */
 export const REDROID_REPOSITORY = "redroid/redroid";
 
 /** why: I9: the image of each API level simlock supports, by the tag the repository publishes. */

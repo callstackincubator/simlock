@@ -32,7 +32,7 @@ const avdBackend: AndroidBackendFactory = {
   startDrained: async (phones) => phones,
 };
 
-// why: ADR 0102 §6: a Redroid backend runs only while the operator's Docker engine answers as Linux; the platform driver's supervisor asks again every 30 s.
+// why: ADR 0102 §7: a Redroid backend runs only while the operator's Docker engine answers as Linux; the platform driver's supervisor asks again every 30 s.
 const redroidBackend: AndroidBackendFactory = {
   id: "redroid",
   saveRefusal: REDROID_SAVE_REFUSAL,

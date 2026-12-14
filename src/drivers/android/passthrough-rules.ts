@@ -262,7 +262,7 @@ function containsSequence(
   });
 }
 
-// why: The refusal text for the first REFUSED_ADB_SEQUENCES entry the arguments contain, or undefined when none is.
+// why: a Redroid device has no emulator console, so `emu` as the subcommand is refused whatever follows it.
 function refuseEmuConsole(args: readonly string[], refused: boolean): void {
   if (!refused) return;
   const walked = walkGlobals(args);
@@ -274,6 +274,7 @@ function refuseEmuConsole(args: readonly string[], refused: boolean): void {
   }
 }
 
+// why: The refusal text for the first REFUSED_ADB_SEQUENCES entry the arguments contain, or undefined when none is.
 function refusedSequenceMessage(args: readonly string[]): string | undefined {
   const refused = REFUSED_ADB_SEQUENCES.find((candidate) =>
     containsSequence(args, candidate.sequence, candidate.allowedNext),

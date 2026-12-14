@@ -40,7 +40,7 @@ export interface AndroidPlatformDriverOptions {
   /** why: serves every phone verb, and the platform-wide ones (root, components, seeds, tools). */
   readonly phones: Driver;
   readonly backends: readonly AndroidBackendEntry[];
-  /** why: the backends that start and stop with their engine (ADR 0102 §4): the ids that run are read from it at every call, beside `backends`. */
+  /** why: the backends that start and stop with their engine (ADR 0102 §7): the ids that run are read from it at every call, beside `backends`. */
   readonly supervisor?: BackendSupervisor;
   /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
   readonly notRunning?: readonly string[];
