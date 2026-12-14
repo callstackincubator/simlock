@@ -811,6 +811,11 @@ export class AndroidDriver implements Driver {
     return this.#deviceTable.listManaged();
   }
 
+  /** why: whether the SDK holds the emulator and the command-line tools: adb alone serves the phones, and the `avd` backend is then rejected. */
+  get sdkComplete(): boolean {
+    return true;
+  }
+
   /** why: the emulator is the one backend there is today. */
   backends(): readonly string[] {
     return [AVD_BACKEND];
@@ -1019,6 +1024,7 @@ export { androidPrerequisites } from "./prerequisites.js";
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
+export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
 export type {
   AndroidBackend,
   AndroidBackendEntry,

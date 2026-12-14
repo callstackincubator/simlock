@@ -21,6 +21,9 @@ export {
 } from "./device.js";
 export {
   BackendNotRunningError,
+  BackendRejectedError,
+  type BackendRejection,
+  type BackendRejectionReason,
   BadDeviceRequestError,
   BootTimeoutError,
   COMPONENT_REMOVAL_TIMEOUT_MS,

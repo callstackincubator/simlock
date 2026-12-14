@@ -1,3 +1,7 @@
+import { BackendRejectedError } from "../../driver-api/index.js";
+import { FakeDriver } from "../../driver-api/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import type { AndroidBackendFactory } from "./backends.js";
 export {
   ANDROID_SDK_ROOT,
   ANDROID_HOME_DIRECTORY,
@@ -74,3 +78,17 @@ export {
 } from "./test-emulator-host.js";
 
 export { locateSdk, withWindowsExtension, type AndroidSdkPaths } from "./sdk-paths.js";
+
+/** why: a backend `fake` for discovery tests: a factory that starts a `FakeDriver` answering for the id it is given, or rejects as a backend whose engine is not there. */
+export function fakeBackendFactory(
+  id: string,
+  options: { readonly rejectWith?: BackendRejectedError } = {},
+): AndroidBackendFactory {
+  return {
+    id,
+    start: async () => {
+      if (options.rejectWith !== undefined) throw options.rejectWith;
+      return new FakeDriver({ backend: id, clock: new FakeClock(), platform: "android" });
+    },
+  };
+}

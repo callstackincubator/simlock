@@ -1,0 +1,25 @@
+import { AVD_BACKEND, BackendRejectedError } from "../../driver-api/index.js";
+import type { AndroidBackend } from "./backend.js";
+import type { AndroidDriver } from "./index.js";
+
+/** why: ADR 0102 §1: one way to start a backend an operator may list, so the platform driver starts each listed id in order and a backend that cannot start costs only itself (it throws `BackendRejectedError`). */
+export interface AndroidBackendFactory {
+  readonly id: string;
+  start(phones: AndroidDriver): Promise<AndroidBackend>;
+}
+
+// why: the emulator backend is the phone part itself: one driver holds the adb server, the owned root and the emulators, and the SDK may hold adb and not the emulator.
+const avdBackend: AndroidBackendFactory = {
+  id: AVD_BACKEND,
+  start: async (phones) => {
+    if (!phones.sdkComplete) {
+      throw new BackendRejectedError(
+        "sdk-incomplete",
+        "the Android SDK lacks the emulator or the command-line tools",
+      );
+    }
+    return phones;
+  },
+};
+
+export const androidBackendFactories: readonly AndroidBackendFactory[] = [avdBackend];

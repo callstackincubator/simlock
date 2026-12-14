@@ -5,6 +5,7 @@ import { EventBus } from "../bus/index.js";
 import { type Config } from "../core/config/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
+  type BackendRejection,
   type DeviceDataTable,
   type Driver,
   type DriverRejection,
@@ -22,6 +23,7 @@ import {
   type AndroidDriverConfig,
   androidDeviceDataTable,
   androidPrerequisites,
+  type AndroidBackendFactory,
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
@@ -98,10 +100,16 @@ export interface DriverDiscoveryContext {
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidDriverConfig;
+  /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
+  readonly androidBackends?: readonly string[];
+  /** why: how each backend id starts; production lists only `avd`, and a test names a backend of its own. */
+  readonly androidBackendFactories?: readonly AndroidBackendFactory[];
 }
 
 export interface DriverDiscovery {
   readonly drivers: readonly Driver[];
+  /** why: each listed backend that did not start, once; the platform and its other backends run. */
+  readonly backendRejections: readonly BackendRejection[];
   readonly prerequisiteChecks: readonly PrerequisiteCheck[];
   readonly rejections: readonly DriverRejection[];
   /** why: nuke --delete-devices reaches the seeds and simulators of a set whose driver refused to start, so the operator need not switch the setting back first (#2118). */
@@ -146,6 +154,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     // refuse on its behalf.
     return {
       ...(await loadDriversModule(driversModule, options, logger)),
+      backendRejections: [],
       cleanupDrivers: [],
       rejections: [],
     };
@@ -164,6 +173,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
   if (android.driver !== undefined) drivers.push(android.driver);
   if (android.rejection !== undefined) rejections.push(android.rejection);
   return {
+    backendRejections: [],
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
       env: process.env,
@@ -472,7 +482,7 @@ async function loadDriversModule(
   modulePath: string,
   context: DriverDiscoveryContext,
   logger: Logger,
-): Promise<Omit<DriverDiscovery, "cleanupDrivers" | "rejections">> {
+): Promise<Omit<DriverDiscovery, "backendRejections" | "cleanupDrivers" | "rejections">> {
   logger.info("Substituting driver discovery via SIMLOCK_DRIVERS_MODULE", {
     module: modulePath,
   });

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
-import { binaries, installedImage } from "../drivers/android/testing.js";
+import { binaries, fakeBackendFactory, installedImage } from "../drivers/android/testing.js";
+import { androidBackendFactories } from "../drivers/android/index.js";
+import { BackendRejectedError, type Driver } from "../driver-api/index.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
@@ -321,6 +323,69 @@ describe("discoverDrivers on a host with an Android SDK", () => {
 
     expect(rejections).toEqual([]);
     expect(drivers.find((driver) => driver.platform === "android")?.deviceRoot).toBe(ANDROID_ROOT);
+  });
+
+  it("starts the Android platform driver with each listed backend in list order, skips one that cannot start with driver.backend-rejected once, and serves the phones whatever the list holds", async () => {
+    const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
+    const factories = [
+      fakeBackendFactory("fake"),
+      fakeBackendFactory("down", { rejectWith: down }),
+      ...androidBackendFactories,
+    ];
+    const start = async (
+      overrides: Parameters<typeof discoverAndroid>[3],
+      without: readonly (keyof typeof binaries)[] = [],
+    ) => {
+      const filesystem = await androidSdk(without);
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], overrides);
+      const driver = found.drivers.find((candidate) => candidate.platform === "android");
+      return { driver, rejected: found.backendRejections.map((rejection) => rejection.payload) };
+    };
+    const backendsOf = (driver: Driver | undefined): readonly string[] => {
+      if (driver?.backends === undefined) throw new Error("the platform driver lists no backends");
+      return driver.backends();
+    };
+    const cases = [
+      ["unset", {}, ["avd"], []],
+      ["true", { androidBackends: ["avd"] }, ["avd"], []],
+      ["false", { androidBackends: [] }, [], []],
+      ["two in order", { androidBackends: ["fake", "avd"] }, ["fake", "avd"], []],
+      ["order reversed", { androidBackends: ["avd", "fake"] }, ["avd", "fake"], []],
+      [
+        "one cannot start",
+        { androidBackends: ["down", "fake"] },
+        ["fake"],
+        [
+          {
+            backend: "down",
+            message: "the engine does not answer",
+            platform: "android",
+            reason: "engine-unreachable",
+          },
+        ],
+      ],
+    ] as const;
+
+    for (const [name, overrides, running, rejected] of cases) {
+      const found = await start({ ...overrides, androidBackendFactories: factories });
+      expect(backendsOf(found.driver), name).toEqual(running);
+      expect(found.driver?.deviceRoot, name).toBe(ANDROID_ROOT);
+      expect(found.rejected, name).toEqual(rejected);
+    }
+
+    const incomplete = await start({ androidBackends: ["avd"] }, ["emulator"]);
+    expect(incomplete.driver?.deviceRoot).toBe(ANDROID_ROOT);
+    expect(backendsOf(incomplete.driver)).toEqual([]);
+    expect(incomplete.rejected).toEqual([
+      expect.objectContaining({ backend: "avd", platform: "android", reason: "sdk-incomplete" }),
+    ]);
+
+    expect((await start({}, ["adb"])).driver).toBeUndefined();
   });
 
   it.each([
@@ -661,10 +726,13 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     }
   });
 
-  async function androidSdk(): Promise<MemoryFilesystem> {
+  async function androidSdk(
+    without: readonly (keyof typeof binaries)[] = [],
+  ): Promise<MemoryFilesystem> {
     const filesystem = new MemoryFilesystem();
     process.env.ANDROID_HOME = "/android-sdk";
-    for (const binary of Object.values(binaries)) {
+    for (const [name, binary] of Object.entries(binaries)) {
+      if (without.includes(name as keyof typeof binaries)) continue;
       await filesystem.mkdirp(binary.slice(0, binary.lastIndexOf("/")));
       await filesystem.writeFileAtomic(binary, "binary");
     }
@@ -678,6 +746,8 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     overrides: Partial<
       Pick<
         DriverDiscoveryContext,
+        | "androidBackends"
+        | "androidBackendFactories"
         | "androidConfig"
         | "clock"
         | "androidDefaultImageTag"
@@ -1096,6 +1166,7 @@ describe("discoverDrivers with SIMLOCK_DRIVERS_MODULE", () => {
     );
 
     await expect(discover(new MemoryLogSink())).resolves.toEqual({
+      backendRejections: [],
       cleanupDrivers: [],
       drivers: [],
       prerequisiteChecks: [],

@@ -584,6 +584,26 @@ export type DriverRejection =
   | DriverRefusal<"driver.adb-server-rejected">
   | DriverRefusal<"driver.sandbox-rejected">;
 
+/** why: ADR 0102 §4: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
+export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
+
+/** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
+export class BackendRejectedError extends Error {
+  constructor(
+    readonly reason: BackendRejectionReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "BackendRejectedError";
+  }
+}
+
+/** why: the fact of a listed backend that did not start, which the daemon emits as `driver.backend-rejected` once it serves; the platform itself is not rejected, so `doctor` does not name it unavailable. */
+export interface BackendRejection {
+  readonly event: "driver.backend-rejected";
+  readonly payload: EventMap["driver.backend-rejected"];
+}
+
 export type ComponentReceipt = Readonly<Record<string, string>>;
 
 export function sameReceipt(left: ComponentReceipt, right: ComponentReceipt): boolean {
