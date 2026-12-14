@@ -988,7 +988,8 @@ const REPORTED = "reported";
 // path may hold spaces (report-guard.mjs reads it the same way).
 function onDisk(reported) {
   const first = /^[`'"]?([^\s`'"]+)/.exec(reported)?.[1] ?? "";
-  return [first, reported].find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
+  const whole = reported.replace(/^[`'"]|[`'"]$/g, "");
+  return [first, whole].find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
 }
 // why: a check that found nothing may say `n/a` or `not written`, which names no file.
 const namesFile = (reported) => /^\S*(?:\.\w+|[\\/]\S*[\\/]\S*)(?:\s|[`'"]|$)/.test(reported);

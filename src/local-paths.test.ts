@@ -114,6 +114,9 @@ describe("local-paths.mjs", () => {
       "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
     for (const text of kept) expect(withoutLocalPaths(text, PROJECTS, OWN)).toBe(text);
+    const named =
+      "C:\\Users\\jane\\a C:/Users/jane/b /c/Users/jane/c \\\\box\\Users\\jane\\d file:///Users/jane/e";
+    expect(withoutLocalPaths(named, [], ["/Users/jane", "/tmp"])).toBe("a b c d e");
     const ci = "in /home/runner/work/a.ts, /home/runner.";
     expect(withoutLocalPaths(ci, PROJECTS, ["/home/runner", "/tmp"])).toBe("in a.ts, ~.");
     expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [], OWN)).toEqual({

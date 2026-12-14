@@ -28,6 +28,8 @@ const PATHS = mkdtempSync(join(tmpdir(), "deliver-step-findings-"));
 // why: the file a reviewer's report names, and the two copies the script keeps of such a file: the
 // folder's own name is what it stores, the path is what it prints.
 const REPORTED = join(PATHS, "findings.json");
+// why: the temporary folder may hold a space, and the script quotes such a path in a command.
+const cited = (path: string) => (/\s/.test(path) ? `"${path}"` : path);
 const STORE = join(PATHS, "deliver-step");
 const KEPT = join(STORE, "9-findings.json").replaceAll("\\", "/");
 mkdirSync(STORE);
@@ -466,7 +468,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         .split("\n")
         .slice(2),
     ).toEqual([
-      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${KEPT.replace("/9-", "/8-")} --round 1:${sha(1)} --skipped code,claims`,
+      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${cited(KEPT.replace("/9-", "/8-"))} --round 1:${sha(1)} --skipped code,claims`,
       "3. gh pr ready 8",
       "4. the PR waits in its feature's stack: no gate",
     ]);
@@ -910,7 +912,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       [
         "finish:",
         "1. tick every Done when line in the PR body",
-        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings ${KEPT} --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
+        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings ${cited(KEPT)} --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
         "3. gh pr ready 9",
         "4. .agents/scripts/merge-pr.sh 9",
       ].join("\n"),
@@ -1378,7 +1380,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
   it("as a command, keeps a copy of the reported findings file and names it in the prompts after the report's own is gone, until the PR merges", () => {
     const c = command();
-    const reported = c.file("findings.json", '{"findings":[{"id":"R1"}]}');
+    const reported = c.file("the findings.json", '{"findings":[{"id":"R1"}]}');
     const fixed = { fix: R1_FIX, rerun: "fix-check", findings: `\`${reported}\`` };
     const prompted = `findings: ${c.kept.replaceAll("\\", "/")}`;
     c.run("7", "--report", c.file("build.txt", BUILD));
@@ -1399,7 +1401,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(readFileSync(c.kept, "utf8")).toBe('{"findings":[{"id":"R1"}]}');
     const later = review("fix-check", sha(1), { findings: c.kept });
     expect(c.run("7", "--report", c.file("fc.txt", later)).stdout).toContain(
-      `--findings ${c.kept.replaceAll("\\", "/")} --round 1:`,
+      `--findings ${cited(c.kept.replaceAll("\\", "/"))} --round 1:`,
     );
     expect(existsSync(c.kept)).toBe(true);
 

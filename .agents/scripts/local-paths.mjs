@@ -79,6 +79,9 @@ export function localPaths(text) {
     .filter((p) => named(p.path));
 }
 
+// why: `/Users/jane` is part of `C:/Users/jane` and `/c/Users/jane` too, which are another's home.
+const NO_DRIVE = "(?<!(?<![A-Za-z0-9])[A-Za-z]:|/[A-Za-z])";
+
 // why: git prints one form of a folder; a report may write it with other slashes, without the
 // `/private` macOS puts before its temporary folders, or as Git Bash does (`/c/...`).
 function folder(dir) {
@@ -87,7 +90,7 @@ function folder(dir) {
   const drive = /^([A-Za-z]):$/.exec(first)?.[1];
   const start =
     drive === undefined
-      ? `(?:/private)?${SEP}${escaped(first)}`
+      ? `${NO_DRIVE}(?:/private)?(?:\\\\?/)+${escaped(first)}`
       : `(?:[${drive.toLowerCase()}${drive.toUpperCase()}]:|/${drive.toLowerCase()})`;
   return [start, ...rest.map(escaped)].join(SEP);
 }
