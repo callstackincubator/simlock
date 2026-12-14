@@ -288,9 +288,10 @@ describe("Dispatcher: android backends", () => {
 
   it("leases a baseline from the backend that saved it, and refuses a requires naming another backend", async () => {
     const clock = new FakeClock(1_000);
+    const platform = android(["avd", "fake"]);
     const { dispatcher } = await buildDispatcher({
       clock,
-      extraDrivers: [android(["avd", "fake"])],
+      extraDrivers: [platform],
       virtualTags: { android: ["lab"] },
     });
     // why: a save and a copy wait on timers the fake clock only runs when it is stepped.
@@ -300,7 +301,8 @@ describe("Dispatcher: android backends", () => {
         () => (done = true),
         () => (done = true),
       );
-      while (!done) {
+      for (let steps = 0; !done; steps += 1) {
+        if (steps >= 500) throw new Error("the request is still waiting after 500 steps");
         clock.advance(1_000);
         await new Promise((resolve) => setImmediate(resolve));
       }
@@ -339,6 +341,16 @@ describe("Dispatcher: android backends", () => {
       code: "CAPABILITY_MISSING",
       message: "Baseline app was saved on fake; it cannot serve avd",
     });
+
+    // why: the engine of the backend that saved the baseline goes away: the fake driver then lists only the others as running.
+    Object.defineProperty(platform, "backends", { value: () => ["avd"] });
+    await expect(fromBaseline(), "its backend is not running").rejects.toMatchObject({
+      code: "CAPABILITY_MISSING",
+      message: "This worker cannot serve fake",
+    });
+    await expect(fromBaseline(["fake"]), "requires its backend, not running").rejects.toMatchObject(
+      { code: "CAPABILITY_MISSING", message: "This worker cannot serve fake" },
+    );
   });
 
   it("drops the backends that take no image tag before resolving a request that names one, refuses it as BAD_REQUEST when none is left, class requests included, and leaves an uninstalled tag on a backend that takes tags RUNTIME_MISSING", async () => {
