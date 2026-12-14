@@ -20,6 +20,8 @@ export interface SpentDeviceDeletion {
 
 /** why: deletes an idle virtual device of a platform whose `<platform>.virtualDevices` is false (ADR 0084 §2). */
 export interface IdleDeviceDeletion {
+  /** why: ADR 0102 §5: the backends the worker no longer lists while records name them, whose idle devices go as a phones-only platform's do. */
+  readonly backends: readonly string[];
   readonly platforms: readonly Platform[];
   deleteIdle(device: VirtualDevice): Promise<void>;
 }

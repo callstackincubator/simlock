@@ -38,6 +38,7 @@ function createHarness(
   darkPlatforms: ReadonlySet<Platform> = new Set(),
   observed: readonly ObservedDevice[] = [],
   extra: {
+    readonly drainedBackends?: readonly string[];
     readonly idlePlatforms?: readonly Platform[];
     readonly unreadableBackends?: readonly string[];
   } = {},
@@ -73,6 +74,7 @@ function createHarness(
     }),
   };
   const idleDeletion = {
+    backends: extra.drainedBackends ?? [],
     deleteIdle: vi.fn(async (target: VirtualDevice) => {
       order.push(`delete-idle:${target.id}`);
     }),
@@ -324,6 +326,30 @@ describe("StartupConverger", () => {
       expect(harness.restored).toEqual(restored);
     },
   );
+
+  it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, and the devices of every other backend and platform", async () => {
+    const devices = [
+      device("drained-ready", "android", "ready", 1, "redroid"),
+      device("drained-shutdown", "android", "shutdown", 2, "redroid"),
+      device("drained-leased", "android", "ready", 3, "redroid"),
+      device("drained-claimed", "android", "ready", 4, "redroid"),
+      device("drained-quarantined", "android", "quarantined", 5, "redroid"),
+      device("listed-ready", "android", "ready", 6, "avd"),
+      device("ios-ready", "ios", "ready", 7),
+    ];
+    const leases = [{ deviceId: "drained-leased" } as LeaseRecord];
+    const harness = createHarness(devices, leases, new Set(), [], {
+      drainedBackends: ["redroid"],
+    });
+    harness.claimed.add("drained-claimed");
+
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order.filter((step) => step.startsWith("delete-idle:"))).toEqual([
+      "delete-idle:drained-ready",
+      "delete-idle:drained-shutdown",
+    ]);
+  });
 
   it("is idempotent after recovery", async () => {
     const recovering = device("recovering", "ios", "reclaiming", 1);
