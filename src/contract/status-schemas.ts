@@ -304,6 +304,16 @@ export const platformCatalogSchema = z.object({
     .refine((classes) => Object.keys(classes).length <= CATALOG_ALIASED_MODELS_MAX),
   classDefaults: z.partialRecord(deviceClassSchema, z.string().max(CATALOG_NAME_MAX)),
   images: z.array(catalogImageSchema).max(CATALOG_IMAGES_MAX).optional(),
+  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` a lease naming no image tag must not take; absent on a worker with none and on a gateway's merged catalog. */
+  tagOnlyRuntimes: z
+    .record(
+      z.string().max(CATALOG_NAME_MAX),
+      z.array(z.string().max(CATALOG_NAME_MAX)).max(CATALOG_IMAGES_MAX),
+    )
+    .refine((levels) => Object.keys(levels).length <= CATALOG_ALIASED_MODELS_MAX, {
+      message: `tagOnlyRuntimes lists more than ${CATALOG_ALIASED_MODELS_MAX} models`,
+    })
+    .optional(),
   customModels: z.array(z.string().max(CATALOG_NAME_MAX)).max(CATALOG_CUSTOM_MODELS_MAX).optional(),
   /**
    * why: additive: a stable machine id per model, keyed by the same name as `modelRuntimes`, so a

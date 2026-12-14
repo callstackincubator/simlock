@@ -112,6 +112,30 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
+  it("carries tagOnlyRuntimes through the schema, and cuts models, names and levels to the bounds the schema holds", () => {
+    const carried = { ...entry(["Pixel 9"]), tagOnlyRuntimes: { "Pixel 9": ["36"] } };
+    expect(platformCatalogSchema.parse(carried).tagOnlyRuntimes).toEqual({ "Pixel 9": ["36"] });
+
+    const manyModels = Object.fromEntries(
+      Array.from({ length: 4097 }, (_, index) => [`m${index}`, ["36"]]),
+    );
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      tagOnlyRuntimes: {
+        ...manyModels,
+        ["x".repeat(257)]: ["36"],
+        "Long Level": ["x".repeat(257), "36"],
+        "Many Levels": Array.from({ length: 1025 }, (_, index) => `${index}`),
+      },
+    });
+
+    expect(Object.keys(fitted.tagOnlyRuntimes ?? {})).toHaveLength(4096);
+    expect(fitted.tagOnlyRuntimes).not.toHaveProperty(["x".repeat(257)]);
+    expect(fitted.tagOnlyRuntimes?.["Long Level"]).toEqual(["36"]);
+    expect(fitted.tagOnlyRuntimes?.["Many Levels"]).toHaveLength(1024);
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
   it("leaves an entry that already fits as it is", () => {
     const fits = entry(["My Tablet"]);
 
