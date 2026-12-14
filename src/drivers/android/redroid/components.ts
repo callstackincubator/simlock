@@ -1,6 +1,7 @@
 import {
   BadDeviceRequestError,
   DriverCrashError,
+  DriverTimeoutError,
   type DriverComponent,
   type InstalledComponent,
   removeListedComponent,
@@ -141,6 +142,9 @@ export function createRedroidComponents(options: {
         remove: async ({ version }) => {
           const name = imageOf(levelOf(version));
           const removed = await docker.run(["image", "rm", name]);
+          if (removed.endedBy === "timeout") {
+            throw new DriverTimeoutError(`docker image rm ${name} timed out`);
+          }
           if (removed.code !== 0) {
             throw new DriverCrashError(`docker image rm ${name} failed: ${removed.stderr.trim()}`);
           }

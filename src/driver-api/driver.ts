@@ -818,6 +818,14 @@ export class DriverCrashError extends Error {
   }
 }
 
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+export class DriverTimeoutError extends DriverCrashError {
+  constructor(message: string) {
+    super(message);
+    this.name = "DriverTimeoutError";
+  }
+}
+
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
  * engine is down). Core and leasing treat it as a wait; `component remove` answers it as

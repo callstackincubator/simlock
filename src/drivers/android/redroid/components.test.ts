@@ -10,9 +10,11 @@ import {
   BadDeviceRequestError,
   ComponentNotOwnedError,
   DiskSpaceGuard,
+  DriverCrashError,
   type ComponentInstallProgress,
 } from "../../../driver-api/index.js";
 import { FakeDriver } from "../../../driver-api/testing.js";
+import { ProcessSpawnError } from "../../../ports/process/index.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
 import { BackendSupervisor, createAndroidPlatformDriver } from "../index.js";
@@ -47,6 +49,23 @@ const pull = (
   extra: Partial<ScriptedProcessExpectation>,
   args: readonly string[] = ["pull", IMAGE],
 ): ScriptedProcessExpectation => ({ match: { command: "docker", args }, ...extra });
+
+/** why: a worker whose `docker` is gone from the PATH after some calls: the runner cannot start the child at call number `at` (counting from 0). */
+class DockerGoneAt extends ScriptedProcessRunner {
+  #seen = 0;
+
+  constructor(
+    expectations: readonly ScriptedProcessExpectation[],
+    readonly at: number,
+  ) {
+    super(expectations);
+  }
+
+  override async run(...args: Parameters<ScriptedProcessRunner["run"]>) {
+    if (this.#seen++ === this.at) throw new ProcessSpawnError(args[0], args[1]);
+    return super.run(...args);
+  }
+}
 
 function backendOver(
   runner: ScriptedProcessRunner,
@@ -228,15 +247,51 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
     const REMOVE_IMAGE: ScriptedProcessExpectation = {
       match: { command: "docker", args: ["image", "rm", IMAGE] },
     };
+    const HELD = inspectAll({ 2: "sha256:0a61 674553971" });
+    const REMOVE_ARGS = { command: "docker", args: ["image", "rm", IMAGE] };
+    const TIMED_OUT = {
+      code: null,
+      endedBy: "timeout",
+      signal: "SIGKILL",
+      stderr: "",
+      stdout: "",
+    } as const;
+    const DENIED = {
+      code: 1,
+      stderr:
+        "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n",
+      stdout: "",
+    };
+    /** why: the engine answers and refuses the delete: it is no engine that is down. */
+    const IN_USE = {
+      code: 1,
+      stderr: "Error response from daemon: conflict: image is being used by stopped container\n",
+      stdout: "",
+    };
+    const DOWN_MESSAGE = "The redroid backend of android is not running";
+    /** why: a removal reads the engine twice before it deletes (the dispatch's listing, then the driver's own); a failure "at the listing" is the first call of the first, "at the delete" is the `docker image rm` after both. */
+    const atListing = (result: ScriptedProcessExpectation["result"]) => [
+      { match: HELD[0]!.match, result },
+    ];
+    const atDelete = (result: ScriptedProcessExpectation["result"]) => [
+      ...HELD,
+      ...HELD,
+      { match: REMOVE_ARGS, result },
+    ];
 
     /** why: the platform driver in one of the states a worker's Redroid can be in, with an SDK image 33 beside it, under a real installer whose registry holds a record of redroid-34's image id (or none). */
     async function installerWith(
       engine: Engine,
       script: readonly ScriptedProcessExpectation[],
       record = true,
+      goneAt?: number,
     ) {
       const clock = new FakeClock(1_000);
-      const backend = backendOver(new ScriptedProcessRunner([...script]));
+      const backend = backendOver(
+        goneAt === undefined
+          ? new ScriptedProcessRunner([...script])
+          : new DockerGoneAt(script, goneAt),
+      );
       const starter = (drained: boolean) => ({
         drained,
         id: "redroid",
@@ -357,6 +412,51 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         failure: BackendNotRunningError,
         message: "The redroid backend of android is not running",
       },
+      ...(
+        [
+          ["engine stopped", DOCKER_DOWN],
+          ["engine hung past its time limit", TIMED_OUT],
+          ["permission denied on the socket", DENIED],
+        ] as const
+      ).flatMap(([what, result]) => [
+        {
+          name: `${what} at the listing: the removal rejects naming the engine, the record kept`,
+          engine: "running" as const,
+          script: atListing(result),
+          failure: BackendNotRunningError,
+          message: DOWN_MESSAGE,
+        },
+        {
+          name: `${what} at the delete: the removal rejects naming the engine, the record kept`,
+          engine: "running" as const,
+          script: atDelete(result),
+          failure: BackendNotRunningError,
+          message: DOWN_MESSAGE,
+        },
+      ]),
+      {
+        name: "docker gone from the PATH at the listing: the removal rejects naming the engine, the record kept",
+        engine: "running",
+        script: [],
+        goneAt: 0,
+        failure: BackendNotRunningError,
+        message: DOWN_MESSAGE,
+      },
+      {
+        name: "docker gone from the PATH at the delete: the removal rejects naming the engine, the record kept",
+        engine: "running",
+        script: [...HELD, ...HELD],
+        goneAt: 8,
+        failure: BackendNotRunningError,
+        message: DOWN_MESSAGE,
+      },
+      {
+        name: "image in use, refused by a running engine at the delete: the engine's words, the record kept",
+        engine: "running",
+        script: atDelete(IN_USE),
+        failure: DriverCrashError,
+        message: "failed: Error response from daemon: conflict: image is being used",
+      },
       {
         name: "not listed: unknown component, the engine never asked",
         engine: "not-listed",
@@ -407,10 +507,16 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       failure?: new (...args: never[]) => Error;
       message?: string;
       again?: true;
+      goneAt?: number;
     }[])(
       "removes redroid-34 through the installer, $name",
-      async ({ again, engine, failure, message, record, removed, script, version }) => {
-        const { deleted, installer, supervisor } = await installerWith(engine, script, record);
+      async ({ again, engine, failure, goneAt, message, record, removed, script, version }) => {
+        const { deleted, installer, supervisor } = await installerWith(
+          engine,
+          script,
+          record,
+          goneAt,
+        );
         if (removed === true) {
           await expect(installer.remove(removal(version))).resolves.toMatchObject({
             outcome: "removed",

@@ -162,7 +162,7 @@ export class ComponentHandlers {
       if (error instanceof BackendNotRunningError) {
         throw new DispatchError(
           "CAPABILITY_MISSING",
-          `The ${error.backend} engine is not running, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`,
+          `The ${error.backend} engine is not running or does not answer, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`,
           { capabilities: [error.backend] },
         );
       }

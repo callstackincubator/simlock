@@ -30,6 +30,7 @@ export {
   ComponentNotOwnedError,
   DiskSpaceGuard,
   DriverCrashError,
+  DriverTimeoutError,
   InsufficientDiskSpaceError,
   isPhysicalDriverDevice,
   KeptCategoriesError,

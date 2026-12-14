@@ -1,13 +1,17 @@
-import { BackendRejectedError, DriverCrashError } from "../../../driver-api/index.js";
+import {
+  BackendRejectedError,
+  DriverCrashError,
+  DriverTimeoutError,
+} from "../../../driver-api/index.js";
 import {
   ProcessSpawnError,
   type ProcessResult,
   type ProcessRunner,
 } from "../../../ports/process/index.js";
 
-/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe. */
+/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe; a socket the user may not open ("permission denied while trying to connect to the Docker daemon socket") is as unusable. */
 const ENGINE_DOWN =
-  /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?/i;
+  /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?|permission denied while trying to connect to the Docker/i;
 
 /** why: `docker image inspect` of an image the engine does not hold exits 1 and says so, in Docker 28 and 29. */
 const NO_SUCH_IMAGE = /No such image/i;
@@ -68,10 +72,19 @@ export class Docker {
 
   async run(args: readonly [DockerVerb, ...string[]]): Promise<ProcessResult> {
     const aimed = this.aimed(args);
-    const result = await this.#options.processRunner.run("docker", aimed.args, {
-      env: aimed.env,
-      timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
-    });
+    let result;
+    try {
+      result = await this.#options.processRunner.run("docker", aimed.args, {
+        env: aimed.env,
+        timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
+      });
+    } catch (error: unknown) {
+      // why: `docker` gone from the PATH is the same on any verb, so no caller parses a spawn failure.
+      if (error instanceof ProcessSpawnError) {
+        throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
+      }
+      throw error;
+    }
     // why: B36: an engine that stopped between two checks is `engine-unreachable` on any verb, so no caller reads its failed answer as a container that is gone or an empty list.
     if (result.code !== 0 && ENGINE_DOWN.test(result.stderr)) {
       throw new BackendRejectedError(
@@ -113,6 +126,9 @@ export class Docker {
     const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
     if (result.code === 1 && NO_SUCH_IMAGE.test(result.stderr)) return undefined;
     // why: safety rule 8: an inspect that failed or timed out says nothing of the image, so it is no proof the engine holds none.
+    if (result.endedBy === "timeout") {
+      throw new DriverTimeoutError(`docker image inspect ${image} timed out`);
+    }
     if (result.code !== 0) {
       throw new DriverCrashError(
         `docker image inspect ${image} failed: ${result.stderr.trim() || "it did not finish"}`,
@@ -139,15 +155,7 @@ export function parseContainerRows(stdout: string): readonly ContainerRow[] {
 
 /** why: ADR 0102 §7: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
 export async function verifyEngine(docker: Docker): Promise<void> {
-  let info;
-  try {
-    info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
-  } catch (error: unknown) {
-    if (error instanceof ProcessSpawnError) {
-      throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
-    }
-    throw error;
-  }
+  const info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
   const firstLine = info.stderr.trim().split("\n")[0] ?? "";
   if (info.code !== 0) {
     throw new BackendRejectedError(
