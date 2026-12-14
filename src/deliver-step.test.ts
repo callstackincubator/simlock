@@ -1362,7 +1362,9 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     rmSync(join(root, "findings.json"));
     const second = named(run(other));
 
-    expect(realpathSync(second)).toBe(realpathSync(first));
+    // why: on Windows git names one folder in its short form (`RUNNER~1`) or its long one, depending
+    // on the worktree asked from; only the native call reads both as the same.
+    expect(realpathSync.native(second)).toBe(realpathSync.native(first));
     expect(readFileSync(second, "utf8")).toBe('{"findings":[7]}');
   });
 
