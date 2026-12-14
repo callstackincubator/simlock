@@ -20,6 +20,7 @@ export {
   type VirtualState,
 } from "./device.js";
 export {
+  BackendNotRunningError,
   BadDeviceRequestError,
   BootTimeoutError,
   COMPONENT_REMOVAL_TIMEOUT_MS,

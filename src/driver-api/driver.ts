@@ -766,6 +766,20 @@ export class DriverCrashError extends Error {
   }
 }
 
+/**
+ * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
+ * engine is down). It never reaches a caller: core and leasing treat it as a wait.
+ */
+export class BackendNotRunningError extends Error {
+  constructor(
+    readonly platform: Platform,
+    readonly backend: string,
+  ) {
+    super(`The ${backend} backend of ${platform} is not running`);
+    this.name = "BackendNotRunningError";
+  }
+}
+
 export class InsufficientDiskSpaceError extends Error {
   constructor(
     readonly platform: Platform,
