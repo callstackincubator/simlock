@@ -202,6 +202,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
             processRunner: options.processRunner,
           }
         : undefined,
+      emulators: listedAndroidBackends(options.androidVirtualDevices).includes(AVD_BACKEND),
       env: process.env,
       filesystem: options.filesystem,
       homeDirectory: homedir(),
@@ -216,6 +217,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
 function platformPrerequisiteChecks(options: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
+  readonly emulators: boolean;
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
@@ -227,6 +229,7 @@ function platformPrerequisiteChecks(options: {
   }
   checks.push(
     androidPrerequisites({
+      emulators: options.emulators,
       env: options.env,
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
@@ -384,6 +387,13 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
       deviceId: diagnostic.deviceId,
       readyAfterMs: diagnostic.readyAfterMs,
     });
+    return;
+  }
+  if (diagnostic.kind === "host-gpu-checked") {
+    const { detail, emulatorVersion, output, usable } = diagnostic;
+    const fields = { detail, emulatorVersion, usable, ...(output === undefined ? {} : { output }) };
+    if (usable) logger.info("Android host GPU check: usable", fields);
+    else logger.warn("Android host GPU check: not usable", fields);
     return;
   }
   logger.warn("Android device profile source could not be read", {

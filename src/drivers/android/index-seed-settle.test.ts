@@ -5,11 +5,14 @@ import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { type AndroidEmulatorLaunchOptions } from "./index.js";
 import {
   androidFilesystem,
   avdDirectory,
   createDriver,
   EmulatorHost,
+  legacyHash,
+  memoryAndroidSourceDatabase,
   RecordingRunner,
 } from "./testing.js";
 
@@ -25,7 +28,10 @@ const JOBS_READ = "shell dumpsys jobscheduler | grep -A 1 Active.jobs:";
 
 /** why: the quick seed `seed_two` is made and copied by a plain provision, as a first lease makes it; the settle's own folder is `seed_three`. */
 // why: the driver polls every 5 s on Windows, and the cases state their times on the 2 s poll, so the platform is named here and never read off the machine the tests run on.
-async function quickSeedWorld(platform: NodeJS.Platform = "darwin") {
+async function quickSeedWorld(
+  platform: NodeJS.Platform = "darwin",
+  emulator?: AndroidEmulatorLaunchOptions,
+) {
   const filesystem = await androidFilesystem();
   const host = new EmulatorHost(filesystem);
   const runner = new RecordingRunner(host.runner());
@@ -33,19 +39,22 @@ async function quickSeedWorld(platform: NodeJS.Platform = "darwin") {
   const table = new FakeProcessTable();
   const sink = new MemoryLogSink();
   const logger = new JsonLinesLogger({ clock, sink });
+  const database = await memoryAndroidSourceDatabase();
   const driver = await createDriver(filesystem, runner, {
     clock,
+    database,
     logger,
     ids: ["one", "two", "three", "four"],
     platform,
     processTable: table,
+    ...(emulator === undefined ? {} : { emulator }),
   });
   await driver.provision(
     await driver.resolveSpec({ model: "Pixel 5", osVersion: "34", platform: "android" }),
   );
   const warnings = () =>
     sink.records.filter(({ level }) => level === "warn").map(({ message }) => message);
-  return { clock, driver, filesystem, host, runner, table, warnings };
+  return { clock, database, driver, filesystem, host, runner, table, warnings };
 }
 
 type World = Awaited<ReturnType<typeof quickSeedWorld>>;
@@ -444,5 +453,69 @@ describe("AndroidDriver settleSeed", () => {
     expect(withoutTable.settleSeed, "a driver given no process table offers no settle").toBe(
       undefined,
     );
+  });
+
+  it("boots the settle's copy under the quick seed's graphics and keeps them in the settled seed, whether the quick seed records them or an older version's hash names them", async () => {
+    const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+    const settled = async (
+      emulator: AndroidEmulatorLaunchOptions,
+      older?: readonly string[],
+    ): Promise<{ readonly flags: readonly string[]; readonly staleReason: string | undefined }> => {
+      const world = await quickSeedWorld("darwin", emulator);
+      if (older !== undefined) {
+        const configPath = `${sources}/seed_two/simlock.avd/config.ini`;
+        const config = await world.filesystem.readFile(configPath);
+        const kept = config.split("\n").filter((line) => !/^simlock\.(headless|gpu)=/.test(line));
+        await world.filesystem.writeFileAtomic(configPath, kept.join("\n"));
+        const row = world.database
+          .prepare("SELECT image_identity, emulator_version FROM android_source_data")
+          .get() as { image_identity: string; emulator_version: string };
+        world.database.prepare("UPDATE android_source_data SET config_hash = ?").run(
+          legacyHash([
+            row.image_identity,
+            row.emulator_version,
+            kept
+              .filter((line) => /^(image\.sysdir\.1|hw\.|disk\.dataPartition\.)/.test(line))
+              .sort()
+              .join("\n"),
+            ...older,
+            "wifi=-feature -WiFiPacketStream",
+          ]),
+        );
+      }
+      world.host.defaultNetwork = 100;
+      const callsBefore = world.runner.calls.length;
+      const settle = startSettle(world, "seed_two");
+      await runToEnd(settle, world, 60_000, () => undefined);
+      const [listed] = await world.driver.listSources();
+      const launches = world.runner.calls
+        .slice(callsBefore)
+        .filter((call) => call.args.includes("-avd"));
+      return {
+        flags: launches.flatMap((call) =>
+          call.args.filter((arg) => ["-no-window", "-gpu", "host"].includes(arg)),
+        ),
+        staleReason: listed?.staleReason,
+      };
+    };
+
+    expect({
+      "made by this version under host": await settled({ ...launch, gpu: "host" }),
+      "older, names headless and auto": await settled({ ...launch, headless: true }, [
+        "headless=true",
+        "gpu=auto",
+      ]),
+      "older, names no graphics, config now headless": await settled(
+        { ...launch, headless: true },
+        [],
+      ),
+    }).toEqual({
+      "made by this version under host": { flags: ["-gpu", "host"], staleReason: undefined },
+      "older, names headless and auto": { flags: ["-no-window"], staleReason: undefined },
+      "older, names no graphics, config now headless": {
+        flags: [],
+        staleReason: "android.emulator launch settings changed",
+      },
+    });
   });
 });

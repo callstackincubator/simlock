@@ -17,7 +17,7 @@ import { type BackendDefinition, type DriverConfigEntry } from "../../core/confi
  */
 export interface AndroidEmulatorLaunchOptions {
   readonly headless: boolean;
-  /** why: an emulator GPU mode; `"auto"` leaves the emulator's own default. */
+  /** why: an emulator GPU mode; `"auto"` leaves the emulator's own default, and `"host-if-usable"` (the default) is Simlock's own and is never passed to the emulator (ADR 0120 §4). */
   readonly gpu: string;
   readonly audio: boolean;
   readonly bootAnimation: boolean;
@@ -54,7 +54,7 @@ export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
   }),
   defaults: {
     bootTimeoutMs: 300_000,
-    emulator: { headless: false, gpu: "auto", audio: true, bootAnimation: true },
+    emulator: { headless: false, gpu: "host-if-usable", audio: true, bootAnimation: true },
     networkDevices: false,
   },
   validators: {
