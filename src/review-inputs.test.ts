@@ -259,6 +259,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toBeNull();
+    expect(result.read("findings.json")).toBeNull();
     const first = inputs(BUG, [], undefined, "stack-base");
     expect(first.read("diff.patch")).toContain("fix.test.ts");
     expect(first.read("diff.patch")).not.toContain("a.test.ts");
