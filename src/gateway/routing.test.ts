@@ -573,4 +573,51 @@ describe("the boots-under-way rank of the warm-then-free policy", () => {
       });
     }
   });
+  it("changes nothing before it: a warm match, a calm worker, a worker under its RAM budget, a free slot and a held phone each still come first", () => {
+    const withCapacity = (id: string, spec: Spec, extra: Record<string, unknown>) => {
+      const base = worker(id, spec);
+      return { ...base, capacity: { ...base.capacity!, ...extra } } as WorkerView;
+    };
+    const budget = (atRamBudget: boolean) => ({
+      ios: { ...worker("x", { slots: 4 }).capacity!.ios, atRamBudget },
+    });
+    const phone = physicalDeviceFixture("dev_p", "ready", {
+      model: "iPhone 17",
+      osVersion: "26.0",
+    });
+    const PHYSICAL = { model: "iPhone 17", physical: true as const, platform: "ios" as const };
+
+    expect(
+      policy.select(REQUEST, [
+        {
+          ...worker("wrk_a", { booting: 3, slots: 8 }),
+          devices: [deviceFixture("dev_1", "ready")],
+        },
+        worker("wrk_b", { slots: 8 }),
+      ]),
+    ).toMatchObject({ reason: "warm-hit", workerId: "wrk_a" });
+    expect(
+      policy.select(REQUEST, [
+        withCapacity("wrk_a", { slots: 8 }, { memoryPressure: { step: "new-devices-paused" } }),
+        withCapacity("wrk_b", { booting: 2, slots: 4 }, { memoryPressure: { step: "none" } }),
+      ])?.workerId,
+    ).toBe("wrk_b");
+    expect(
+      policy.select(REQUEST, [
+        withCapacity("wrk_a", { slots: 4 }, budget(true)),
+        withCapacity("wrk_b", { booting: 2, slots: 4 }, budget(false)),
+      ])?.workerId,
+    ).toBe("wrk_b");
+    const noSlot = worker("wrk_a", { slots: 0 });
+    expect(
+      policy.select(REQUEST, [noSlot, worker("wrk_b", { booting: 3, slots: 8 })])?.workerId,
+    ).toBe("wrk_b");
+    expect(policy.select(REQUEST, [noSlot])).toBeUndefined();
+    expect(
+      policy.select(PHYSICAL, [
+        { ...worker("wrk_a", { booting: 3, slots: 4 }), devices: [phone] },
+        { ...worker("wrk_b", { slots: 4 }), devices: [phone] },
+      ]),
+    ).toMatchObject({ workerId: "wrk_a" });
+  });
 });
