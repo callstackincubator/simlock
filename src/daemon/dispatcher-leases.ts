@@ -1,11 +1,16 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
-import { RuntimeMissingError, type DeviceRequest } from "../driver-api/index.js";
+import {
+  AVD_BACKEND,
+  RuntimeMissingError,
+  type DeviceRequest,
+  type Platform,
+} from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
 import { DispatchError, principalAsRequester } from "../dispatch/index.js";
-import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
+import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
@@ -59,13 +64,15 @@ export class LeaseHandlers {
       // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
       let deviceTags: readonly string[] = [];
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
+        requireBaselineBackend(this.options, input);
         if (input.physical === true) {
           deviceTags = await unservedNames(this.options, input.requires, []);
         } else {
+          requireOneBackend(this.options, input);
           await requireCapabilities(
             this.options,
             input.requires,
-            this.options.config[input.platform].virtualTags,
+            virtualTagsOf(this.options, input.platform),
           );
         }
       }
@@ -193,4 +200,64 @@ export class LeaseHandlers {
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({
     leases: leasesFor(this.options, session),
   });
+}
+
+/** why: ADR 0102 §5: one device is made on one backend, so a `requires` naming two running backends carries neither. */
+function requireOneBackend(
+  options: DispatcherOptions,
+  input: { readonly platform: Platform; readonly requires?: readonly string[] | undefined },
+): void {
+  const running = options.catalog.backends(input.platform);
+  const named = (input.requires ?? []).filter((name) => running.includes(name));
+  if (named.length < 2) return;
+  throw new DispatchError(
+    "CAPABILITY_MISSING",
+    `No one ${input.platform} backend here carries ${named.join(", ")}`,
+    { capabilities: named },
+  );
+}
+
+/** why: ADR 0102 §5: a baseline's copy runs on the backend that saved it, so a `requires` naming another running backend cannot be served, and a baseline of a backend that is not running is refused at once, as a `requires` of it is, never queued for an engine that may not return. */
+function requireBaselineBackend(
+  options: DispatcherOptions,
+  input: {
+    readonly baseline?: string | undefined;
+    readonly platform: Platform;
+    readonly requires?: readonly string[] | undefined;
+  },
+): void {
+  const backend = baselineBackendOf(options, input);
+  if (backend === undefined) return;
+  const running = options.catalog.backends(input.platform);
+  const others = (input.requires ?? []).filter(
+    (name) => name !== backend && running.includes(name),
+  );
+  if (others.length > 0) {
+    throw new DispatchError(
+      "CAPABILITY_MISSING",
+      `Baseline ${input.baseline} was saved on ${backend}; it cannot serve ${others.join(", ")}`,
+      { capabilities: others },
+    );
+  }
+  if (running.includes(backend)) return;
+  throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${backend}`, {
+    capabilities: [backend],
+  });
+}
+
+/** why: the backend a named baseline was saved on, none when the request names no baseline, the baseline is another platform's, the platform makes no virtual device (ADR 0084 §2, left to the resolver's refusal), or it has no backend concept. */
+function baselineBackendOf(
+  options: DispatcherOptions,
+  input: { readonly baseline?: string | undefined; readonly platform: Platform },
+): string | undefined {
+  const current =
+    input.baseline === undefined ? undefined : options.baselines?.current(input.baseline);
+  if (
+    current?.platform !== input.platform ||
+    options.config[input.platform].virtualDevices === false ||
+    !options.catalog.hasBackends(input.platform)
+  ) {
+    return undefined;
+  }
+  return current.backend ?? (input.platform === "android" ? AVD_BACKEND : undefined);
 }

@@ -90,6 +90,12 @@ export interface FakeDriverCall {
   readonly operation: FakeDriverOperation;
 }
 
+export type FakeDriverBackend = {
+  readonly id: string;
+  /** why: false for a backend that takes no image tag, as Redroid; the default is a backend that does. */
+  readonly imageTags?: boolean;
+} & Pick<FakeDriverOptions, "availableOsVersions" | "knownModels" | "modelRuntimes">;
+
 export interface FakeDriverOptions {
   readonly availableOsVersions?: readonly string[];
   /** why: the image tag a device made for a request naming none really carries, which a saved source reports. */
@@ -141,6 +147,12 @@ export interface FakeDriverOptions {
   readonly platform: Platform;
   /** why: the backend an Android fake's resolved specs name, as the real driver's does. */
   readonly backend?: string;
+  /** why: the backends an Android fake runs, in the operator's order, each with its own catalog, as a platform driver of several answers; it replaces `backend`. */
+  readonly backends?: readonly FakeDriverBackend[];
+  /** why: the ids of backends taken off the operator's list that records still name, as a platform driver loads them. */
+  readonly drainedBackends?: readonly string[];
+  /** why: false for a backend that takes no image tag; see `FakeDriverBackend.imageTags`. */
+  readonly imageTags?: boolean;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
@@ -148,6 +160,22 @@ export interface FakeDriverOptions {
    * address, so a test can tell a virtual device from a phone by more than the id.
    */
   readonly addressIsDeviceId?: boolean;
+}
+
+/** why: an option left out stays absent, and one given is a set. */
+function setOf<T>(values: readonly T[] | undefined): Set<T> | undefined {
+  return values === undefined ? undefined : new Set(values);
+}
+
+/** why: each backend of a multi-backend fake is a fake of its own, with the catalog it names over the options they share. */
+function backendFakesOf(options: FakeDriverOptions): Map<string, FakeDriver> {
+  const { backends = [], ...single } = options;
+  return new Map(
+    backends.map(({ id, ...catalog }) => [
+      id,
+      new FakeDriver({ ...single, ...catalog, backend: id }),
+    ]),
+  );
 }
 
 export class FakeDriverUnknownDeviceError extends Error {
@@ -185,6 +213,10 @@ export class FakeDriver implements Driver {
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #backend: string | undefined;
+  readonly #hasBackends: boolean;
+  readonly #backendFakes: ReadonlyMap<string, FakeDriver>;
+  readonly #drainedBackends: readonly string[];
+  readonly #takesImageTags: boolean;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -237,13 +269,15 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#backend = options.backend;
+    this.#hasBackends = options.backend !== undefined || options.backends !== undefined;
+    this.#drainedBackends = options.drainedBackends ?? [];
+    this.#takesImageTags = options.imageTags !== false;
+    this.#backendFakes = backendFakesOf(options);
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
-    this.#slimCategories =
-      options.slimCategories === undefined ? undefined : new Set(options.slimCategories);
+    this.#slimCategories = setOf(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
-    this.#knownModels =
-      options.knownModels === undefined ? undefined : new Set(options.knownModels);
+    this.#knownModels = setOf(options.knownModels);
     this.#modelRuntimes = options.modelRuntimes;
     this.#modelAliases = options.modelAliases;
     this.#modelClasses = options.modelClasses;
@@ -254,9 +288,9 @@ export class FakeDriver implements Driver {
     this.#customModels = options.customModels;
     this.#modelDetails = options.modelDetails;
     this.#latencyMs = options.latencyMs;
-    this.#leaseEnvironment = options.leaseEnvironment ?? {};
-    this.#agentDeviceEnvironment = options.agentDeviceEnvironment ?? {};
-    this.#legacyDevices = new Map(Object.entries(options.legacyDevices ?? {}));
+    this.#leaseEnvironment = { ...options.leaseEnvironment };
+    this.#agentDeviceEnvironment = { ...options.agentDeviceEnvironment };
+    this.#legacyDevices = new Map(Object.entries({ ...options.legacyDevices }));
     this.passthroughTools = options.passthroughTools;
     this.screenCapture = options.screenCapture;
     this.input = options.input;
@@ -271,13 +305,11 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by the lifecycle.
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
@@ -320,6 +352,8 @@ export class FakeDriver implements Driver {
 
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
     await this.#beforeCall("resolveSpec", request);
+    const backendFake = this.#backendFor(request.backend);
+    if (backendFake !== undefined) return backendFake.resolveSpec(request);
     this.#assertMatchingPlatform(request.platform);
 
     if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
@@ -770,13 +804,39 @@ export class FakeDriver implements Driver {
     return readPhysical(device, id);
   }
 
-  /** why: the one backend this fake was given, as a driver of several would answer; none when it has none. */
-  backends(): readonly string[] {
+  /** why: a fake given backends (even none) answers as a driver of several would; one given none has no backends at all, like iOS. */
+  get backends(): Driver["backends"] {
+    if (!this.#hasBackends) return undefined;
+    return () => this.#backendIds();
+  }
+
+  #backendIds(): readonly string[] {
+    if (this.#backendFakes.size > 0) return [...this.#backendFakes.keys()];
     return this.#backend === undefined ? [] : [this.#backend];
   }
 
-  async listCatalog(): Promise<DriverCatalogEntry> {
+  backendTakesImageTags(backend: string): boolean {
+    const own = this.#backendFakes.get(backend);
+    return own === undefined ? this.#takesImageTags : own.#takesImageTags;
+  }
+
+  drainedBackends(): readonly string[] {
+    return this.#drainedBackends;
+  }
+
+  /** why: a fake of several backends sends a request to the one it names, else to the first, as a platform driver does. */
+  #backendFor(id: string | undefined): FakeDriver | undefined {
+    if (this.#backendFakes.size === 0) return undefined;
+    return this.#backendFakes.get(id ?? this.#backendIds()[0]!);
+  }
+
+  async listCatalog(options?: {
+    readonly fresh?: boolean;
+    readonly backend?: string;
+  }): Promise<DriverCatalogEntry> {
     await this.#beforeCall("listCatalog");
+    const backendFake = this.#backendFor(options?.backend);
+    if (backendFake !== undefined) return backendFake.listCatalog();
     const runtimes = [...this.#availableOsVersions].sort(compareVersions);
     const models = this.#knownModels === undefined ? [] : [...this.#knownModels];
     return {
@@ -810,7 +870,6 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  // fallow-ignore-next-line unused-class-member -- reached through the Driver interface by the worker composition.
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }

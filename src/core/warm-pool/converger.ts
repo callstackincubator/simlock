@@ -57,7 +57,14 @@ export interface WarmPoolOptions {
     ):
       | Pick<
           CurrentBaseline,
-          "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason" | "version"
+          | "backend"
+          | "imageTag"
+          | "mode"
+          | "model"
+          | "osVersion"
+          | "platform"
+          | "staleReason"
+          | "version"
         >
       | undefined;
   };
@@ -80,7 +87,10 @@ export interface WarmPoolOptions {
   readonly hasDriver: (platform: Platform) => boolean;
   readonly idle: { readonly shutdownAfterMs: number };
   /** why: the pool reads the catalog of a platform with a learned kind, to forget a kind whose model or runtime is gone. */
-  readonly catalog: Pick<DriverCatalog, "listCatalog" | "virtualDevices">;
+  readonly catalog: Pick<
+    DriverCatalog,
+    "backendTakesImageTags" | "backends" | "listCatalog" | "virtualDevices"
+  >;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "shutdown">;
   readonly logger?: Logger;
   /** why: ADR 0068 §3: the pool starts nothing at `warming-paused` and sheds one idle device per reading. */
@@ -210,8 +220,10 @@ export class WarmPool {
   forgetKinds(match: LearnedKindMatch): VirtualSpec[] {
     const forgotten = this.#learned.forgetMatching(match, (spec) => this.#newestVersion(spec));
     for (const spec of forgotten) {
-      if (!this.#resolved.some((configured) => sameSpec(configured.spec, spec)))
-        this.#schedule.succeeded(spec);
+      // why: the pool plans and fails a plain Android kind on its first running backend (`#onFirstRunning`), so the count is reset under that spec.
+      const planned = this.#onFirstRunning(spec);
+      if (!this.#resolved.some((configured) => sameSpec(configured.spec, planned)))
+        this.#schedule.succeeded(planned);
       this.#logger.info("a warm pool learned kind was forgotten by the operator", kindFields(spec));
     }
     if (forgotten.length > 0) this.#trigger();
@@ -229,6 +241,7 @@ export class WarmPool {
         );
         if (device === undefined) return;
         this.#holdRefill();
+        if (!this.#onFirstBackend(device.spec)) return;
         this.#recording("learn a lease", () =>
           this.#learned.learn(
             device.spec,
@@ -246,6 +259,26 @@ export class WarmPool {
         ),
       );
     }
+  }
+
+  /** why: ADR 0102 §5: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
+  #onFirstBackend(spec: VirtualSpec): boolean {
+    const [first] = this.options.catalog.backends(spec.platform);
+    return first === undefined || spec.backend === undefined || spec.backend === first;
+  }
+
+  /** why: ADR 0102 §5: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
+  #onFirstRunning(spec: VirtualSpec): VirtualSpec {
+    if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
+    const running = this.options.catalog.backends(spec.platform);
+    // why: a lease naming an image tag is made only on a backend that takes tags, so a tagged kind is warmed on the first of those.
+    const first =
+      spec.imageTag === undefined
+        ? running[0]
+        : running.find((backend) =>
+            this.options.catalog.backendTakesImageTags(spec.platform, backend),
+          );
+    return first === undefined ? spec : { ...spec, backend: first };
   }
 
   /** why: a grant of a simulator or emulator starts the wait before the pool refills; the timer's pass is the one that fills, as no other event need come. */
@@ -301,7 +334,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
-      ...(current.platform === "android" ? { backend: AVD_BACKEND } : {}),
+      ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },
@@ -314,7 +347,7 @@ export class WarmPool {
     try {
       return this.#learned
         .kinds(this.options.clock.now())
-        .map((kind) => ({ ...kind, spec: this.#newestVersion(kind.spec) }));
+        .map((kind) => ({ ...kind, spec: this.#newestVersion(this.#onFirstRunning(kind.spec)) }));
     } catch (error: unknown) {
       if (!this.#readLogged) {
         this.#logger.warn("the warm pool's record could not be read", {

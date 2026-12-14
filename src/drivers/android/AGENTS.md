@@ -20,7 +20,7 @@ Simlock's adb server:
 - `drivers.android.adbServerPort` is never 5037.
 - The server is stopped by pid only, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`; an unreadable one kills nothing. `ADB_REJECT_KILL_SERVER=1` refuses its `kill-server`.
 - `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
-- A server that cannot start is `AdbServerUnavailableError`: Android is skipped (`driver.adb-server-rejected`). No SDK is `SdkMissingError`: Android is absent.
+- A server that cannot start is `AdbServerUnavailableError`: Android is skipped (`driver.adb-server-rejected`). No `adb` is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):
 

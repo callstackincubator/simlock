@@ -38,6 +38,7 @@ function createHarness(
   darkPlatforms: ReadonlySet<Platform> = new Set(),
   observed: readonly ObservedDevice[] = [],
   extra: {
+    readonly drainedBackends?: readonly string[];
     readonly idlePlatforms?: readonly Platform[];
     readonly unreadableBackends?: readonly string[];
   } = {},
@@ -73,6 +74,7 @@ function createHarness(
     }),
   };
   const idleDeletion = {
+    backends: extra.drainedBackends ?? [],
     deleteIdle: vi.fn(async (target: VirtualDevice) => {
       order.push(`delete-idle:${target.id}`);
     }),
@@ -324,6 +326,38 @@ describe("StartupConverger", () => {
       expect(harness.restored).toEqual(restored);
     },
   );
+
+  it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, deletes a leased one once its lease ended, and leaves the devices of every other backend and platform", async () => {
+    const devices = [
+      device("drained-ready", "android", "ready", 1, "redroid"),
+      device("drained-leased", "android", "ready", 3, "redroid"),
+      device("drained-claimed", "android", "ready", 4, "redroid"),
+      device("drained-quarantined", "android", "quarantined", 5, "redroid"),
+      device("listed-ready", "android", "ready", 6, "avd"),
+      device("ios-ready", "ios", "ready", 7),
+    ];
+    const leases = [{ deviceId: "drained-leased" } as LeaseRecord];
+    const harness = createHarness(devices, leases, new Set(), [], {
+      drainedBackends: ["redroid"],
+    });
+    harness.claimed.add("drained-claimed");
+
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order.filter((step) => step.startsWith("delete-idle:"))).toEqual([
+      "delete-idle:drained-ready",
+    ]);
+
+    expect(harness.order).not.toContain("delete-spent:drained-leased");
+
+    // why: B35: the leased device is served to its end, and the next convergence finds it spent and deletes it.
+    harness.leases.splice(0);
+    const ended = harness.devices.findIndex((item) => item.id === "drained-leased");
+    harness.devices[ended] = { ...harness.devices[ended]!, state: "shutdown" };
+    await harness.converger.converge(harness.read);
+
+    expect(harness.order).toContain("delete-spent:drained-leased");
+  });
 
   it("is idempotent after recovery", async () => {
     const recovering = device("recovering", "ios", "reclaiming", 1);

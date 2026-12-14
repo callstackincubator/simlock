@@ -47,7 +47,7 @@ describe("FleetLeaseCoordinator with phones-only workers (ADR 0084 §3)", () => 
       name: "one phones-only worker: the phones-only refusal",
       refused:
         "Every worker with ios serves only enrolled physical ios devices " +
-        "(ios.virtualDevices is false); ask for a physical device (--physical, or physical: true)",
+        "(no virtual ios devices run there); ask for a physical device (--physical, or physical: true)",
       request: PLAIN,
       workers: [["wrk_a", PHONES_ONLY("ios")]] as const,
     },
@@ -55,7 +55,7 @@ describe("FleetLeaseCoordinator with phones-only workers (ADR 0084 §3)", () => 
       name: "a worker without the platform beside a phones-only one: still the phones-only refusal",
       refused:
         "Every worker with android serves only enrolled physical android devices " +
-        "(android.virtualDevices is false); ask for a physical device (--physical, or physical: true)",
+        "(no virtual android devices run there); ask for a physical device (--physical, or physical: true)",
       request: { model: "Pixel 9", platform: "android" as const },
       workers: [
         ["wrk_a", EMULATORS("ios")],

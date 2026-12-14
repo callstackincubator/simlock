@@ -20,6 +20,8 @@ export interface SpentDeviceDeletion {
 
 /** why: deletes an idle virtual device of a platform whose `<platform>.virtualDevices` is false (ADR 0084 §2). */
 export interface IdleDeviceDeletion {
+  /** why: ADR 0102 §4: the backends the worker no longer lists while records name them, whose idle devices go as a phones-only platform's do. */
+  readonly backends: readonly string[];
   readonly platforms: readonly Platform[];
   deleteIdle(device: VirtualDevice): Promise<void>;
 }
@@ -86,12 +88,16 @@ export class StartupConverger {
   }
 
   async #deleteIdleDevicesOfOffPlatforms(read: StartupRead): Promise<void> {
-    const { platforms } = this.options.idleDeletion;
-    if (platforms.length === 0) return;
+    const { backends, platforms } = this.options.idleDeletion;
+    if (platforms.length === 0 && backends.length === 0) return;
     const idle = await this.options.decisions.run(() =>
       (["ready", "shutdown"] as const)
         .flatMap((state) => this.#actionableDevices(state, read))
-        .filter((device) => platforms.includes(device.spec.platform)),
+        .filter(
+          (device) =>
+            platforms.includes(device.spec.platform) ||
+            (device.spec.backend !== undefined && backends.includes(device.spec.backend)),
+        ),
     );
     for (const device of idle) {
       await this.options.idleDeletion.deleteIdle(device);

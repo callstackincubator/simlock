@@ -54,6 +54,56 @@ describe("DaemonServer driver rejections", () => {
     for (const event of rejected) expect(started?.seq).toBeLessThan(event.seq);
   });
 
+  it("publishes driver.backend-rejected once for each backend that did not start, after the daemon is up", async () => {
+    const harness = await createHarness({
+      backendRejections: [
+        {
+          event: "driver.backend-rejected",
+          payload: {
+            backend: "avd",
+            message: "the Android SDK lacks the emulator",
+            platform: "android",
+            reason: "sdk-incomplete",
+          },
+        },
+        {
+          event: "driver.backend-rejected",
+          payload: {
+            backend: "redroid",
+            message: "docker is not installed",
+            platform: "android",
+            reason: "docker-missing",
+          },
+        },
+      ],
+    });
+
+    const events = harness.eventBus.replay();
+    const rejected = events.filter((event) => event.event === "driver.backend-rejected");
+    expect(rejected).toEqual([
+      expect.objectContaining({
+        module: "daemon",
+        payload: {
+          backend: "avd",
+          message: "the Android SDK lacks the emulator",
+          platform: "android",
+          reason: "sdk-incomplete",
+        },
+      }),
+      expect.objectContaining({
+        module: "daemon",
+        payload: {
+          backend: "redroid",
+          message: "docker is not installed",
+          platform: "android",
+          reason: "docker-missing",
+        },
+      }),
+    ]);
+    const started = events.find((event) => event.event === "daemon.started");
+    for (const event of rejected) expect(started?.seq).toBeLessThan(event.seq);
+  });
+
   it("names the refusal when a lease asks for a platform whose driver did not start", async () => {
     const harness = await createHarness({
       driverRejections: [

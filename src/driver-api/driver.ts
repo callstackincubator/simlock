@@ -51,6 +51,8 @@ export interface DriverDevice {
   readonly driverData: unknown;
   readonly address: string;
   readonly mode?: DeviceMode;
+  /** why: the backend its record's spec names, so a platform driver of several backends sends a verb to the one that made it. */
+  readonly backend?: string;
 }
 
 export type VirtualDriverDevice = DriverDevice & { readonly physical: false };
@@ -95,7 +97,11 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
         physical: true,
       }
-    : { ...base, physical: false };
+    : {
+        ...base,
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
+        physical: false,
+      };
 }
 
 export function uninstallPlan(
@@ -186,6 +192,8 @@ export interface DriverCatalogEntry {
   readonly modelDetails?: Readonly<Record<string, DriverModelDetail>>;
   /** why: ADR 0066 §5: the iOS driver names the categories it slims, so a gateway routes an `except` lease by them. */
   readonly slimCategories?: readonly string[];
+  /** why: `false` from a platform driver none of whose virtual backends runs, so its phones still route (ADR 0084 §3). */
+  readonly virtualDevices?: false;
 }
 
 export interface DriverModelDetail {
@@ -404,7 +412,13 @@ export interface Driver {
     readonly backend?: string;
   }): Promise<DriverCatalogEntry>;
   /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
-  backends?(): readonly string[];
+  readonly backends?: (() => readonly string[]) | undefined;
+
+  /** why: ADR 0102 §4: the ids of backends the operator took off the list while records name them, loaded for cleanup only; they make no devices and are in no catalog. */
+  drainedBackends?(): readonly string[];
+
+  /** why: whether a lease request may name an image tag on this running backend; a driver that leaves it out takes tags on every backend. */
+  backendTakesImageTags?(backend: string): boolean;
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,
@@ -571,6 +585,26 @@ export type DriverRejection =
   | DriverRefusal<"driver.root-rejected">
   | DriverRefusal<"driver.adb-server-rejected">
   | DriverRefusal<"driver.sandbox-rejected">;
+
+/** why: ADR 0102 §4: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
+export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
+
+/** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
+export class BackendRejectedError extends Error {
+  constructor(
+    readonly reason: BackendRejectionReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "BackendRejectedError";
+  }
+}
+
+/** why: the fact of a listed backend that did not start, which the daemon emits as `driver.backend-rejected` once it serves; the platform itself is not rejected, so `doctor` does not name it unavailable. */
+export interface BackendRejection {
+  readonly event: "driver.backend-rejected";
+  readonly payload: EventMap["driver.backend-rejected"];
+}
 
 export type ComponentReceipt = Readonly<Record<string, string>>;
 

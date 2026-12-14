@@ -138,19 +138,6 @@ describe("LearnedKinds", () => {
     ]);
   });
 
-  it("reads a learned Android kind back as a spec of the avd backend, and an iOS kind with none", async () => {
-    const { kinds } = await open();
-    kinds.learn(spec("Pixel", { osVersion: "36", platform: "android" }), "android-lease", T0);
-    kinds.learn(spec("iPhone 16"), "ios-lease", T0 + 1);
-
-    const backends = Object.fromEntries(
-      kinds.kinds(T0 + 10).map((kind) => [kind.spec.platform, kind.spec.backend]),
-    );
-
-    expect(backends).toEqual({ android: "avd", ios: undefined });
-    expect(Object.keys(backends).sort()).toEqual(["android", "ios"]);
-  });
-
   it("keeps at most 32 kinds per platform, dropping the oldest by last lease with its lease rows, and counts the other platform apart", async () => {
     const leaseRows = (state: Awaited<ReturnType<typeof open>>["state"]): number =>
       Number(state.database.prepare("SELECT COUNT(*) AS n FROM warm_kind_leases").get()?.n);
@@ -174,11 +161,10 @@ describe("LearnedKinds", () => {
   });
 
   it("forgetMatching forgets every kind of the model on its platform, narrowed by the OS, mode and image tag given, and answers them", async () => {
-    const avd = { backend: "avd", platform: "android" } as const;
-    const pixel36 = spec("Pixel", { osVersion: "36", ...avd });
-    const pixel35 = spec("Pixel", { osVersion: "35", ...avd });
-    const tagged = spec("Pixel", { imageTag: "google_apis", osVersion: "35", ...avd });
-    const slim = spec("Pixel", { mode: "slim", osVersion: "36", ...avd });
+    const pixel36 = spec("Pixel", { osVersion: "36", platform: "android" });
+    const pixel35 = spec("Pixel", { osVersion: "35", platform: "android" });
+    const tagged = spec("Pixel", { imageTag: "google_apis", osVersion: "35", platform: "android" });
+    const slim = spec("Pixel", { mode: "slim", osVersion: "36", platform: "android" });
     const fill = async () => {
       const opened = await open();
       opened.kinds.learn(pixel36, "a", T0);

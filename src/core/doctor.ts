@@ -24,6 +24,7 @@ import {
 } from "./doctor-types.js";
 import { isDrift, registryDriftFindings } from "./doctor-drift.js";
 import {
+  absentBackendTagFindings,
   driverUnavailableFindings,
   expiredLeaseFindings,
   orphanFindings,
@@ -129,6 +130,7 @@ export class Doctor {
       ...(await this.#collectPrerequisites(prerequisites)),
       ...(await this.#serviceFindings()),
       ...(await this.#warmPoolFindings()),
+      ...this.#backendTagFindings(),
       ...(await this.#optionalModuleFindings()),
     ];
 
@@ -542,6 +544,14 @@ export class Doctor {
     return catalogs;
   }
 
+  /** why: ADR 0102 §5: a configured tag equal to a backend id this worker does not run is a finding, read and never acted on. */
+  #backendTagFindings(): DoctorFinding[] {
+    const { backendTags } = this.options;
+    if (backendTags === undefined) return [];
+    const android = this.options.drivers.find((driver) => driver.platform === "android");
+    return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
+  }
+
   /**
    * why: the warm pool's configured targets (a learned kind is never a finding) that cannot be met: those the last pass found a runtime
    * or a model missing for, and the platforms (or the machine) whose targets add up to more than
@@ -561,7 +571,7 @@ export class Doctor {
       unreachableTarget(
         target,
         catalogs.get(target.platform),
-        this.options.config[target.platform].virtualDevices,
+        this.options.config[target.platform].virtualDevices !== false,
         ios.modes,
       ),
     );

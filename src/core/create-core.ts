@@ -29,6 +29,7 @@ import { DeviceProvisioner } from "./device-provisioner.js";
 import {
   Doctor,
   type DoctorConfig,
+  type DoctorOptions,
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
@@ -102,7 +103,9 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
-  /** why: the RAM of a device of each backend that has its own figure; no caller supplies it yet, and a backend without a figure counts the platform's. */
+  /** why: the ids of every backend the registry defines and the operator's tag lists, so doctor can name a tag equal to a backend this worker does not run. */
+  readonly backendTags?: DoctorOptions["backendTags"];
+  /** why: the RAM of a device of each backend that has its own figure; a backend without a figure counts the platform's. */
   readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 
@@ -254,7 +257,7 @@ export function createCore(options: CoreOptions): Core {
     logger: options.logger,
     preferences: options.modelPreferences,
     virtualDevices: {
-      android: options.config.android.virtualDevices,
+      android: options.config.android.virtualDevices !== false,
       ios: options.config.ios.virtualDevices,
     },
   });
@@ -422,6 +425,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const doctor = new Doctor({
     baselines,
+    ...(options.backendTags === undefined ? {} : { backendTags: options.backendTags }),
     // why: Without this, a backgrounded reclaim -- which holds its device in `reclaiming` for a full
     // erase, and is now how every release purges -- reads as a stalled transition.
     claims,
@@ -447,6 +451,7 @@ export function createCore(options: CoreOptions): Core {
     claims,
     decisions,
     idleDeletion: {
+      backends: drivers.drainedBackends("android"),
       // why: a failed shutdown or delete must not stop the daemon from starting: the device stays in the state it reached and the next start tries again (ADR 0084 §2).
       deleteIdle: async (device) => {
         try {

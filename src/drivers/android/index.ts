@@ -7,7 +7,6 @@ import {
 } from "../device-root/index.js";
 import {
   type LegacyDevice,
-  AVD_BACKEND,
   type DriverAdvisory,
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -179,7 +178,6 @@ type AndroidTargetFor = (
 export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
   /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
-  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
   readonly confirmReadyBeforeGrant = true;
   readonly settlesSeedsEarly = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
@@ -817,9 +815,10 @@ export class AndroidDriver implements Driver {
     return this.#deviceTable.listManaged();
   }
 
-  /** why: the emulator is the one backend there is today. */
-  backends(): readonly string[] {
-    return [AVD_BACKEND];
+  /** why: whether the SDK holds the emulator and the command-line tools: adb alone serves the phones, and the `avd` backend is then rejected. */
+  // fallow-ignore-next-line unused-class-member -- read by the avd backend factory through the phone part it starts from.
+  get sdkComplete(): boolean {
+    return this.#sdk.partial !== true;
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {
@@ -849,7 +848,6 @@ export class AndroidDriver implements Driver {
           : SNAPSHOT_RECLAIM_ESTIMATE_MS;
     }
   }
-  // fallow-ignore-next-line unused-class-member -- called through the Driver interface, and by its tests through a test-* harness.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return this.#systemImages.toolVersions();
   }
@@ -952,6 +950,7 @@ async function discoverSdk(options: AndroidDriverOptions): Promise<AndroidSdkPat
   if (location.kind === "complete") {
     return location.paths;
   }
+  if (location.adbOnly !== undefined) return location.adbOnly;
   throw new SdkMissingError(location.searched);
 }
 
@@ -1025,3 +1024,6 @@ export { androidPrerequisites } from "./prerequisites.js";
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
+export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
+export type { AndroidBackendEntry } from "./backend.js";
+export { createAndroidPlatformDriver } from "./platform-driver.js";
