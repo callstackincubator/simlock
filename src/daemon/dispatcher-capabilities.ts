@@ -85,9 +85,12 @@ export async function requireCapabilities(
   });
 }
 
-/** why: ADR 0102 §5: the tags a virtual device of this platform carries: the configured ones, then the id of each running backend. */
+/** why: ADR 0102 §5: the tags a virtual device of this platform carries: the configured ones, then the id of each running backend; a configured tag equal to a backend id the registry defines is that backend's own, so it is listed only while that backend runs. */
 export function virtualTagsOf(options: DispatcherOptions, platform: Platform): readonly string[] {
-  const configured = options.config[platform].virtualTags;
-  const ids = options.catalog.backends(platform).filter((id) => !configured.includes(id));
-  return [...configured, ...ids];
+  const running = options.catalog.backends(platform);
+  const known = options.backendIds ?? [];
+  const configured = options.config[platform].virtualTags.filter(
+    (tag) => !known.includes(tag) || running.includes(tag),
+  );
+  return [...configured, ...running.filter((id) => !configured.includes(id))];
 }

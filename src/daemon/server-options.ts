@@ -53,6 +53,7 @@ export interface DaemonServerEngineOptions {
   readonly warmPool: WarmPoolReader;
   readonly deviceModes: DeviceModeReader;
   readonly catalog: CatalogReader;
+  readonly backendIds?: DispatcherOptions["backendIds"];
   readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
@@ -218,6 +219,7 @@ export function buildDispatcher(
     capacity: options.capacity,
     warmPool: options.warmPool,
     catalog: options.catalog,
+    ...(options.backendIds === undefined ? {} : { backendIds: options.backendIds }),
     deviceModes: options.deviceModes,
     clock: options.clock,
     components: options.components,

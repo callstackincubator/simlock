@@ -603,6 +603,7 @@ export async function composeWorker(
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
+    backendIds: backendDefinitions.map((definition) => definition.id),
     deviceModes: leasing,
     clock,
     components,
