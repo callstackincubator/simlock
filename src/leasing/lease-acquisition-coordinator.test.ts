@@ -80,9 +80,10 @@ describe("LeaseAcquisitionCoordinator", () => {
       await gate;
       return original(...args);
     });
+    const heard: string[] = [];
     const grant = harness.coordinator.request(
       { ...request, mode: "slim", except: ["store"] },
-      { ownerId: "agent", requesterId: "agent" },
+      { onProgress: (update) => heard.push(update.stage), ownerId: "agent", requesterId: "agent" },
     );
     const state = promiseState(grant);
     await vi.waitFor(() => expect(ready, "the device is prepared").toHaveBeenCalled());
@@ -95,6 +96,7 @@ describe("LeaseAcquisitionCoordinator", () => {
       expect.objectContaining({ deviceId: device.driverDeviceId }),
       expect.objectContaining({ purpose: "prepare" }),
     );
+    expect(heard, "a real reboot reports the boot").toContain("booting");
   });
 
   it("rejects a second request from a requester whose first is still pending, under no key or a new idempotency key, with lease.rejected already-leased", async () => {

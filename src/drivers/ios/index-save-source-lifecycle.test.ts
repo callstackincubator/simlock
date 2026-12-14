@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { afterEach, expect, describe, it } from "vitest";
 import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
@@ -32,6 +34,7 @@ import {
   listDevicesInvocation,
   listFixture,
   listInvocation,
+  logsRoot,
   plantSeedClone,
   prepareFull,
   scopedRunners,
@@ -615,7 +618,7 @@ describe("IosSimctlDriver", () => {
       resolves: true,
     },
     {
-      name: "simctl delete fails, so the folder is kept and the error thrown",
+      name: "simctl delete fails, so both folders are kept and the error thrown",
       method: "destroy" as const,
       failing: undefined,
       deleteCode: 1,
@@ -631,7 +634,7 @@ describe("IosSimctlDriver", () => {
       resolves: true,
     },
     {
-      name: "destroyLegacy removes it too",
+      name: "destroyLegacy removes them too",
       method: "destroyLegacy" as const,
       failing: undefined,
       deleteCode: 0,
@@ -639,7 +642,7 @@ describe("IosSimctlDriver", () => {
       resolves: true,
     },
   ])(
-    "removes the overrides folder of a destroyed simulator after simctl delete: $name",
+    "removes the overrides folder and the CoreSimulator log folder of a destroyed simulator after simctl delete: $name",
     async ({ method, failing, deleteCode, deleteStderr, resolves }) => {
       const udid = method === "destroy" ? driverData.udid : legacyUdid;
       const args = (verb: string) =>
@@ -655,6 +658,9 @@ describe("IosSimctlDriver", () => {
       await filesystem.mkdirp(overridesFolder(udid));
       await filesystem.writeFileAtomic(overridesPath(udid), "x");
       await filesystem.mkdirp(overridesFolder("other-udid"));
+      await filesystem.mkdirp(join(logsRoot, udid));
+      await filesystem.writeFileAtomic(join(logsRoot, udid, "system.log"), "x");
+      await filesystem.mkdirp(join(logsRoot, "other-udid"));
       filesystem.failing = failing;
       const logger = new RecordingLogger();
       scopedRunners.push(runner);
@@ -667,6 +673,7 @@ describe("IosSimctlDriver", () => {
         instanceId,
         launchdOverridesRoot: overridesRoot,
         logger,
+        logsRoot,
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
@@ -682,10 +689,15 @@ describe("IosSimctlDriver", () => {
       const removed = resolves && failing === undefined;
       expect(await filesystem.exists(overridesFolder(udid))).toBe(!removed);
       expect(await filesystem.exists(overridesFolder("other-udid"))).toBe(true);
-      expect(logger.warnings).toEqual(
+      expect(await filesystem.exists(join(logsRoot, udid)), "its log folder exists").toBe(!removed);
+      expect(await filesystem.exists(join(logsRoot, "other-udid"))).toBe(true);
+      expect([...logger.warnings].sort()).toEqual(
         failing === undefined
           ? []
-          : [`could not remove the launchd overrides folder of ${udid}: disk full`],
+          : [
+              `could not delete log folder ${join(logsRoot, udid)}: disk full`,
+              `could not remove the launchd overrides folder of ${udid}: disk full`,
+            ],
       );
     },
   );
