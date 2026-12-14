@@ -4,7 +4,12 @@ import { FakeSystemStats } from "../../ports/stats/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { CapacityCoordinator, createCapacityStrategy } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import type { VirtualSpec, DriverSettleResult, DriverSource } from "../../driver-api/index.js";
+import {
+  AVD_BACKEND,
+  type VirtualSpec,
+  type DriverSettleResult,
+  type DriverSource,
+} from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 import { SerializedDecision } from "../domain/index.js";
 import { flush, createHarness } from "../test-component-installer.js";
@@ -74,12 +79,26 @@ export interface RigOptions {
   readonly freeBytes?: number;
   /** why: a platform with a driver that offers no settle verb. */
   readonly androidWithoutVerb?: boolean;
+  /** why: an Android driver on the `avd` backend with this API level preinstalled, so a removal of it reaches its in-use check. */
+  readonly androidApi?: string;
 }
 
 /** why: the settler with a real capacity coordinator, installer and decision gate, and a fake driver per platform. */
 export async function settlerRig(options: RigOptions = {}) {
   const harness = await createHarness({
-    drivers: (clock) => [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
+    drivers: (clock) => [
+      new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+      ...(options.androidApi === undefined
+        ? []
+        : [
+            new FakeDriver({
+              availableOsVersions: [options.androidApi],
+              backend: AVD_BACKEND,
+              clock,
+              platform: "android",
+            }),
+          ]),
+    ],
   });
   const pressure = fakeMemoryPressure(options.pressure ?? none);
   const capacity = new CapacityCoordinator(
