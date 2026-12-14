@@ -362,6 +362,11 @@ export class WorkerLink {
       if (this.#superseded()) return new Set();
       for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
     }
+    if (gap === undefined && caughtUp.length > 0)
+      this.#logger.info("Caught up events a worker emitted while away", {
+        workerId: this.workerId,
+        count: caughtUp.length,
+      });
     if (gap !== undefined)
       this.#logger.warn(
         "Could not catch up every event a worker emitted while away; earlier ones are lost",

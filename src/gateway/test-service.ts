@@ -23,7 +23,10 @@ export class RecordingLogger implements Logger {
   readonly warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
 
   debug(): void {}
-  info(): void {}
+  readonly infos: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  info(message: string, fields?: Record<string, unknown>): void {
+    this.infos.push(fields === undefined ? { message } : { fields, message });
+  }
   warn(message: string, fields?: Record<string, unknown>): void {
     this.warnings.push(fields === undefined ? { message } : { fields, message });
   }

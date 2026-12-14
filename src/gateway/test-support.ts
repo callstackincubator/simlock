@@ -567,6 +567,8 @@ export class ScriptedWorkerClient {
   readonly replayLog: EventEnvelope[] = [];
   /** why: makes the n-th `events.replay` call (counted from 1) throw `error`; every other call answers. */
   failReplayAt: { readonly call: number; readonly error: unknown } | undefined;
+  /** why: makes the n-th `events.replay` call (counted from 1) never answer, as a worker that stopped replying. */
+  hangReplayAt: number | undefined;
   /** why: the input of each `events.replay` call, to see where a catch-up asked back to. */
   readonly replayRequests: Array<{ readonly beforeId?: string; readonly limit?: number }> = [];
 
@@ -577,6 +579,7 @@ export class ScriptedWorkerClient {
     this.calls.push("events.replay");
     this.replayRequests.push(input);
     if (this.failReplayAt?.call === this.replayRequests.length) throw this.failReplayAt.error;
+    if (this.hangReplayAt === this.replayRequests.length) return new Promise<never>(() => {});
     this.#throwIfFailing();
     const end =
       input.beforeId === undefined

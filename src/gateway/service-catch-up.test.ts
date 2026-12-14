@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventEnvelope } from "../bus/index.js";
 import { SimlockError } from "../admin/index.js";
 import { memoryRelayCursors } from "./index.js";
+import { FleetLeaseIndex } from "./lease-index.js";
+import { GatewayOwnerRoutedFacts, type OwnerRoutedFact } from "./owner-routed-facts.js";
 import { fleet, RecordingLogger } from "./test-service.js";
 import { ScriptedWorkerClient } from "./test-support.js";
+import { WORKER_CALL_TIMEOUT_MS } from "./worker-link.js";
 
 function workerEvent(n: number, event = "queue.changed"): EventEnvelope {
   return {
@@ -39,6 +42,51 @@ async function connectWithCursor(
   return relayed;
 }
 
+type Hold = "subscribe-answer" | "cursor-read" | "late-subscribe-answer";
+
+/** why: a connect with a cursor at `evt_1` whose pushes arrive while the catch-up has not started: before the subscribe answer, before the cursor answer, or after the subscribe's 10 s deadline. */
+async function connectWithHeldPushes(options: {
+  readonly hold: Hold;
+  readonly log: readonly EventEnvelope[];
+  readonly pushes: readonly EventEnvelope[];
+}) {
+  const inner = memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } });
+  let openCursor!: () => void;
+  const cursorGate = new Promise<void>((resolve) => {
+    openCursor = resolve;
+  });
+  const harness = fleet({
+    relayCursors: {
+      read: async (workerId) => {
+        if (options.hold === "cursor-read") await cursorGate;
+        return inner.read(workerId);
+      },
+      record: (workerId, cursor) => inner.record(workerId, cursor),
+    },
+  });
+  await harness.service.start();
+  const worker = new ScriptedWorkerClient();
+  worker.replayLog.push(...options.log);
+  const answer = options.hold === "cursor-read" ? () => undefined : worker.holdSubscribe();
+  await harness.join("wrk_1", worker);
+  await vi.waitFor(() => expect(worker.subscribed).toBe(true));
+  if (options.hold === "late-subscribe-answer") {
+    harness.clock.advance(WORKER_CALL_TIMEOUT_MS);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    expect(worker.replayRequests).toEqual([]);
+  }
+  for (const push of options.pushes) worker.pushEvent(push);
+  answer();
+  openCursor();
+  const last = options.pushes.at(-1)?.id;
+  const ids = () =>
+    harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id);
+  await vi.waitFor(() => expect(ids()).toContain(last));
+  await harness.service.stop();
+  return { ids: ids(), worker };
+}
+
+// why: an ordering the surface cannot force: the owner-routed facts and the lease index are read off the bus the link republishes onto, and the 10 s bound is `WORKER_CALL_TIMEOUT_MS`.
 describe("GatewayService catch-up of a worker's missed events", () => {
   it("on connect, a gateway that holds a cursor pages the worker's events back to it and republishes every newer event oldest first, as a live relay would", async () => {
     const firstPage = await connectWithCursor(numbered(1, 5), 3);
@@ -102,6 +150,230 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     expect(worker.replayRequests).toEqual([{ limit: 500 }]);
 
     await harness.service.stop();
+
+    for (const hold of ["cursor-read", "late-subscribe-answer"] as const) {
+      const held = await connectWithHeldPushes({
+        hold,
+        log: numbered(1, 4),
+        pushes: [workerEvent(5)],
+      });
+      expect(held.ids).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
+      expect(held.worker.replayRequests).toEqual([{ limit: 500 }]);
+    }
+
+    const alsoCaughtUp = await connectWithHeldPushes({
+      hold: "subscribe-answer",
+      log: numbered(1, 4),
+      pushes: [workerEvent(3), workerEvent(5)],
+    });
+    expect(alsoCaughtUp.ids).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
+  });
+
+  it("a push that arrives while the catch-up pages follows every caught-up event, and a refused subscribe relays the held push with no catch-up", async () => {
+    const harness = fleet({
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_101));
+    const page = worker.replayEvents.bind(worker);
+    worker.replayEvents = async (input) => {
+      const answer = await page(input);
+      if (worker.replayRequests.length === 1) worker.pushEvent(workerEvent(2_000));
+      return answer;
+    };
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    const ids = harness.events.filter((event) => event.event === "queue.changed");
+    expect(ids).toHaveLength(1_101);
+    expect(ids.at(-1)?.id).toBe("evt_2000");
+    await harness.service.stop();
+
+    const refused = fleet({
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await refused.service.start();
+    const other = new ScriptedWorkerClient();
+    other.replayLog.push(...numbered(1, 4));
+    other.subscribeEvents = async (listener) => {
+      other.calls.push("events.subscribe");
+      listener({ event: workerEvent(9) });
+      throw new SimlockError("HISTORY_UNAVAILABLE", "domain", "refused", {});
+    };
+    await refused.join("wrk_1", other);
+    await vi.waitFor(() => expect(other.calls).toContain("list.get:devices"));
+    expect(
+      refused.events.filter((event) => event.event === "queue.changed").map((event) => event.id),
+    ).toEqual(["evt_9"]);
+    expect(other.replayRequests).toEqual([]);
+    await refused.service.stop();
+  });
+
+  it("a worker with no cursor is relayed live only: no events.replay call, pushes held before the cursor answer go out in arrival order", async () => {
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const harness = fleet({
+      relayCursors: {
+        read: async () => {
+          await gate;
+          return undefined;
+        },
+        record: () => undefined,
+      },
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 3));
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.subscribed).toBe(true));
+    worker.pushEvent(workerEvent(5));
+    worker.pushEvent(workerEvent(4));
+    expect(harness.events.filter((event) => event.event === "queue.changed")).toEqual([]);
+    answer();
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    worker.pushEvent(workerEvent(6));
+    expect(
+      harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id),
+    ).toEqual(["evt_5", "evt_4", "evt_6"]);
+    expect(worker.calls).not.toContain("events.replay");
+    await harness.service.stop();
+  });
+
+  it("a catch-up whose page never answers ends at the 10 s bound with what it has, and a completed catch-up of n events logs one info with the count", async () => {
+    const logger = new RecordingLogger();
+    const harness = fleet({
+      logger,
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_000));
+    worker.hangReplayAt = 2;
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.replayRequests).toHaveLength(2));
+    harness.clock.advance(WORKER_CALL_TIMEOUT_MS);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+    expect(harness.events.filter((event) => event.event === "queue.changed")).toHaveLength(500);
+    expect(logger.warnings).toContainEqual(
+      expect.objectContaining({ fields: expect.objectContaining({ reason: "failed" }) }),
+    );
+    expect(logger.infos).toEqual([]);
+    await harness.service.stop();
+
+    const done = new RecordingLogger();
+    const complete = fleet({
+      logger: done,
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await complete.service.start();
+    const other = new ScriptedWorkerClient();
+    other.replayLog.push(...numbered(1, 4));
+    await complete.join("wrk_1", other);
+    await vi.waitFor(() => expect(other.calls).toContain("list.get:devices"));
+    expect(done.infos).toEqual([
+      {
+        fields: { count: 3, workerId: "wrk_1" },
+        message: "Caught up events a worker emitted while away",
+      },
+    ]);
+    await complete.service.stop();
+  });
+
+  it("the catch-up runs between events.subscribe and the first refresh, and caught-up lease events trigger no refresh of their own", async () => {
+    const connect = async (log: readonly EventEnvelope[]) => {
+      const harness = fleet({
+        relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+      });
+      await harness.service.start();
+      const worker = new ScriptedWorkerClient();
+      worker.replayLog.push(...log);
+      await harness.join("wrk_1", worker);
+      await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+      await harness.service.stop();
+      return worker.calls;
+    };
+    const plain = await connect(numbered(1, 4));
+    expect(plain.indexOf("events.subscribe")).toBeLessThan(plain.indexOf("events.replay"));
+    expect(plain.indexOf("events.replay")).toBeLessThan(plain.indexOf("list.get:devices"));
+
+    const withReleases = await connect([
+      workerEvent(1),
+      workerEvent(2, "lease.released"),
+      workerEvent(3, "lease.released"),
+      workerEvent(4, "lease.released"),
+    ]);
+    expect(withReleases.filter((call) => call === "status.get")).toHaveLength(
+      plain.filter((call) => call === "status.get").length,
+    );
+  });
+
+  it("owner-routed pushes follow a caught-up lease end or crash notice for a lease the index holds, and none for a local lease or an index without it", async () => {
+    const connect = async (options: {
+      readonly indexed: boolean;
+      readonly log: readonly EventEnvelope[];
+    }) => {
+      const harness = fleet({
+        relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+      });
+      const index = new FleetLeaseIndex("gw:instance-1:");
+      if (options.indexed)
+        index.add({
+          gatewayLeaseId: "wrk_1.lse_a",
+          grantedAt: 1,
+          ownerId: "alice",
+          requesterId: "alice",
+          workerId: "wrk_1",
+          workerLeaseId: "lse_a",
+        });
+      const facts: OwnerRoutedFact[] = [];
+      new GatewayOwnerRoutedFacts(harness.eventBus, index).subscribe((fact) => facts.push(fact));
+      await harness.service.start();
+      const worker = new ScriptedWorkerClient();
+      worker.replayLog.push(workerEvent(1), ...options.log);
+      await harness.join("wrk_1", worker);
+      await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+      await harness.service.stop();
+      return { facts, index, relayed: harness.events.map((event) => event.event) };
+    };
+    const lease = (n: number, event: string, extra: Record<string, unknown> = {}) =>
+      ({
+        ...workerEvent(n, event),
+        payload: { deviceId: "dev_1", leaseId: "lse_a", ...extra },
+      }) as unknown as EventEnvelope;
+
+    const expired = await connect({ indexed: true, log: [lease(2, "lease.expired")] });
+    expect(expired.facts).toMatchObject([
+      { leaseId: "wrk_1.lse_a", ownerId: "alice", reason: "expired", type: "lease-lost" },
+    ]);
+    expect(expired.index.resolve("wrk_1.lse_a")).toBeUndefined();
+
+    const lost = await connect({
+      indexed: true,
+      log: [lease(2, "lease.released", { reason: "device-lost" })],
+    });
+    expect(lost.facts).toMatchObject([{ reason: "device-lost", type: "lease-lost" }]);
+
+    const standing = await connect({
+      indexed: true,
+      log: [lease(2, "device.crash-detected"), lease(3, "device.recovered", { attempts: 2 })],
+    });
+    expect(standing.facts).toMatchObject([
+      { type: "device-unhealthy" },
+      { attempts: 2, type: "device-recovered" },
+    ]);
+    expect(standing.index.resolve("wrk_1.lse_a")).toBeDefined();
+
+    const unknown = await connect({ indexed: false, log: [lease(2, "lease.expired")] });
+    expect(unknown.facts).toEqual([]);
+    expect(unknown.relayed).toContain("lease.expired");
+
+    const local = await connect({
+      indexed: true,
+      log: [lease(2, "lease.expired", { leaseId: "lse_local" })],
+    });
+    expect(local.facts).toEqual([]);
   });
 
   it("a catch-up that cannot finish ends with what it has, republishes it, and the daemon log says a gap is left", async () => {
