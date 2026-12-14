@@ -141,7 +141,8 @@ with the ledger tag line (`toolchain.md`, "Review measurement"), and
 tagged run's model, start, finish, tokens and cost from Claude Code's
 transcripts. Unknown values print as unknown, never zero.
 
-The coordinator keeps one findings file per PR, `{"findings": [...]}`, one
+The coordinator keeps one findings file per PR (a delivery's is the copy
+`deliver-step.mjs` makes in the clone's git directory), `{"findings": [...]}`, one
 entry per canonical finding: `id`, `role`, `class` (the `[class]` the lens
 gave, a rule like `testing 2` or at most 8 words), `outcome`, `path` as `path:line`,
 `round` (the check that raised it: `1`, `2` or `fix-check`), `fix` (the

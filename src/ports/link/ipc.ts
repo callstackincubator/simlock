@@ -140,6 +140,8 @@ class NodeIpcConnection implements IpcConnection {
     private readonly closeGraceMs: number,
   ) {
     socket.setEncoding("utf8");
+    // why: an `error` event with no listener ends the process, and a peer that closes first resets a connect-and-close probe on Linux; `close` always follows, so callers still learn the end.
+    socket.on("error", () => undefined);
     socket.once("close", () => {
       this.#closed = true;
     });
