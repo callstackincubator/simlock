@@ -1,7 +1,8 @@
 # 0121. A gateway ranks workers by boots under way, before free slots
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-14
+- **Accepted:** by the maintainer on 2026-12-14
 - **Issue:** [#2344](https://github.com/callstackincubator/simlock/issues/2344)
   (from request [#2301](https://github.com/callstackincubator/simlock/issues/2301))
 - **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §2: the
