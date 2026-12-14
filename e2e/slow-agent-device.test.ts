@@ -236,6 +236,8 @@ function defineSuite(target: Target): void {
 
       const a = await agent("a");
       ok(await open(a));
+      // why: a snapshot starts the runner, and needs an open app; Settings is on every simulator.
+      ok(await a.run(["open", "com.apple.Preferences"]));
       ok(await a.run(["snapshot"], FIRST_SNAPSHOT));
       expect(await builtRunners(pinnedEntry)).toEqual(prebuilt);
     },
