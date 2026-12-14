@@ -842,7 +842,7 @@ export class BackendNotRunningError extends Error {
   constructor(
     readonly platform: Platform,
     readonly backend: string,
-    reason?: string,
+    readonly reason?: string,
   ) {
     super(
       reason === undefined

@@ -8,9 +8,13 @@ import {
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
 import { BackendNotRunningError, ComponentInUseError } from "../driver-api/index.js";
+import { boundFailureMessage } from "../shared/failure-message/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { describeEnrollmentError } from "./dispatcher-devices.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
+
+// why: Docker's first line is one line of a failure; 240 characters keep it readable in a terminal.
+const REASON_MAX_LENGTH = 240;
 
 export class ComponentHandlers {
   constructor(private readonly options: DispatcherOptions) {}
@@ -158,11 +162,14 @@ export class ComponentHandlers {
           foreignDevices: error.foreignDevices,
         });
       }
-      // why: the engine that holds the component is down, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the message the way back.
+      // why: the engine that holds the component cannot be read, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is an engine that answered with something Simlock does not recognise, so it gives Docker's first line (bounded, control characters dropped) and does not claim the engine is down.
       if (error instanceof BackendNotRunningError) {
+        const cause = error.reason?.split("\n")[0];
         throw new DispatchError(
           "CAPABILITY_MISSING",
-          `The ${error.backend} engine is not running or does not answer, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`,
+          cause === undefined
+            ? `The ${error.backend} engine is not running or does not answer, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`
+            : `${input.version} cannot be removed: the ${error.backend} engine failed with "${boundFailureMessage(cause, REASON_MAX_LENGTH)}". Fix what it says (\`simlock doctor\` shows the engine's state), then run the removal again`,
           { capabilities: [error.backend] },
         );
       }
