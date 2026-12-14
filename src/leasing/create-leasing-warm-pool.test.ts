@@ -615,6 +615,66 @@ describe("createLeasing warm pool", () => {
   });
 });
 
+describe("createLeasing warm pool on an Android driver of two backends", () => {
+  const limits = {
+    android: { maxDevices: 3, maxRunning: 3 },
+    ios: { maxDevices: 1, maxRunning: 1 },
+    maxRunning: 3,
+  };
+  const twoBackends = () =>
+    new FakeDriver({
+      availableOsVersions: ["36"],
+      backends: [{ id: "redroid" }, { id: "avd" }],
+      clock: new FakeClock(1_000),
+      knownModels: [androidRequest.model],
+      platform: "android",
+    });
+
+  it("learns a kind only from a grant on the platform's first running backend, and fills a target on that backend", async () => {
+    const learnedBy = async (requires: readonly string[]) => {
+      const harness = await createHarness({
+        driver: twoBackends(),
+        limits,
+        startPool: true,
+      });
+      const granted = await harness.engine.request(androidRequest, {
+        ownerId: "a",
+        requesterId: "a",
+        requires,
+      });
+      await harness.engine.release(granted.lease.id, "explicit");
+      await flush();
+      await harness.engine.core.passWarmPool();
+      const backend = granted.device.spec.backend;
+      const learned = harness.engine
+        .figures()
+        .targets.filter((target) => target.origin === "learned");
+      harness.engine.dispose();
+      return { backend, learned: learned.length };
+    };
+
+    expect(await learnedBy([]), "first backend").toEqual({ backend: "redroid", learned: 1 });
+    expect(await learnedBy(["avd"]), "second backend").toEqual({ backend: "avd", learned: 0 });
+
+    const driver = twoBackends();
+    const harness = await createHarness({
+      driver,
+      limits,
+      startPool: true,
+      warmPool: {
+        targets: [{ count: 1, model: androidRequest.model, osVersion: "36", platform: "android" }],
+      },
+    });
+    await harness.engine.core.passWarmPool();
+    await vi.waitFor(() =>
+      expect(harness.registry.snapshot.virtualDevices.map((device) => device.spec.backend)).toEqual(
+        ["redroid"],
+      ),
+    );
+    harness.engine.dispose();
+  });
+});
+
 describe("createLeasing at the default warm pool setting", () => {
   it("learns no kind from a lease granted and released with no warmPool config, and boots no device after it ends", async () => {
     const driver = new FakeDriver({
