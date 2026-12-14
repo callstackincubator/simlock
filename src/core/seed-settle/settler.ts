@@ -181,6 +181,8 @@ class SeedSettlerImpl implements SeedSettler {
     }
   }
 
+  leaseNeedsDevice(_spec: VirtualSpec): void {}
+
   settle(
     spec: VirtualSpec,
     { onProgress }: { readonly onProgress: (progress: SeedSettleProgress) => void },
