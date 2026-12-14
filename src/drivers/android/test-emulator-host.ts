@@ -228,28 +228,16 @@ export class EmulatorHost {
     const launched = this.#launched(args, options);
     const { ends } = launched;
     let { written } = launched;
-    const bound = (ends === "boots" || ends === "dies") && !this.#listening.has(port);
-    if (bound && ends === "dies") this.#dying.add(port);
+    const boots = ends === "boots" || ends === "dies";
+    const bound = boots && !this.#listening.has(port);
     const pid = this.#nextPid++;
     if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
     if (bound) {
-      this.#listening.set(port, avdName);
-      this.#pids.set(port, pid);
-      this.#exits.set(port, () => exit({ code: 0, stderr: "", stdout: "" }));
-    } else if (ends === "boots" || ends === "dies") {
-      // why: the real emulator prints the refusal to its own log, which a failed boot quotes.
-      if (typeof options?.stdio === "object") {
-        const { file } = options.stdio;
-        written = written.then(
-          async () =>
-            await this.filesystem.writeFileInPlace(
-              file,
-              `emulator: console port ${port} is already used\n`,
-              { mode: 0o600 },
-            ),
-        );
-        this.#logWrites.push(written);
-      }
+      this.#bind(port, avdName, pid, ends === "dies", () =>
+        exit({ code: 0, stderr: "", stdout: "" }),
+      );
+    } else if (boots) {
+      written = this.#refusalLogged(written, port, options);
       exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
     }
     return {
@@ -267,6 +255,34 @@ export class EmulatorHost {
         return await exited;
       },
     };
+  }
+
+  /** why: an emulator that took its console port: the folder it runs, its pid, how it ends, and whether it dies at its first boot animation probe. */
+  #bind(port: number, avdName: string, pid: number, dies: boolean, end: () => void): void {
+    this.#listening.set(port, avdName);
+    this.#pids.set(port, pid);
+    this.#exits.set(port, end);
+    if (dies) this.#dying.add(port);
+  }
+
+  /** why: the real emulator prints the refusal of a held console port to its own log, which a failed boot quotes. */
+  #refusalLogged(
+    written: Promise<void>,
+    port: number,
+    options: ProcessRunOptions | undefined,
+  ): Promise<void> {
+    if (typeof options?.stdio !== "object") return written;
+    const { file } = options.stdio;
+    const logged = written.then(
+      async () =>
+        await this.filesystem.writeFileInPlace(
+          file,
+          `emulator: console port ${port} is already used\n`,
+          { mode: 0o600 },
+        ),
+    );
+    this.#logWrites.push(logged);
+    return logged;
   }
 
   /** why: what this launch does and the write of the log it leaves, which a wait on the handle outlasts. */
