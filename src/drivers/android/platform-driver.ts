@@ -54,6 +54,19 @@ function routedChannels(
   };
 }
 
+// why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
+function seedVerbsOf(
+  emulator: AndroidBackend | undefined,
+): Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly"> {
+  return {
+    ...(emulator?.ensureSeed !== undefined && { ensureSeed: emulator.ensureSeed.bind(emulator) }),
+    ...(emulator?.settleSeed !== undefined && { settleSeed: emulator.settleSeed.bind(emulator) }),
+    ...(emulator?.settlesSeedsEarly !== undefined && {
+      settlesSeedsEarly: emulator.settlesSeedsEarly,
+    }),
+  };
+}
+
 /**
  * why: the Android platform driver (ADR 0102 §1) names every verb of `Driver` and says for each one where it goes: the device's own backend, the `avd` backend (seeds, their settles and their sources), or the phone part. A verb is never reached by a lookup of its name, so a virtual verb nobody routed is a compile error here, not a silent call to the emulator.
  */
@@ -97,12 +110,7 @@ class AndroidPlatformDriver implements Driver {
     this.slimTurnsOff = phones.slimTurnsOff;
     this.passthroughTools = phones.passthroughTools;
     this.appFiles = phones.appFiles;
-    const emulator = this.#runningBackend(AVD_BACKEND);
-    // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
-    if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
-    if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
-    if (emulator?.settlesSeedsEarly !== undefined)
-      this.settlesSeedsEarly = emulator.settlesSeedsEarly;
+    Object.assign(this, seedVerbsOf(this.#runningBackend(AVD_BACKEND)));
     const channels = routedChannels(
       [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
