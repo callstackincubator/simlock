@@ -77,4 +77,37 @@ describe("AndroidDriver ensureSeed", () => {
       sourceId: "seed_three",
     });
   });
+
+  it("answers whether a provision would make a new seed now, as the provision would act, and changes nothing", async () => {
+    const filesystem = await androidFilesystem();
+    await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=1\n");
+    const playstore = `${ANDROID_SDK_ROOT}/system-images/android-34/google_apis_playstore/arm64-v8a`;
+    await filesystem.mkdirp(playstore);
+    await filesystem.writeFileAtomic(`${playstore}/source.properties`, "Pkg.Revision=1\n");
+    const runner = new RecordingRunner(new EmulatorHost(filesystem).runner());
+    const driver = await createDriver(filesystem, runner, { ids: ["one", "two"] });
+    const spec = await driver.resolveSpec(request);
+    const needs = (asked = spec) => {
+      const answer = driver.needsSeedMake?.(asked);
+      if (answer === undefined) throw new Error("the driver offers no needsSeedMake");
+      return answer;
+    };
+    const made = () => runner.calls.filter((call) => call.args[0] === "create").length;
+
+    expect(await needs(), "no seed").toBe(true);
+    expect(made(), "asking makes nothing").toBe(0);
+    await driver.ensureSeed?.(spec);
+    expect(await needs(), "a fresh one, the spec without an image tag").toBe(false);
+    expect(
+      await needs({ ...spec, imageTag: "google_apis_playstore" }),
+      "only one of another image tag",
+    ).toBe(true);
+
+    await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=2\n");
+    expect(await needs(), "its image was updated").toBe(true);
+    await expect(driver.listSources(), "the stale seed is still listed").resolves.toMatchObject([
+      { id: "seed_one" },
+    ]);
+    expect(made(), "nothing was made again").toBe(1);
+  });
 });

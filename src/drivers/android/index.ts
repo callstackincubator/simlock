@@ -688,6 +688,10 @@ export class AndroidDriver implements Driver {
     return this.#seeds.ensureSeed(spec);
   }
 
+  async needsSeedMake(_spec: VirtualSpec): Promise<boolean> {
+    return false;
+  }
+
   async provision(
     spec: VirtualSpec,
     options: { readonly source?: string; readonly signal?: AbortSignal } = {},
