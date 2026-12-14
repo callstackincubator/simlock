@@ -107,6 +107,33 @@ describe("NodeIpcTransport", () => {
     expect(socket.destroyed).toBe(true);
   });
 
+  it.each([
+    { when: "before its owner closes it", closing: false },
+    { when: "while its owner closes it", closing: true },
+  ])(
+    "a connection reset $when, with no error listener, reports its close and throws nothing",
+    async ({ closing }) => {
+      const socket = new Socket();
+      const connecting = new NodeIpcTransport({ socketFor: () => socket }).connect("/stopping");
+      socket.emit("connect");
+      const connection = await connecting;
+      let closes = 0;
+      connection.onClose(() => {
+        closes += 1;
+      });
+      const closed = closing ? connection.close() : undefined;
+      const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+
+      // why: an `error` event nobody listens to throws from `emit`, which in a real socket ends the process.
+      expect(() => socket.emit("error", reset)).not.toThrow();
+
+      socket.destroy();
+      await (closed ?? connection.close());
+      await expect.poll(() => closes).toBe(1);
+      expect(connection.closed).toBe(true);
+    },
+  );
+
   // why: a Windows pipe closes on `end()` whatever the peer does; only a socket can be held half-open.
   it.skipIf(process.platform === "win32")(
     "close() destroys a connection whose peer never ends its side, once the grace has passed",
