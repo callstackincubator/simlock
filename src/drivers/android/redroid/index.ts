@@ -3,6 +3,9 @@ import {
   BootTimeoutError,
   type DriverDevice,
   type DriverReality,
+  type ExactDeviceRequest,
+  RuntimeMissingError,
+  UnsupportedRequestOptionError,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../../driver-api/index.js";
@@ -125,6 +128,35 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     throw new Error(`No free Redroid port in ${PORT_FIRST}-${PORT_LAST}`);
   }
 
+  async function installedLevels(): Promise<readonly string[]> {
+    const levels: string[] = [];
+    for (const [level, tag] of Object.entries(REDROID_IMAGE_TAGS)) {
+      if (await docker.hasImage(`${REDROID_REPOSITORY}:${tag}`)) levels.push(level);
+    }
+    return levels;
+  }
+
+  async function resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
+    if (request.imageTag !== undefined) {
+      // why: B33: the worker's default tag names an image Redroid never has, so the resolver's attempt falls through to the request's own level.
+      if (request.defaultTag === true)
+        throw new RuntimeMissingError("android", request.osVersion ?? "");
+      throw new UnsupportedRequestOptionError("android", "an image tag on redroid");
+    }
+    const levels = await installedLevels();
+    const level = request.osVersion ?? levels.at(-1);
+    if (level === undefined || !levels.includes(level)) {
+      throw new RuntimeMissingError("android", level ?? "");
+    }
+    return {
+      backend: "redroid",
+      model: request.model,
+      osVersion: level,
+      physical: false,
+      platform: "android",
+    };
+  }
+
   async function provision(spec: VirtualSpec): Promise<VirtualDriverDevice> {
     const deviceId = options.idGenerator.generate();
     const port = await freePort();
@@ -234,7 +266,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     makeReady,
     passthrough: async () => unbuilt("passthrough"),
     provision,
-    resolveSpec: async () => unbuilt("resolveSpec"),
+    resolveSpec,
     saveSource: async () => unbuilt("saveSource"),
     shutdown: async () => unbuilt("shutdown"),
   };

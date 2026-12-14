@@ -339,7 +339,7 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
     const thrown = await backendOver(new ScriptedProcessRunner([]))
       .resolveSpec({ ...request, defaultTag: true, imageTag: "google_apis" })
       .catch((error: unknown) => error);
-    expect(thrown).not.toHaveProperty("component");
+    expect(thrown).toMatchObject({ component: undefined, downloadable: false });
 
     const installed34 = new ScriptedProcessRunner([
       inspect("12.0.0_64only-240527", false),

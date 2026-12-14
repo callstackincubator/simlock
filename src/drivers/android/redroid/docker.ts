@@ -61,4 +61,10 @@ export class Docker {
         state,
       }));
   }
+
+  /** why: I7: an image is installed when `docker image inspect` finds it, and absent when it exits 1. */
+  async hasImage(image: string): Promise<boolean> {
+    const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
+    return result.code === 0;
+  }
 }
