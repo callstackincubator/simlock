@@ -35,7 +35,8 @@ const ROOTS = [
   `/Volumes/+${SPACED}`,
   `(?:/mnt/[a-z]|/[c-z])/+(?=${NAME}/)`,
   `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:${USERS}${SEP}${SPACED})?`,
-  `\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\(?:${USERS}\\\\)?${SPACED}`,
+  `\\\\\\\\[\\w$.-]{2,}\\\\(?:[\\w$.-]{2,}\\\\)?${USERS}\\\\${SPACED}`,
+  "\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\",
 ].join("|");
 // why: after one of these characters the slash goes on with a relative path or an address, but a
 // compiler flag (`-I/...`) ends before its path.
@@ -46,7 +47,7 @@ const ROOT = new RegExp(`^(?:file:/+)?(?:${ROOTS.replaceAll(SPACED, "")})`);
 
 const HOME =
   /^(?:file:\/+|\\+\?\\+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:|\\\\[^\\]+(?:\\[^\\]+)??)?[\\/]+(?:users|home)[\\/]+/i;
-const PLACEHOLDER = /^(?:\.{2,}|…|\*+|[$%:].*)$/;
+const PLACEHOLDER = /^(?:[.:?!]+|…|\*+|[$%:].*)$/;
 const NOBODY = /^(?:user|username|name|you|me|someone|example|runner|shared)$/i;
 const SYSTEM =
   /^(?:\\+\?\\+)?(?:[a-z]:|\/(?:mnt\/)?[a-z])[\\/]+(?:windows|program files|program|programdata)\b/i;

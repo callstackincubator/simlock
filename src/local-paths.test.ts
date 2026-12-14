@@ -38,6 +38,11 @@ describe("local-paths.mjs", () => {
       "\\\\box\\Users\\Jane Doe\\a.log \\\\box\\c$\\Users\\jane",
       "a.log ~",
     ],
+    [
+      "in a share, before prose",
+      "\\\\box\\share\\a.log fails at src/b.ts",
+      "a.log fails at src/b.ts",
+    ],
     ["on a WSL drive", "/mnt/d/home/jane/x.log", "x.log"],
     ["a user's name of four words", "C:\\Users\\Maria del Carmen Lopez\\a.log", "a.log"],
     [
@@ -99,7 +104,7 @@ describe("local-paths.mjs", () => {
     const kept = [
       "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
       "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... /data/local/tmp/x",
-      "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs /c/Windows/System32/x",
+      "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\. C:\\? C:\\Program Files\\nodejs /c/Windows/System32/x",
       "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
     for (const text of kept) expect(withoutLocalPaths(text, PROJECTS)).toBe(text);
