@@ -101,11 +101,10 @@ HTTP fails to bind → the converge hook waits for the listener before step 22's
 | `stopped` or `transitioning` | ended | background reclaim |
 | absent, platform and its backend readable | ended | marked missing in the same write (`device.deleted`, initiator `doctor`); no reclaim |
 | platform unreadable | ended | stays `reclaiming` with `deferredReclaimLeaseId`; no reclaim, no claim |
-| absent, its backend unreadable in a readable platform's listing | kept; timer restored | unchanged |
 
-An ended lease emits `lease.released` reason `device-lost`, or `lease.expired`
-when its deadline passed while no daemon ran. A later start that reads the
-platform runs the deferred reclaim (step 21.2).
+An ended lease emits `lease.released` reason `device-lost`, or `lease.expired` when its deadline passed
+while no daemon ran. A later start that reads the platform runs the deferred reclaim (step 21.2).
+A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its lease and state, whatever the row.
 
 ## Gateway
 
