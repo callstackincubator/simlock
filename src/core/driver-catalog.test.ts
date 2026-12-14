@@ -201,9 +201,14 @@ describe("DriverCatalog", () => {
     ).resolves.toEqual({ physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" });
   });
 
-  it("answers a platform's running backends from its driver, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
+  it("answers a platform's running and drained backends from its driver, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
     const clock = new FakeClock();
-    const android = new FakeDriver({ backend: "avd", clock, platform: "android" });
+    const android = new FakeDriver({
+      backend: "avd",
+      clock,
+      drainedBackends: ["redroid"],
+      platform: "android",
+    });
     const ios = new FakeDriver({ clock, platform: "ios" });
     const listed = vi.spyOn(android, "listCatalog");
     const catalog = new DriverCatalog([android, ios]);
@@ -211,6 +216,9 @@ describe("DriverCatalog", () => {
     expect(catalog.backends("android")).toEqual(["avd"]);
     expect(catalog.backends("ios")).toEqual([]);
     expect(new DriverCatalog([ios]).backends("android")).toEqual([]);
+    expect(catalog.drainedBackends("android")).toEqual(["redroid"]);
+    expect(catalog.drainedBackends("ios")).toEqual([]);
+    expect(new DriverCatalog([ios]).drainedBackends("android")).toEqual([]);
 
     await catalog.listCatalog("android", { backend: "avd" });
 

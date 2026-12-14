@@ -148,6 +148,8 @@ export interface FakeDriverOptions {
   readonly backend?: string;
   /** why: the backends an Android fake runs, in the operator's order, each with its own catalog, as a platform driver of several answers; it replaces `backend`. */
   readonly backends?: readonly FakeDriverBackend[];
+  /** why: the ids of backends taken off the operator's list that records still name, as a platform driver loads them. */
+  readonly drainedBackends?: readonly string[];
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
@@ -193,6 +195,7 @@ export class FakeDriver implements Driver {
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #backend: string | undefined;
   readonly #backendFakes: ReadonlyMap<string, FakeDriver>;
+  readonly #drainedBackends: readonly string[];
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -245,6 +248,7 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#backend = options.backend;
+    this.#drainedBackends = options.drainedBackends ?? [];
     const { backends = [], ...single } = options;
     this.#backendFakes = new Map(
       backends.map(({ id, ...catalog }) => [
@@ -791,6 +795,10 @@ export class FakeDriver implements Driver {
   backends(): readonly string[] {
     if (this.#backendFakes.size > 0) return [...this.#backendFakes.keys()];
     return this.#backend === undefined ? [] : [this.#backend];
+  }
+
+  drainedBackends(): readonly string[] {
+    return this.#drainedBackends;
   }
 
   /** why: a fake of several backends sends a request to the one it names, else to the first, as a platform driver does. */

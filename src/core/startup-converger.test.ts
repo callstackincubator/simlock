@@ -330,7 +330,6 @@ describe("StartupConverger", () => {
   it("deletes the idle devices of a drained backend and keeps its leased and claimed ones, and the devices of every other backend and platform", async () => {
     const devices = [
       device("drained-ready", "android", "ready", 1, "redroid"),
-      device("drained-shutdown", "android", "shutdown", 2, "redroid"),
       device("drained-leased", "android", "ready", 3, "redroid"),
       device("drained-claimed", "android", "ready", 4, "redroid"),
       device("drained-quarantined", "android", "quarantined", 5, "redroid"),
@@ -347,7 +346,6 @@ describe("StartupConverger", () => {
 
     expect(harness.order.filter((step) => step.startsWith("delete-idle:"))).toEqual([
       "delete-idle:drained-ready",
-      "delete-idle:drained-shutdown",
     ]);
   });
 

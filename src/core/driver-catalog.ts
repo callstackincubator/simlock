@@ -262,6 +262,11 @@ export class DriverCatalog {
     return this.#drivers.get(platform)?.backends?.() ?? [];
   }
 
+  /** why: the backends of a platform's driver that are loaded for cleanup only, whose idle devices startup deletes. */
+  drainedBackends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.drainedBackends?.() ?? [];
+  }
+
   async listCatalog(
     platform?: Platform,
     options?: { readonly fresh?: boolean; readonly backend?: string },
