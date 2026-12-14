@@ -2,7 +2,14 @@ import type { MissingPrerequisite, PrerequisiteCheck } from "../../driver-api/in
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./redroid/index.js";
-import { adbPath, emulatorHelpLists, emulatorPath, locateSdk, sdkToolBin } from "./sdk-paths.js";
+import {
+  adbPath,
+  emulatorHelpLists,
+  emulatorPath,
+  locateSdk,
+  type SdkLocation,
+  sdkToolBin,
+} from "./sdk-paths.js";
 
 const SDKMANAGER_TIMEOUT_MS = 30_000;
 const EMULATOR_HELP_TIMEOUT_MS = 30_000;
@@ -49,58 +56,47 @@ async function missingAndroidPrerequisites(
     options.filesystem,
     platform,
   );
-  if (options.emulators === false) {
-    if (location.kind !== "complete" && location.adbOnly === undefined) {
-      return [
-        {
-          message: `adb was not found in an Android SDK (searched: ${location.searched.join(", ")}) or on the PATH.`,
-          prerequisite: "android-platform-tools",
-          remedy:
-            "Install Android's platform-tools and put `adb` on the PATH, or set ANDROID_HOME to an SDK that holds platform-tools/adb.",
-        },
-      ];
-    }
-    return [];
-  }
-  if (location.kind === "absent") {
-    // why: One finding, not one per tool: with no SDK at all, every tool is missing for the same reason.
-    return [
-      {
-        message: `No Android SDK found; searched: ${location.searched.join(", ")}.`,
-        prerequisite: "android-sdk",
-        remedy:
-          "Install Android Studio (https://developer.android.com/studio), or the command-line " +
-          `tools (${COMMAND_LINE_TOOLS_PAGE}), and set ANDROID_HOME to the SDK directory.`,
-      },
-    ];
-  }
-
+  if (options.emulators === false) return missingAdbOnly(location);
+  if (location.kind === "absent") return [noSdkFinding(location.searched)];
   const root = location.kind === "complete" ? location.paths.root : location.root;
+  return missingInSdk(options, root, platform);
+}
+
+function missingAdbOnly(location: SdkLocation): readonly MissingPrerequisite[] {
+  if (location.kind === "complete" || location.adbOnly !== undefined) return [];
+  return [
+    {
+      message: `adb was not found in an Android SDK (searched: ${location.searched.join(", ")}) or on the PATH.`,
+      prerequisite: "android-platform-tools",
+      remedy:
+        "Install Android's platform-tools and put `adb` on the PATH, or set ANDROID_HOME to an SDK that holds platform-tools/adb.",
+    },
+  ];
+}
+
+/** why: One finding, not one per tool: with no SDK at all, every tool is missing for the same reason. */
+function noSdkFinding(searched: readonly string[]): MissingPrerequisite {
+  return {
+    message: `No Android SDK found; searched: ${searched.join(", ")}.`,
+    prerequisite: "android-sdk",
+    remedy:
+      "Install Android Studio (https://developer.android.com/studio), or the command-line " +
+      `tools (${COMMAND_LINE_TOOLS_PAGE}), and set ANDROID_HOME to the SDK directory.`,
+  };
+}
+
+async function missingInSdk(
+  options: AndroidPrerequisitesOptions,
+  root: string,
+  platform: NodeJS.Platform,
+): Promise<readonly MissingPrerequisite[]> {
   const missing: MissingPrerequisite[] = [];
   const tools = await sdkToolBin(root, options.filesystem, platform);
-  if (tools === undefined) {
-    missing.push({
-      message: `The Android SDK command-line tools (sdkmanager, avdmanager) are not in ${root}.`,
-      prerequisite: "android-cmdline-tools",
-      remedy:
-        `Download the command-line tools from ${COMMAND_LINE_TOOLS_PAGE} and unpack them to ` +
-        `${root}/cmdline-tools/latest; sdkmanager cannot install itself.`,
-    });
-  }
+  if (tools === undefined) missing.push(missingCmdlineTools(root));
   const emulator = emulatorPath(root, platform);
-  if (!(await options.filesystem.exists(emulator))) {
-    missing.push({
-      message: `The Android emulator package is not installed in ${root}.`,
-      prerequisite: "android-emulator",
-      remedy: "Run `sdkmanager --install emulator`.",
-    });
-  }
+  if (!(await options.filesystem.exists(emulator))) missing.push(missingEmulator(root));
   if (!(await options.filesystem.exists(adbPath(root, platform)))) {
-    missing.push({
-      message: `The Android platform-tools package (adb) is not installed in ${root}.`,
-      prerequisite: "android-platform-tools",
-      remedy: "Run `sdkmanager --install platform-tools`.",
-    });
+    missing.push(missingPlatformTools(root));
   }
   if (tools !== undefined) {
     const jdk = await missingJdk(options.processRunner, tools.sdkmanager);
@@ -108,6 +104,32 @@ async function missingAndroidPrerequisites(
   }
   missing.push(...(await outdatedEmulatorIfInstalled(options.processRunner, emulator, missing)));
   return missing;
+}
+
+function missingCmdlineTools(root: string): MissingPrerequisite {
+  return {
+    message: `The Android SDK command-line tools (sdkmanager, avdmanager) are not in ${root}.`,
+    prerequisite: "android-cmdline-tools",
+    remedy:
+      `Download the command-line tools from ${COMMAND_LINE_TOOLS_PAGE} and unpack them to ` +
+      `${root}/cmdline-tools/latest; sdkmanager cannot install itself.`,
+  };
+}
+
+function missingEmulator(root: string): MissingPrerequisite {
+  return {
+    message: `The Android emulator package is not installed in ${root}.`,
+    prerequisite: "android-emulator",
+    remedy: "Run `sdkmanager --install emulator`.",
+  };
+}
+
+function missingPlatformTools(root: string): MissingPrerequisite {
+  return {
+    message: `The Android platform-tools package (adb) is not installed in ${root}.`,
+    prerequisite: "android-platform-tools",
+    remedy: "Run `sdkmanager --install platform-tools`.",
+  };
 }
 
 async function outdatedEmulatorIfInstalled(
