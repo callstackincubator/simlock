@@ -28,7 +28,7 @@ export interface LeaseReconcilerOptions {
  * - `stopped` or `transitioning` (booting, shutting down, or an Android emulator `adb` cannot
  *   attribute): deleted by the ordinary reclaim (a physical device is cleaned and returned to the pool);
  * - absent from a platform that could be read: marked missing in the same write, nothing to delete;
- * - on a platform that could not be read: left `reclaiming` with no reclaim started, because "I
+ * - on a platform that could not be read, or of a backend the platform's listing reported unreadable: left `reclaiming` with no reclaim started, because "I
  *   could not look" is not "the device is gone" and a driver that just failed would likely hang
  *   the reclaim. A later start whose read succeeds recovers it.
  *
@@ -58,11 +58,10 @@ export class LeaseReconciler {
 }
 
 function deviceOutcome(device: DeviceRecord, read: StartupRead): StartupDeviceOutcome | undefined {
-  const reality = read.reality(device.spec.platform);
-  if (reality === undefined) return "wait";
-  const observed: ObservedDevice | undefined = reality.devices.find(
-    (candidate) => candidate.deviceId === device.driverDeviceId,
-  );
+  if (!read.isDeviceReadable(device)) return "wait";
+  const observed: ObservedDevice | undefined = read
+    .reality(device.spec.platform)
+    ?.devices.find((candidate) => candidate.deviceId === device.driverDeviceId);
   if (observed === undefined) return "missing";
   return observed.runState === "running" ? undefined : "reclaim";
 }

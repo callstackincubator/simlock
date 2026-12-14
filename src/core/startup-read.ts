@@ -1,6 +1,6 @@
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import type { Platform, Driver, DriverReality } from "../driver-api/index.js";
+import type { Platform, Driver, DriverReality, DeviceRecord } from "../driver-api/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
 /** The fixed limit on one platform's startup read. A constant, not a config key. */
@@ -21,6 +21,17 @@ export class StartupRead {
 
   isReadable(platform: Platform): boolean {
     return this.realities.has(platform);
+  }
+
+  /**
+   * why: a device is readable when its platform is and its backend is not among the ones that
+   * platform's listing reported unreadable ("I could not list" is not "the device is gone").
+   */
+  isDeviceReadable(device: Pick<DeviceRecord, "spec">): boolean {
+    const { backend, platform } = device.spec;
+    const reality = this.realities.get(platform);
+    if (reality === undefined) return false;
+    return backend === undefined || !reality.unreadableBackends?.includes(backend);
   }
 }
 
