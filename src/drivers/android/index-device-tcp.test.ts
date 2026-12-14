@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DeviceTcpError } from "../../driver-api/io/tcp/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
@@ -50,6 +51,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
   constructor(
     private readonly firstList: () => Promise<ProcessResult>,
     private readonly rules: string,
+    private readonly everyListFails = false,
   ) {
     super([]);
   }
@@ -63,7 +65,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
     }
     if (line.endsWith("reverse --list")) {
       this.lists += 1;
-      return this.lists === 1 ? this.firstList() : answer(this.rules);
+      return this.lists === 1 || this.everyListFails ? this.firstList() : answer(this.rules);
     }
     if (line.includes("reverse --no-rebind")) return answer("");
     throw new Error(`Unexpected process invocation: ${command} ${line}`);
@@ -503,6 +505,62 @@ describe("AndroidDriver deviceTcp", () => {
       const second = await driver.deviceTcp?.reverse(other, 3000, signal());
 
       expect([first?.hostPort, second?.hostPort]).toEqual([47_001, 47_003]);
+      expect(runner.lists).toBe(2);
+    },
+  );
+
+  it.each([
+    {
+      everyListFails: false,
+      name: "an emulator destroyed after the sweep could not list its rules is not listed again",
+      release: true,
+      ports: [47_000, 47_001],
+      warnsOnReverse: false,
+    },
+    {
+      everyListFails: true,
+      name: "a device whose second listing fails too still gets its ports handed out, with a warning",
+      release: false,
+      ports: [47_000, 47_001],
+      warnsOnReverse: true,
+    },
+  ])(
+    "after a failed sweep listing under a lease, $name (#2360)",
+    async ({ everyListFails, ports, release, warnsOnReverse }) => {
+      const probe = new FakeTcpProbe([5038, 5037]);
+      probe.replyWith("OKAY00040029");
+      const runner = new FirstListFailsRunner(
+        () => Promise.resolve({ code: 1, stderr: "error: device offline", stdout: "" }),
+        "host-19 tcp:5173 tcp:47000\n",
+        everyListFails,
+      );
+      const sink = new MemoryLogSink();
+      const driver = await createDriver(await androidFilesystem(), runner, {
+        logger: new JsonLinesLogger({ clock: new FakeClock(), sink }),
+        tcpListener: new FakeTcpListenerFactory(),
+        tcpProbe: probe,
+      });
+      const other = {
+        address: "emulator-5588",
+        deviceId: "simlock_two",
+        driverData: {
+          ...emulator.driverData,
+          avdName: "simlock_two",
+          port: 5588,
+          serial: "emulator-5588",
+        },
+        physical: false,
+      } as const;
+      const warnings = () => sink.records.filter(({ level }) => level === "warn").length;
+
+      await driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
+      if (release) await driver.deviceTcp?.release(emulator);
+      const warnedBefore = warnings();
+      const first = await driver.deviceTcp?.reverse(other, 5173, signal());
+      const second = await driver.deviceTcp?.reverse(other, 3000, signal());
+
+      expect([first?.hostPort, second?.hostPort]).toEqual(ports);
+      expect(warnings() > warnedBefore).toBe(warnsOnReverse);
     },
   );
 });
