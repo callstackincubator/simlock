@@ -3,7 +3,7 @@ import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
-import { driverData, plantManagedDevice } from "./test-slim.js";
+import { driverData, plantManagedDevice, sourcesSetPath } from "./test-slim.js";
 import {
   createDriver,
   listFixture,
@@ -86,11 +86,21 @@ describe("IosSimctlDriver ensureSeed", () => {
   });
 
   it("answers whether a provision would make a new seed now, as the provision would act, and deletes and makes nothing", async () => {
+    const catalog = JSON.parse(listFixture) as {
+      runtimes: { buildversion?: string; identifier: string }[];
+    };
+    for (const entry of catalog.runtimes) {
+      if (entry.identifier === driverData.runtimeId) entry.buildversion = "23F79";
+    }
+    const listedWithBuild = {
+      match: listInvocation,
+      result: { code: 0, stderr: "", stdout: JSON.stringify(catalog) },
+    };
     const cases = [
       { name: "none", planted: undefined, clone: true, needs: true },
       {
         name: "fresh",
-        planted: { ...quick, leases: 3, settled: true, sizeBytes: 7 },
+        planted: { ...quick, leases: 3, runtimeBuild: "23F79", settled: true, sizeBytes: 7 },
         clone: true,
         needs: false,
       },
@@ -111,12 +121,13 @@ describe("IosSimctlDriver ensureSeed", () => {
     for (const { name, planted, clone, needs } of cases) {
       const database = await memorySourceDatabase();
       if (planted !== undefined) plantSource(database, planted);
-      const runner = new ScriptedProcessRunner([listed]);
+      const runner = new ScriptedProcessRunner([listedWithBuild]);
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
       if (clone) await plantSeedClone(filesystem);
       const driver = await createDriver(runner, new FakeClock(), filesystem, database);
       await plantLanguageSettings(filesystem);
+      if (!clone) await filesystem.rm(`${sourcesSetPath}/${seedUdid}`);
 
       const needsSeedMake = driver.needsSeedMake?.bind(driver);
       if (needsSeedMake === undefined) throw new Error("the driver offers no needsSeedMake");
