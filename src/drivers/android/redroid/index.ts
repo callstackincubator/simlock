@@ -7,6 +7,7 @@ import {
   type ExactDeviceRequest,
   type ObservedDevice,
   RuntimeMissingError,
+  UnknownModelError,
   UnsupportedRequestOptionError,
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
@@ -57,12 +58,20 @@ function dataOf(device: DriverDevice): RedroidDriverData {
   return device.driverData as RedroidDriverData;
 }
 
-function screenOf(model: string): { width: string; height: string; dpi: string } {
+/** why: B18: a Redroid device is a phone or a tablet, so a TV, Wear, automotive or desktop profile is no model of this backend. */
+const REDROID_PROFILES = LIBRARY_PROFILES.filter(
+  (profile) => profile.deviceClass === "phone" || profile.deviceClass === "tablet",
+);
+
+function profileOf(model: string): (typeof REDROID_PROFILES)[number] | undefined {
   const lowered = model.toLowerCase();
-  const profile = LIBRARY_PROFILES.find((candidate) =>
+  return REDROID_PROFILES.find((candidate) =>
     candidate.names.some((name) => name.toLowerCase() === lowered),
   );
-  const hardware = profile?.hardware ?? {};
+}
+
+function screenOf(model: string): { width: string; height: string; dpi: string } {
+  const hardware = profileOf(model)?.hardware ?? {};
   return {
     dpi: hardware["hw.lcd.density"] ?? "",
     height: hardware["hw.lcd.height"] ?? "",
@@ -169,9 +178,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
 
   async function listCatalog(): Promise<DriverCatalogEntry> {
     const runtimes = await installedLevels();
-    const profiles = LIBRARY_PROFILES.filter(
-      (profile) => profile.deviceClass === "phone" || profile.deviceClass === "tablet",
-    );
+    const profiles = REDROID_PROFILES;
     const fits = (profile: (typeof profiles)[number]): readonly string[] =>
       runtimes.filter(
         (level) =>
@@ -201,6 +208,9 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       if (request.defaultTag === true)
         throw new RuntimeMissingError("android", request.osVersion ?? "");
       throw new UnsupportedRequestOptionError("android", "an image tag on redroid");
+    }
+    if (profileOf(request.model) === undefined) {
+      throw new UnknownModelError("android", request.model);
     }
     const levels = await installedLevels();
     const level = request.osVersion ?? levels.at(-1);

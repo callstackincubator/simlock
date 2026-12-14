@@ -620,6 +620,13 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
       .catch((error: unknown) => error);
     expect(thrown).toMatchObject({ component: undefined, downloadable: false });
 
+    for (const model of ["Nokia 3310", "Television (4K)", "tv_1080p"]) {
+      await expect(
+        backendOver(new ScriptedProcessRunner([])).resolveSpec({ ...request, model }),
+        model,
+      ).rejects.toMatchObject({ model, name: "UnknownModelError", platform: "android" });
+    }
+
     const installedFrom34 = new ScriptedProcessRunner([
       inspect("12.0.0_64only-240527", false),
       inspect("13.0.0_64only-240527", false),
