@@ -1,10 +1,15 @@
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
-import { binaries, fakeBackendFactory, installedImage } from "../drivers/android/testing.js";
+import {
+  binaries,
+  fakeBackendFactory,
+  installedImage,
+  withWindowsExtension,
+} from "../drivers/android/testing.js";
 import { androidBackendFactories, type AndroidBackendFactory } from "../drivers/android/index.js";
 import { BackendNotRunningError, BackendRejectedError, type Driver } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
@@ -358,8 +363,11 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const previousPath = process.env.PATH;
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/tools");
-        await filesystem.writeFileAtomic("/opt/tools/adb", "binary");
-        process.env.PATH = "/usr/bin:/opt/tools";
+        await filesystem.writeFileAtomic(
+          withWindowsExtension("/opt/tools/adb", process.platform, ".exe"),
+          "binary",
+        );
+        process.env.PATH = ["/usr/bin", "/opt/tools"].join(delimiter);
       }
       try {
         const found = await discoverAndroid(
