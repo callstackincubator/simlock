@@ -76,7 +76,7 @@ export class FleetLeaseIndex {
   readonly #removalListeners: ((entry: FleetLeaseEntry) => void)[] = [];
   readonly #endListeners: ((entry: FleetLeaseEntry) => void)[] = [];
   /** why: C3 (round 2 review): one strictly-increasing counter per worker, bumped on every
-   * `rebuildFromWorker` call for that worker -- what lets reconciliation (below) tell "missing
+   * `rebuildFromWorker` call for that worker that is not `addOnly` -- what lets reconciliation (below) tell "missing
    * from this snapshot" apart from "missing for a whole extra snapshot in a row" without
    * comparing clocks across two processes. */
   readonly #generation = new Map<string, number>();

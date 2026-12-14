@@ -116,7 +116,7 @@ export class WorkerRegistry {
    */
   readonly #drained = new Set<string>();
   readonly #viewsChangedListeners = new Set<() => void>();
-  /** why: ADR 0109 §3: the workers whose link is catching up; a snapshot that lands meanwhile may list a lease the catch-up is about to end, so the lease index only adds from it. */
+  /** why: ADR 0109 §3: the workers whose link is catching up; a snapshot that lands meanwhile may lack a lease the catch-up is about to end, so the lease index only adds from it. */
   readonly #catchingUp = new Set<string>();
   readonly #logger: Logger;
 
@@ -176,7 +176,7 @@ export class WorkerRegistry {
     );
   }
 
-  /** why: ADR 0109 §3: the link says when its catch-up starts and when it ends, however it ends; `isCatchingUp` is what the lease index's upkeep reads. */
+  /** why: ADR 0109 §3: the link says when its catch-up starts and when it ends, unless a newer link has replaced it; `isCatchingUp` is what the lease index's upkeep reads. */
   setCatchingUp(workerId: string, catchingUp: boolean): void {
     if (catchingUp) this.#catchingUp.add(workerId);
     else this.#catchingUp.delete(workerId);
