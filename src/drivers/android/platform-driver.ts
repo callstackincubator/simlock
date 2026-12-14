@@ -5,6 +5,7 @@ import {
   type Driver,
   type DriverDevice,
   type DriverEstimate,
+  type DriverReality,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
@@ -40,6 +41,34 @@ export function createAndroidPlatformDriver(options: AndroidPlatformDriverOption
       ownerOf(device).makeReady(device, options),
     provision: async (spec: VirtualSpec, ...rest: unknown[]) =>
       backendOf(spec.backend).provision(spec, ...(rest as [never])),
+    listCatalog: async (catalogOptions?: Parameters<Driver["listCatalog"]>[0]) => {
+      if (catalogOptions?.backend !== undefined) {
+        return backendOf(catalogOptions.backend).listCatalog(catalogOptions);
+      }
+      if (options.backends.length === 0) return phones.listCatalog(catalogOptions);
+      const settled = await Promise.allSettled(
+        options.backends.map((entry) => entry.backend.listCatalog(catalogOptions)),
+      );
+      const answered = settled.filter((result) => result.status === "fulfilled");
+      if (answered.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
+      return answered[0]!.value;
+    },
+    listManaged: async (): Promise<DriverReality> => {
+      const settled = await Promise.allSettled(
+        options.backends.map((entry) => entry.backend.listManaged()),
+      );
+      const readings = settled.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+      const failed = options.backends.flatMap((entry, index) =>
+        settled[index]!.status === "rejected" ? [entry.id] : [],
+      );
+      return {
+        devices: readings.flatMap((reading) => reading.devices),
+        processes: readings.flatMap((reading) => reading.processes),
+        unreadableBackends: [...failed, ...(options.notRunning ?? [])],
+      };
+    },
     shutdown: async (device: VirtualDriverDevice) => ownerOf(device).shutdown(device),
   };
 
