@@ -208,10 +208,16 @@ class AndroidPlatformDriver implements Driver {
 
   async listComponents() {
     const redroid = this.#runningBackend("redroid")?.components;
-    return [
-      ...(await this.#phones.listComponents()),
-      ...(redroid === undefined ? [] : await redroid.listComponents()),
-    ];
+    const phones = await this.#phones.listComponents();
+    if (redroid === undefined) return phones;
+    try {
+      return [...phones, ...(await redroid.listComponents())];
+    } catch (error: unknown) {
+      // why: an engine that stops during the listing leaves its images unlisted, and the SDK components still listed; the backend is down from this call on.
+      if (!(error instanceof BackendRejectedError)) throw error;
+      this.#supervisor?.markDown("redroid", error);
+      return phones;
+    }
   }
 
   /** why: a receipt names its owner: an image's id is a Redroid component's, and an SDK system image's receipt never holds one. */

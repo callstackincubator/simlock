@@ -287,7 +287,11 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
   const HELD = `sha256:0a61 ${String(SIZE)}`;
   const serves = { backend: "redroid", osVersion: "34" };
 
-  function driverOver(runner: ScriptedProcessRunner, redroidRuns = true) {
+  function driverOver(
+    runner: ScriptedProcessRunner,
+    redroidRuns = true,
+    phoneVersions: readonly string[] = [],
+  ) {
     const clock = new FakeClock();
     const backend = createRedroidBackend({
       adb: "/sdk/adb",
@@ -303,14 +307,18 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     });
     return createAndroidPlatformDriver({
       backends: redroidRuns ? [{ backend, id: "redroid" }] : [],
-      phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+      phones: new FakeDriver({
+        availableOsVersions: phoneVersions,
+        clock,
+        platform: "android",
+      }),
     });
   }
   const unknown =
     "Unknown component redroid-99; known: redroid-31, redroid-33, redroid-34, redroid-35";
   const options = () => ({ onProgress: () => undefined, signal: new AbortController().signal });
 
-  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
+  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, lists the SDK components still when the engine stops during the listing, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
     const runner = new ScriptedProcessRunner([
       inspectOf(undefined),
       inspectOf(undefined),
@@ -360,5 +368,26 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
       "Unknown component redroid-34",
     );
     await expect(stopped.listComponents()).resolves.toEqual([]);
+
+    const dying = driverOver(
+      new ScriptedProcessRunner([
+        {
+          match: {
+            command: "docker",
+            args: ["image", "inspect", `redroid/redroid:${TAGS[0][1]}`, "--format", INSPECT_FORMAT],
+          },
+          result: {
+            code: 1,
+            stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
+            stdout: "",
+          },
+        },
+      ]),
+      true,
+      ["33"],
+    );
+    await expect(dying.listComponents()).resolves.toEqual([
+      expect.objectContaining({ version: "33" }),
+    ]);
   });
 });
