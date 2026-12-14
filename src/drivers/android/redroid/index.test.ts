@@ -299,3 +299,60 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
     ]);
   });
 });
+
+describe("Redroid's resolveSpec with an image tag refuses one the request names, falls through for the worker's default tag, and picks the installed API level without one", () => {
+  const inspect = (tag: string, installed: boolean) => ({
+    match: {
+      command: "docker",
+      args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
+    },
+    ...(installed
+      ? { stdoutLines: ["sha256:0a61 674553971"] }
+      : {
+          result: {
+            code: 1,
+            stderr: `Error response from daemon: No such image: redroid/redroid:${tag}\n`,
+            stdout: "",
+          },
+        }),
+  });
+  const request = { model: "Pixel 8", platform: "android" } as const;
+
+  it("answers BAD_REQUEST's error for a named tag, a missing runtime with no component for the default tag, and the installed level otherwise", async () => {
+    await expect(
+      backendOver(new ScriptedProcessRunner([])).resolveSpec({
+        ...request,
+        imageTag: "google_apis",
+      }),
+    ).rejects.toMatchObject({
+      message: "android lease requests do not take an image tag on redroid",
+      name: "UnsupportedRequestOptionError",
+    });
+
+    await expect(
+      backendOver(new ScriptedProcessRunner([])).resolveSpec({
+        ...request,
+        defaultTag: true,
+        imageTag: "google_apis",
+      }),
+    ).rejects.toMatchObject({ downloadable: false, name: "RuntimeMissingError" });
+    const thrown = await backendOver(new ScriptedProcessRunner([]))
+      .resolveSpec({ ...request, defaultTag: true, imageTag: "google_apis" })
+      .catch((error: unknown) => error);
+    expect(thrown).not.toHaveProperty("component");
+
+    const installed34 = new ScriptedProcessRunner([
+      inspect("12.0.0_64only-240527", false),
+      inspect("13.0.0_64only-240527", false),
+      inspect("14.0.0_64only-240527", true),
+      inspect("15.0.0_64only-250627", false),
+    ]);
+    await expect(backendOver(installed34).resolveSpec(request)).resolves.toEqual({
+      backend: "redroid",
+      model: "Pixel 8",
+      osVersion: "34",
+      physical: false,
+      platform: "android",
+    });
+  });
+});
