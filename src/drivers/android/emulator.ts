@@ -271,6 +271,20 @@ export class Emulator {
     }
   }
 
+  /** why: a snapshot that did not load cold-boots the same disk, which the diagnostic `snapshot-cold-boot` shows. */
+  async #reportColdBoot(
+    data: AndroidDriverData,
+    logPath: string,
+    readyAfterMs: number,
+  ): Promise<void> {
+    if (await this.#snapshotLoaded(logPath)) return;
+    this.#options.onDiagnostic?.({
+      deviceId: deviceIdOf(data),
+      kind: "snapshot-cold-boot",
+      readyAfterMs,
+    });
+  }
+
   /** why: an unreadable log counts as loaded, since a diagnostic about a snapshot must never fail a boot that succeeded. */
   async #snapshotLoaded(logPath: string): Promise<boolean> {
     try {
@@ -515,14 +529,8 @@ export class Emulator {
     }
     waiting = false;
 
-    const readyAfterMs = this.#options.clock.now() - startedAt;
-    if (fromSnapshot && !(await this.#snapshotLoaded(logPath))) {
-      this.#options.onDiagnostic?.({
-        deviceId: deviceIdOf(data),
-        kind: "snapshot-cold-boot",
-        readyAfterMs,
-      });
-    }
+    if (fromSnapshot)
+      await this.#reportColdBoot(data, logPath, this.#options.clock.now() - startedAt);
     return handle;
   }
 

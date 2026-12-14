@@ -218,10 +218,7 @@ export class EmulatorHost {
   }
 
   #launchEmulator(args: readonly string[], options: ProcessRunOptions | undefined): ProcessHandle {
-    const avdName = join(
-      options?.env?.["ANDROID_AVD_HOME"] ?? avdDirectory,
-      `${args[1] ?? ""}.avd`,
-    );
+    const avdName = avdOf(args, options);
     const port = Number(args[args.indexOf("-port") + 1]);
     let exit!: (result: ProcessResult) => void;
     const exited = new Promise<ProcessResult>((resolve) => {
@@ -327,6 +324,11 @@ export class EmulatorHost {
     this.#exits.get(port)?.();
     this.#exits.delete(port);
   }
+}
+
+/** why: the AVD folder an `emulator -avd` launch runs, from its name and its `ANDROID_AVD_HOME`. */
+function avdOf(args: readonly string[], options: ProcessRunOptions | undefined): string {
+  return join(options?.env?.["ANDROID_AVD_HOME"] ?? avdDirectory, `${args[1] ?? ""}.avd`);
 }
 
 export class RecordingRunner implements ProcessRunner {
