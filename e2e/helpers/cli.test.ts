@@ -59,3 +59,45 @@ describe("cliBackground firstStdoutLine", () => {
     }
   });
 });
+
+describe("cliBackground timeouts", () => {
+  it("name the command and what it had printed to stdout and to stderr, waiting for a first line or for the exit", async () => {
+    const env = await withDaemon();
+    const dir = mkdtempSync(join(tmpdir(), "background-timeout-"));
+    const entry = join(dir, "hangs.cjs");
+    // why: stdout ends without a newline, so no first line ever arrives. It exits on its own after
+    // 60 s, so a test run that is killed leaves nothing running.
+    writeFileSync(
+      entry,
+      `process.stdout.write("Booting iPhone 17");
+      process.stderr.write("first warning\\nsecond warning\\n");
+      setTimeout(() => {}, 60_000);`,
+    );
+    try {
+      const handle = env.cliBackground(["lease", "--platform", "ios"], { entry });
+      await expect.poll(() => handle.stdoutSoFar(), { timeout: 30_000 }).toBe("Booting iPhone 17");
+      await expect
+        .poll(() => handle.stderrSoFar(), { timeout: 30_000 })
+        .toBe("first warning\nsecond warning\n");
+
+      const messageOf = (wait: Promise<unknown>) =>
+        wait.then(
+          () => "did not time out",
+          (error: Error) => error.message,
+        );
+      expect({
+        firstStdoutLine: await messageOf(handle.firstStdoutLine(1)),
+        waitForExit: await messageOf(handle.waitForExit(1)),
+      }).toEqual({
+        firstStdoutLine:
+          "simlock lease --platform ios timed out after 1ms waiting for first stdout line; " +
+          "stdout: Booting iPhone 17; stderr: first warning\nsecond warning",
+        waitForExit:
+          "simlock lease --platform ios timed out after 1ms waiting for exit; " +
+          "stdout: Booting iPhone 17; stderr: first warning\nsecond warning",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
