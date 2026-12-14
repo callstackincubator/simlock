@@ -36,7 +36,9 @@ interface SeedEvent {
 /** why: the figures the lane's log keeps beside the two times in #2403, written whether or not an assertion later fails. */
 interface AskFigures {
   askedAt?: number;
-  grantedAfterMs?: number;
+  answeredAfterMs?: number;
+  exitCode?: number;
+  errorCode?: string | undefined;
   load?: number | undefined;
   androidOs?: string | undefined;
 }
@@ -104,7 +106,11 @@ describe.skipIf(process.platform !== "darwin")(
             ["lease", "--platform", "android", "--agent-id", "android", "--detach"],
             { timeout: DEVICE_READY_MS },
           );
-          figures.grantedAfterMs = Date.now() - figures.askedAt;
+          figures.answeredAfterMs = Date.now() - figures.askedAt;
+          figures.exitCode = android.code;
+          figures.errorCode = (
+            android.json as { error?: { code?: string } } | undefined
+          )?.error?.code;
           figures.androidOs = (
             android.json as { device?: { spec?: { osVersion?: string } } } | undefined
           )?.device?.spec?.osVersion;
@@ -141,7 +147,7 @@ describe.skipIf(process.platform !== "darwin")(
           const settleEvents = await seedEvents(env).catch(() => [] as readonly SeedEvent[]);
           // why: the run's figures go to the lane's log, beside the two times in #2403, also when an assertion failed.
           console.info(
-            `Android lease: ${figures.grantedAfterMs === undefined ? "not granted" : `granted ${String(figures.grantedAfterMs)} ms after the ask`}, asked at ${String(figures.askedAt)}, machine load ${String(figures.load)} when asked, Android OS granted ${String(figures.androidOs)}; settle events: ${JSON.stringify(
+            `Android lease: ${figures.answeredAfterMs === undefined ? "no answer" : `answered ${String(figures.answeredAfterMs)} ms after the ask with exit code ${String(figures.exitCode)}, error code ${String(figures.errorCode)}`}, asked at ${String(figures.askedAt)}, machine load ${String(figures.load)} when asked, Android OS granted ${String(figures.androidOs)}; settle events: ${JSON.stringify(
               settleEvents.map((entry) => ({
                 event: entry.event,
                 timestamp: entry.timestamp,
