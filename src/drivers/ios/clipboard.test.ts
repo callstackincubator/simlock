@@ -150,7 +150,10 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
       instanceId,
       processRunner: answersEveryCall,
       simlockHome: "/home/.simlock",
-      logger: { warn: (message: string) => warnings.push(message) } as never,
+      logger: {
+        debug: () => undefined,
+        warn: (message: string) => warnings.push(message),
+      } as never,
     });
     const device = { address: udid, deviceId: udid, driverData };
     const staged = (command: string) => [
@@ -236,10 +239,10 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     expect(bootEnvironments, "a simulator already booted is booted once, with no jail key").toEqual(
       [undefined],
     );
-    expect(calls, "prepare of a booted simulator: the write, one boot, no shutdown").toEqual([
-      rename,
-      ...syncOffThenBoot,
-    ]);
+    expect(
+      calls,
+      "prepare of a booted simulator: the write, one boot, no shutdown, no rename to the name it has",
+    ).toEqual(syncOffThenBoot);
 
     calls.length = 0;
     hub.warm = true;
@@ -303,7 +306,10 @@ describe("IosSimctlDriver DeviceHub clipboard sync left on", () => {
           },
         },
         simlockHome: "/home/.simlock",
-        logger: { warn: (message: string) => warnings.push(message) } as never,
+        logger: {
+          debug: () => undefined,
+          warn: (message: string) => warnings.push(message),
+        } as never,
       });
       const device = { address: udid, deviceId: udid, driverData };
       const hubWarnings = () => warnings.filter((message) => message.includes("DeviceHub"));

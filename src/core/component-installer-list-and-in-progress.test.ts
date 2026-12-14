@@ -88,13 +88,15 @@ class ListingDriver extends FakeDriver {
   constructor(
     clock: FakeClock,
     platform: "ios" | "android",
-    private readonly listing: readonly DriverComponent[],
+    private readonly listing: readonly Omit<DriverComponent, "serves">[],
   ) {
     super({ availableOsVersions: [], clock, platform });
   }
 
   override listComponents(): Promise<readonly DriverComponent[]> {
-    return Promise.resolve(this.listing);
+    return Promise.resolve(
+      this.listing.map((component) => ({ ...component, serves: { osVersion: component.version } })),
+    );
   }
 }
 

@@ -208,13 +208,18 @@ describe("AndroidDriver", () => {
     );
   });
 
-  it("answers virtualLeaseEnvironment with simlock's adb port, and leaseEnvironment for a virtual device equals it", async () => {
+  it("answers virtualLeaseEnvironment with simlock's adb port only, and leaseEnvironment for an emulator adds its address as ANDROID_SERIAL", async () => {
     const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+    const port = { ANDROID_ADB_SERVER_PORT: String(adbServerPort) };
 
-    expect(driver.virtualLeaseEnvironment()).toEqual({
-      ANDROID_ADB_SERVER_PORT: String(adbServerPort),
+    expect(driver.virtualLeaseEnvironment()).toEqual(port);
+    expect(driver.leaseEnvironment({ ...VIRTUAL_DEVICE, address: "emulator-5554" })).toEqual({
+      ...port,
+      ANDROID_SERIAL: "emulator-5554",
     });
-    expect(driver.leaseEnvironment(VIRTUAL_DEVICE)).toEqual(driver.virtualLeaseEnvironment());
+    expect(driver.leaseEnvironment(VIRTUAL_DEVICE), "an emulator with no address yet").toEqual(
+      port,
+    );
   });
 
   it("hands a lease holder of a physical device its serial and the default adb server", async () => {

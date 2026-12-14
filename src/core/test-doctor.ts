@@ -51,12 +51,19 @@ export async function readyDevice(
   registry: Registry,
   driverDeviceId: string,
   platform: "ios" | "android",
+  backend?: string,
 ) {
   const device = await registry.registerDevice({
     driverData: { fakeDeviceId: driverDeviceId },
     driverDeviceId,
     provisionDuration: 0,
-    spec: { physical: false, model: "Phone", osVersion: "1", platform },
+    spec: {
+      physical: false,
+      model: "Phone",
+      osVersion: "1",
+      platform,
+      ...(backend === undefined ? {} : { backend }),
+    },
   });
   await registry.transitionDevice(
     device.id,

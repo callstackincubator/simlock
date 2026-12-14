@@ -187,6 +187,14 @@ export class DaemonServer {
     }
   }
 
+  /** why: after `daemon.started`, because these are facts about the daemon that just started and a subscriber reading the buffer in order should see it come up first. No assertion: each rejection pairs its event name with that event's own payload, so the contract is checked where the refusal is built. */
+  #emitRejections(): void {
+    const { backendRejections = [], driverRejections = [], eventBus } = this.options;
+    for (const rejection of [...driverRejections, ...backendRejections]) {
+      eventBus.emit(rejection.event, rejection.payload, "daemon");
+    }
+  }
+
   async #start(): Promise<void> {
     try {
       await this.options.host.start((connection) => this.#accept(connection));
@@ -319,14 +327,7 @@ export class DaemonServer {
       { configSnapshot, version: this.options.version },
       "daemon",
     );
-    // why: After `daemon.started`, because these are facts about the daemon that just started
-    // and a subscriber reading the buffer in order should see it come up first.
-    for (const rejection of this.options.driverRejections ?? []) {
-      // why: No assertion: `DriverRejection` pairs each event name with that event's own
-      // payload, so the contract is checked where the driver module builds the refusal
-      // rather than being taken on trust here, one step from the ring buffer.
-      this.options.eventBus.emit(rejection.event, rejection.payload, "daemon");
-    }
+    this.#emitRejections();
     this.#logger.info("Daemon started", {
       config: configSnapshot,
       protocolVersion: this.#protocolRange.max,

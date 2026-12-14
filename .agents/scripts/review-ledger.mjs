@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// `node .agents/scripts/review-ledger.mjs <pr> --issue <n> --findings <file.json> --round
+// `node .agents/scripts/review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round
 // <r>:<sha> [--round <r>:<sha> ...] [--skipped <roles>] [--notes <file>] [--rejected <file>]
 // [--incomplete <why>] [--dry-run]`: posts a PR's `## Review ledger` comment
 // (docs/internal/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
 // (review-section.mjs) and then checks the PR body, so none of them is built or run by hand.
+// `--issue` is left out for a PR that closes no issue (delivery rule 19).
 //
 // For the section: `--skipped spec,claims` names the reviews the diff's kind left out, `--notes`
 // a file of the reports' note lines (`- <role>: ...`), `--rejected` a file of the rejected lines
@@ -15,8 +16,9 @@
 // answered: `review` findings, red `ci`, a `merge` of the base or a `hardware` loop; its line is
 // `Round fix-check: <full sha> <trigger>`. The review fix-checks after the
 // first (REVIEW.md, the cap) are counted on a line `extension: <n>`. Then what
-// `review-metrics.mjs --pr <pr> --issue <n> --findings <file>` prints, in a code block, then
-// the findings file in a `json` code block, then `*Written by an agent.*`. It refuses (exit 2,
+// `review-metrics.mjs --pr <pr> [--issue <n>] --findings <file>` prints, in a code block, then
+// the findings file in a `json` code block, then `*Written by an agent.*`. Neither the comment nor the section
+// holds a local path (local-paths.mjs rewrites each). It refuses (exit 2,
 // nothing posted) a sha that is no commit after fetching the PR's head, a fix-check with no
 // trigger, a findings file review-metrics.mjs rejects, a finding with no `round` or a round no
 // --round names, and a finding whose `path` is not `path:line` (or `path:line-line`); it warns on stderr when a sha is not in the PR head's history. It updates
@@ -31,10 +33,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option } from "./cli-args.mjs";
+import { withoutLocalPaths } from "./local-paths.mjs";
 import { reviewSection } from "./review-section.mjs";
 
 const USAGE =
-  "usage: review-ledger.mjs <pr> --issue <n> --findings <file.json> --round <1|2|fix-check:<ci|merge|review|hardware>>:<sha> [--round ...] [--skipped <roles>] [--notes <file>] [--rejected <file>] [--incomplete <why>] [--dry-run]";
+  "usage: review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round <1|2|fix-check:<ci|merge|review|hardware>>:<sha> [--round ...] [--skipped <roles>] [--notes <file>] [--rejected <file>] [--incomplete <why>] [--dry-run]";
 const argv = process.argv.slice(2);
 const pr = argv[0];
 const issue = option("--issue");
@@ -43,7 +46,7 @@ const dryRun = argv.includes("--dry-run");
 const rounds = argv.flatMap((a, i) => (a === "--round" ? [argv[i + 1] ?? ""] : []));
 if (
   !/^\d+$/.test(pr ?? "") ||
-  !/^\d+$/.test(issue ?? "") ||
+  (issue !== null && !/^\d+$/.test(issue)) ||
   findingsFile === null ||
   rounds.length === 0
 ) {
@@ -107,7 +110,14 @@ for (const f of Array.isArray(findings.findings) ? findings.findings : []) {
 }
 const metrics = spawnSync(
   "node",
-  [join(here, "review-metrics.mjs"), "--pr", pr, "--issue", issue, "--findings", findingsFile],
+  [
+    join(here, "review-metrics.mjs"),
+    "--pr",
+    pr,
+    ...(issue === null ? [] : ["--issue", issue]),
+    "--findings",
+    findingsFile,
+  ],
   { encoding: "utf8" },
 );
 if (metrics.status !== 0) {
@@ -115,12 +125,12 @@ if (metrics.status !== 0) {
   refuse(`review-metrics.mjs rejected the findings: ${why.trim()}`);
 }
 // why: review-metrics.mjs wrote each normalised class back to the file, and the ledger posts those.
-findings = JSON.parse(readFileSync(findingsFile, "utf8"));
+findings = withoutLocalPaths(JSON.parse(readFileSync(findingsFile, "utf8")));
 
 const comment = [
   "## Review ledger",
   lines.join("\n"),
-  `\`\`\`\n${metrics.stdout.trim()}\n\`\`\``,
+  `\`\`\`\n${withoutLocalPaths(metrics.stdout.trim())}\n\`\`\``,
   `\`\`\`json\n${JSON.stringify(findings)}\n\`\`\``,
   "*Written by an agent.*",
 ].join("\n\n");
@@ -128,16 +138,18 @@ const usage = spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" })
 const fileText = (name) => (option(name) === null ? "" : readFileSync(option(name), "utf8"));
 let section;
 try {
-  section = reviewSection({
-    findings: Array.isArray(findings.findings) ? findings.findings : [],
-    rounds: rounds.map((r) => r.split(":")[0]),
-    skipped: (option("--skipped") ?? "").split(",").filter(Boolean),
-    notes: fileText("--notes"),
-    rejected: fileText("--rejected"),
-    incomplete: option("--incomplete"),
-    tokens: /tokens=([\d.]+)M/.exec(usage.stdout ?? "")?.[1],
-    runs: metrics.stdout.split("\n")[0].trim(),
-  });
+  section = withoutLocalPaths(
+    reviewSection({
+      findings: Array.isArray(findings.findings) ? findings.findings : [],
+      rounds: rounds.map((r) => r.split(":")[0]),
+      skipped: (option("--skipped") ?? "").split(",").filter(Boolean),
+      notes: fileText("--notes"),
+      rejected: fileText("--rejected"),
+      incomplete: option("--incomplete"),
+      tokens: /tokens=([\d.]+)M/.exec(usage.stdout ?? "")?.[1],
+      runs: metrics.stdout.split("\n")[0].trim(),
+    }),
+  );
 } catch (error) {
   refuse(error.message);
 }

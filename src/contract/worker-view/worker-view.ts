@@ -16,7 +16,12 @@ import { statusDeviceSchema, type workerViewSchema } from "../schemas.js";
 
 export const WORKER_VIEW_REFRESH_INTERVAL_MS = 30_000;
 
-export const WORKER_VIEW_CATALOG_EVENTS = ["component.installed"] as const;
+// why: ADR 0102 §5: a started or rejected backend changes the tags the catalog lists, which the gateway routes on.
+export const WORKER_VIEW_CATALOG_EVENTS = [
+  "component.installed",
+  "driver.backend-started",
+  "driver.backend-rejected",
+] as const;
 
 // why: the events after which a gateway reads a worker's baselines again at once (ADR 0061 §6): they change what `baseline.list` answers.
 export const WORKER_VIEW_BASELINE_EVENTS = [

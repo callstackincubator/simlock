@@ -7,7 +7,7 @@ Does: runs two agent-device daemons per worker (simulators over Simlock's set, p
 Boundaries:
 
 - The simlock lease is the only clock; an agent-device lease never outlives it.
-- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this. One exception: `RunnerPrebuild` runs `xcrun simctl` itself, on its private set (ADR 0116), bar one read-only `list`.
+- The edge imports nothing from the gateway or drivers and names no gateway type: `gateway.ts` builds the `FleetPort`. No dependency rule holds this.
 - The front map, renewals, release scopes and idle-ended set are memory only.
 
 On and off:
@@ -22,7 +22,7 @@ The two daemons:
 - A pid from an earlier run's record is signalled only after its role's whole marker (`--simlock-home`, and `--simlock-role=phones` for the phone daemon) matches the end of its command line, and again before SIGKILL.
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
-- On a macOS worker with iOS on, `RunnerPrebuild` builds agent-device's iOS runner once the simulator daemon's start settles, unawaited: a throwaway simulator in the private set in the build folder under the data folder (a marked root, ADR 0116 §4), `doctor` polled until cached, then deleted. A failure logs a warning; stop waits only briefly.
+- `RunnerPrebuild` runs in a third, short-lived agent-device daemon that no supervisor starts, watches or reaps, and no lease reaches (ADR 0116 §5).
 - A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The simulator daemon's takes its runner idle stop (`iosRunnerIdleStopMs`) from config. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` keeps agent-device from booting or shutting down a device.
@@ -34,6 +34,7 @@ Front:
 - The front serves only the `agent` role.
 - `checkRequest` runs first: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
 - A `devices` answer is cut to the token's leases.
+- A `GET /health` reply loses `lease-admission` from both `capabilities` lists, so clients keep sending the heartbeat (ADR 0071).
 - An `open` reply loses its four worker-path keys.
 - The host overwrites the client's tenant. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal's. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call naming a lease the token does not hold is refused 403.
 - A heartbeat is forwarded with `ttlMs` raised to `agentDeviceLeaseMaxTtlMs`, then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time; a failed re-allocate is retryable and keeps the lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and one simlock no longer holds release the simlock lease: "ended by simlock".
@@ -82,4 +83,3 @@ Local profile ([ADR 0046](../../docs/internal/adr/0046-a-standalone-worker-serve
 
 - **A call on a phone lease drops the client's instance pins too.**
 - **Only `open` and a batch with one are cut of worker paths** (#2190): others keep theirs.
-- **Calls that name no lease share the token's tenant**: `session list` and an upload with no lease header see every run's leftovers.

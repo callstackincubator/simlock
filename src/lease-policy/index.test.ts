@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { promiseState } from "../test-support/promise-state.js";
 import type { LeaseRenewal } from "./index.js";
-import { awaitWithin, RELEASE_TIMEOUT_MS, startLeaseRenewal } from "./index.js";
+import { awaitWithin, RELEASE_TIMEOUT_MS, slimLeaseHint, startLeaseRenewal } from "./index.js";
 
 async function flushMicrotasks(times = 10): Promise<void> {
   for (let index = 0; index < times; index += 1) await Promise.resolve();
@@ -680,5 +681,35 @@ describe("awaitWithin", () => {
       awaitWithin(clock, RELEASE_TIMEOUT_MS, Promise.reject(failure), "too slow"),
     ).rejects.toBe(failure);
     expect(clock.pendingTimerCount).toBe(0);
+  });
+});
+
+describe("slimLeaseHint", () => {
+  it("names the categories off without waiting for the Android catalog, for the CLI and for MCP", async () => {
+    const hints = {
+      cli: "slim: siri, store off; use --except <name> or --mode full",
+      mcp: 'slim: siri, store off; pass except: ["<name>"] or mode: "full"',
+    };
+    for (const frontend of ["cli", "mcp"] as const) {
+      const hint = slimLeaseHint({
+        // why: never advanced, so a hint that waits for the Android catalog stays pending.
+        clock: new FakeClock(0),
+        client: {
+          getCatalog: (input?: { readonly platform?: string }) =>
+            input?.platform === "ios"
+              ? Promise.resolve({
+                  platforms: [{ platform: "ios", slimCategories: ["siri", "store"] }],
+                })
+              : new Promise<never>(() => undefined),
+        },
+        frontend,
+        grant: { device: { mode: "slim", physical: false, spec: { platform: "ios" } } },
+      });
+      const observed = promiseState(hint);
+      await flushMicrotasks();
+
+      expect(observed.state, `${frontend}: the hint is out`).toBe("fulfilled");
+      expect(await hint, frontend).toBe(hints[frontend]);
+    }
   });
 });

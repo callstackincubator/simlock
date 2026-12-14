@@ -2,7 +2,7 @@
   {
     "name": "request:new",
     "color": "bfdadc",
-    "description": "Inbox. Never picked up, body never edited."
+    "description": "Inbox. Body never edited. Picked up only with fast-track (rule 19)."
   },
   {
     "name": "bug:new",
@@ -97,7 +97,7 @@
   {
     "name": "fast-track",
     "color": "0e8a16",
-    "description": "Bug set ready by the fast-track check, not the maintainer (rule 17)."
+    "description": "Taken by the fast track, not the maintainer: a bug (rule 17) or a small change (rule 19)."
   },
   {
     "name": "fast-track-review",

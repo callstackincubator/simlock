@@ -230,6 +230,7 @@ describe("AndroidDriver", () => {
 
       const spec = await harness.resolve("Custom A");
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         model: "Custom A",
         osVersion: "35",
@@ -270,6 +271,7 @@ describe("AndroidDriver", () => {
         await harness.driver.provision(spec);
 
         expect(spec).toEqual({
+          backend: "avd",
           model: "Pixel 9",
           osVersion: "35",
           physical: false,
@@ -457,7 +459,7 @@ describe("AndroidDriver", () => {
       const filesystem = await androidFilesystem();
       const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));
 
-      expect(driver.componentFootprint).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
+      expect(driver.componentFootprint()).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
     });
   });
 });

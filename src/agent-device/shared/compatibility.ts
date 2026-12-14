@@ -1,5 +1,7 @@
 // why: 0.21.40 is the first agent-device release on RPC protocol 3, and a client refuses a daemon or proxy on any other protocol; 0.21.28 brought what the edge relies on (tenant authenticate, caller-chosen lease ids, allocate by spec, the iOS device set, session end with the lease, release after close, the lease on uploads).
 export const MIN_AGENT_DEVICE_VERSION = "0.21.40";
+// why: 0.22.4 is the first release whose `prepare ios-runner --build-only` builds the runner with no simulator (callstack/agent-device#5510).
+export const MIN_RUNNER_PREBUILD_VERSION = "0.22.4";
 export const AGENT_DEVICE_RPC_PROTOCOL_VERSION = 3;
 export const MIN_NODE_VERSION = "22.12.0";
 

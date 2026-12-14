@@ -180,9 +180,9 @@ const TRIAGE_REPORT = [
   "## Root cause",
   "The flag is read before it is set, since 1111111aaa.",
   "## Fast track",
-  "- Defect: yes",
   "- Fix tried: yes",
-  "- Nothing public added or broken: yes",
+  "- One component: yes",
+  "- Nothing public broken: yes",
   "- No ADR or rule changed: yes",
   "- One fix: no — two fixes are possible",
 ].join("\n");
@@ -327,6 +327,13 @@ const GITHUB: GitHub = {
       createdAt: at("14:30:00"),
       body: handoff(
         "a slow-lane run. The fast-track: label stays; PR #31 changes 400 lines, over 250 of them tests.",
+      ),
+    },
+    {
+      issue: 34,
+      createdAt: at("14:35:00"),
+      body: handoff(
+        "`fast-track: #34 held: PR #35 changes source in 2 components (src/daemon, src/leasing), and a fast-tracked fix stays in one.`",
       ),
     },
     {
@@ -647,8 +654,8 @@ describe("delivery-metrics.mjs", () => {
     expect(out.slice(out.indexOf("## Autonomy")).split("\n").slice(4, 12)).toEqual([
       "| PRs merged with `fast-track` | 1 of 3 merged |",
       "| Bugs held at the fast-track entry, by `no` line | 1: One fix 1 |",
-      "| PRs held at the fast-track exit, by reason | 3: lines over the limit 1, files over the limit 1, a Decision taken comment 1, a surface path 1 |",
-      "| Handoffs | 6 |",
+      "| PRs held at the fast-track exit, by reason | 4: lines over the limit 1, files over the limit 1, a Decision taken comment 1, a surface path 1, more than one component 1 |",
+      "| Handoffs | 7 |",
       "| Follow-up bugs, and how many name each PR merged in the 28 days before | 1: #7 1 |",
       '| Issues and PRs with a "pending the maintainer" mark, today | 4 |',
       "| Hours from bug report to `main`, median: all bug PRs | 1.5 (p90 1.5; 1 PRs) |",

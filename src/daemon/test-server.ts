@@ -17,7 +17,11 @@ import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
 import { CleanupReaper } from "../core/index.js";
 import { createLiveSettings, type Config } from "../core/config/index.js";
-import { type DriverRejection, type PassthroughCommand } from "../driver-api/index.js";
+import {
+  type BackendRejection,
+  type DriverRejection,
+  type PassthroughCommand,
+} from "../driver-api/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { CryptoTokenSecrets } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -176,6 +180,7 @@ export async function createHarness(
     readonly dispose?: () => void | Promise<void>;
     readonly driver?: FakeDriver;
     readonly driverRejections?: readonly DriverRejection[];
+    readonly backendRejections?: readonly BackendRejection[];
     readonly logger?: Logger;
     readonly slimmableOsVersions?: readonly string[];
     readonly iosMaxDevices?: number;
@@ -334,6 +339,9 @@ export async function createHarness(
     config,
     ...(options.converge === undefined ? {} : { converge: options.converge }),
     ...(options.relayTargets === undefined ? {} : { relayTargets: options.relayTargets }),
+    ...(options.backendRejections === undefined
+      ? {}
+      : { backendRejections: options.backendRejections }),
     ...(options.driverRejections === undefined
       ? {}
       : { driverRejections: options.driverRejections }),

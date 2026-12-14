@@ -95,6 +95,13 @@ export type DoctorFinding =
       readonly remedy: string;
     }
   | {
+      readonly kind: "tag-names-absent-backend";
+      readonly key: string;
+      readonly tag: string;
+      readonly message: string;
+      readonly remedy: string;
+    }
+  | {
       readonly kind: "module-unavailable" | "module-advisory";
       readonly module: string;
       readonly message: string;
@@ -169,6 +176,11 @@ export interface DoctorOptions {
   readonly optionalModules?: () =>
     | readonly OptionalModuleFinding[]
     | Promise<readonly OptionalModuleFinding[]>;
+  /** why: ADR 0102 §5: the ids of every backend the registry defines and the tag lists the operator wrote (`key` is the config key), so a tag equal to a backend this worker does not run is a finding. */
+  readonly backendTags?: {
+    readonly backendIds: readonly string[];
+    readonly lists: readonly { readonly key: string; readonly tags: readonly string[] }[];
+  };
   readonly warmPool?: {
     readonly figures: WarmPoolReader["figures"];
     readonly runningCapacity: () => CapacityReader["runningCapacity"];

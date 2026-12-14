@@ -30,6 +30,8 @@ agent-device close
 
 agent-device 0.21.40 moved its daemon to RPC protocol 3, and a client refuses a farm on another protocol. Update the workers and every agent's machine together. In a gateway fleet, update the gateway and every worker (Simlock and agent-device) together too: a client may read `/health` from one worker and get its lease on another.
 
+With agent-device 0.22 or later, `.ad` replay and `agent-device test` need the replay plugin on the worker. Run `agent-device plugins add @agent-device/replay` there as the account that runs the worker, then restart the worker.
+
 For agents on other machines, the worker or gateway must be reachable over HTTPS. Simlock does not serve HTTPS itself; see [Turn on the web console and HTTP](/simlock/docs/worker/console-and-http). From 0.22, agent-device refuses to send a token to a plain `http://` address that is not loopback, such as `http://192.168.1.20:4701`. agent-device 0.21 releases after 0.21.44 warn instead.
 
 ## Turn it on (operator)
@@ -75,7 +77,7 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 </Steps>
 
-On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. If it cannot, the worker's log says so and the first `open` builds the runner as before.
+On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. This needs agent-device 0.22.4 or later. If it cannot, the worker's log says so and the first `open` builds the runner as before.
 
 agent-device stops an idle iOS simulator runner after 5 minutes, so a new session on the same lease starts it again. To keep a runner between sessions, set `capabilities.agent-device.iosRunnerIdleStopMs` to a longer time in milliseconds, or to `0` to never stop it while idle. The lease's end still stops it: its TTL (15 minutes by default), or, on a worker with `lease.idleAfterMs`, that long with no agent-device command.
 

@@ -116,7 +116,11 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   tests on Windows in three shards, the timing tests, the e2e lane in three
   shards); the Quality check passes only when all of them do. The Windows
   shards run on every push to `main`, and on a pull request whose change
-  can give another result on Windows (list in `ci.yml`). A contributor on Windows
+  can give another result on Windows (list in `ci.yml`). The Swift tests and
+  the timing tests also run on every push to `main`; on a pull request the
+  Swift tests run when it changes `vendor/screen-capture/`, `.gitattributes`
+  or `ci.yml`, and the timing tests unless it changes only docs, the website,
+  agent config or root Markdown files. A contributor on Windows
   runs the tests from Git Bash with Python 3 and jq installed, never PowerShell. A
   failure only a `Unit tests (Windows) (n/3)` job shows is reproduced by
   rerunning that job on the base commit's CI run (`gh run rerun <run> --job
@@ -170,16 +174,19 @@ the ending below. `check-upstream` only comments on `upstream` issues, and
 skips it too. `refactor` opens one `refactor:new` issue from a
 measured target and, when delivery rule 18's three conditions hold, sets
 it ready and runs `deliver` on it, whose gate ends it instead. Every other routine ends the same way; its skill adds
-only what it changes:
+only what it changes, and direct work (delivery rule 19) ends this way
+too, through the `make-change` skill:
 
 1. `reviewer` with the PR number, round 1, started as the `review` skill
    starts it. Fix each Fix line yourself, within the routine's kind of
    edit, then the check its `Rerun` names: `reviewer` with that round,
    `previous <Commit>` and the complete resolution ledger. `Rerun: none`
    with findings open: leave the PR in draft and report them.
-2. Add the `## Review` section as the `deliver` skill's step 4 shapes it,
-   `skipped` for each review the diff's kind left out, a fix-check passed
-   to `review-ledger.mjs` as `--round fix-check:review:<Commit>`.
+2. Write the `## Review` section with
+   `node .agents/scripts/review-ledger.mjs <M> --findings <the report's Findings file> --round 1:<Commit>`:
+   `--skipped <roles>` for each review the diff's kind left out, a
+   fix-check as `--round fix-check:review:<Commit>`. Its header lists the
+   other options.
 3. `gh pr ready <M>`, then `.agents/scripts/merge-pr.sh <M>`. Anything but
    a merge: leave the PR open and report.
 
@@ -226,7 +233,8 @@ envelope from stills (`e2e/console/screen-capture.ts`), named by the fake
 driver's `screenCaptureCommand`. On a Mac with Xcode, `swift test
 --package-path vendor/screen-capture` runs the Swift tests (the envelope's
 size changes, the log-line parser, the panel follower and its watchdog, a
-dead daemon, the registration record); CI's `Swift tests` job runs it too. A
+dead daemon, the registration record); CI's `Swift tests` job runs it too,
+on a pull request only when the package, `.gitattributes` or `ci.yml` changes. A
 change to the Swift program that reads a real screen is checked by
 hand on a machine with a simulator, where
 `node vendor/screen-capture/scripts/unframe.mjs <capture> out.264` turns the

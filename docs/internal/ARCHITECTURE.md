@@ -27,8 +27,8 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 - A gateway is a second set of handlers for the same contract. Every frontend
   works against either mode unchanged.
 - State lives on the worker (`state.db`, its registry tables written only by core's
-  `Registry`; the warm pool's learned kinds in its own tables). A gateway keeps only its tokens, its instance id and its drained-worker set on
-  disk (`state.db`); everything else is rebuilt from the workers that reconnect.
+  `Registry`; the warm pool's learned kinds in its own tables). A gateway keeps only its tokens, its instance id, its drained-worker set and its
+  relay cursors (the newest event relayed from each worker) on disk (`state.db`); everything else is rebuilt from the workers that reconnect.
 
 ## Modules
 
@@ -54,7 +54,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | leasing/errors | A leaf holding every leasing error class | [leasing](../../src/leasing/AGENTS.md) |
 | driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
 | driver-api/io/{app-files,input,screen,tcp} | The wire of a device's channels, one family each: a copy into and out of an app's data, input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
-| drivers | The `Driver` port's two implementations | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
+| drivers | The `Driver` port's two implementations; Android's runs phones and the listed backends (`avd`, `redroid`) side by side | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [android redroid](../../src/drivers/android/redroid/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
 | gateway | Fleet queue, routing, forwarding to workers, relay | [gateway](../../src/gateway/AGENTS.md) · [routing](../../src/gateway/routing/AGENTS.md) |
 | alerts | Gateway only: chosen fleet events POSTed to webhook destinations | [alerts](../../src/alerts/AGENTS.md) |
 | link | Byte channels over the uplink | [link](../../src/link/AGENTS.md) |

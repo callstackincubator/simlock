@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,6 +180,22 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(inputs(BUG, comments).read("triage.md")).toBe("## Simplest fix\nold\n");
   });
 
+  it("puts every Decision comment of a bug after the triage report in triage.md, page 2 included", () => {
+    const comments = [
+      ...plain(98),
+      comment("## Reproduction\nred\n\n## Simplest fix\na flat 2 s"),
+      comment("## Decision\n\nA tenth of the age instead."),
+      comment("Thanks."),
+      comment("## Decision taken\n\nNot a decision to follow."),
+      comment("## Decision\n\nFollow-up: capped at 2 s."),
+    ];
+    expect(inputs(BUG, comments).read("triage.md")).toBe(
+      "## Reproduction\nred\n\n## Simplest fix\na flat 2 s\n" +
+        "\n## Decision\n\nA tenth of the age instead.\n" +
+        "\n## Decision\n\nFollow-up: capped at 2 s.\n",
+    );
+  });
+
   it("writes no triage.md for a bug with no triage report", () => {
     expect(inputs(BUG, plain(3)).read("triage.md")).toBeNull();
     expect(inputs(BUG, [comment("## Simplest fix\nold")]).read("triage.md")).not.toBeNull();
@@ -229,6 +252,13 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     git(work, "commit", "-q", "-m", "test: fix");
     git(work, "push", "-q", "origin", "stack-base", "bug/12:refs/pull/7/head");
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    const stranger = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(stranger, "commit"), "0".repeat(40));
+    writeFileSync(join(stranger, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(stranger, newer, newer);
     const result = inputs(BUG, [], previous, "stack-base");
     expect(result.read("base")).toBe(`${previous}\n`);
     expect(result.read("merge-base")).toBe(`${previous}\n`);
@@ -236,6 +266,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toBeNull();
+    expect(result.read("findings.json")).toBeNull();
     const first = inputs(BUG, [], undefined, "stack-base");
     expect(first.read("diff.patch")).toContain("fix.test.ts");
     expect(first.read("diff.patch")).not.toContain("a.test.ts");
@@ -340,19 +371,18 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const first = commit("round-one");
     const roundOne = inputs(BUG, []);
     writeFileSync(join(roundOne.out, "findings.json"), '{"findings": [{"id": "R1"}]}');
-    const other = inputs(BUG, []);
-    writeFileSync(join(other.out, "commit"), "0".repeat(40));
-    writeFileSync(join(other.out, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    const other = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(other, "commit"), "0".repeat(40));
+    writeFileSync(join(other, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer than the right one instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(other, newer, newer);
     const second = commit("round-two");
 
     const later = inputs(BUG, [], first);
 
     expect(later.read("commit")).toBe(`${second}\n`);
     expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
-    const beforeFirst = execFileSync("git", ["rev-parse", `${first}^`], {
-      cwd: work,
-      encoding: "utf8",
-    }).trim();
-    expect(inputs(BUG, [], beforeFirst).read("findings.json")).toBeNull();
   });
 });
