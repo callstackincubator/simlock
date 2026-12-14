@@ -84,6 +84,48 @@ describe("Doctor with a platform it cannot observe", () => {
     },
   );
 
+  it.each([
+    ["a backend the listing reports unreadable", ["redroid"], 0, "reclaiming"],
+    ["no backend unreadable", [], 1, undefined],
+  ] as const)(
+    "reports a device waiting in reclaiming past its threshold stalled only when its backend could be listed, and --fix leaves the waiting one alone: %s",
+    async (_name, unreadableBackends, stalledCount, stateAfterFix) => {
+      const clock = new FakeClock(10_000);
+      const eventBus = new EventBus(clock);
+      const registry = await loadRegistry(clock, eventBus);
+      const device = await readyDevice(registry, "redroid-device", "android", "redroid");
+      const lease = await registry.createLease({
+        deviceId: device.id,
+        requesterId: "agent",
+        ownerId: "agent",
+        ttlMs: 60_000,
+        ttlDeadline: 999_999,
+      });
+      await registry.beginRelease(lease.id);
+      const driver = new FakeDriver({ clock, estimateMs: { reclaim: 2_000 }, platform: "android" });
+      driver.setManagedReality({ devices: [], processes: [], unreadableBackends });
+      clock.advance(6_001);
+
+      const report = await new Doctor({
+        decisions: new SerializedDecision(),
+        clock,
+        config: config(),
+        drivers: [driver],
+        eventBus,
+        registry,
+      }).reconcile({ fix: true });
+
+      expect(
+        report.findings.filter((finding) => finding.kind === "stalled-transition"),
+      ).toHaveLength(stalledCount);
+      if (stateAfterFix !== undefined) {
+        expect(registry.snapshot.devices.find((d) => d.id === device.id)?.state).toBe(
+          stateAfterFix,
+        );
+      }
+    },
+  );
+
   it("stays silent about a platform that simply has no driver on this host", async () => {
     const { eventBus, registry } = await readyIosDevice();
 

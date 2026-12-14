@@ -110,7 +110,9 @@ export class Doctor {
         unreadableBackends,
       })),
     );
-    findings.push(...this.#stalledFindings(snapshot.devices, driversByPlatform));
+    findings.push(
+      ...this.#stalledFindings(snapshot.devices, driversByPlatform, unreadableBackends),
+    );
     findings.push(...driverUnavailableFindings(this.options.driverRejections ?? []));
     findings.push(...orphanFindings(realities, registryDeviceKeys));
     findings.push(...expiredLeaseFindings(snapshot.leases, this.options.clock.now()));
@@ -337,12 +339,7 @@ export class Doctor {
     for (const device of devices) {
       if (!reality.observedPlatforms.has(device.spec.platform)) continue;
       // why: a backend whose devices could not be listed says nothing of them, as an unobserved platform.
-      if (
-        device.spec.backend !== undefined &&
-        reality.unreadableBackends.has(key(device.spec.platform, device.spec.backend))
-      ) {
-        continue;
-      }
+      if (inUnreadableBackend(device, reality.unreadableBackends)) continue;
       const deviceFindings = await this.#withLegacyDevice(
         device,
         registryDriftFindings(
@@ -371,8 +368,11 @@ export class Doctor {
   #stalledFindings(
     devices: readonly DeviceRecord[],
     driversByPlatform: ReadonlyMap<Platform, Driver>,
+    unreadableBackends: ReadonlySet<string>,
   ): DoctorFinding[] {
     return devices.flatMap((device) => {
+      // why: a device waiting in `reclaiming` on a backend that could not be listed is waiting, not stalled (ADR 0102 §7).
+      if (inUnreadableBackend(device, unreadableBackends)) return [];
       const stalled = stalledTransitionFinding(
         device,
         driversByPlatform,
@@ -814,4 +814,14 @@ export class Doctor {
     }
     await this.options.quarantine.enterFromStalledTransition(finding.deviceId, finding.state);
   }
+}
+
+function inUnreadableBackend(
+  device: Pick<DeviceRecord, "spec">,
+  unreadableBackends: ReadonlySet<string>,
+): boolean {
+  return (
+    device.spec.backend !== undefined &&
+    unreadableBackends.has(key(device.spec.platform, device.spec.backend))
+  );
 }
