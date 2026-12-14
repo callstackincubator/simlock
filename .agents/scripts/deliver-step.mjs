@@ -67,9 +67,10 @@
 // the command line passes local-paths.mjs first, so a path inside a checkout is relative to it and
 // any other is its file name. The findings file a review reports lies outside the checkout and
 // later stages read it, so a copy is kept beside the pending file below, in
-// `deliver-step/<issue>-findings.json` of the git directory every worktree of this clone shares.
+// `deliver-step/<pr>-findings.json` of the git directory every worktree of this clone shares.
 // The State line holds that name, the prompts and the `review-ledger.mjs` line its full path, and
-// the copy is deleted once the PR merged. A State line that still holds a full path, as older
+// the copy is deleted when a gate report says this PR merged (a PR that merged in another's stack
+// keeps its copy). A State line that still holds a full path, as older
 // versions wrote it, is read the same way, and this run's write cleans it. A findings file that is
 // not on this machine is a `note:`, and no prompt names it.
 //
@@ -978,7 +979,7 @@ const planned = (state, env, restart) =>
 
 // why: what a State line holds in place of a path: `deliver-step/` is the folder the copy lies in.
 const KEPT = /^deliver-step\/\d+-findings\.json$/;
-const keptName = (issue) => `deliver-step/${issue}-findings.json`;
+const keptName = (pr) => `deliver-step/${pr}-findings.json`;
 // why: stands for the file of the report at hand until the step says whether the state takes it; an
 // incomplete check no lens ran for leaves the earlier file in place.
 const REPORTED = "reported";
@@ -1137,7 +1138,7 @@ function notesFor(env, pr) {
 // why: the findings file through one step: `state` and `report` with a name in place of a path, `at`
 // the path a prompt gives for a name, and `settled` what the planned state leaves to copy or to miss.
 function findingsOf(stored, report, store) {
-  const kept = keptName(stored.issue);
+  const kept = keptName(stored.pr ?? report?.pr);
   const path = keptFile(store, kept);
   const old = adopted(stored, kept);
   const now = adopted(report, REPORTED);
@@ -1332,10 +1333,8 @@ function write(out) {
   if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
   else writeStatus(out.pr, out.status);
   rmSync(pending, { force: true });
-  if (out.merged) rmSync(findingsFile(out.issue), { force: true });
+  if (out.merged) rmSync(keptFile(dirname(pending), keptName(out.pr)), { force: true });
 }
-
-const findingsFile = (issue) => pendingFile(issue).replace(/\.md$/, "-findings.json");
 
 // why: read whole before it is written, since a later report may name the copy itself.
 function keepFindings({ copy }) {

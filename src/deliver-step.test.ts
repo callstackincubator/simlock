@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,9 +29,9 @@ const PATHS = mkdtempSync(join(tmpdir(), "deliver-step-findings-"));
 // folder's own name is what it stores, the path is what it prints.
 const REPORTED = join(PATHS, "findings.json");
 const STORE = join(PATHS, "deliver-step");
-const KEPT = join(STORE, "7-findings.json").replaceAll("\\", "/");
+const KEPT = join(STORE, "9-findings.json").replaceAll("\\", "/");
 mkdirSync(STORE);
-for (const file of [REPORTED, join(STORE, "7-findings.json"), join(STORE, "5-findings.json")])
+for (const file of [REPORTED, join(STORE, "9-findings.json"), join(STORE, "8-findings.json")])
   writeFileSync(file, '{"findings":[]}');
 
 interface Given {
@@ -182,7 +190,7 @@ function command(branch = "task/7", pr = "9", opened = false) {
     },
     status: () => read(join(dir, "status.md")) ?? "",
     pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
-    kept: join(dir, "pending", "7-findings.json"),
+    kept: join(dir, "pending", "9-findings.json"),
   };
 }
 
@@ -441,7 +449,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         .split("\n")
         .slice(2),
     ).toEqual([
-      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${KEPT.replace("/7-", "/5-")} --round 1:${sha(1)} --skipped code,claims`,
+      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${KEPT.replace("/9-", "/8-")} --round 1:${sha(1)} --skipped code,claims`,
       "3. gh pr ready 8",
       "4. the PR waits in its feature's stack: no gate",
     ]);
@@ -1292,7 +1300,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "Fix:",
       `- R1 code: ${join("src", "x.ts")}:12 leaks, see lane.log`,
     ]);
-    expect(c.status()).toContain('"findings":"deliver-step/7-findings.json"');
+    expect(c.status()).toContain('"findings":"deliver-step/9-findings.json"');
 
     c.run("7", "--report", c.file("fix.txt", FIX));
     c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
@@ -1310,7 +1318,52 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     c.run("7", "--decision", `keep ${log}`, "--report", c.file("gate.txt", refused));
     c.run("7", "--report", c.file("gate2.txt", refused.replace("CI not green", "held")));
     expect(c.status()).toContain("\nNext: parked: not merged: held, log lane.log\n");
+    const red = c.file("red.txt", `unknown ${log} > boots (CI run 5)\n`);
+    c.run("7", "--report", c.file("gate3.txt", refused), "--triage-file", red);
+    expect(readState(c.status()).unknown).toEqual(["lane.log > boots (CI run 5)"]);
+    c.run("7", "--decision", `keep ${log}`);
+    expect(readState(c.status()).decisions).toEqual(["keep lane.log"]);
     expect(c.status()).not.toContain(homedir());
+  });
+
+  it("as a command, names the same kept findings file in another worktree of the clone", () => {
+    const root = mkdtempSync(join(tmpdir(), "deliver-step-clone-"));
+    const main = join(root, "main");
+    const other = join(root, "other");
+    mkdirSync(main);
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: main });
+    git("init", "-q");
+    git("config", "core.autocrlf", "true");
+    git("commit", "-q", "--allow-empty", "-m", "one");
+    git("worktree", "add", "-q", "--detach", other);
+    const file = (name: string, text: string) => {
+      writeFileSync(join(root, name), text);
+      return join(root, name);
+    };
+    const given = ["--status-file", join(root, "status.md"), "--branch", "task/7", "--pr", "9"];
+    given.push("--shas-file", file("shas.txt", SHAS(sha(1))));
+    given.push("--triage-file", file("none.txt", "none\n"));
+    const run = (cwd: string, ...args: string[]) =>
+      spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7", ...args, ...given], {
+        cwd,
+        encoding: "utf8",
+      }).stdout;
+    const named = (out: string) => /^findings: (.+)$/m.exec(out)?.[1] ?? "none";
+    const report = review("1", sha(1), {
+      fix: R1_FIX,
+      rerun: "fix-check",
+      findings: file("findings.json", '{"findings":[7]}'),
+    });
+    run(main, "--report", file("build.txt", BUILD));
+    run(main, "--report", file("audit.txt", AUDIT));
+
+    const first = named(run(main, "--report", file("r1.txt", report)));
+    rmSync(join(root, "findings.json"));
+    const second = named(run(other));
+
+    expect(realpathSync(second)).toBe(realpathSync(first));
+    expect(readFileSync(second, "utf8")).toBe('{"findings":[7]}');
   });
 
   it("as a command, keeps a copy of the reported findings file and names it in the prompts after the report's own is gone, until the PR merges", () => {
@@ -1360,7 +1413,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(c.status()).toContain(
       "\nFix:\n- R1 code: a.ts:3 leaks\nLedger:\n- R1, log b.log\nState: ",
     );
-    expect(readState(c.status()).findings).toBe("deliver-step/7-findings.json");
+    expect(readState(c.status()).findings).toBe("deliver-step/9-findings.json");
 
     rmSync(c.kept);
     old(join(PATHS, "gone", "findings.json"));

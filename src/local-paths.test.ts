@@ -31,6 +31,12 @@ describe("local-paths.mjs", () => {
     ["under a temporary folder", "`/private/tmp/a-501/x/f.json`", "`f.json`"],
     ["a file address", "file:///Users/jane/a.png", "a.png"],
     ["a Windows home with a space", "C:\\Users\\Jane Doe\\x\\a.log", "a.log"],
+    ["a volume and folders with spaces", "/Volumes/Jane Doe/My Files/x.log", "x.log"],
+    ["a home folder before a relative path", "/Users/jane makes src/a.ts", "~ makes src/a.ts"],
+    ["after an HTML tag", "<code>/Users/jane/x</code>", "<code>x</code>"],
+    ["after a flag's letter", "-I/Users/jane/a.h", "-Ia.h"],
+    ["a long Windows path", "\\\\?\\C:\\Users\\jane\\a.log", "a.log"],
+    ["Git Bash's form outside a home", "/d/work/jane/a.log", "a.log"],
     ["a Windows path inside JSON", '"C:\\\\Users\\\\jane\\\\a.log"', '"a.log"'],
     ["a Windows home itself", "C:\\Users\\jane", "~"],
     ["Git Bash's form", "/c/Users/jane/a.log", "a.log"],
@@ -46,7 +52,7 @@ describe("local-paths.mjs", () => {
       "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
       "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... <dir>/tmp/x /data/local/tmp/x",
       "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs",
-      "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x",
+      "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
     for (const text of kept) expect(withoutLocalPaths(text, PROJECTS)).toBe(text);
     expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [])).toEqual({

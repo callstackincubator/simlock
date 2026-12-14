@@ -8,9 +8,9 @@
 // worktree.sh made and has removed since, it becomes relative to that folder; a home folder
 // itself becomes `~`; any other is cut to its file name.
 //
-// A local path lies under a home folder (`/Users/<name>`, `/home/<name>`, `/root`, and Git Bash's
-// `/c/Users/<name>`), a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`, each also under
-// `/private`), `/Volumes`, a Windows drive or a network share; withoutLocalPaths also takes this machine's own
+// A local path lies under a home folder (`/Users/<name>`, `/home/<name>`, `/root`), a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`, each also under
+// `/private`), `/Volumes`, a Windows drive (also as Git Bash
+// writes one, `/d/<folder>/...`) or a network share; withoutLocalPaths also takes this machine's own
 // home and temporary folders, wherever they are. Not one of them: `~/...`; a path that is the same
 // on every machine (`/usr/bin`, `/opt`, `C:\Windows`, `C:\Program Files`); one whose changing part
 // is a placeholder (`/Users/<user>/...`, `C:\...`, `/Users/me/...`), or a GitHub runner's
@@ -21,23 +21,29 @@ import { homedir, tmpdir } from "node:os";
 const CHAR = "[^\\s\"'`<>|()\\[\\]{},;]";
 const NAME = "[^\\s\"'`<>|()\\[\\]{},;\\\\/]+";
 const SEP = "[\\\\/]+";
-// why: a user's name may hold spaces, and a cut at the first one would leave the rest of it.
-const USER = `(?:${NAME}(?: ${NAME}){1,2}(?=[\\\\/]))?`;
+// why: a person's or a folder's name may hold spaces, and a cut at the first would leave the rest
+// of it; only capitalised words before a separator count, or the prose after a path would go too.
+const SPACE = " (?=(?:[A-Z][\\w.'-]* ){0,2}[A-Z][\\w.'-]*[\\\\/])";
+const REST = `(?:${CHAR}|${SPACE})*`;
 const ROOTS = [
-  `(?:/(?:mnt/)?[a-z])?/(?:Users|home)/+${USER}`,
+  "(?:/(?:mnt/)?[a-z])?/(?:Users|home)/+",
   "(?:/private)?/(?:tmp|var/tmp|var/folders)/+",
   "/(?:root|Volumes)/+",
-  `(?<![A-Za-z0-9])[A-Za-z]:${SEP}(?:Users${SEP}${USER})?`,
+  `/[c-z]/+(?=${NAME}/)`,
+  `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:Users${SEP})?`,
   "\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\",
 ].join("|");
-// why: after one of these the slash goes on with a relative path, an address or a placeholder.
-const START = "(?<![A-Za-z0-9.~/\\\\$}%-]|<[^<>\\n]{0,40}>)";
-const PATH = `${START}(?:file:/{2,3})?(?:${ROOTS})${CHAR}*`;
+// why: after one of these the slash goes on with a relative path, an address or a placeholder
+// (`<dir>/tmp`); an HTML tag or a compiler flag (`-I/...`) ends before the path.
+const TAG = "/|(?:a|b|br|code|em|i|kbd|li|p|pre|span|strong|summary|td|th)\\b";
+const START = `(?<![A-Za-z0-9.~/\\\\$}%-]|<(?!${TAG})[^<>\\n]{0,40}>)`;
+const PATH = `(?:${START}|(?<=(?<![\\w-])-[A-Za-z]))(?:file:/{2,3})?(?:${ROOTS})${REST}`;
 
-const HOME = /^(?:file:\/+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:)?[\\/]+(?:users|home)[\\/]+/i;
+const HOME =
+  /^(?:file:\/+|\\+\?\\+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:)?[\\/]+(?:users|home)[\\/]+/i;
 const PLACEHOLDER = /^(?:\.{2,}|…|\*+|[$%:].*)$/;
 const NOBODY = /^(?:user|username|name|you|me|someone|example|runner|shared)$/i;
-const SYSTEM = /^[a-z]:[\\/]+(?:windows|program files|program|programdata)\b/i;
+const SYSTEM = /^(?:\\+\?\\+)?[a-z]:[\\/]+(?:windows|program files|program|programdata)\b/i;
 // why: a review's worktree is gone when its report is read, and only its name shows what it was.
 const WORKTREE = /[\\/](?:wt-[0-9a-f]{9}\.\w{6}|\.claude[\\/]+worktrees[\\/]+[^\\/]+)[\\/]+(.+)$/;
 // why: Claude Code names a session's temporary folder after its project's whole path.
@@ -102,7 +108,7 @@ function rewriter(projects) {
       ? null
       : new RegExp(`(?:file://)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
   const own = [homedir(), tmpdir()].map(folder).filter((f) => f !== null);
-  const known = new RegExp(`(?:file://)?(?:${own.join("|") || "(?!)"})${END}${CHAR}*`, "g");
+  const known = new RegExp(`(?:file://)?(?:${own.join("|") || "(?!)"})${END}${REST}`, "g");
   return (text) =>
     (inProject === null ? text : text.replace(inProject, (_, slash) => (slash ? "" : ".")))
       .replace(known, fileName)
