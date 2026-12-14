@@ -5,6 +5,7 @@ import {
   type ComponentReceipt,
   type DeviceSpec,
   type Driver,
+  DriverCrashError,
   type DriverDevice,
   type DriverEstimate,
   type DriverReality,
@@ -22,6 +23,7 @@ import type {
   AndroidBackendEntry,
   AndroidPlatformDriverOptions,
 } from "./backend.js";
+import { ProcessSpawnError } from "../../ports/process/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
@@ -275,22 +277,27 @@ class AndroidPlatformDriver implements Driver {
     return this.#whileRedroidAnswers(async () => redroid.removeComponent(receipt, options));
   }
 
-  /** why: both calls a Redroid removal makes (the listing that finds the image, and its own listing and `docker image rm`) read an engine that gives no usable answer (stopped, socket refused, `docker` gone, or a call ended by its time limit) as `BackendNotRunningError`, and take the backend out of service; an engine that answered and refused (an image in use) keeps its error. */
+  /** why: both calls a Redroid removal makes (the listing that finds the image, and its own listing, `docker image rm` and re-listing) answer `BackendNotRunningError` unless the engine said something about the image itself (`ComponentNotOwnedError`, `ComponentInUseError`, or a `DriverCrashError` marked `answered`) or the failure is a bug of ours. A known engine failure or a time limit also takes the backend out of service; any other Docker failure names Docker's first line and leaves the backend serving leases. */
   async #whileRedroidAnswers<Result>(run: () => Promise<Result>): Promise<Result> {
     try {
       return await run();
     } catch (error: unknown) {
       if (error instanceof BackendRejectedError) {
         this.#supervisor?.markDown("redroid", error);
-      } else if (error instanceof DriverTimeoutError) {
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      if (error instanceof DriverTimeoutError) {
         this.#supervisor?.markDown(
           "redroid",
           new BackendRejectedError("engine-unreachable", error.message),
         );
-      } else {
-        throw error;
+        throw new BackendNotRunningError("android", "redroid");
       }
-      throw new BackendNotRunningError("android", "redroid");
+      if (error instanceof DriverCrashError && error.answered) throw error;
+      if (error instanceof DriverCrashError || error instanceof ProcessSpawnError) {
+        throw new BackendNotRunningError("android", "redroid", error.message.split("\n")[0]);
+      }
+      throw error;
     }
   }
 

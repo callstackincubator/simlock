@@ -9,9 +9,9 @@ import {
   type ProcessRunner,
 } from "../../../ports/process/index.js";
 
-/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe; a socket the user may not open ("permission denied while trying to connect to the Docker daemon socket") is as unusable. */
+/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe; a socket the user may not open ("permission denied while trying to connect to the Docker daemon socket") and a `--context` that does not exist ("context not found") are as unusable. */
 const ENGINE_DOWN =
-  /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?|permission denied while trying to connect to the Docker/i;
+  /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?|context not found|permission denied while trying to connect to the Docker/i;
 
 /** why: `docker image inspect` of an image the engine does not hold exits 1 and says so, in Docker 28 and 29. */
 const NO_SUCH_IMAGE = /No such image/i;
@@ -87,9 +87,10 @@ export class Docker {
     }
     // why: B36: an engine that stopped between two checks is `engine-unreachable` on any verb, so no caller reads its failed answer as a container that is gone or an empty list.
     if (result.code !== 0 && ENGINE_DOWN.test(result.stderr)) {
+      const firstLine = result.stderr.trim().split("\n")[0] ?? "";
       throw new BackendRejectedError(
-        "engine-unreachable",
-        result.stderr.trim().split("\n")[0] ?? "",
+        firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
+        firstLine,
       );
     }
     return result;

@@ -9,8 +9,8 @@ import {
   BackendRejectedError,
   BadDeviceRequestError,
   ComponentNotOwnedError,
-  DiskSpaceGuard,
   DriverCrashError,
+  DiskSpaceGuard,
   type ComponentInstallProgress,
 } from "../../../driver-api/index.js";
 import { FakeDriver } from "../../../driver-api/testing.js";
@@ -268,6 +268,19 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       stderr: "Error response from daemon: conflict: image is being used by stopped container\n",
       stdout: "",
     };
+    /** why: the real stderr of `docker --context nope-ctx ...` for a context that does not exist. */
+    const NO_CONTEXT = {
+      code: 1,
+      stderr:
+        'context "nope-ctx": context not found: open /home/u/.docker/contexts/meta: no such file\n',
+      stdout: "",
+    };
+    /** why: a Docker failure no list of ours knows: the engine may be fine, so the backend keeps serving leases. */
+    const UNKNOWN_FAILURE = {
+      code: 1,
+      stderr: "Error response from daemon: something odd happened\nsecond line\n",
+      stdout: "",
+    };
     const DOWN_MESSAGE = "The redroid backend of android is not running";
     /** why: a removal reads the engine twice before it deletes (the dispatch's listing, then the driver's own); a failure "at the listing" is the first call of the first, "at the delete" is the `docker image rm` after both. */
     const atListing = (result: ScriptedProcessExpectation["result"]) => [
@@ -417,23 +430,35 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
           ["engine stopped", DOCKER_DOWN],
           ["engine hung past its time limit", TIMED_OUT],
           ["permission denied on the socket", DENIED],
+          ["context not found", NO_CONTEXT],
         ] as const
       ).flatMap(([what, result]) => [
         {
-          name: `${what} at the listing: the removal rejects naming the engine, the record kept`,
-          engine: "running" as const,
+          name: `${what} at the listing: the removal rejects naming the engine and takes the backend out of service, the record kept`,
+          engine: "unreadable" as const,
           script: atListing(result),
           failure: BackendNotRunningError,
           message: DOWN_MESSAGE,
+          down: true,
         },
         {
-          name: `${what} at the delete: the removal rejects naming the engine, the record kept`,
-          engine: "running" as const,
+          name: `${what} at the delete: the removal rejects naming the engine and takes the backend out of service, the record kept`,
+          engine: "unreadable" as const,
           script: atDelete(result),
           failure: BackendNotRunningError,
           message: DOWN_MESSAGE,
+          down: true,
         },
       ]),
+      ...(["listing", "delete"] as const).map((where) => ({
+        name: `an unknown Docker failure at the ${where}: the removal rejects with Docker's first line, the backend keeps serving, the record kept`,
+        engine: "unreadable" as const,
+        script: where === "listing" ? atListing(UNKNOWN_FAILURE) : atDelete(UNKNOWN_FAILURE),
+        failure: BackendNotRunningError,
+        message: "could not be read: docker image",
+        also: "something odd happened",
+        down: false,
+      })),
       {
         name: "docker gone from the PATH at the listing: the removal rejects naming the engine, the record kept",
         engine: "running",
@@ -451,11 +476,12 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         message: DOWN_MESSAGE,
       },
       {
-        name: "image in use, refused by a running engine at the delete: the engine's words, the record kept",
-        engine: "running",
+        name: "image in use, refused by a running engine at the delete: the engine's words, the backend keeps serving, the record kept",
+        engine: "unreadable",
         script: atDelete(IN_USE),
         failure: DriverCrashError,
         message: "failed: Error response from daemon: conflict: image is being used",
+        down: false,
       },
       {
         name: "not listed: unknown component, the engine never asked",
@@ -507,10 +533,24 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       failure?: new (...args: never[]) => Error;
       message?: string;
       again?: true;
+      also?: string;
+      down?: boolean;
       goneAt?: number;
     }[])(
       "removes redroid-34 through the installer, $name",
-      async ({ again, engine, failure, goneAt, message, record, removed, script, version }) => {
+      async ({
+        again,
+        also,
+        down,
+        engine,
+        failure,
+        goneAt,
+        message,
+        record,
+        removed,
+        script,
+        version,
+      }) => {
         const { deleted, installer, supervisor } = await installerWith(
           engine,
           script,
@@ -528,6 +568,8 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
           expect(error).toMatchObject({
             message: expect.stringContaining(message ?? "") as unknown,
           });
+          if (also !== undefined) expect((error as Error).message).toContain(also);
+          if (down !== undefined) expect(supervisor?.notRunning().includes("redroid")).toBe(down);
           if (again === true) {
             await expect(installer.remove(removal(version))).rejects.toBeInstanceOf(failure);
           }

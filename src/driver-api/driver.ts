@@ -677,6 +677,9 @@ export async function removeListedComponent<Listed extends DriverComponent>(opti
   if ((await options.list()).some((listed) => sameReceipt(listed.receipt, receipt))) {
     throw new DriverCrashError(
       `${platform} ${target.version} is still installed after it was removed`,
+      {
+        answered: true,
+      },
     );
   }
   return {
@@ -812,8 +815,12 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
-  constructor(message: string) {
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  readonly answered: boolean;
+
+  constructor(message: string, options: { readonly answered?: boolean } = {}) {
     super(message);
+    this.answered = options.answered === true;
     this.name = "DriverCrashError";
   }
 }
@@ -835,8 +842,13 @@ export class BackendNotRunningError extends Error {
   constructor(
     readonly platform: Platform,
     readonly backend: string,
+    reason?: string,
   ) {
-    super(`The ${backend} backend of ${platform} is not running`);
+    super(
+      reason === undefined
+        ? `The ${backend} backend of ${platform} is not running`
+        : `The ${backend} backend of ${platform} could not be read: ${reason}`,
+    );
     this.name = "BackendNotRunningError";
   }
 }

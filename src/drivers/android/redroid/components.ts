@@ -16,6 +16,10 @@ import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./image
 
 const COMPONENT_PREFIX = "redroid-";
 
+/** why: what `docker image rm` says when a container or a child image still uses the image: "conflict: unable to delete <id> (must be forced) - image is being used by stopped container ...". */
+const IMAGE_IN_USE =
+  /conflict: unable to delete|image is being used|image has dependent child images/i;
+
 /** why: I12: a Redroid image is the component `redroid-<API level>`, so the platform driver sends every such id, and no other, to this backend. */
 export function isRedroidComponent(component: string): boolean {
   return component.startsWith(COMPONENT_PREFIX);
@@ -146,7 +150,10 @@ export function createRedroidComponents(options: {
             throw new DriverTimeoutError(`docker image rm ${name} timed out`);
           }
           if (removed.code !== 0) {
-            throw new DriverCrashError(`docker image rm ${name} failed: ${removed.stderr.trim()}`);
+            // why: only a refusal the engine words as a conflict is its answer about the image; any other failure is an engine that gave no usable answer.
+            throw new DriverCrashError(`docker image rm ${name} failed: ${removed.stderr.trim()}`, {
+              answered: IMAGE_IN_USE.test(removed.stderr),
+            });
           }
           return {};
         },
