@@ -72,5 +72,19 @@ describe("Doctor: tags that name a backend", () => {
       }),
       "worker tags",
     ).toMatchObject([{ key: "tags", tag: "avd" }]);
+
+    expect(
+      await findings({
+        running: [],
+        lists: [
+          { key: "tags", tags: ["avd"] },
+          { key: "android.virtualTags", tags: ["redroid"] },
+        ],
+      }),
+      "both lists",
+    ).toMatchObject([
+      { key: "tags", tag: "avd" },
+      { key: "android.virtualTags", tag: "redroid" },
+    ]);
   });
 });

@@ -201,7 +201,7 @@ describe("DriverCatalog", () => {
     ).resolves.toEqual({ physical: false, model: "iPhone 16", osVersion: "26.5", platform: "ios" });
   });
 
-  it("answers a platform's running and drained backends from its driver, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
+  it("answers a platform's running and drained backends from its driver, whether it has any backends, none for a platform whose driver has none or that has no driver, and hands a catalog read's backend to the driver", async () => {
     const clock = new FakeClock();
     const android = new FakeDriver({
       backend: "avd",
@@ -219,6 +219,21 @@ describe("DriverCatalog", () => {
     expect(catalog.drainedBackends("android")).toEqual(["redroid"]);
     expect(catalog.drainedBackends("ios")).toEqual([]);
     expect(new DriverCatalog([ios]).drainedBackends("android")).toEqual([]);
+    expect(
+      [
+        catalog.hasBackends("android"),
+        catalog.hasBackends("ios"),
+        new DriverCatalog([ios]).hasBackends("android"),
+      ],
+      "hasBackends",
+    ).toEqual([true, false, false]);
+    expect(
+      [
+        catalog.backendTakesImageTags("ios", "avd"),
+        new DriverCatalog([]).backendTakesImageTags("android", "avd"),
+      ],
+      "a platform without the concept takes tags",
+    ).toEqual([true, true]);
 
     await catalog.listCatalog("android", { backend: "avd" });
 

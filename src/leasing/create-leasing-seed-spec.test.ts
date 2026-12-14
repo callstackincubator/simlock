@@ -5,10 +5,10 @@ import { FakeClock } from "../ports/clock/index.js";
 import { androidRequest, createHarness } from "./test-create-leasing.js";
 
 describe("createLeasing seed spec on an Android driver of several backends", () => {
-  const seedSpecOn = async (ids: readonly string[]) => {
+  const seedSpecOn = async (ids: readonly string[] | undefined) => {
     const driver = new FakeDriver({
       availableOsVersions: ["36"],
-      backends: ids.map((id) => ({ id })),
+      ...(ids === undefined ? {} : { backends: ids.map((id) => ({ id })) }),
       clock: new FakeClock(1_000),
       knownModels: [androidRequest.model],
       platform: "android",
@@ -20,9 +20,10 @@ describe("createLeasing seed spec on an Android driver of several backends", () 
     });
   };
 
-  it("resolves a seed spec on the avd backend alone whatever the order, and refuses one with no avd backend running", async () => {
+  it("resolves a seed spec on the avd backend alone whatever the order, refuses one with no avd backend running, and names no backend on a driver that has none", async () => {
     expect((await seedSpecOn(["avd"])).backend, "avd alone").toBe("avd");
     expect((await seedSpecOn(["redroid", "avd"])).backend, "avd second").toBe("avd");
     await expect(seedSpecOn(["redroid"])).rejects.toThrow("no android driver settles seeds");
+    expect((await seedSpecOn(undefined)).backend, "a driver with no backends").toBeUndefined();
   });
 });

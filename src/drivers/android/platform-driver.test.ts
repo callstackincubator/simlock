@@ -52,6 +52,7 @@ function rig() {
       availableOsVersions: ["14"],
       clock,
       estimateMs: { provision: estimate },
+      leaseEnvironment: { WHO: name },
       physicalDevices,
       platform: "android",
       ...channels(name),
@@ -59,22 +60,32 @@ function rig() {
   const phones = fake(33, "phones", [{ ids: ["R58M123ABC"] }]);
   const avd = fake(11, "avd");
   const other = fake(22, "fake");
+  const old = fake(44, "old");
   const driver = createAndroidPlatformDriver({
     backends: [
       { backend: avd, id: "avd" },
       { backend: other, id: "fake" },
     ],
+    drained: [{ backend: old, id: "old" }],
+    drainedNotRunning: ["down"],
     notRunning: ["redroid"],
     phones,
   });
   const operations = (driverCalls: FakeDriver) => driverCalls.calls.map((call) => call.operation);
-  return { avd, driver, operations, other, phones, screens };
+  return { avd, driver, old, operations, other, phones, screens };
 }
 
 describe("the Android platform driver", () => {
   it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
     const { avd, driver, operations, other, phones, screens } = rig();
-    const lifecycle = ["resolveSpec", "provision", "makeReady", "shutdown", "destroy"] as const;
+    const lifecycle = [
+      "resolveSpec",
+      "provision",
+      "makeReady",
+      "saveSource",
+      "shutdown",
+      "destroy",
+    ] as const;
 
     for (const [id, own, estimate] of [
       ["avd", avd, 11],
@@ -89,10 +100,12 @@ describe("the Android platform driver", () => {
       const made = await driver.provision(spec(id));
       const device: VirtualDriverDevice = { ...made, backend: id, physical: false };
       await driver.makeReady(device, { mode: "full", purpose: "prepare" });
+      await driver.saveSource(device);
       await driver.shutdown(device);
       await driver.destroy(device);
 
       expect(operations(own)).toEqual(lifecycle);
+      expect(driver.leaseEnvironment(device)).toEqual({ WHO: id });
       expect(driver.estimate({ operation: "provision" }, spec(id))).toBe(estimate);
 
       const signal = new AbortController().signal;
@@ -128,6 +141,7 @@ describe("the Android platform driver", () => {
     expect((phones.deviceTcp as FakeDeviceTcp).reverseLog).toEqual([8081]);
     expect((await driver.passthrough!("adb", phone, [])).command).toBe("phones");
     expect((await driver.passthrough!("adb", undefined, [])).command).toBe("phones");
+    await driver.reclaim(phone, { clean: "standard" });
 
     const stranded: VirtualDriverDevice = {
       address: "",
@@ -154,22 +168,30 @@ describe("the Android platform driver", () => {
       BackendNotRunningError,
     );
     expect(operations(avd)).toEqual(lifecycle);
-    expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical"]);
+    expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical", "reclaim"]);
+    expect(driver.deviceTcp!.supports(stranded)).toBe(false);
   });
 
-  it("lists the backends that answer and names the one that fails or is not running unreadable, and the catalog leaves the failed one out", async () => {
-    const { avd, driver, other } = rig();
+  it("lists the backends that answer, a drained one's too, and names the one that fails or is not running unreadable, and the catalog leaves the failed one out", async () => {
+    const { avd, driver, old, other } = rig();
     avd.setManagedReality(reality("avd-1"));
     other.setManagedReality(reality("fake-1"));
+    old.setManagedReality(reality("old-1"));
     const ids = async () => {
       const listing = await driver.listManaged();
       return [listing.devices.map((device) => device.deviceId), listing.unreadableBackends];
     };
 
-    expect(await ids()).toEqual([["avd-1", "fake-1"], ["redroid"]]);
+    expect(await ids()).toEqual([
+      ["avd-1", "fake-1", "old-1"],
+      ["redroid", "down"],
+    ]);
 
     other.failOn("listManaged", 2, new Error("engine unreachable"));
-    expect(await ids()).toEqual([["avd-1"], ["fake", "redroid"]]);
+    expect(await ids()).toEqual([
+      ["avd-1", "old-1"],
+      ["fake", "redroid", "down"],
+    ]);
 
     avd.failOn("listCatalog", 1, new Error("sdk gone"));
     expect(await driver.listCatalog()).toEqual(await other.listCatalog());
@@ -179,7 +201,7 @@ describe("the Android platform driver", () => {
     await expect(driver.listCatalog()).rejects.toThrow("sdk gone");
   });
 
-  it("answers one android catalog entry made from every running backend's, and the platform's phones-only entry when none runs", async () => {
+  it("answers one android catalog entry made from every running backend's, one backend's own entry when a read names it, and the platform's phones-only entry when none runs", async () => {
     const clock = new FakeClock();
     const backend = (id: string, options: Partial<FakeDriverOptions>) =>
       new FakeDriver({ backend: id, clock, platform: "android", ...options });
@@ -220,6 +242,13 @@ describe("the Android platform driver", () => {
       "Fold",
     ]);
 
+    expect(
+      (await platform(["avd", avd], ["fake", second]).listCatalog({ backend: "fake" })).models,
+    ).toEqual(["Pixel 8", "Fold"]);
+    await expect(platform(["avd", avd]).listCatalog({ backend: "fake" })).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+
     expect(await platform().listCatalog()).toEqual({
       defaultRuntime: undefined,
       modelAliases: {},
@@ -240,7 +269,15 @@ describe("the Android platform driver", () => {
         phones,
       });
 
+    const seeded: string[] = [];
+    Object.assign(avd, {
+      ensureSeed: async () => void seeded.push("ensureSeed"),
+      settleSeed: async () => void seeded.push("settleSeed"),
+    });
     const reversed = platform("fake", "avd");
+    await reversed.ensureSeed!({} as never);
+    await reversed.settleSeed!({} as never, {} as never);
+    expect(seeded).toEqual(["ensureSeed", "settleSeed"]);
     await reversed.listSources();
     await reversed.destroySource("seed-1");
     expect(operations(avd)).toEqual(["listSources", "destroySource"]);

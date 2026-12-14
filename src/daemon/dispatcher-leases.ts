@@ -203,7 +203,7 @@ function requireOneBackend(
   input: { readonly platform: Platform; readonly requires?: readonly string[] | undefined },
 ): void {
   const running = options.catalog.backends(input.platform);
-  const named = [...new Set(input.requires ?? [])].filter((name) => running.includes(name));
+  const named = (input.requires ?? []).filter((name) => running.includes(name));
   if (named.length < 2) return;
   throw new DispatchError(
     "CAPABILITY_MISSING",

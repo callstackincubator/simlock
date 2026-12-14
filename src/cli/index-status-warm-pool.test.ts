@@ -374,6 +374,13 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
           remedy: "list redroid in android.virtualDevices, or remove the tag",
           tag: "redroid",
         },
+        {
+          key: "tags",
+          kind: "tag-names-absent-backend" as const,
+          message: "Tag \u001b[31mavd",
+          remedy: "remove the tag\u009b",
+          tag: "avd",
+        },
       ];
 
       await expect(
@@ -390,6 +397,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
         output.stderr.split("\n").filter((line) => line.includes("tag-names-absent-backend")),
       ).toEqual([
         'tag-names-absent-backend  android.virtualTags: Tag "redroid" in android.virtualTags names the redroid backend, which this worker does not run; list redroid in android.virtualDevices, or remove the tag',
+        "tag-names-absent-backend  tags: Tag \\u001b[31mavd; remove the tag\\u009b",
       ]);
     });
   });

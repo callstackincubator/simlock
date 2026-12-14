@@ -72,6 +72,26 @@ describe("Dispatcher: android backends", () => {
       { backends: both, requires: undefined, osVersion: "36", refused: true },
       { backends: both, requires: undefined, osVersion: ">=35", backend: "avd", os: "35" },
       { backends: both, requires: undefined, osVersion: "34", backend: "fake", os: "34" },
+      {
+        backends: both,
+        exact: { allowDownload: true, model: "Pixel 7", osVersion: "35" },
+        osVersion: "35",
+        backend: "avd",
+        os: "35",
+      },
+      {
+        backends: both,
+        exact: { allowDownload: true, model: "Pixel 7", osVersion: "36" },
+        osVersion: "36",
+        refused: true,
+        installed: 1,
+      },
+      {
+        backends: both,
+        exact: { allowDownload: false, model: "Pixel 7", osVersion: "36" },
+        osVersion: "36",
+        refused: true,
+      },
     ] as const;
 
     for (const row of rows) {
@@ -92,19 +112,22 @@ describe("Dispatcher: android backends", () => {
         engine: { modelPreferences: { android: { phone: ["Pixel 7"] } } },
         extraDrivers: [android(row.backends)],
       });
-      const request = {
-        class: "phone",
-        osVersion: row.osVersion,
-        platform: "android",
-        requesterId: "a",
-        ...(row.requires === undefined ? {} : { requires: [...row.requires] }),
-      } as const;
+      const request =
+        "exact" in row
+          ? ({ ...row.exact, platform: "android", requesterId: "a" } as const)
+          : ({
+              class: "phone",
+              osVersion: row.osVersion,
+              platform: "android",
+              requesterId: "a",
+              ...(row.requires === undefined ? {} : { requires: [...row.requires] }),
+            } as const);
 
       if ("refused" in row) {
         await expect(
           dispatcher.dispatch("lease.request", request, session()),
           JSON.stringify(row),
-        ).rejects.toMatchObject({ downloadable: false, name: "RuntimeMissingError" });
+        ).rejects.toMatchObject({ downloadable: "exact" in row, name: "RuntimeMissingError" });
       } else {
         const grant = await dispatcher.dispatch("lease.request", request, session());
         expect(grant.device.spec, JSON.stringify(row)).toMatchObject({
@@ -112,7 +135,7 @@ describe("Dispatcher: android backends", () => {
           osVersion: row.os,
         });
       }
-      expect(installs, JSON.stringify(row)).toEqual([]);
+      expect(installs, JSON.stringify(row)).toHaveLength("installed" in row ? row.installed : 0);
     }
   });
 
@@ -143,7 +166,10 @@ describe("Dispatcher: android backends", () => {
 
   it("refuses a lease whose requires names two running backends as CAPABILITY_MISSING, and one naming a single running backend is served", async () => {
     const lease = async (requires: string[]) => {
-      const { dispatcher } = await buildDispatcher({ extraDrivers: [android(["avd", "fake"])] });
+      const { dispatcher } = await buildDispatcher({
+        extraDrivers: [android(["avd", "fake"])],
+        virtualTags: { android: ["lab"] },
+      });
       return dispatcher.dispatch(
         "lease.request",
         { ...LEASE, requesterId: "a", requires },
@@ -151,7 +177,8 @@ describe("Dispatcher: android backends", () => {
       );
     };
 
-    expect((await lease(["fake"])).device.spec.backend).toBe("fake");
+    expect((await lease(["fake"])).device.spec.backend, "one backend").toBe("fake");
+    expect((await lease(["avd", "lab"])).device.spec.backend, "a backend and a tag").toBe("avd");
     await expect(lease(["avd", "fake"])).rejects.toMatchObject({
       code: "CAPABILITY_MISSING",
       message: "No one android backend here carries avd, fake",
@@ -169,6 +196,13 @@ describe("Dispatcher: android backends", () => {
         backend: "fake",
       },
       { running: ["avd"], configured: ["redroid"], tags: ["avd"], requires: "redroid" },
+      {
+        running: ["avd", "fake"],
+        configured: ["fake", "lab"],
+        tags: ["fake", "lab", "avd"],
+        requires: "lab",
+        backend: "avd",
+      },
       {
         running: ["avd"],
         configured: ["emulator"],
@@ -238,6 +272,7 @@ describe("Dispatcher: android backends", () => {
     const { dispatcher } = await buildDispatcher({
       clock,
       extraDrivers: [android(["avd", "fake"])],
+      virtualTags: { android: ["lab"] },
     });
     // why: a save and a copy wait on timers the fake clock only runs when it is stepped.
     const settle = async <Result>(pending: Promise<Result>): Promise<Result> => {
@@ -278,6 +313,9 @@ describe("Dispatcher: android backends", () => {
 
     expect((await fromBaseline()).device.spec.backend, "no requires").toBe("fake");
     expect((await fromBaseline(["fake"])).device.spec.backend, "requires fake").toBe("fake");
+    expect((await fromBaseline(["fake", "lab"])).device.spec.backend, "fake and a tag").toBe(
+      "fake",
+    );
     await expect(fromBaseline(["avd"])).rejects.toMatchObject({
       code: "CAPABILITY_MISSING",
       message: "Baseline app was saved on fake; it cannot serve avd",
