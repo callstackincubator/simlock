@@ -638,6 +638,7 @@ export class IosSimctlDriver implements Driver {
     if (this.#rootOptions === undefined)
       await this.#deviceHub.removePasteboardPreference(data.udid);
     await this.#slimBoot.removeOverrides(data.udid);
+    await this.#seeds.deleteLogFolder(data.udid);
   }
 
   /** why: the jail folder (S1-S3) outlives `simctl delete` like the overrides folder, so a failed removal is logged and never fails a destroy that already deleted the simulator. */
@@ -687,6 +688,7 @@ export class IosSimctlDriver implements Driver {
     await this.#simctl.invokeLegacy(["shutdown", udid], COMMAND_TIMEOUT_MS);
     await this.#simctl.runLegacy(["delete", udid], COMMAND_TIMEOUT_MS);
     await this.#slimBoot.removeOverrides(udid);
+    await this.#seeds.deleteLogFolder(udid);
   }
 
   async listPresentPhysical(

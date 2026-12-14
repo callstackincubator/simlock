@@ -298,7 +298,7 @@ These keys go in a **gateway's** file. Steps: [Set up a gateway](/simlock/docs/g
 
 | Key                               | Type                          | Default            | Meaning                                                                                                     | Applies to |
 | --------------------------------- | ----------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- | ---------- |
-| `gateway.routing`                 | `warm-then-free`              | `warm-then-free`   | How a request is placed on a worker: a worker with a ready matching device first, then the one with the most free running room. | Gateway    |
+| `gateway.routing`                 | `warm-then-free`              | `warm-then-free`   | How a request is placed on a worker: a worker with a ready matching device first, then the one starting the fewest devices, then the one with the most free running room. | Gateway    |
 | `gateway.disconnectedRetentionMs` | positive number               | `86400000` (24 h)  | How long a disconnected worker stays listed before the gateway forgets it. The clock waits while leases on it are still live. | Gateway    |
 | `gateway.execTimeoutMs`           | positive number               | `660000` (11 min)  | How long the gateway waits on a device command it passed to a worker. Keep it above the worker's `exec.timeoutMs`. | Gateway    |
 | `gateway.leaseRequestTimeoutMs`   | positive number               | `300000` (5 min)   | How long the gateway waits on one worker for a lease before it fails the request with `WORKER_UNREACHABLE`. | Gateway    |

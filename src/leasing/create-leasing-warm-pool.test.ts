@@ -3,6 +3,7 @@ import { CleanupReaper } from "../core/index.js";
 import { DriverCrashError } from "../driver-api/index.js";
 import { ProvisionFailedError } from "./errors/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { type LeaseProgress } from "../core/domain/index.js";
 import { testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
@@ -118,6 +119,57 @@ describe("createLeasing warm pool", () => {
       .filter((call) => call.operation === "destroy")
       .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
     expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
+  });
+
+  it("reports no booting stage for confirming a ready Android device: a request granted the warm one hears none, and one whose ready device does not answer hears only the boot of the device created for it (#2334)", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      estimateMs: { boot: 20, provision: 10, reclaim: 34 },
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const leaseHearing = async (requesterId: string) => {
+      const heard: LeaseProgress[] = [];
+      const grant = await harness.engine.request(androidRequest, {
+        onProgress: (update) => heard.push(update),
+        ownerId: requesterId,
+        requesterId,
+      });
+      return { deviceId: grant.device.id, heard };
+    };
+
+    const alive = await seedReady(harness, androidSpec);
+    const warm = await leaseHearing("a");
+    const dead = await seedReady(harness, androidSpec);
+    // why: the first three `makeReady` calls were the two seeds' own boots and the first grant's confirmation; the fourth is the second request's confirmation.
+    driver.failOn("makeReady", 4, new DriverCrashError("the emulator does not answer"));
+    const created = await leaseHearing("b");
+
+    expect(
+      driver.calls
+        .filter((call) => call.operation === "makeReady")
+        .map((call) => (call.arguments[1] as { readonly purpose: string }).purpose),
+    ).toEqual(["prepare", "confirm", "prepare", "confirm", "prepare"]);
+    expect(warm.deviceId).toBe(alive.id);
+    expect(created.deviceId).not.toBe(dead.id);
+    expect(
+      harness.bus
+        .replay()
+        .filter((event) => event.event === "lease.granted")
+        .map((event) => (event.payload as { readonly source: string }).source),
+    ).toEqual(["warm", "provisioned"]);
+    expect({
+      created: created.heard.filter((update) => update.stage === "booting"),
+      warm: warm.heard.filter((update) => update.stage === "booting"),
+    }).toEqual({ created: [{ etaMs: 20, stage: "booting" }], warm: [] });
   });
 
   it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
