@@ -331,7 +331,10 @@ export interface Driver {
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
    */
-  listComponents(): Promise<readonly DriverComponent[]>;
+  listComponents(options?: {
+    /** why: a display listing may leave out the components of a part that cannot be read; a removal's count never may, so the default rejects. */
+    readonly partial?: boolean;
+  }): Promise<readonly DriverComponent[]>;
   removeComponent(
     receipt: ComponentReceipt,
     options: { readonly signal: AbortSignal },

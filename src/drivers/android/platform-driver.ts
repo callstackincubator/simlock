@@ -206,15 +206,16 @@ class AndroidPlatformDriver implements Driver {
     return isRedroidComponent(component) ? undefined : this.#phones.componentFootprint(component);
   }
 
-  async listComponents() {
+  async listComponents(options: { readonly partial?: boolean } = {}) {
     const redroid = this.#runningBackend("redroid")?.components;
     const phones = await this.#phones.listComponents();
     if (redroid === undefined) return phones;
     try {
       return [...phones, ...(await redroid.listComponents())];
     } catch (error: unknown) {
-      // why: unreadable is not gone: a listing that omitted the images of an engine that stopped would show them as uninstalled, so this one fails; the backend is down from this call on, and the next listing is without it.
+      // why: unreadable is not gone: a removal's listing fails, never "not installed"; a `partial` display listing keeps the SDK images and leaves out only the engine's. The backend is down from this call on.
       if (error instanceof BackendRejectedError) this.#supervisor?.markDown("redroid", error);
+      if (options.partial === true) return phones;
       throw error;
     }
   }

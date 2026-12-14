@@ -268,7 +268,7 @@ export class ComponentInstaller {
     const listed = await Promise.all(
       this.options.drivers.select(platform).map(async (driver) => {
         try {
-          return await this.#listDriver(driver);
+          return await this.#listDriver(driver, { partial: true });
         } catch (error: unknown) {
           this.#logger.warn("A driver could not list its installed components", {
             error: stableError(error),
@@ -447,14 +447,17 @@ export class ComponentInstaller {
     };
   }
 
-  async #listDriver(driver: Driver): Promise<
+  async #listDriver(
+    driver: Driver,
+    options: { readonly partial?: boolean } = {},
+  ): Promise<
     {
       readonly listing: InstalledComponentListing;
       readonly receipt: ComponentReceipt;
       readonly serves: ComponentServes;
     }[]
   > {
-    const components = await driver.listComponents();
+    const components = await driver.listComponents(options);
     const records = this.options.registry.snapshot.components;
     return components.map((component) => {
       const record = records.find(

@@ -4,11 +4,15 @@ import { EventBus } from "../../../bus/index.js";
 import { ComponentInstaller, DriverCatalog } from "../../../core/index.js";
 import { ComponentInstallTimeoutError } from "../../../core/errors/index.js";
 import { SerializedDecision } from "../../../core/domain/index.js";
-import { DiskSpaceGuard, type ComponentInstallProgress } from "../../../driver-api/index.js";
+import {
+  BackendRejectedError,
+  DiskSpaceGuard,
+  type ComponentInstallProgress,
+} from "../../../driver-api/index.js";
 import { FakeDriver } from "../../../driver-api/testing.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
-import { createAndroidPlatformDriver } from "../index.js";
+import { BackendSupervisor, createAndroidPlatformDriver } from "../index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
@@ -196,6 +200,86 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       return { clock, installed, installer, recorded };
     }
     const request = { component: "redroid-34", platform: "android" } as const;
+
+    /** why: the engine answers no inspect, so its images are unreadable, while an SDK image 33 is installed. */
+    async function unreadableEngine() {
+      const clock = new FakeClock(1_000);
+      const runner = new ScriptedProcessRunner([
+        {
+          match: {
+            command: "docker",
+            args: [
+              "image",
+              "inspect",
+              `redroid/redroid:${TAGS[0]}`,
+              "--format",
+              "{{.Id}} {{.Size}}",
+            ],
+          },
+          result: {
+            code: 1,
+            stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
+            stdout: "",
+          },
+        },
+      ]);
+      const supervisor = new BackendSupervisor({
+        clock,
+        onRejected: () => undefined,
+        starters: [{ id: "redroid", imageTags: false, start: async () => backendOver(runner) }],
+      });
+      await supervisor.start();
+      const driver = createAndroidPlatformDriver({
+        backends: [],
+        phones: new FakeDriver({ availableOsVersions: ["33"], clock, platform: "android" }),
+        supervisor,
+      });
+      const installer = new ComponentInstaller({
+        clock,
+        decisions: new SerializedDecision(),
+        diskSpace: new DiskSpaceGuard(),
+        drivers: new DriverCatalog([driver]),
+        eventBus: new EventBus(clock),
+        filesystem: new MemoryFilesystem(),
+        registry: {
+          deleteComponent: () => Promise.resolve(),
+          recordComponent: () => Promise.resolve(),
+          snapshot: {
+            components: [
+              {
+                installedAt: 1_000,
+                platform: "android",
+                receipt: { imageId: "sha256:0a61" },
+                version: "redroid-34",
+              },
+            ],
+            devices: [],
+            leases: [],
+            virtualDevices: [],
+          },
+        },
+        timeoutMs,
+      });
+      return { installer, supervisor };
+    }
+
+    it("lists every SDK image and leaves out only the Redroid images while the engine cannot be read, and a removal of one still rejects with the engine's failure, never as not installed", async () => {
+      const listing = await unreadableEngine();
+      expect((await listing.installer.list("android")).map(({ version }) => version)).toEqual([
+        "33",
+      ]);
+      listing.supervisor.stop();
+
+      const removal = await unreadableEngine();
+      await expect(
+        removal.installer.remove({
+          platform: "android",
+          requesterId: "tok_admin",
+          version: "redroid-34",
+        }),
+      ).rejects.toBeInstanceOf(BackendRejectedError);
+      removal.supervisor.stop();
+    });
 
     it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {
       const joined = new ScriptedProcessRunner([
