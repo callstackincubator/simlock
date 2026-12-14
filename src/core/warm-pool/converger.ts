@@ -552,7 +552,7 @@ export class WarmPool {
         platform: kind.spec.platform,
       });
     }
-    this.#catalogCheck.start(new Set(kinds.map((kind) => kind.spec.platform)));
+    this.#catalogCheck.start(kinds);
   }
 
   /**

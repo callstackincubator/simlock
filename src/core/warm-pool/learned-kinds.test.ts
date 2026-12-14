@@ -592,6 +592,7 @@ describe("warm pool learned kinds", () => {
       answers: {
         readonly platform: PlatformCatalog;
         readonly avd?: PlatformCatalog | "not running";
+        readonly backends?: readonly string[];
       },
     ) => {
       const state = await openMemoryState([warmPoolOwner]);
@@ -609,17 +610,19 @@ describe("warm pool learned kinds", () => {
         },
       );
       const rig = harness([device("d1", "ready", 0)], {
+        backends: answers.backends ?? [],
         baselines: { checkout: { version: 4 } },
         catalog: listCatalog,
         state,
       });
       await rig.pool.pass();
-      await rig.pool.settle();
+      const backendReads = listCatalog.mock.calls.filter(
+        ([, options]) => options?.backend === "avd",
+      ).length;
       await rig.pool.pass();
       await rig.pool.settle();
       return {
-        backendReads: listCatalog.mock.calls.filter(([, options]) => options?.backend === "avd")
-          .length,
+        backendReads,
         kept: new LearnedKinds(state).kinds(rig.clock.now()).map((kind) => kind.spec.osVersion),
       };
     };
@@ -639,13 +642,18 @@ describe("warm pool learned kinds", () => {
       ).kept,
     ).toEqual(["35"]);
 
-    const avd = kindAt("35", { backend: "avd" });
-    const split = { avd: tagOnly, platform: pixel() };
-    expect((await run([avd], split)).kept).toEqual([]);
-    expect((await run([kindAt("35")], split)).kept).toEqual(["35"]);
-    expect((await run([avd], { avd: "not running", platform: tagOnly })).kept).toEqual([]);
-    expect((await run([avd], { avd: "not running", platform: pixel() })).kept).toEqual(["35"]);
-    expect((await run([avd, kindAt("36", { backend: "avd" })], split)).backendReads).toBe(2);
+    const split = { avd: tagOnly, backends: ["avd"], platform: pixel() };
+    expect((await run([kindAt("35")], split)).kept).toEqual([]);
+    expect((await run([kindAt("35")], { ...split, backends: [] })).kept).toEqual(["35"]);
+    expect(
+      (await run([kindAt("35")], { ...split, avd: "not running", platform: tagOnly })).kept,
+    ).toEqual([]);
+    expect(
+      (await run([kindAt("35")], { ...split, avd: "not running", platform: pixel() })).kept,
+    ).toEqual(["35"]);
+    const one = await run([kindAt("35")], split);
+    expect(one.backendReads).toBeGreaterThan(0);
+    expect((await run([kindAt("35"), kindAt("36")], split)).backendReads).toBe(one.backendReads);
   });
 
   describe("with a learned kind beside the configured targets", () => {
