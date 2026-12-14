@@ -147,7 +147,7 @@ describe("seed settler: a lease that needs a new device", () => {
     }
   });
 
-  it("keeps the quick seed of a settle it stopped and settles it again, with no warning, no failure delay and no reservation, and asks the driver once per kind and settle", async () => {
+  it("keeps the quick seed of a settle it stopped and settles it again, with no warning, no failure delay and no reservation, asks the driver once per kind and settle, and goes on with a settle when the answer fails or takes 60 s", async () => {
     const stopped = await settlerRig();
     const events = seedEvents(stopped);
     stopped.ios.sources = [quick("seed", 3)];
@@ -230,9 +230,7 @@ describe("seed settler: a lease that needs a new device", () => {
     once.settler.leaseNeedsDevice({ ...iphoneSpec, model: "iPhone 16" });
     await flush();
     expect(once.ios.asked, "another kind is asked too").toHaveLength(2);
-  });
 
-  it("warns once and lets the settle go on when the driver's answer fails or takes 60 s, and asks again at the next need", async () => {
     for (const failure of ["fails", "hangs"] as const) {
       const rig = await settlerRig();
       rig.ios.sources = [quick("seed", 3)];

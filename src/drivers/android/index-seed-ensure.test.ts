@@ -85,7 +85,8 @@ describe("AndroidDriver ensureSeed", () => {
     const playstore = `${ANDROID_SDK_ROOT}/system-images/android-34/google_apis_playstore/arm64-v8a`;
     await filesystem.mkdirp(playstore);
     await filesystem.writeFileAtomic(`${playstore}/source.properties`, "Pkg.Revision=1\n");
-    const runner = new RecordingRunner(new EmulatorHost(filesystem).runner());
+    const host = new EmulatorHost(filesystem);
+    const runner = new RecordingRunner(host.runner());
     const database = await memoryAndroidSourceDatabase();
     const driver = await createDriver(filesystem, runner, { database, ids: ["one", "two"] });
     const spec = await driver.resolveSpec(request);
@@ -114,6 +115,14 @@ describe("AndroidDriver ensureSeed", () => {
       otherGraphics.needsSeedMake?.(spec),
       "the launch graphics changed since the seed was made",
     ).resolves.toBe(true);
+
+    host.version = "Android emulator version 36.1.10";
+    const updatedEmulator = await createDriver(filesystem, runner, { database, ids: ["four"] });
+    await expect(
+      updatedEmulator.needsSeedMake?.(spec),
+      "the emulator was updated since the seed was made",
+    ).resolves.toBe(true);
+    host.version = "Android emulator version 36.1.9";
 
     await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=2\n");
     expect(await needs(), "its image was updated").toBe(true);

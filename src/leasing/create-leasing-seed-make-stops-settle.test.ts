@@ -71,7 +71,7 @@ async function settlingWorker(options: { readonly limits?: typeof twoSlots } = {
 const asking = { ownerId: "agent", requesterId: "agent" };
 
 describe("createLeasing: a lease of a new kind stops a background settle (#2415)", () => {
-  it("stops the background settle that holds the worker's only slot and grants the lease in its place", async () => {
+  it("stops the background settle that holds the worker's only slot and grants the lease in its place, grants one with a free slot before the driver returns from the abort, refuses a no-wait one and lets the settle go on, and leaves it running for a ready device that fits", async () => {
     const { driver, ended, harness } = await settlingWorker();
     const granted = harness.engine.request(request, asking);
     await flush();
@@ -85,15 +85,13 @@ describe("createLeasing: a lease of a new kind stops a background settle (#2415)
     expect(await settledOrPending(granted), "granted with no other event").toMatchObject({
       lease: { requesterId: "agent" },
     });
-  });
 
-  it("grants a lease with a free slot while the driver has not returned from the abort, refuses a no-wait one and lets the settle go on, and leaves it running for a ready device that fits", async () => {
     const free = await settlingWorker({ limits: twoSlots });
-    const granted = free.harness.engine.request(request, asking);
+    const grantedFree = free.harness.engine.request(request, asking);
     await flush();
     expect(free.driver.signal?.aborted, "free slot: the settle is told to stop").toBe(true);
     expect(
-      await settledOrPending(granted),
+      await settledOrPending(grantedFree),
       "free slot: granted before the abort returns",
     ).toMatchObject({
       lease: { requesterId: "agent" },
