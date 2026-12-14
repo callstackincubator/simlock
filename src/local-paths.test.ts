@@ -106,6 +106,18 @@ describe("local-paths.mjs", () => {
     expect(withoutLocalPaths(text, PROJECTS, OWN)).toBe(expected);
   });
 
+  it.each([
+    ["backslashes", "\\\\box\\share\\Jane Doe\\repo\\src\\a.ts", "src\\a.ts"],
+    ["slashes", "at //box/share/Jane Doe/repo/src/a.ts.", "at src/a.ts."],
+    ["JSON's backslashes", '"\\\\\\\\box\\\\share\\\\Jane Doe\\\\repo\\\\a.ts"', '"a.ts"'],
+    ["a file address", "file://box/share/Jane Doe/repo/a.ts", "a.ts"],
+    ["the home on it", "\\\\box\\homes\\Jane Doe \\\\box\\homes\\Jane Doe\\a.log", "~ a.log"],
+    ["a web address, which stays", "https://box/share/plain/a.ts", "https://box/share/plain/a.ts"],
+  ])("rewrites a checkout on a network share, written with %s", (_name, text, expected) => {
+    const projects = ["//box/share/Jane Doe/repo", "//box/share/plain"];
+    expect(withoutLocalPaths(text, projects, ["\\\\box\\homes\\Jane Doe", "/tmp"])).toBe(expected);
+  });
+
   it("leaves what names no machine's folder, and rewrites every text in an object", () => {
     const kept = [
       "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
@@ -117,6 +129,7 @@ describe("local-paths.mjs", () => {
     const named =
       "C:\\Users\\jane\\a C:/Users/jane/b /c/Users/jane/c \\\\box\\Users\\jane\\d file:///Users/jane/e";
     expect(withoutLocalPaths(named, [], ["/Users/jane", "/tmp"])).toBe("a b c d e");
+    expect(withoutLocalPaths("pod-a:/srv/homes/kim/a.log", [], OWN)).toBe("pod-a:a.log");
     const ci = "in /home/runner/work/a.ts, /home/runner.";
     expect(withoutLocalPaths(ci, PROJECTS, ["/home/runner", "/tmp"])).toBe("in a.ts, ~.");
     expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [], OWN)).toEqual({

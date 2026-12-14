@@ -101,7 +101,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
-import { projectDirs, withoutLocalPaths } from "./local-paths.mjs";
+import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { parsed } from "./transcripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -984,13 +984,8 @@ const keptName = (pr) => `deliver-step/${pr}-findings.json`;
 // incomplete check no lens ran for leaves the earlier file in place.
 const REPORTED = "reported";
 
-// why: the reviewer's report names the file in backticks or with a word after it at times, and its
-// path may hold spaces (report-guard.mjs reads it the same way).
-function onDisk(reported) {
-  const first = /^[`'"]?([^\s`'"]+)/.exec(reported)?.[1] ?? "";
-  const whole = reported.replace(/^[`'"]|[`'"]$/g, "");
-  return [first, whole].find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
-}
+const onDisk = (reported) =>
+  reportedPaths(reported).find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
 // why: a check that found nothing may say `n/a` or `not written`, which names no file.
 const namesFile = (reported) => /^\S*(?:\.\w+|[\\/]\S*[\\/]\S*)(?:\s|[`'"]|$)/.test(reported);
 

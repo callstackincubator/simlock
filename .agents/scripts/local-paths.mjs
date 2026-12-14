@@ -8,6 +8,8 @@
 // worktree.sh made and has removed since, it becomes relative to that folder; a home folder
 // itself becomes `~`; any other is cut to its file name.
 //
+// `reportedPaths(value)`: the paths a review report's `Findings file:` value may name.
+//
 // A local path lies under a home folder (`/Users/<name>`, `/home/<name>`, `/root`), a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`, each also under
 // `/private`), `/Volumes`, a Windows drive (also as Git Bash
 // writes one, `/d/<folder>/...`) or a network share; withoutLocalPaths also takes `own`,
@@ -80,7 +82,9 @@ export function localPaths(text) {
 }
 
 // why: `/Users/jane` is part of `C:/Users/jane` and `/c/Users/jane` too, which are another's home.
-const NO_DRIVE = "(?<!(?<![A-Za-z0-9])[A-Za-z]:|/[A-Za-z])";
+const NO_DRIVE = "(?<!(?<![A-Za-z0-9]|\\w-)[A-Za-z]:|/[A-Za-z])";
+// why: a share opens with two separators, which a web address holds after its colon.
+const SHARE = "(?:file:|(?<!:))[\\\\/]{2,}";
 
 // why: git prints one form of a folder; a report may write it with other slashes, without the
 // `/private` macOS puts before its temporary folders, or as Git Bash does (`/c/...`).
@@ -88,10 +92,10 @@ function folder(dir) {
   const [first, ...rest] = parts(dir.replace(/^\/private(?=\/)/, ""));
   if (first === undefined || rest.length === 0) return null;
   const drive = /^([A-Za-z]):$/.exec(first)?.[1];
-  const start =
-    drive === undefined
-      ? `${NO_DRIVE}(?:/private)?(?:\\\\?/)+${escaped(first)}`
-      : `(?:[${drive.toLowerCase()}${drive.toUpperCase()}]:|/${drive.toLowerCase()})`;
+  let start = `${NO_DRIVE}(?:/private)?(?:\\\\?/)+${escaped(first)}`;
+  if (/^[\\/]{2}/.test(dir)) start = `${SHARE}${escaped(first)}`;
+  if (drive !== undefined)
+    start = `(?:[${drive.toLowerCase()}${drive.toUpperCase()}]:|/${drive.toLowerCase()})`;
   return [start, ...rest.map(escaped)].join(SEP);
 }
 
@@ -143,6 +147,14 @@ function mapped(value, rewrite) {
 
 export function withoutLocalPaths(value, projects = projectDirs(), own = [homedir(), tmpdir()]) {
   return mapped(value, rewriter(projects, own));
+}
+
+// why: the likelier first. A report names the file in backticks or with words after it at times, and
+// a folder's name may hold a space.
+export function reportedPaths(value) {
+  const first = /^[`'"]?([^\s`'"]+)/.exec(value)?.[1];
+  const whole = /^([`'"])(.+?)\1/.exec(value)?.[2] ?? value;
+  return [first, whole].filter((p) => p);
 }
 
 export function projectDirs() {

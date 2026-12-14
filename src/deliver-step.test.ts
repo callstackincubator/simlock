@@ -1381,7 +1381,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("as a command, keeps a copy of the reported findings file and names it in the prompts after the report's own is gone, until the PR merges", () => {
     const c = command();
     const reported = c.file("the findings.json", '{"findings":[{"id":"R1"}]}');
-    const fixed = { fix: R1_FIX, rerun: "fix-check", findings: `\`${reported}\`` };
+    const fixed = { fix: R1_FIX, rerun: "fix-check", findings: `\`${reported}\`.` };
     const prompted = `findings: ${c.kept.replaceAll("\\", "/")}`;
     c.run("7", "--report", c.file("build.txt", BUILD));
     c.run("7", "--report", c.file("audit.txt", AUDIT));
