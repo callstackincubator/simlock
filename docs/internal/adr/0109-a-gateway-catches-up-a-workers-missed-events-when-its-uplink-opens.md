@@ -86,7 +86,8 @@ sequenceDiagram
    The event is still in the history and on the event stream.
 7. **The catch-up is bounded and never stalls the link.** Each page is
    one bounded call; the number of pages has a cap; a failed page ends
-   the catch-up with what it has. Limits and messages are in the feature's
+   the catch-up with what it has. Missed events are republished in batches,
+   so a long catch-up does not stop the gateway. Limits and messages are in the feature's
    design tables.
 
 Shapes, limits, log lines and state are in the design tables of
