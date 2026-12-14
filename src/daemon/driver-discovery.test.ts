@@ -88,6 +88,56 @@ describe("discoverDrivers", () => {
     expect(prerequisiteChecks.map((check) => check.platform)).toEqual(["android"]);
   });
 
+  it("asks Docker about Redroid in the Android prerequisite check only when the worker lists redroid, aimed at android.redroid's context", async () => {
+    const discoverWith = async (
+      virtualDevices: boolean | readonly string[],
+      runner: ScriptedProcessRunner,
+    ) => {
+      const { prerequisiteChecks } = await discoverDrivers({
+        androidVirtualDevices: virtualDevices,
+        clock: new FakeClock(),
+        database: await memorySourceDatabase(),
+        driversConfig: {},
+        eventBus: new EventBus(new FakeClock()),
+        filesystem: new MemoryFilesystem(),
+        hostArch: "arm64",
+        hostPlatform: "linux",
+        idGenerator: new CryptoIdGenerator(),
+        instanceId: "instance-1",
+        logger: new JsonLinesLogger({
+          clock: new FakeClock(),
+          level: "debug",
+          sink: new MemoryLogSink(),
+        }),
+        processRunner: runner,
+        processSupervisor: new FakeProcessSupervisor(),
+        redroidSettings: { bytesPerDevice: 1, context: "colima" },
+        simlockHome: "/home/.simlock",
+        tcpProbe: new FakeTcpProbe(),
+      });
+      return await prerequisiteChecks[0]!.check();
+    };
+    const unlisted = new ScriptedProcessRunner([]);
+    const phonesOnly = await discoverWith(["avd"], unlisted);
+    expect(phonesOnly.map((found) => found.prerequisite)).toEqual(["android-sdk"]);
+    expect(unlisted.calls).toEqual([]);
+
+    const listed = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "docker",
+          args: ["--context", "colima", "info", "--format", "{{.OSType}} {{.Architecture}}"],
+        },
+        stdoutLines: ["windows amd64"],
+      },
+    ]);
+    const withRedroid = await discoverWith(["avd", "redroid"], listed);
+    expect(withRedroid.map((found) => found.prerequisite)).toEqual([
+      "android-sdk",
+      "redroid-engine-not-linux",
+    ]);
+  });
+
   it("builds both prerequisite checks on macOS, whether or not a driver started", async () => {
     // why: The refused root costs the iOS driver; it must not cost the check that explains it.
     const { drivers, prerequisiteChecks } = await discoverIos({
