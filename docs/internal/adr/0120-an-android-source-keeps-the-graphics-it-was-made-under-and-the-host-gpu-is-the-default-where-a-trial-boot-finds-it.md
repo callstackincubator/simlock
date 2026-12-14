@@ -55,7 +55,8 @@ other settings is either stale (refused) or cold-booted.
    make starts its first boot under `-gpu host`. The host GPU is usable
    when that boot is ready, the emulator's log says it selected the host
    for GLES, and no adapter it names is a software renderer. When that
-   boot exits, runs out of time, or its log shows software rendering, the
+   boot exits, runs out of time, is ready but its log names no host
+   renderer, or its log shows software rendering, the
    make starts again under `auto`, and "not usable" is recorded once the
    second boot is ready: when both fail, the GPU is not the cause and
    nothing is recorded. Any other failure of the make (an AVD path that
@@ -71,7 +72,7 @@ flowchart TD
   A -- none --> T[first boot under -gpu host]
   T --> C{ready, and the log<br/>names the host GPU?}
   C -- yes --> R1[record usable, finish the make]
-  C -- exits, times out,<br/>or software log --> R2[make again under auto] --> D{ready?}
+  C -- exits, times out,<br/>no host renderer in the log,<br/>or software log --> R2[make again under auto] --> D{ready?}
   C -- any other failure --> R5[the make fails, nothing recorded]
   D -- yes --> R3[record not usable and why]
   D -- no --> R4[the make fails, nothing recorded]
