@@ -22,18 +22,20 @@ const CHAR = "[^\\s\"'`<>|()\\[\\]{},;]";
 const NAME = "[^\\s\"'`<>|()\\[\\]{},;\\\\/]+";
 const SEP = "[\\\\/]+";
 // why: a space ends a path, or the prose after it would go too. Only a Windows user's name and a
-// volume's may hold some, where a cut would leave a surname: up to two more words before the next
+// volume's may hold some, where a cut would leave a surname: up to three more words before the next
 // separator are theirs, even where they were prose.
 const WORD = "[^\\s\"'`<>|()\\[\\]{},;:\\\\/]+";
-const SPACED = `(?:${WORD}(?: ${WORD}){1,2}(?=[\\\\/]))?`;
+const SPACED = `(?:${WORD}(?: ${WORD}){1,3}(?=[\\\\/]))?`;
+// why: Windows reads a folder's name in any case, and a regex flag would widen every other root.
+const USERS = "[Uu][Ss][Ee][Rr][Ss]";
 const ROOTS = [
-  `/(?:mnt/)?[a-z]/+Users/+${SPACED}`,
+  `/(?:mnt/)?[a-z]/+${USERS}/+${SPACED}`,
   "/(?:Users|home|root)/+",
   "(?:/private)?/(?:tmp|var/tmp|var/folders)/+",
   `/Volumes/+${SPACED}`,
-  `/[c-z]/+(?=${NAME}/)`,
-  `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:Users${SEP}${SPACED})?`,
-  "\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\",
+  `(?:/mnt/[a-z]|/[c-z])/+(?=${NAME}/)`,
+  `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:${USERS}${SEP}${SPACED})?`,
+  `\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\(?:${USERS}\\\\)?${SPACED}`,
 ].join("|");
 // why: after one of these characters the slash goes on with a relative path or an address, but a
 // compiler flag (`-I/...`) ends before its path.
@@ -43,7 +45,7 @@ const PATH = `${START}(?:file:/{2,3})?(?:${ROOTS})${CHAR}*`;
 const ROOT = new RegExp(`^(?:file:/+)?(?:${ROOTS.replaceAll(SPACED, "")})`);
 
 const HOME =
-  /^(?:file:\/+|\\+\?\\+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:)?[\\/]+(?:users|home)[\\/]+/i;
+  /^(?:file:\/+|\\+\?\\+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:|\\\\[^\\]+(?:\\[^\\]+)??)?[\\/]+(?:users|home)[\\/]+/i;
 const PLACEHOLDER = /^(?:\.{2,}|…|\*+|[$%:].*)$/;
 const NOBODY = /^(?:user|username|name|you|me|someone|example|runner|shared)$/i;
 const SYSTEM =
@@ -88,7 +90,14 @@ function folder(dir) {
   return [start, ...rest.map(escaped)].join(SEP);
 }
 
-function fileName(path) {
+function fileName(found) {
+  // why: the mark that ends a sentence is no part of the name, and a home folder's `~` is compared
+  // without it.
+  const path = found.replace(/[.:?!]+$/, "");
+  return `${shortened(path)}${found.slice(path.length)}`;
+}
+
+function shortened(path) {
   const end = /[\\/]$/.test(path) ? "/" : "";
   const own = parts(homedir()).join("/") === parts(path).join("/");
   if (own || (HOME.test(path) && parts(path.replace(HOME, "")).length === 1)) return `~${end}`;
@@ -110,7 +119,10 @@ function rewriter(projects) {
       ? null
       : new RegExp(`(?:file://)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
   const own = [homedir(), tmpdir()].map(folder).filter((f) => f !== null);
-  const known = new RegExp(`(?:file://)?(?:${own.join("|") || "(?!)"})${END}${CHAR}*`, "g");
+  const known = new RegExp(
+    `(?:file://)?(?:${own.join("|") || "(?!)"})${END}(?:${SEP}${CHAR}*)?`,
+    "g",
+  );
   return (text) =>
     (inProject === null ? text : text.replace(inProject, (_, slash) => (slash ? "" : ".")))
       .replace(known, fileName)

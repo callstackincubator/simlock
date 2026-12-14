@@ -33,6 +33,24 @@ describe("local-paths.mjs", () => {
     ["a Windows home with a space", "C:\\Users\\Jane Doe\\x\\a.log", "a.log"],
     ["a volume with a space", "/Volumes/Jane Doe/a/x.log", "x.log"],
     ["Git Bash's home with a space", "/c/Users/Jane Doe/x/a.log", "a.log"],
+    [
+      "a home on a network share",
+      "\\\\box\\Users\\Jane Doe\\a.log \\\\box\\c$\\Users\\jane",
+      "a.log ~",
+    ],
+    ["on a WSL drive", "/mnt/d/home/jane/x.log", "x.log"],
+    ["a user's name of four words", "C:\\Users\\Maria del Carmen Lopez\\a.log", "a.log"],
+    [
+      "a Windows home in any case",
+      "c:\\users\\jane doe\\a.log /c/USERS/Jane Doe/b.log",
+      "a.log b.log",
+    ],
+    ["a home folder that ends a sentence", "is /Users/jane. In /home/jane: two", "is ~. In ~: two"],
+    [
+      "this machine's home at a sentence's end",
+      `is ${homedir()}. In ${homedir()}: two`,
+      "is ~. In ~: two",
+    ],
     ["a Windows home with an initial", "C:\\Users\\J. Doe\\a.log", "a.log"],
     [
       "after a path that stays",
