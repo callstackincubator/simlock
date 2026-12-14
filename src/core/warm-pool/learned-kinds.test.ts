@@ -185,7 +185,7 @@ describe("warm pool learned kinds", () => {
     ).toEqual([false, false, true, false]);
   });
 
-  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform and version, and forgets it on its third failed creation in a row", async () => {
+  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform, backend and version, and forgets it on its third failed creation in a row", async () => {
     const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
     const storedAndroid = {
       ...device("d2", "ready", 0, "android").spec,
@@ -222,6 +222,7 @@ describe("warm pool learned kinds", () => {
     };
     const warmed = (rig: Awaited<ReturnType<typeof run>>) =>
       rig.provisionCalls.map((call) => ({
+        backend: call.spec.backend,
         baseline: call.spec.baseline,
         imageTag: call.spec.imageTag,
         mode: call.spec.mode,
@@ -261,6 +262,7 @@ describe("warm pool learned kinds", () => {
       warmed(await run(storedAndroid, { ...pixel, imageTag: "google_apis_playstore", version: 2 })),
     ).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis_playstore",
         model: "Pixel 8",
@@ -270,6 +272,7 @@ describe("warm pool learned kinds", () => {
     ]);
     expect(warmed(await run(stored, { ...pixel, imageTag: "google_apis", version: 2 }))).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis",
         model: "Pixel 8",
