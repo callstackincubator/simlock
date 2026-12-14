@@ -81,6 +81,8 @@ The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.wo
 
 System Settings > General > Login Items lists the service as `env`, because the service runs Node through `/usr/bin/env`. After you upgrade Node, run `simlock daemon install` again: macOS keeps the same item and shows no new "Background Items Added" alert.
 
+Run `simlock daemon install` once more after upgrading from a version before this change: the service then runs at normal priority instead of launchd's throttled one, and leases start faster. An installed service keeps its old plist until you do.
+
 If the Node the service names is gone, the service cannot start, and `daemon.log` gets an `env: … No such file or directory` line every 10 seconds until you run `simlock daemon install`.
 
 </TabItem>
