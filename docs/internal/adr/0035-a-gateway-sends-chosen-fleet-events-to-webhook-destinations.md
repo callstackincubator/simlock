@@ -129,13 +129,19 @@ once, in `src/core/config.ts`, and the alerts module takes its type from
 there.
 
 `driver.root-rejected` and `driver.adb-server-rejected` are left out. A
-worker emits them once at its start, before its uplink subscribes, and the
-gateway gets no replay (`src/daemon/server.ts:551`,
-`src/daemon/dispatcher.ts:775`), so a gateway almost never sees them. [ADR
+worker emits them once, after its convergence, just after `daemon.started`
+(`src/daemon/server.ts:317-328`), and answers `events.subscribe` only once
+it is ready. Today the gateway gets no replay (`src/daemon/server.ts:551`,
+`src/daemon/dispatcher.ts:775`), so it sees them only when its uplink
+subscribes before the worker emits them, which is rare. [ADR
 0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md)
-adds a replay on connect, and a worker emits the two after the gateway's
-`worker.connected`, so the replay relays them. They stay left out only because
-they are not in this list.
+adds a replay on connect. A worker dials at its socket claim, while
+convergence runs (`src/daemon/worker-composition.ts:761-773`), so on a usual
+start the two events come after the gateway's `worker.connected` and before the
+subscription answers, and the replay relays them; alerts' skip rule (0109 §6)
+does not reliably cover them. When the gateway is reached only later, they come
+before `worker.connected`. In every case an alert never sends them, because they
+are not in the fixed list.
 
 ### 4. Delivery: in order, bounded, in memory
 
