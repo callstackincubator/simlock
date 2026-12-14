@@ -192,6 +192,7 @@ export class FakeDriver implements Driver {
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #backend: string | undefined;
+  readonly #backendFakes: ReadonlyMap<string, FakeDriver>;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -244,6 +245,13 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#backend = options.backend;
+    const { backends = [], ...single } = options;
+    this.#backendFakes = new Map(
+      backends.map(({ id, ...catalog }) => [
+        id,
+        new FakeDriver({ ...single, ...catalog, backend: id }),
+      ]),
+    );
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
@@ -327,6 +335,8 @@ export class FakeDriver implements Driver {
 
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
     await this.#beforeCall("resolveSpec", request);
+    const backendFake = this.#backendFor(request.backend);
+    if (backendFake !== undefined) return backendFake.resolveSpec(request);
     this.#assertMatchingPlatform(request.platform);
 
     if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
@@ -779,11 +789,23 @@ export class FakeDriver implements Driver {
 
   /** why: the one backend this fake was given, as a driver of several would answer; none when it has none. */
   backends(): readonly string[] {
+    if (this.#backendFakes.size > 0) return [...this.#backendFakes.keys()];
     return this.#backend === undefined ? [] : [this.#backend];
   }
 
-  async listCatalog(): Promise<DriverCatalogEntry> {
+  /** why: a fake of several backends sends a request to the one it names, else to the first, as a platform driver does. */
+  #backendFor(id: string | undefined): FakeDriver | undefined {
+    if (this.#backendFakes.size === 0) return undefined;
+    return this.#backendFakes.get(id ?? this.backends()[0]!);
+  }
+
+  async listCatalog(options?: {
+    readonly fresh?: boolean;
+    readonly backend?: string;
+  }): Promise<DriverCatalogEntry> {
     await this.#beforeCall("listCatalog");
+    const backendFake = this.#backendFor(options?.backend);
+    if (backendFake !== undefined) return backendFake.listCatalog();
     const runtimes = [...this.#availableOsVersions].sort(compareVersions);
     const models = this.#knownModels === undefined ? [] : [...this.#knownModels];
     return {

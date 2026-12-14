@@ -334,6 +334,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const clock = new FakeClock(10_000);
     const base = await buildDispatcher({ clock });
     const slowCatalog: CatalogReader = {
+      backends: () => [],
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -449,6 +450,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     let calls = 0;
     const { dispatcher } = await buildDispatcher({
       catalog: {
+        backends: () => [],
         listCatalog: async () => {
           calls += 1;
           if (calls === 1) throw new Error("the catalog could not be read");
@@ -975,6 +977,7 @@ describe("Dispatcher: warm.forget", () => {
 describe("Dispatcher: #parseOutput", () => {
   it("fails closed with an opaque Internal error when a handler's output violates its contract schema, instead of leaking the malformed payload", async () => {
     const badCatalog: CatalogReader = {
+      backends: () => [],
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };
     const { dispatcher } = await buildDispatcher({ catalog: badCatalog });

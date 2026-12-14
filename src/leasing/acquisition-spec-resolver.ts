@@ -87,6 +87,31 @@ export class AcquisitionSpecResolver {
     if (request.baseline !== undefined) {
       return this.#resolveBaseline(driver, request.baseline, request);
     }
+    const [first] = this.#candidates(request, options);
+    return this.#resolveOn(
+      driver,
+      first === undefined ? request : { ...request, backend: first },
+      options,
+      onProgress,
+      requireServed,
+    );
+  }
+
+  /** why: ADR 0102 §4: the backends a plain request may be made on, in the operator's order, narrowed to the one `requires` names; a platform with one way to make devices has none to choose. */
+  #candidates(request: DeviceRequest, options: LeaseRequestOptions): readonly string[] {
+    if (request.backend !== undefined) return [request.backend];
+    const running = this.options.catalog.backends(request.platform);
+    const named = running.filter((id) => options.requires?.includes(id) === true);
+    return named.length === 0 ? running : named;
+  }
+
+  async #resolveOn(
+    driver: Driver,
+    request: DeviceRequest,
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    requireServed: boolean,
+  ): Promise<ResolvedSpec> {
     const tag = this.#defaultTag(request);
     if (tag !== undefined) {
       try {
@@ -169,7 +194,7 @@ export class AcquisitionSpecResolver {
     if (range !== undefined) return this.#resolveRanged(request, mode, range, fresh);
     const exact = this.#exactTarget(request, mode);
     if (exact === undefined) return this.#resolveClass(request, mode, undefined, fresh);
-    if (fresh) await this.options.catalog.listCatalog(request.platform, { fresh });
+    if (fresh) await this.options.catalog.listCatalog(request.platform, catalogRead(request, true));
     return exact;
   }
 
@@ -275,7 +300,7 @@ export class AcquisitionSpecResolver {
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
     return this.#fromListing(
-      request.platform,
+      request,
       (entry) => this.#classTarget(entry, deviceClass, request, mode, range),
       fresh,
     );
@@ -283,17 +308,24 @@ export class AcquisitionSpecResolver {
 
   /** why: a driver may answer a listing from a kept read, and a runtime installed since must not refuse a request, so a refusal reached from a listing is tried once more from a fresh one. A request that is not refused reads no more. */
   async #fromListing(
-    platform: Platform,
+    request: DeviceRequest,
     build: (entry: DriverCatalogEntry | undefined) => ResolvedTarget,
     fresh: boolean,
   ): Promise<ResolvedTarget> {
-    if (fresh) return build((await this.options.catalog.listCatalog(platform, { fresh }))[0]);
+    const { platform } = request;
+    if (fresh) {
+      return build(
+        (await this.options.catalog.listCatalog(platform, catalogRead(request, true)))[0],
+      );
+    }
     try {
-      return build((await this.options.catalog.listCatalog(platform))[0]);
+      return build((await this.options.catalog.listCatalog(platform, catalogRead(request)))[0]);
     } catch (error: unknown) {
       if (!(error instanceof RuntimeMissingError || error instanceof UnknownModelError))
         throw error;
-      return build((await this.options.catalog.listCatalog(platform, { fresh: true }))[0]);
+      return build(
+        (await this.options.catalog.listCatalog(platform, catalogRead(request, true)))[0],
+      );
     }
   }
 
@@ -341,7 +373,7 @@ export class AcquisitionSpecResolver {
     if (request.model === undefined) return this.#resolveClass(request, mode, range, fresh);
     const model = request.model;
     return this.#fromListing(
-      request.platform,
+      request,
       (entry) => {
         if (entry === undefined) throw new UnknownModelError(request.platform, model);
         const listed = findCatalogModel(entry, model);
@@ -520,4 +552,15 @@ interface ResolvedTarget {
   readonly exact: ExactDeviceRequest;
   readonly requirement?: DeviceRequirement;
   readonly classOf?: (model: string) => DeviceClass | undefined;
+}
+
+/** why: a read of the catalog for a request that names a backend answers that backend's own entry. */
+function catalogRead(
+  request: DeviceRequest,
+  fresh = false,
+): { readonly fresh?: boolean; readonly backend?: string } {
+  return {
+    ...(fresh ? { fresh } : {}),
+    ...(request.backend === undefined ? {} : { backend: request.backend }),
+  };
 }

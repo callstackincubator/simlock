@@ -216,6 +216,7 @@ export async function createHarness(
         : {
             listCatalog: (platform, listing) =>
               options.catalogReader!.listCatalog(platform, listing),
+            backends: (platform) => catalog.backends(platform),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,
