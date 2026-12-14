@@ -142,7 +142,7 @@ the status is stale.
 | [0106](0106-a-widely-imported-index-stays-narrow-and-the-share-of-tests-a-change-reruns-may-not-rise.md) | A widely imported index stays narrow, and the share of tests a change reruns may not rise | Accepted; §3 and §5 narrowed by 0111 |
 | [0107](0107-a-seed-settle-waits-for-signals-not-fixed-times.md) | A seed settle waits for signals, not fixed times | Accepted; narrows 0090 §2 and §3 |
 | [0108](0108-a-remote-command-may-ask-for-its-output-as-bytes.md) | A remote command may ask for its output as bytes | Accepted; narrows 0005 §19a |
-| [0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md) | A gateway catches up a worker's missed events when its uplink opens | Accepted — not yet implemented |
+| [0109](0109-a-gateway-catches-up-a-workers-missed-events-when-its-uplink-opens.md) | A gateway catches up a worker's missed events when its uplink opens | Accepted |
 | [0110](0110-a-viewer-role-reads-the-fleet-without-changing-it.md) | A viewer role reads the fleet without changing it | Accepted; narrows 0003 §3 and §5, 0011 §6, 0033 §2 and §4, and 0045 §2; extends 0093 §1 |
 | [0111](0111-a-shared-components-index-loads-only-what-is-listed-and-the-reach-figure-moves-in-fifths-of-a-point.md) | A shared component's index loads only what is listed, and the reach figure moves in fifths of a point | Accepted; narrows 0106 §3 and §5 |
 | [0112](0112-a-macos-service-runs-node-through-usr-bin-env.md) | A macOS service runs Node through `/usr/bin/env` | Accepted; narrows 0041 §3 on macOS |
