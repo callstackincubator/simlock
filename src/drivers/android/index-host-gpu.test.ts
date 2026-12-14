@@ -182,6 +182,16 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
       trial: { ends: "exits", log: trialLog("emulator: starting", "last words") },
     },
     {
+      name: "the first boot exits after a GPU error that says it failed to bind",
+      output: ["emulator: starting", "Failed to bind buffer memory"],
+      reason:
+        "the emulator exited (code 1) before it booted; its log ends: Failed to bind buffer memory",
+      trial: {
+        ends: "exits",
+        log: trialLog("emulator: starting", "Failed to bind buffer memory"),
+      },
+    },
+    {
       // why: S2: the kept detail is cut at 300 characters, the cut of the logged one.
       name: "the first boot exits with a long last line",
       output: ["emulator: starting", "x".repeat(400)],
@@ -355,12 +365,19 @@ describe("a seed make on host-if-usable that fails for a reason that is not the 
     const held = await hostGpuWorld();
     held.host.launchBehaviour = (args) =>
       gpuOf(args) === "host"
-        ? { ends: "exits", log: trialLog("emulator: console port 5554 is already used") }
+        ? {
+            ends: "exits",
+            log: trialLog(
+              "It seems too many emulator instances are running on this machine. Aborting.",
+            ),
+          }
         : {};
     const heldFailed = await outcome(held.driver.provision(await held.specOf("34")));
 
     expect(heldFailed).toBeInstanceOf(DriverCrashError);
-    expect((heldFailed as Error).message).toContain("console port 5554 is already used");
+    expect((heldFailed as Error).message).toContain(
+      "It seems too many emulator instances are running on this machine. Aborting.",
+    );
     expect(held.launches().map(gpuOf)).toEqual(["host"]);
     expect(held.checks()).toEqual([]);
     expect(held.seedRows()).toEqual([]);

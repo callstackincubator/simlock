@@ -237,8 +237,8 @@ export class EmulatorHost {
         exit({ code: 0, stderr: "", stdout: "" }),
       );
     } else if (boots) {
-      written = this.#refusalLogged(written, port, options);
-      exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
+      written = this.#refusalLogged(written, options);
+      exit({ code: 1, stderr: HELD_PORT_REFUSAL, stdout: "" });
     }
     return {
       // why: Killing an emulator that never bound must not stop the one that did.
@@ -266,20 +266,12 @@ export class EmulatorHost {
   }
 
   /** why: the real emulator prints the refusal of a held console port to its own log, which a failed boot quotes. */
-  #refusalLogged(
-    written: Promise<void>,
-    port: number,
-    options: ProcessRunOptions | undefined,
-  ): Promise<void> {
+  #refusalLogged(written: Promise<void>, options: ProcessRunOptions | undefined): Promise<void> {
     if (typeof options?.stdio !== "object") return written;
     const { file } = options.stdio;
     const logged = written.then(
       async () =>
-        await this.filesystem.writeFileInPlace(
-          file,
-          `emulator: console port ${port} is already used\n`,
-          { mode: 0o600 },
-        ),
+        await this.filesystem.writeFileInPlace(file, `${HELD_PORT_REFUSAL}\n`, { mode: 0o600 }),
     );
     this.#logWrites.push(logged);
     return logged;
@@ -360,6 +352,10 @@ export class RecordingRunner implements ProcessRunner {
     return this.inner.spawnStreaming(...args);
   }
 }
+
+/** why: the one line the emulator (37.2.13) prints when its `-port` setup fails, as `host-gpu.ts` reads it. */
+const HELD_PORT_REFUSAL =
+  "It seems too many emulator instances are running on this machine. Aborting.";
 
 const ADB_ANSWERS = new Map([
   ["shell getprop sys.boot_completed", "1\n"],

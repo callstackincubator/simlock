@@ -264,7 +264,11 @@ class Machine {
       // why: An emulator announces itself to the server its environment names.
       this.#attach(port, serverPortOf(options));
     } else {
-      exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
+      exit({
+        code: 1,
+        stderr: "It seems too many emulator instances are running on this machine. Aborting.",
+        stdout: "",
+      });
     }
     return {
       // why: Killing an emulator that never bound must not stop the one that did.

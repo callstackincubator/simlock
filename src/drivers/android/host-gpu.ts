@@ -15,8 +15,8 @@ const SOFTWARE_ADAPTERS = [
   "softpipe",
   "microsoft basic render",
 ];
-/** why: the emulator's own line when another process holds its console port; that exit says nothing of the GPU. */
-const PORT_HELD = /already (used|in use)|address in use|could not bind|failed to bind/i;
+/** why: the line the emulator prints when its `-port` setup fails (a console port another process holds), found in the emulator binaries of 37.2.13; that exit says nothing of the GPU. */
+const PORT_HELD = "It seems too many emulator instances are running on this machine. Aborting.";
 const TRANSLATOR_PREFIX = "Android Emulator OpenGL ES Translator (";
 
 /** why: ADR 0120 §5: the answer of a host GPU check, as `doctor` and the daemon log name it. */
@@ -95,7 +95,7 @@ export function refusalOfFirstBoot(
   const ending = (lines: readonly string[]) =>
     `its log ends: ${lines.at(-1) ?? "(the emulator's log could not be read)"}`;
   if (error instanceof EmulatorExitedError) {
-    if (error.logLines.some((line) => PORT_HELD.test(line))) return undefined;
+    if (error.logLines.some((line) => line.includes(PORT_HELD))) return undefined;
     return new HostGpuRefused(
       cutDetail(
         `the emulator exited (${error.termination}) before it booted; ${ending(error.logLines)}`,
