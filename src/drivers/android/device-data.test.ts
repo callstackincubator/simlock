@@ -42,7 +42,11 @@ describe("androidDeviceDataTable write", () => {
       "AVD home of the wrong type": { ...base, avdHome: 5 },
       "extra key": { ...base, extra: "x" },
       "Redroid data missing its image id": { ...redroid, imageId: undefined },
-      "Redroid port that is not an integer": { ...redroid, port: 5701.5 },
+      "Redroid port that is not an integer": {
+        ...redroid,
+        port: 5701.5,
+        serial: "127.0.0.1:5701.5",
+      },
       "Redroid serial that is not the loopback address of its port": {
         ...redroid,
         serial: "127.0.0.1:5702",
@@ -79,6 +83,15 @@ describe("androidDeviceDataTable Redroid rows", () => {
       { device_id: "dev_e" },
     ]);
     expect(androidDeviceDataTable.read(state.database, "dev_e")).toStrictEqual(base);
+
+    androidDeviceDataTable.write(state.database, "dev_r", { ...redroid, imageId: "sha256:bb" });
+    expect(androidDeviceDataTable.read(state.database, "dev_r")).toStrictEqual({
+      ...redroid,
+      imageId: "sha256:bb",
+    });
+    expect(state.database.prepare("SELECT device_id FROM redroid_device_data").all()).toEqual([
+      { device_id: "dev_r" },
+    ]);
     state.close();
   });
 });

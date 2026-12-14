@@ -32,6 +32,17 @@ describe("the android.redroid settings", () => {
       { bytesPerDevice: 5, host: "unix:///var/run/docker.sock" },
     );
 
+    const atTheBound: readonly (readonly [unknown, object])[] = [
+      [{ context: "a".repeat(64) }, { context: "a".repeat(64) }],
+      [{ host: `tcp://${"a".repeat(506)}` }, { host: `tcp://${"a".repeat(506)}` }],
+      [{ host: "npipe:////./pipe/docker_engine" }, { host: "npipe:////./pipe/docker_engine" }],
+      [{ memoryMiB: 512 }, { memoryMiB: 512 }],
+      [{ cpus: 0.5 }, { cpus: 0.5 }],
+    ];
+    for (const [written, expected] of atTheBound) {
+      await expect(load(written), JSON.stringify(written)).resolves.toMatchObject(expected);
+    }
+
     const refused: readonly (readonly [unknown, string])[] = [
       [
         { context: "colima", host: "unix:///x.sock" },

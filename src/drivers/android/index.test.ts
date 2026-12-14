@@ -213,6 +213,18 @@ describe("AndroidDriver.create", () => {
       recordKept: true,
     },
     {
+      attached: "a loopback serial just above the Redroid range is a device",
+      devices: "List of devices attached\n127.0.0.1:5800\tdevice\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
+    {
+      attached: "a loopback serial just below the Redroid range is a device",
+      devices: "List of devices attached\n127.0.0.1:5699\tdevice\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
+    {
       attached: "a Redroid serial is listed offline",
       devices: "List of devices attached\n127.0.0.1:5700\toffline\n",
       signals: [{ pid: adbServerPid, signal: "SIGTERM" }],

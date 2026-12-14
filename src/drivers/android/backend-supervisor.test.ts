@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { advanceUntil } from "../../test-support/advance-until.js";
 
+import { BackendRejectedError } from "../../driver-api/index.js";
+import { FakeDriver } from "../../driver-api/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { ProcessSpawnError, type ProcessRunner } from "../../ports/process/index.js";
 import {
@@ -64,8 +66,8 @@ const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([])
 // why: the supervisor's start, its 30 s checks and its once-per-reason events are what a Redroid operator sees when the engine comes and goes; the platform driver's surface reaches them only through a whole discovery, so the cases are driven here with the real Redroid start over a scripted engine.
 describe("the Redroid backend starts when the engine answers as Linux, and is skipped with the reason otherwise, checked again every 30 s", () => {
   it.each([
-    ["the engine answers Linux", [linux], undefined],
-    ["docker is not found", undefined, "docker-missing"],
+    ["the engine answers Linux", [linux], undefined, undefined],
+    ["docker is not found", undefined, "docker-missing", "docker was not found on the PATH"],
     [
       "the context is not found",
       [
@@ -80,14 +82,21 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
         },
       ],
       "context-missing",
+      'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json',
     ],
-    ["the engine is unreachable", [unreachable], "engine-unreachable"],
+    [
+      "the engine is unreachable",
+      [unreachable],
+      "engine-unreachable",
+      "failed to connect to the docker API at unix:///colima.sock; check if the path is correct",
+    ],
     [
       "the engine is not Linux",
       [{ match: INFO, stdoutLines: ["windows amd64"] }],
       "engine-not-linux",
+      "the Docker engine runs windows, not Linux",
     ],
-  ] as const)("%s", async (_name, script, reason) => {
+  ] as const)("%s", async (_name, script, reason, message) => {
     const { onRejected, supervisor } = supervisorOver(
       script === undefined ? DOCKER_ABSENT : new ScriptedProcessRunner([...script]),
     );
@@ -99,6 +108,9 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     );
     expect(rejections.map((rejection) => rejection.payload.reason)).toEqual(
       reason === undefined ? [] : [reason],
+    );
+    expect(rejections.map((rejection) => rejection.payload.message)).toEqual(
+      message === undefined ? [] : [message],
     );
     expect(rejections.every((rejection) => rejection.payload.backend === "redroid")).toBe(true);
     expect(onRejected).not.toHaveBeenCalled();
@@ -131,5 +143,52 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     expect(stuck.onStarted).not.toHaveBeenCalled();
     answering.supervisor.stop();
     stuck.supervisor.stop();
+
+    const changed = supervisorOver(
+      new ScriptedProcessRunner([unreachable, { match: INFO, stdoutLines: ["windows amd64"] }]),
+    );
+    await changed.supervisor.start();
+    await advanceUntil(changed.clock, () => changed.runner.calls.length >= 2, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+    await vi.waitFor(() => expect(changed.onRejected).toHaveBeenCalledTimes(1));
+    expect(changed.onRejected).toHaveBeenCalledWith(
+      expect.objectContaining({ backend: "redroid", reason: "engine-not-linux" }),
+    );
+    changed.supervisor.stop();
+  });
+
+  it("says nothing of a start that ends after the supervisor was stopped", async () => {
+    const clock = new FakeClock();
+    const onStarted = vi.fn<(backend: string) => void>();
+    let finish: (() => void) | undefined;
+    let attempts = 0;
+    const supervisor = new BackendSupervisor({
+      clock,
+      onStarted,
+      starters: [
+        {
+          id: "redroid",
+          imageTags: false,
+          start: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new BackendRejectedError("engine-unreachable", "down");
+            await new Promise<void>((resolve) => {
+              finish = resolve;
+            });
+            return new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" });
+          },
+        },
+      ],
+    });
+    await supervisor.start();
+    await advanceUntil(clock, () => attempts >= 2, { stepMs: 30_000, withinMs: 30_000 });
+
+    supervisor.stop();
+    finish?.();
+    await vi.dynamicImportSettled();
+
+    expect(onStarted).not.toHaveBeenCalled();
   });
 });
