@@ -249,3 +249,53 @@ describe("a Redroid boot that does not finish removes its container and fails th
     expect(runner.calls).toContain(`docker rm -f ${CONTAINER}`);
   });
 });
+
+describe("a Redroid lease ends: simlock disconnects adb, stops the container and removes it", () => {
+  const cases = [
+    { name: "a running container", answer: (): Partial<ProcessResult> => ({}) },
+    {
+      name: "a container the engine no longer has",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker stop")
+          ? { code: 1, stderr: `Error response from daemon: No such container: ${CONTAINER}` }
+          : {},
+    },
+    {
+      name: "a serial adb no longer knows",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("adb disconnect")
+          ? { code: 1, stderr: `error: no such device '${SERIAL}'` }
+          : {},
+    },
+  ];
+
+  it.each(cases)("$name", async ({ answer }) => {
+    const runner = new AnsweringRunner(answer);
+    const backend = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 3_000,
+      clock: new FakeClock(),
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner: runner,
+      tcpProbe: new FakeTcpProbe(),
+    });
+    const device: VirtualDriverDevice = {
+      address: SERIAL,
+      deviceId: "dev1",
+      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      physical: false,
+    };
+
+    await backend.destroy(device);
+
+    expect(runner.calls).toEqual([
+      `adb disconnect ${SERIAL}`,
+      `docker stop -t 2 ${CONTAINER}`,
+      `docker rm -f ${CONTAINER}`,
+    ]);
+  });
+});
