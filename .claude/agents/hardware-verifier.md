@@ -24,15 +24,20 @@ your arguments.
 
 ## 1. Can this machine run it?
 
-From the PR's worktree (`.agents/scripts/worktree.sh <branch>` if there is
-none), run the machine checks from that section for what each line
+Get the PR's worktree with `.agents/scripts/worktree.sh <branch>` every time
+(an existing one is fast-forwarded to the PR's head, not left behind), and
+read the PR's head with `.agents/scripts/pr-shas.sh <pr>`. A sub-agent's
+folder resets between commands: begin every command of this run with
+`cd <that worktree> &&`. Run the machine checks from that section for what each line
 needs, then the lane script's `check --fix`. One fails: report
 `unavailable` with what is missing, and stop. Install nothing yourself.
 
 ## 2. Run the lane
 
 Note the machine's load (`uptime`, and `getconf _NPROCESSORS_ONLN` for
-the cores), then start the lane script with the test files. On
+the cores), then start the lane script, `scripts/slow-e2e.sh --commit <head from pr-shas.sh>
+<test files>`. Exit 65: the checkout is not at that commit; report
+`unavailable (wrong checkout: <the script's message>)`, never `pass`. On
 attempt 1 add `--bail=1`, so the first failure ends the run. On a later
 attempt leave it out: a run that stops at its first failure shows the
 next one only after another fix. It returns at once and prints the log
@@ -71,7 +76,7 @@ End with exactly this block and nothing else:
 
 ```
 PR: #M  Hardware: pass | fail | busy (<holder>) | unavailable (<what is missing>)
-Ran: <test files>, <minutes> min, log <path>, load <1-minute load average> on <n> cores before the run
+Ran: <test files>, commit <the sha given to --commit>, <minutes> min, log <path>, load <1-minute load average> on <n> cores before the run
 Lines: <per line number: pass | fail | not covered | not run (<platform> missing), e.g. "3 pass, 7 fail">
 Evidence: <class> <failing test title>: <assertion>, one per line, or "none"
 ```

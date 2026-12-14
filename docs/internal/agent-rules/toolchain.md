@@ -290,6 +290,11 @@ Tests that start real simulators or emulators. Run them only through
   is deleted (`SIMLOCK_E2E_LOG_DIR`); a flow in the lane's reused home
   (`keepSeeds`, see `e2e/README.md`) gets `simlock-lane-home-<6 hex digits>/`.
 - Exit 75: another run holds the lock; the script prints the holder.
+- `--commit <full sha>` as the first argument: the run starts only when the
+  checkout's `HEAD` is that SHA, else exit 65 naming both, before the lock.
+  The run's log and `status` name the commit (`commit: <sha>`). Start a
+  PR's run from its worktree with the PR's head; a branch that predates the
+  flag hands it to vitest, which refuses it.
 - Exit 69: the machine is unfit (low disk, a Simlock worker outside the
   lane holding the machine, or the pinned agent-device not installed);
   the script prints why.
