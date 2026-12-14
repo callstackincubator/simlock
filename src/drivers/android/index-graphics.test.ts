@@ -16,6 +16,7 @@ import {
   pixelDevices,
   processResult,
   seedEmulatorLine,
+  seedStages,
   writeSeedFiles,
 } from "./testing.js";
 
@@ -32,6 +33,16 @@ const flagsOf = (graphics: AndroidEmulatorLaunchOptions): string[] => [
   ...(graphics.headless ? ["-no-window"] : []),
   ...(graphics.gpu === "auto" ? [] : ["-gpu", graphics.gpu]),
 ];
+
+/** why: the hash a version before the record stored: FNV-1a over the parts it took, because no public surface writes an old hash. */
+function legacyHash(parts: readonly string[]): string {
+  let hash = 0x811c9dc5;
+  for (const character of parts.join("\u0000")) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
 
 /** why: a seed made under `made`, a copy of it leased, and the daemon after a restart under `now`: the harness of the tests of the graphics a source keeps. */
 async function madeUnder(
@@ -247,5 +258,131 @@ describe("AndroidDriver graphics of a source", () => {
       ["-gpu", "host", "-no-snapshot-load"],
       ["-gpu", "host", "-no-snapshot-load"],
     ]);
+  });
+
+  it("keeps a baseline usable whatever the config says now, and boots its copy under the graphics the baseline has", async () => {
+    const savedHome = join(avdDirectory, "sources", "baseline_four");
+    const newCopy = join(avdDirectory, "simlock_four");
+    const serial = "emulator-5586";
+    const savedConfig =
+      "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n";
+    /** why: a baseline saved from a leased device, made under `made`, then the daemon restarted under another config. */
+    const baselineMadeUnder = async (made: AndroidEmulatorLaunchOptions) => {
+      const flags = flagsOf(made);
+      const filesystem = await androidFilesystem();
+      await writeSeedFiles(filesystem, seedHome, savedConfig);
+      const database = await memoryAndroidSourceDatabase();
+      const stage = seedStages(savedHome, "Android emulator version 36.1.9", flags);
+      const driver = await createDriver(
+        filesystem,
+        new EmulatorExitingRunner([
+          processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+          ...makingTheSeed(seedHome, "Android emulator version 36.1.9", flags),
+          processResult(binaries.adb, ["devices"], "List of devices attached\n"),
+          ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 0, flags),
+          markWriteExpectation(serial, "three"),
+          processResult(
+            binaries.adb,
+            ["-s", serial, "emu", "avd", "path"],
+            `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
+          ),
+          processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
+          processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
+          stage.devices,
+          ...stage.secondBoot,
+          stage.save,
+          stage.list,
+          stage.probe,
+          stage.kill,
+        ]),
+        { database, emulator: made, ids: ["one", "two", "three", "four"] },
+      );
+      const spec = await driver.resolveSpec({
+        model: "Pixel 5",
+        osVersion: "34",
+        platform: "android",
+      });
+      const ready = await driver.makeReady(await driver.provision(spec));
+      await driver.saveSource({ ...ready, physical: false as const });
+      return {
+        database,
+        filesystem,
+        olderHash: async (graphicsInputs: readonly string[]) => {
+          const row = database
+            .prepare(
+              "SELECT image_identity, emulator_version FROM android_source_data WHERE kind = 'baseline'",
+            )
+            .get() as { image_identity: string; emulator_version: string };
+          await filesystem.writeFileAtomic(
+            join(savedHome, "simlock.avd", "config.ini"),
+            savedConfig,
+          );
+          database
+            .prepare("UPDATE android_source_data SET config_hash = ? WHERE kind = 'baseline'")
+            .run(
+              legacyHash([
+                row.image_identity,
+                row.emulator_version,
+                "hw.device.name=pixel_5\nhw.ramSize=2048\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/",
+                ...graphicsInputs,
+              ]),
+            );
+        },
+        spec,
+      };
+    };
+    const outcome = async (
+      made: AndroidEmulatorLaunchOptions,
+      now: AndroidEmulatorLaunchOptions,
+      older: readonly string[] | undefined,
+      copyFlags: readonly string[],
+    ) => {
+      const world = await baselineMadeUnder(made);
+      if (older !== undefined) await world.olderHash(older);
+      const runner = new EmulatorExitingRunner([
+        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
+        processResult(binaries.adb, ["devices"], "List of devices attached\n"),
+        ...bootingAt(newCopy, ["-snapshot", "simlock_boot"], true, 0, copyFlags),
+        markWriteExpectation(serial, "five"),
+      ]);
+      const restarted = await createDriver(world.filesystem, runner, {
+        database: world.database,
+        emulator: now,
+        ids: ["four", "five", "six"],
+      });
+      const [listed] = (await restarted.listSources()).filter(({ kind }) => kind === "baseline");
+      if (listed?.staleReason !== undefined) return listed.staleReason;
+      const copy = await restarted.provision(world.spec, { source: "baseline_four" });
+      await restarted.makeReady(copy);
+      return emulatorLaunchArgs(runner).map((args) => args.slice(seedEmulatorLine.length + 2));
+    };
+    const changed = "android.emulator launch settings changed";
+    const host = { ...launch, gpu: "host", headless: true };
+
+    const snapshot = ["-snapshot", "simlock_boot"];
+
+    expect({
+      "made by this version, config changed": await outcome(launch, host, undefined, []),
+      "older, names no graphics, config headless with host": await outcome(launch, host, [], []),
+      "older, names headless and host, config the same": await outcome(
+        launch,
+        host,
+        ["headless=true", "gpu=host"],
+        ["-no-window", "-gpu", "host"],
+      ),
+      "older, a hash no graphics match": await outcome(
+        launch,
+        host,
+        ["headless=true", "gpu=auto"],
+        [],
+      ),
+    }).toEqual({
+      "made by this version, config changed": [snapshot],
+      "older, names no graphics, config headless with host": [snapshot],
+      "older, names headless and host, config the same": [
+        ["-no-window", "-gpu", "host", ...snapshot],
+      ],
+      "older, a hash no graphics match": changed,
+    });
   });
 });
