@@ -57,7 +57,6 @@ class AndroidPlatformDriver implements Driver {
   readonly #fixedNotRunning: readonly string[];
   readonly #drained: AndroidPlatformDriverOptions["backends"];
   readonly #drainedNotRunning: readonly string[];
-  readonly #drainedById: ReadonlyMap<string, AndroidBackend>;
   readonly platform: Driver["platform"];
   readonly defaultModels: Driver["defaultModels"];
   readonly deviceRoot: string;
@@ -80,7 +79,6 @@ class AndroidPlatformDriver implements Driver {
     this.#fixedNotRunning = options.notRunning ?? [];
     this.#drained = options.drained ?? [];
     this.#drainedNotRunning = options.drainedNotRunning ?? [];
-    this.#drainedById = new Map(this.#drained.map((entry) => [entry.id, entry.backend]));
     this.platform = phones.platform;
     this.defaultModels = phones.defaultModels;
     this.deviceRoot = phones.deviceRoot;
@@ -96,7 +94,7 @@ class AndroidPlatformDriver implements Driver {
     if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
     if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
     const channels = routedChannels(
-      [phones, ...[...this.#entries(), ...this.#drained].map((entry) => entry.backend)],
+      [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
       (device) => this.#channelsOf(device),
     );
@@ -108,6 +106,19 @@ class AndroidPlatformDriver implements Driver {
   /** why: the backends that run now, in the operator's order: the fixed ones, then the supervised ones, which an engine's coming and going changes. */
   #entries(): readonly AndroidBackendEntry[] {
     return [...this.#fixed, ...(this.#supervisor?.entries() ?? [])];
+  }
+
+  /** why: ADR 0102 §4: the drained backends that are loaded now: the ones loaded at start, then the supervised ones, which an engine's coming and going changes. */
+  #drainedEntries(): readonly AndroidBackendEntry[] {
+    return [...this.#drained, ...(this.#supervisor?.drainedEntries() ?? [])];
+  }
+
+  #drainedBackend(id: string): AndroidBackend | undefined {
+    return this.#drainedEntries().find((entry) => entry.id === id)?.backend;
+  }
+
+  #drainedNotRunningIds(): readonly string[] {
+    return [...this.#drainedNotRunning, ...(this.#supervisor?.drainedNotRunning() ?? [])];
   }
 
   #runningBackend(id: string): AndroidBackend | undefined {
@@ -133,7 +144,7 @@ class AndroidPlatformDriver implements Driver {
   #channelsOf(device: AnyDevice): ChannelOwner | undefined {
     if (device.physical) return this.#phones;
     const id = device.backend ?? AVD_BACKEND;
-    return this.#runningBackend(id) ?? this.#drainedById.get(id);
+    return this.#runningBackend(id) ?? this.#drainedBackend(id);
   }
 
   /** why: the ids of the backends that run, in the operator's order. */
@@ -143,19 +154,19 @@ class AndroidPlatformDriver implements Driver {
 
   /** why: ADR 0102 §4: the ids loaded for cleanup only, whether or not their engine answered. */
   drainedBackends(): readonly string[] {
-    return [...this.#drained.map((entry) => entry.id), ...this.#drainedNotRunning];
+    return [...this.#drainedEntries().map((entry) => entry.id), ...this.#drainedNotRunningIds()];
   }
 
   /** why: a drained backend serves the verbs of the devices it made (their lease's end included) beside the running ones, and makes none. */
   #servingBackendOf(id: string | undefined): AndroidBackend {
-    return this.#drainedById.get(id ?? AVD_BACKEND) ?? this.#backendOf(id);
+    return this.#drainedBackend(id ?? AVD_BACKEND) ?? this.#backendOf(id);
   }
 
   /** why: ADR 0102 §3: seeds and baseline sources are the `avd` backend's, running or drained; when it cannot load, the sources are unreadable, never gone. */
   #sourcesBackend(): AndroidBackend | undefined {
-    const emulator = this.#runningBackend(AVD_BACKEND) ?? this.#drainedById.get(AVD_BACKEND);
+    const emulator = this.#runningBackend(AVD_BACKEND) ?? this.#drainedBackend(AVD_BACKEND);
     if (emulator !== undefined) return emulator;
-    if ([...this.#notRunning(), ...this.#drainedNotRunning].includes(AVD_BACKEND)) {
+    if ([...this.#notRunning(), ...this.#drainedNotRunningIds()].includes(AVD_BACKEND)) {
       throw new BackendNotRunningError("android", AVD_BACKEND);
     }
     return undefined;
@@ -216,7 +227,7 @@ class AndroidPlatformDriver implements Driver {
     const id = device.backend ?? AVD_BACKEND;
     // why: I10: a backend not running still refuses its devices' save, so `baseline save` never ends the lease of a device it will then fail to save.
     return (
-      (this.#runningBackend(id) ?? this.#drainedById.get(id))?.saveRefusal?.(device) ??
+      (this.#runningBackend(id) ?? this.#drainedBackend(id))?.saveRefusal?.(device) ??
       this.#supervisor?.saveRefusalOf(id)
     );
   }
@@ -259,7 +270,7 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async listManaged(): Promise<DriverReality> {
-    const loaded = [...this.#entries(), ...this.#drained];
+    const loaded = [...this.#entries(), ...this.#drainedEntries()];
     const settled = await Promise.allSettled(loaded.map((entry) => entry.backend.listManaged()));
     // why: a backend whose engine does not answer is not running from this call on, not at the next 30 s check.
     for (const [index, result] of settled.entries()) {
@@ -278,7 +289,7 @@ class AndroidPlatformDriver implements Driver {
       devices: readings.flatMap((reading) => reading.devices),
       processes: readings.flatMap((reading) => reading.processes),
       unreadableBackends: [
-        ...new Set([...failed, ...this.#notRunning(), ...this.#drainedNotRunning]),
+        ...new Set([...failed, ...this.#notRunning(), ...this.#drainedNotRunningIds()]),
       ],
     };
   }
@@ -318,7 +329,7 @@ class AndroidPlatformDriver implements Driver {
     const id = this.#deviceOf(estimate)?.backend ?? spec.backend ?? AVD_BACKEND;
     const owner = spec.physical
       ? this.#phones
-      : (this.#runningBackend(id) ?? this.#drainedById.get(id) ?? this.#phones);
+      : (this.#runningBackend(id) ?? this.#drainedBackend(id) ?? this.#phones);
     if (estimate.operation === "boot" && estimate.device !== undefined) {
       return owner.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec);
     }

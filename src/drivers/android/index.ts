@@ -87,7 +87,11 @@ import {
 } from "./system-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
-import { connectedRedroidSerials, type RedroidBackendOptions } from "./redroid/index.js";
+import {
+  connectedRedroidSerials,
+  type RedroidBackendOptions,
+  type RedroidTunnels,
+} from "./redroid/index.js";
 import type { RedroidSettings } from "./redroid/definition.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { emulatorScreenTarget } from "./screen-target.js";
@@ -572,6 +576,9 @@ export class AndroidDriver implements Driver {
     return this.virtualLeaseEnvironment();
   }
 
+  // why: one owner of the Redroid tunnels for the daemon's life, shared by every start of the backend.
+  readonly #redroidTunnels: RedroidTunnels = {};
+
   /** why: ADR 0102 §1: the Redroid backend runs on this driver's adb, adb server, clock and ports, so the factory that starts it asks for them here and the SDK is found once. */
   redroidBackendOptions(): RedroidBackendOptions {
     const options = this.#options;
@@ -594,6 +601,7 @@ export class AndroidDriver implements Driver {
       limits: { cpus, memoryMiB },
       processRunner: options.processRunner,
       tcpProbe: options.tcpProbe,
+      tunnels: this.#redroidTunnels,
       ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),
       ...(options.tcpStreamConnector === undefined
         ? {}
@@ -1034,5 +1042,5 @@ function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe"
 export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
 export type { AndroidBackendEntry } from "./backend.js";
 export { createAndroidPlatformDriver } from "./platform-driver.js";
-export { BackendSupervisor } from "./backend-supervisor.js";
+export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
 export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";

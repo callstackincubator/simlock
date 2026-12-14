@@ -1,8 +1,9 @@
 import { BackendRejectedError } from "../../../driver-api/index.js";
 import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
 
-/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer. */
-const ENGINE_DOWN = /Cannot connect to the Docker daemon|error during connect|daemon running\?/i;
+/** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe. */
+const ENGINE_DOWN =
+  /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?/i;
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
 type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "start" | "stop";

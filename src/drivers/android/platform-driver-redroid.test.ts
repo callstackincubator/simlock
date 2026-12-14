@@ -86,6 +86,27 @@ describe("a running Redroid backend whose engine stops goes back to not running,
           stdout: "",
         },
       },
+      linux,
+      { match: { command: "/sdk/adb", args: ["disconnect", "127.0.0.1:5700"] } },
+      {
+        match: { command: "docker", args: ["stop", "-t", "2", "simlock-01234567-dev1"] },
+        result: {
+          code: 1,
+          stderr:
+            "failed to connect to the docker API at unix:///c.sock; check if the path is correct and if the daemon is running: dial unix /c.sock: connect: no such file or directory\n",
+          stdout: "",
+        },
+      },
+      linux,
+      {
+        match: { command: "docker", args: ["start", "simlock-01234567-dev1"] },
+        result: {
+          code: 1,
+          stderr:
+            "failed to connect to the docker API at tcp://10.0.0.5:2375; check if the path is correct and if the daemon is running: dial tcp 10.0.0.5:2375: connect: connection refused\n",
+          stdout: "",
+        },
+      },
     ]);
     const clock = new FakeClock();
     const rejected: BackendRejection["payload"][] = [];
@@ -173,6 +194,19 @@ describe("a running Redroid backend whose engine stops goes back to not running,
     expect(running()).toEqual([]);
     expect(rejected).toHaveLength(3);
     expect(saveRefusal()).toBe(refusal);
+
+    // why: a lease's end is `shutdown` then `destroy`, and a boot is `makeReady`: each verb finds the engine gone the same way, in either wording Docker gives it.
+    const endedBy = [
+      async () => await driver.shutdown(leased),
+      async () => await driver.makeReady(leased, { mode: "full", purpose: "prepare" }),
+    ];
+    for (const verb of endedBy) {
+      await tick(runner.calls.length + 1);
+      expect(running()).toEqual(["redroid"]);
+      await expect(verb()).rejects.toThrow(BackendNotRunningError);
+      expect(running()).toEqual([]);
+    }
+    expect(rejected).toHaveLength(5);
     supervisor.stop();
   });
 });

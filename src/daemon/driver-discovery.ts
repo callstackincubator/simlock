@@ -7,7 +7,6 @@ import { type Config } from "../core/config/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
   AVD_BACKEND,
-  BackendRejectedError,
   type BackendRejection,
   type DeviceDataTable,
   type Driver,
@@ -29,8 +28,8 @@ import {
   androidPrerequisites,
   BackendSupervisor,
   createAndroidPlatformDriver,
-  type AndroidBackendEntry,
   type AndroidBackendFactory,
+  type BackendStarter,
   type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
@@ -426,14 +425,12 @@ async function discoverAndroidDriver(
       pid: process.pid,
     });
     const started = await startAndroidBackends(phones, options, logger);
-    const drained = await loadDrainedBackends(phones, options, started.supervisor.entries());
     logger.info("Discovered driver", { platform: "android" });
     return {
       backendRejections: started.rejections,
       driver: createAndroidPlatformDriver({
         backends: [],
-        drained: drained.loaded,
-        drainedNotRunning: drained.notRunning,
+        drainedNotRunning: started.unknownDrained,
         phones,
         supervisor: started.supervisor,
       }),
@@ -480,6 +477,7 @@ async function startAndroidBackends(
 ): Promise<{
   readonly supervisor: BackendSupervisor;
   readonly rejections: readonly BackendRejection[];
+  readonly unknownDrained: readonly string[];
 }> {
   const factories = options.androidBackendFactories ?? androidBackendFactories;
   const starters = listedAndroidBackends(options.androidVirtualDevices).map((id) => {
@@ -492,8 +490,16 @@ async function startAndroidBackends(
       start: async () => factory.start(phones),
     };
   });
+  const { starters: drainedStarters, unknown: unknownDrained } = drainedStartersOf(
+    factories,
+    phones,
+    listedAndroidBackends(options.androidVirtualDevices),
+    options.recordedBackends?.get("android") ?? [],
+  );
   const supervisor = new BackendSupervisor({
     clock: options.clock,
+    // why: ADR 0102 §4: a drained backend whose engine comes back finishes the cleanups it waited for, and is no event: it is not a backend the operator listed.
+    onDrainedStarted: (backend) => options.backendStartSink?.start("android", backend),
     onRejected: (payload) =>
       options.eventBus.emit("driver.backend-rejected", payload, "driver-diagnostics"),
     onStarted: (backend) => {
@@ -504,51 +510,40 @@ async function startAndroidBackends(
       );
       options.backendStartSink?.start("android", backend);
     },
-    starters,
+    starters: [...starters, ...drainedStarters],
   });
   const rejections = await supervisor.start();
   for (const { payload } of rejections) {
     logger.warn("Skipped Android backend", { backend: payload.backend, reason: payload.reason });
   }
-  return { rejections, supervisor };
+  return { rejections, supervisor, unknownDrained };
 }
 
-/** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only, and says nothing when it cannot be loaded: its devices are unreadable until it can. */
-async function loadDrainedBackends(
-  phones: AndroidDriver,
-  options: DriverDiscoveryContext,
-  running: readonly AndroidBackendEntry[],
-): Promise<{
-  readonly loaded: readonly AndroidBackendEntry[];
-  readonly notRunning: readonly string[];
-}> {
-  const factories = options.androidBackendFactories ?? androidBackendFactories;
-  const listed = new Set(listedAndroidBackends(options.androidVirtualDevices));
-  const loaded: AndroidBackendEntry[] = [];
-  const notRunning: string[] = [];
-  for (const id of options.recordedBackends?.get("android") ?? []) {
-    if (listed.has(id) || running.some((entry) => entry.id === id)) continue;
-    const backend = await startDrainedBackend(factories, phones, id);
-    if (backend === undefined) notRunning.push(id);
-    else loaded.push({ backend, id });
-  }
-  return { loaded, notRunning };
-}
-
-/** why: a drained backend that cannot start (unknown, or its engine is unreachable) is skipped, never an error. */
-async function startDrainedBackend(
+/** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only under the supervisor, so one whose engine is down is unreadable until it answers and says nothing; an id no backend is registered under is unreadable for good. */
+function drainedStartersOf(
   factories: readonly AndroidBackendFactory[],
   phones: AndroidDriver,
-  id: string,
-): Promise<AndroidBackendEntry["backend"] | undefined> {
-  const factory = factories.find((candidate) => candidate.id === id);
-  if (factory === undefined) return undefined;
-  try {
-    return await (factory.startDrained ?? factory.start)(phones);
-  } catch (error: unknown) {
-    if (error instanceof BackendRejectedError) return undefined;
-    throw error;
+  listed: readonly string[],
+  recorded: readonly string[],
+): { readonly starters: readonly BackendStarter[]; readonly unknown: readonly string[] } {
+  const starters: BackendStarter[] = [];
+  const unknown: string[] = [];
+  for (const id of recorded) {
+    if (listed.includes(id)) continue;
+    const factory = factories.find((candidate) => candidate.id === id);
+    if (factory === undefined) {
+      unknown.push(id);
+      continue;
+    }
+    starters.push({
+      drained: true,
+      id,
+      imageTags: false,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => (factory.startDrained ?? factory.start).call(factory, phones),
+    });
   }
+  return { starters, unknown };
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {

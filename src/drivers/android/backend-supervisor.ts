@@ -12,6 +12,8 @@ export interface BackendStarter {
   readonly imageTags: boolean;
   /** why: I10: what `baseline save` answers for a device of this backend whether or not it runs; a backend whose devices can be saved leaves it out. */
   readonly saveRefusal?: string;
+  /** why: ADR 0102 §4: a backend taken off the list while records name it: loaded for cleanup only, never an entry, never said to be rejected, and its start tells `onDrainedStarted`. */
+  readonly drained?: boolean;
   start(): Promise<AndroidBackend>;
 }
 
@@ -20,6 +22,7 @@ export interface BackendSupervisorOptions {
   readonly starters: readonly BackendStarter[];
   readonly onRejected?: (payload: BackendRejection["payload"]) => void;
   readonly onStarted?: (backend: string) => void;
+  readonly onDrainedStarted?: (backend: string) => void;
 }
 
 function rejectionOf(id: string, error: BackendRejectedError): BackendRejection {
@@ -47,7 +50,7 @@ export class BackendSupervisor {
     const rejections: BackendRejection[] = [];
     for (const starter of this.#options.starters) {
       const rejection = await this.#tryStart(starter);
-      if (rejection === undefined) continue;
+      if (rejection === undefined || starter.drained === true) continue;
       this.#said.set(starter.id, rejection.payload.reason);
       rejections.push(rejection);
     }
@@ -56,18 +59,36 @@ export class BackendSupervisor {
   }
 
   entries(): readonly AndroidBackendEntry[] {
+    return this.#loaded(false);
+  }
+
+  /** why: ADR 0102 §4: the drained backends that run now, which serve the verbs of the devices they made and make none. */
+  drainedEntries(): readonly AndroidBackendEntry[] {
+    return this.#loaded(true);
+  }
+
+  /** why: ids the operator listed that do not run now, whether they never started or stopped. */
+  notRunning(): readonly string[] {
+    return this.#idsNotRunning(false);
+  }
+
+  /** why: drained ids that do not run now: their devices are unreadable, never gone. */
+  drainedNotRunning(): readonly string[] {
+    return this.#idsNotRunning(true);
+  }
+
+  #loaded(drained: boolean): readonly AndroidBackendEntry[] {
     return this.#options.starters.flatMap((starter) => {
       const backend = this.#running.get(starter.id);
-      return backend === undefined
+      return backend === undefined || (starter.drained === true) !== drained
         ? []
         : [{ backend, id: starter.id, imageTags: starter.imageTags }];
     });
   }
 
-  /** why: ids the operator listed that do not run now, whether they never started or stopped. */
-  notRunning(): readonly string[] {
+  #idsNotRunning(drained: boolean): readonly string[] {
     return this.#options.starters
-      .filter((starter) => !this.#running.has(starter.id))
+      .filter((starter) => (starter.drained === true) === drained && !this.#running.has(starter.id))
       .map((starter) => starter.id);
   }
 
@@ -78,12 +99,18 @@ export class BackendSupervisor {
 
   /** why: a call that learned the engine is gone takes the backend out of service at once, without waiting for the next check. */
   markDown(id: string, error: BackendRejectedError): void {
-    if (this.#running.delete(id)) this.#say(rejectionOf(id, error));
+    if (!this.#running.delete(id)) return;
+    // why: ADR 0102 §4: a drained backend is never reported, so its engine going away says nothing.
+    if (!this.#isDrained(id)) this.#say(rejectionOf(id, error));
   }
 
   stop(): void {
     this.#stopped = true;
     if (this.#timer !== undefined) this.#options.clock.cancel(this.#timer);
+  }
+
+  #isDrained(id: string): boolean {
+    return this.#options.starters.some((starter) => starter.id === id && starter.drained === true);
   }
 
   async #tryStart(starter: BackendStarter): Promise<BackendRejection | undefined> {
@@ -122,8 +149,10 @@ export class BackendSupervisor {
   async #retry(starter: BackendStarter): Promise<void> {
     const rejection = await this.#tryStart(starter);
     if (this.#stopped) return;
-    if (rejection === undefined) this.#options.onStarted?.(starter.id);
-    else this.#say(rejection);
+    if (rejection === undefined) {
+      if (starter.drained === true) this.#options.onDrainedStarted?.(starter.id);
+      else this.#options.onStarted?.(starter.id);
+    } else if (starter.drained !== true) this.#say(rejection);
   }
 
   async #verify(id: string, backend: AndroidBackend): Promise<void> {

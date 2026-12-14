@@ -198,9 +198,63 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     expect(onStarted).not.toHaveBeenCalled();
   };
 
-  it("starts when the engine answers as Linux, is skipped with the reason otherwise, is tried again after each 30 s, says a reason once, and says nothing of a start that ends after stop", async () => {
+  const drainedStartsForCleanupOnly = async (): Promise<void> => {
+    const clock = new FakeClock();
+    const onStarted = vi.fn<(backend: string) => void>();
+    const onDrainedStarted = vi.fn<(backend: string) => void>();
+    const onRejected = vi.fn<(payload: object) => void>();
+    let attempts = 0;
+    const supervisor = new BackendSupervisor({
+      clock,
+      onDrainedStarted,
+      onRejected,
+      onStarted,
+      starters: [
+        {
+          drained: true,
+          id: "old",
+          imageTags: false,
+          saveRefusal: "cannot be saved",
+          start: async () => {
+            attempts += 1;
+            if (attempts === 1) throw new BackendRejectedError("engine-unreachable", "down");
+            return new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" });
+          },
+        },
+      ],
+    });
+
+    expect(await supervisor.start(), "a drained backend that cannot start says nothing").toEqual(
+      [],
+    );
+    expect(supervisor.drainedNotRunning()).toEqual(["old"]);
+    expect(supervisor.saveRefusalOf("old"), "the refusal needs no engine").toBe("cannot be saved");
+
+    await advanceUntil(clock, () => onDrainedStarted.mock.calls.length > 0, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+    expect(onDrainedStarted.mock.calls).toEqual([["old"]]);
+    expect(supervisor.drainedEntries().map((entry) => entry.id)).toEqual(["old"]);
+    expect(supervisor.entries(), "a drained backend is never one that leases").toEqual([]);
+    expect(supervisor.notRunning()).toEqual([]);
+
+    supervisor.markDown("old", new BackendRejectedError("engine-unreachable", "down"));
+    expect(supervisor.drainedNotRunning()).toEqual(["old"]);
+    await advanceUntil(clock, () => onDrainedStarted.mock.calls.length > 1, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+    expect(onDrainedStarted.mock.calls, "its engine back starts it again").toHaveLength(2);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(onRejected).not.toHaveBeenCalled();
+    supervisor.stop();
+  };
+
+  it("starts when the engine answers as Linux, is skipped with the reason otherwise, is tried again after each 30 s, says a reason once, says nothing of a start that ends after stop, and starts a drained backend again for cleanup only without a word", async () => {
     await startsOrSaysWhy();
     await retriesEveryThirtySeconds();
     await saysNothingAfterStop();
+    await drainedStartsForCleanupOnly();
   });
 });

@@ -574,7 +574,22 @@ class AnsweringRunner implements ProcessRunner {
   }
 }
 
-describe("a Redroid lease ends: simlock disconnects adb, stops the container and removes it", () => {
+describe("a Redroid lease ends: simlock disconnects adb, stops the container and removes it, and a shutdown stops it and keeps it", () => {
+  const device: VirtualDriverDevice = {
+    address: SERIAL,
+    deviceId: "dev1",
+    driverData: {
+      container: CONTAINER,
+      image: IMAGE,
+      imageId: "sha256:aa",
+      port: 5700,
+      serial: SERIAL,
+    },
+    physical: false,
+  };
+  const engineDownStderr =
+    "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n";
+
   const cases: readonly {
     readonly name: string;
     readonly answer: (call: string) => Partial<ProcessResult>;
@@ -605,101 +620,60 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
     },
   ];
 
-  it.each(cases)("$name", async ({ answer, failure }) => {
-    const runner = new AnsweringRunner(answer);
-    const backend = createRedroidBackend({
-      adb: "/sdk/adb",
-      adbServerPort: 5038,
-      baseEnv: {},
-      bootTimeoutMs: 3_000,
-      clock: new FakeClock(),
-      docker: {},
-      idGenerator: { generate: () => "dev1" },
-      instanceId: "0123456789abcdef",
-      processRunner: runner,
-      tcpProbe: new FakeTcpProbe(),
-    });
-    const device: VirtualDriverDevice = {
-      address: SERIAL,
-      deviceId: "dev1",
-      driverData: {
-        container: CONTAINER,
-        image: IMAGE,
-        imageId: "sha256:aa",
-        port: 5700,
-        serial: SERIAL,
-      },
-      physical: false,
-    };
+  const destroysEach = async (): Promise<void> => {
+    for (const { answer, failure, name } of cases) {
+      const runner = new AnsweringRunner(answer);
+      const backend = backendOver(runner);
 
-    if (failure === undefined) await backend.destroy(device);
-    else await expect(backend.destroy(device)).rejects.toThrow(failure);
+      if (failure === undefined) await backend.destroy(device);
+      else await expect(backend.destroy(device), name).rejects.toThrow(failure);
 
-    expect(runner.calls).toEqual([
-      `adb disconnect ${SERIAL}`,
-      `docker stop -t 2 ${CONTAINER}`,
-      `docker rm -f ${CONTAINER}`,
-    ]);
-  });
-});
+      expect(runner.calls, name).toEqual([
+        `adb disconnect ${SERIAL}`,
+        `docker stop -t 2 ${CONTAINER}`,
+        `docker rm -f ${CONTAINER}`,
+      ]);
+    }
+  };
 
-describe("a Redroid device shut down is disconnected and stopped, and its container stays", () => {
-  it("disconnects the serial and stops the container without removing it", async () => {
+  const shutsDownAndKeepsTheContainer = async (): Promise<void> => {
     const runner = new AnsweringRunner(() => ({}));
-    const device: VirtualDriverDevice = {
-      address: SERIAL,
-      deviceId: "dev1",
-      driverData: {
-        container: CONTAINER,
-        image: IMAGE,
-        imageId: "sha256:aa",
-        port: 5700,
-        serial: SERIAL,
-      },
-      physical: false,
-    };
 
     await backendOver(runner).shutdown(device);
 
     expect(runner.calls).toEqual([`adb disconnect ${SERIAL}`, `docker stop -t 2 ${CONTAINER}`]);
-  });
+  };
 
-  it("refuses with the engine's words when docker stop fails for a reason other than a missing container, and as an unreachable engine when the engine does not answer", async () => {
-    const runner = new AnsweringRunner((call) =>
+  const refusesWithTheEnginesWords = async (): Promise<void> => {
+    const refused = new AnsweringRunner((call) =>
       call.startsWith("docker stop")
         ? { code: 1, stderr: "Error response from daemon: permission denied\n" }
         : {},
     );
-    const device: VirtualDriverDevice = {
-      address: SERIAL,
-      deviceId: "dev1",
-      driverData: {
-        container: CONTAINER,
-        image: IMAGE,
-        imageId: "sha256:aa",
-        port: 5700,
-        serial: SERIAL,
-      },
-      physical: false,
-    };
-
-    await expect(backendOver(runner).shutdown(device)).rejects.toThrow(
+    await expect(backendOver(refused).shutdown(device)).rejects.toThrow(
       `docker stop ${CONTAINER} failed: Error response from daemon: permission denied`,
     );
 
-    const engineDown = new AnsweringRunner((call) =>
-      call.startsWith("docker stop")
-        ? {
-            code: 1,
-            stderr:
-              "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n",
-          }
-        : {},
-    );
-    await expect(backendOver(engineDown).shutdown(device)).rejects.toMatchObject({
-      name: "BackendRejectedError",
-      reason: "engine-unreachable",
-    });
+    // why: Docker 28 and Docker 29 word an engine that does not answer differently, and a unix socket and a tcp host differ again.
+    for (const stderr of [
+      engineDownStderr,
+      "failed to connect to the docker API at unix:///c.sock; check if the path is correct and if the daemon is running: dial unix /c.sock: connect: no such file or directory\n",
+      "failed to connect to the docker API at tcp://10.0.0.5:2375; check if the path is correct and if the daemon is running: dial tcp 10.0.0.5:2375: connect: connection refused\n",
+    ]) {
+      const engineDown = new AnsweringRunner((call) =>
+        call.startsWith("docker stop") ? { code: 1, stderr } : {},
+      );
+      await expect(backendOver(engineDown).shutdown(device), stderr).rejects.toMatchObject({
+        name: "BackendRejectedError",
+        reason: "engine-unreachable",
+      });
+    }
+  };
+
+  it("destroys after disconnecting and stopping, fails a destroy the engine refuses, shuts down without removing the container, and refuses a shutdown with the engine's words or as an unreachable engine in either wording", async () => {
+    await destroysEach();
+    await shutsDownAndKeepsTheContainer();
+    await refusesWithTheEnginesWords();
   });
 });
 
@@ -775,7 +749,7 @@ describe("a Redroid device booted again answers at the serial it was granted", (
     physical: false,
   };
 
-  it.each([
+  const cases = [
     {
       name: "a recovery stops the container and starts it again, then waits for the boot at the stored port",
       purpose: "recover" as const,
@@ -800,21 +774,25 @@ describe("a Redroid device booted again answers at the serial it was granted", (
         "adb -s 127.0.0.1:5701 shell pm path android",
       ],
     },
-  ])("$name", async ({ calls, purpose }) => {
-    const runner = new AnsweringRunner((call) =>
-      call.endsWith("getprop sys.boot_completed")
-        ? { stdout: "1\n" }
-        : call.endsWith("shell pm path android")
-          ? { stdout: PACKAGE }
-          : call.startsWith("docker inspect")
-            ? { stdout: "running 0 sha256:aa" }
-            : {},
-    );
+  ];
 
-    const ready = await backendOver(runner).makeReady(device, { mode: "full", purpose });
+  it("stops a container that stopped answering before a recovery starts it again, starts a created one as it is, and waits for the boot at the stored port", async () => {
+    for (const { calls, name, purpose } of cases) {
+      const runner = new AnsweringRunner((call) =>
+        call.endsWith("getprop sys.boot_completed")
+          ? { stdout: "1\n" }
+          : call.endsWith("shell pm path android")
+            ? { stdout: PACKAGE }
+            : call.startsWith("docker inspect")
+              ? { stdout: "running 0 sha256:aa" }
+              : {},
+      );
 
-    expect(runner.calls).toEqual(calls);
-    expect(ready.address).toBe("127.0.0.1:5701");
+      const ready = await backendOver(runner).makeReady(device, { mode: "full", purpose });
+
+      expect(runner.calls, name).toEqual(calls);
+      expect(ready.address, name).toBe("127.0.0.1:5701");
+    }
   });
 });
 
@@ -864,7 +842,7 @@ describe("after a daemon restart the Redroid backend lists the containers labell
 });
 
 describe("the health monitor sees a Redroid device as running only when its container runs and its serial is a device on simlock's server", () => {
-  it.each([
+  const cases = [
     {
       name: "a serial that is a device",
       devices: `${SERIAL}\tdevice`,
@@ -900,18 +878,25 @@ describe("the health monitor sees a Redroid device as running only when its cont
       expected: "transitioning",
       connected: false,
     },
-  ])("$name is $expected", async ({ connect, connected, devices, expected }) => {
-    const runner = new AnsweringRunner((call) => {
-      if (call.startsWith("docker ps")) return { stdout: `${CONTAINER} running dev1 5700` };
-      if (call === "adb devices") return { stdout: `List of devices attached\n${devices}\n\n` };
-      if (call === `adb connect ${SERIAL}`) return { stdout: connect };
-      return {};
-    });
+  ];
 
-    const reality = await backendOver(runner).listManaged();
+  it("reports a running container's serial as running when it is a device or connects again, transitioning when offline, and stopped when it does not connect", async () => {
+    for (const { connect, connected, devices, expected, name } of cases) {
+      const runner = new AnsweringRunner((call) => {
+        if (call.startsWith("docker ps")) return { stdout: `${CONTAINER} running dev1 5700` };
+        if (call === "adb devices") return { stdout: `List of devices attached\n${devices}\n\n` };
+        if (call === `adb connect ${SERIAL}`) return { stdout: connect };
+        return {};
+      });
 
-    expect(reality.devices.map((device) => device.runState)).toEqual([expected]);
-    expect(runner.calls.includes(`adb connect ${SERIAL}`)).toBe(connected);
+      const reality = await backendOver(runner).listManaged();
+
+      expect(
+        reality.devices.map((device) => device.runState),
+        name,
+      ).toEqual([expected]);
+      expect(runner.calls.includes(`adb connect ${SERIAL}`), name).toBe(connected);
+    }
   });
 });
 
@@ -937,7 +922,7 @@ describe("a worker with Redroid lists the phone and tablet library profiles and 
     "15.0.0_64only-250627",
   ];
 
-  it.each([
+  const cases = [
     { name: "image redroid-34 installed", installed: ["34"], runtimes: ["34"], fits: ["34"] },
     { name: "no image installed", installed: [], runtimes: [], fits: [] },
     {
@@ -946,25 +931,32 @@ describe("a worker with Redroid lists the phone and tablet library profiles and 
       runtimes: ["31", "33", "34", "35"],
       fits: ["34", "35"],
     },
-  ])("$name", async ({ fits, installed, runtimes }) => {
-    const runner = new ScriptedProcessRunner(
-      TAGS.map((tag, index) =>
-        installed.includes(["31", "33", "34", "35"][index]!) ? present(tag) : absent(tag),
-      ),
-    );
+  ];
 
-    const catalog = await backendOver(runner).listCatalog();
+  it("offers the phone and tablet profiles and the installed levels, each profile only the levels from its minimum", async () => {
+    for (const { fits, installed, name, runtimes } of cases) {
+      const runner = new ScriptedProcessRunner(
+        TAGS.map((tag, index) =>
+          installed.includes(["31", "33", "34", "35"][index]!) ? present(tag) : absent(tag),
+        ),
+      );
 
-    expect(catalog.runtimes).toEqual(runtimes);
-    expect(catalog.defaultRuntime).toBe(runtimes.at(-1));
-    expect(catalog.modelRuntimes["Pixel 8"]).toEqual(fits);
-    expect(catalog.models).toEqual(
-      expect.arrayContaining(["Pixel 8", "Pixel 9 Pro XL", "Medium Phone", "Medium Tablet"]),
-    );
-    expect(catalog.models).not.toEqual(expect.arrayContaining(["Television (1080p)"]));
-    expect([...new Set(Object.values(catalog.modelClasses))].sort()).toEqual(["phone", "tablet"]);
-    expect(catalog.modelClasses["Medium Tablet"]).toBe("tablet");
-    expect(catalog.modelAliases["Pixel 8"]).toEqual(["pixel_8"]);
+      const catalog = await backendOver(runner).listCatalog();
+
+      expect(catalog.runtimes, name).toEqual(runtimes);
+      expect(catalog.defaultRuntime, name).toBe(runtimes.at(-1));
+      expect(catalog.modelRuntimes["Pixel 8"], name).toEqual(fits);
+      expect(catalog.models, name).toEqual(
+        expect.arrayContaining(["Pixel 8", "Pixel 9 Pro XL", "Medium Phone", "Medium Tablet"]),
+      );
+      expect(catalog.models, name).not.toEqual(expect.arrayContaining(["Television (1080p)"]));
+      expect([...new Set(Object.values(catalog.modelClasses))].sort(), name).toEqual([
+        "phone",
+        "tablet",
+      ]);
+      expect(catalog.modelClasses["Medium Tablet"], name).toBe("tablet");
+      expect(catalog.modelAliases["Pixel 8"], name).toEqual(["pixel_8"]);
+    }
   });
 });
 
@@ -1109,5 +1101,32 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     expect(listeners.listeners.map((listener) => listener.closed)).toEqual([false]);
     await tunnelBackend.destroy(leased);
     expect(listeners.listeners.map((listener) => listener.closed)).toEqual([true]);
+
+    // why: an engine that restarts builds a new backend, and the lease that ends after it still frees the port its first backend's tunnel held.
+    const tunnelsHeld = {};
+    const again = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "/sdk/adb",
+          args: ["-s", SERIAL, "reverse", "--no-rebind", "tcp:8080", /^tcp:\d+$/],
+        },
+      },
+      { match: { command: "/sdk/adb", args: ["disconnect", SERIAL] } },
+      { match: { command: "docker", args: ["stop", "-t", "2", CONTAINER] } },
+      { match: { command: "docker", args: ["rm", "-f", CONTAINER] } },
+    ]);
+    const restartedListeners = new FakeTcpListenerFactory();
+    const startAgain = () =>
+      backendOver(again, new FakeTcpProbe(), {
+        tcpListener: restartedListeners,
+        tcpStreamConnector: new FakeTcpStreamConnector(),
+        tunnels: tunnelsHeld,
+      });
+    await startAgain().deviceTcp?.reverse(leased, 8080, signal);
+    expect(restartedListeners.listeners.map((listener) => listener.closed)).toEqual([false]);
+
+    await startAgain().destroy(leased);
+
+    expect(restartedListeners.listeners.map((listener) => listener.closed)).toEqual([true]);
   });
 });
