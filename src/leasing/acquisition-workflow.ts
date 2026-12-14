@@ -515,10 +515,13 @@ export class AcquisitionWorkflow {
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
     try {
-      this.options.queue.notifyProgress(waiter, {
-        stage: "booting",
-        etaMs: waiter.timing.estimatedBootMs,
-      });
+      // why: a confirmation only probes the emulator and starts nothing, so only a restart is a boot the caller waits on.
+      if (restart) {
+        this.options.queue.notifyProgress(waiter, {
+          stage: "booting",
+          etaMs: waiter.timing.estimatedBootMs,
+        });
+      }
       const except = exceptOption(waiter).except ?? [];
       const ready = await this.options.lifecycle.rebootForLease(
         device,
