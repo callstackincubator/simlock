@@ -535,6 +535,34 @@ describe("DriverCatalog", () => {
       expect((await catalog.listCatalog())[0]?.classDefaults).toEqual({ phone: "Pixel 9" });
     });
 
+    it("is the first model an untagged lease can use, else the first with any paired level", async () => {
+      const defaultOf = async (modelRuntimes: Record<string, string[]>) => {
+        const driver = new FakeDriver({
+          availableOsVersions: ["34", "36"],
+          clock: new FakeClock(),
+          knownModels: ["Pixel 9", "Pixel 7"],
+          modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+          modelRuntimes,
+          platform: "android",
+          tagOnlyRuntimes: { "Pixel 7": ["36"], "Pixel 9": ["36"] },
+        });
+        const catalog = new DriverCatalog([driver], {
+          preferences: { android: { phone: ["Pixel 9", "Pixel 7"] } },
+        });
+        return (await catalog.listCatalog())[0]?.classDefaults;
+      };
+
+      expect(await defaultOf({ "Pixel 7": ["34"], "Pixel 9": ["36"] })).toEqual({
+        phone: "Pixel 7",
+      });
+      expect(await defaultOf({ "Pixel 7": ["36"], "Pixel 9": ["36"] })).toEqual({
+        phone: "Pixel 9",
+      });
+      expect(await defaultOf({ "Pixel 7": ["34"], "Pixel 9": ["34", "36"] })).toEqual({
+        phone: "Pixel 9",
+      });
+    });
+
     it("is the first name on the preference list the catalog lists", async () => {
       await expect(
         defaultsOf({
