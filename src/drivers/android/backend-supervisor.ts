@@ -4,6 +4,8 @@ import type { AndroidBackend, AndroidBackendEntry } from "./backend.js";
 
 const CHECK_INTERVAL_MS = 30_000;
 
+type Reason = BackendRejection["payload"]["reason"];
+
 /** why: one backend an operator listed: how to start it, which a start that fails with `BackendRejectedError` says why. */
 export interface BackendStarter {
   readonly id: string;
@@ -18,11 +20,19 @@ export interface BackendSupervisorOptions {
   readonly onStarted?: (backend: string) => void;
 }
 
-/** why: ADR 0102 §4: a backend that cannot start costs only itself, and is tried again every 30 s; each listed backend says why it is not running once per reason, and says when it starts. */
+function rejectionOf(id: string, error: BackendRejectedError): BackendRejection {
+  return {
+    event: "driver.backend-rejected",
+    payload: { backend: id, message: error.message, platform: "android", reason: error.reason },
+  };
+}
+
+/** why: ADR 0102 §4: a backend that cannot start costs only itself, and is tried again every 30 s; a running one is checked as often; each says why it is not running once per reason, and says when it starts. */
 export class BackendSupervisor {
   readonly #options: BackendSupervisorOptions;
   readonly #running = new Map<string, AndroidBackend>();
-  readonly #reasons = new Map<string, BackendRejection["payload"]["reason"]>();
+  // why: the reason the operator was last told for a backend that is not running, so one reason is said once.
+  readonly #said = new Map<string, Reason>();
   #timer: TimerHandle | undefined;
   #stopped = false;
 
@@ -35,7 +45,9 @@ export class BackendSupervisor {
     const rejections: BackendRejection[] = [];
     for (const starter of this.#options.starters) {
       const rejection = await this.#tryStart(starter);
-      if (rejection !== undefined) rejections.push(rejection);
+      if (rejection === undefined) continue;
+      this.#said.set(starter.id, rejection.payload.reason);
+      rejections.push(rejection);
     }
     this.#arm();
     return rejections;
@@ -50,6 +62,18 @@ export class BackendSupervisor {
     });
   }
 
+  /** why: ids the operator listed that do not run now, whether they never started or stopped. */
+  notRunning(): readonly string[] {
+    return this.#options.starters
+      .filter((starter) => !this.#running.has(starter.id))
+      .map((starter) => starter.id);
+  }
+
+  /** why: a call that learned the engine is gone takes the backend out of service at once, without waiting for the next check. */
+  markDown(id: string, error: BackendRejectedError): void {
+    if (this.#running.delete(id)) this.#say(rejectionOf(id, error));
+  }
+
   stop(): void {
     this.#stopped = true;
     if (this.#timer !== undefined) this.#options.clock.cancel(this.#timer);
@@ -58,21 +82,19 @@ export class BackendSupervisor {
   async #tryStart(starter: BackendStarter): Promise<BackendRejection | undefined> {
     try {
       this.#running.set(starter.id, await starter.start());
-      this.#reasons.delete(starter.id);
+      this.#said.delete(starter.id);
       return undefined;
     } catch (error: unknown) {
       if (!(error instanceof BackendRejectedError)) throw error;
-      this.#reasons.set(starter.id, error.reason);
-      return {
-        event: "driver.backend-rejected",
-        payload: {
-          backend: starter.id,
-          message: error.message,
-          platform: "android",
-          reason: error.reason,
-        },
-      };
+      return rejectionOf(starter.id, error);
     }
+  }
+
+  #say(rejection: BackendRejection): void {
+    const { backend, reason } = rejection.payload;
+    if (this.#said.get(backend) === reason) return;
+    this.#said.set(backend, reason);
+    this.#options.onRejected?.(rejection.payload);
   }
 
   #arm(): void {
@@ -84,12 +106,25 @@ export class BackendSupervisor {
 
   async #check(): Promise<void> {
     for (const starter of this.#options.starters) {
-      if (this.#running.has(starter.id)) continue;
-      const before = this.#reasons.get(starter.id);
-      const rejection = await this.#tryStart(starter);
-      if (this.#stopped) return;
-      if (rejection === undefined) this.#options.onStarted?.(starter.id);
-      else if (rejection.payload.reason !== before) this.#options.onRejected?.(rejection.payload);
+      const backend = this.#running.get(starter.id);
+      if (backend === undefined) await this.#retry(starter);
+      else await this.#verify(starter.id, backend);
+    }
+  }
+
+  async #retry(starter: BackendStarter): Promise<void> {
+    const rejection = await this.#tryStart(starter);
+    if (this.#stopped) return;
+    if (rejection === undefined) this.#options.onStarted?.(starter.id);
+    else this.#say(rejection);
+  }
+
+  async #verify(id: string, backend: AndroidBackend): Promise<void> {
+    try {
+      await backend.check?.();
+    } catch (error: unknown) {
+      if (!(error instanceof BackendRejectedError)) throw error;
+      this.markDown(id, error);
     }
   }
 }

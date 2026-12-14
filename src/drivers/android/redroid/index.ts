@@ -2,6 +2,7 @@ import {
   BackendRejectedError,
   BootTimeoutError,
   type DriverDevice,
+  type DriverReality,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../../driver-api/index.js";
@@ -10,7 +11,7 @@ import type { IdGenerator } from "../../../ports/ids/index.js";
 import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
 import type { TcpProbe } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
-import { Docker } from "./docker.js";
+import { CONTAINER_LIST_FORMAT, Docker } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 import { LIBRARY_PROFILES } from "../profiles/index.js";
 
@@ -61,14 +62,8 @@ function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
 }
 
-/** why: ADR 0102 §4: the backend runs only when the engine answers as Linux; each way it cannot is a reason the operator can act on. */
-export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {
-  const docker = new Docker({
-    baseEnv: options.baseEnv,
-    context: options.docker.context,
-    host: options.docker.host,
-    processRunner: options.processRunner,
-  });
+/** why: ADR 0102 §4: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
+async function verifyEngine(docker: Docker): Promise<void> {
   let info;
   try {
     info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
@@ -92,16 +87,24 @@ export async function startRedroidBackend(options: RedroidBackendOptions): Promi
       `the Docker engine runs ${osType}, not Linux`,
     );
   }
+}
+
+export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {
+  await verifyEngine(dockerOf(options));
   return createRedroidBackend(options);
 }
 
-export function createRedroidBackend(options: RedroidBackendOptions): AndroidBackend {
-  const docker = new Docker({
+function dockerOf(options: RedroidBackendOptions): Docker {
+  return new Docker({
     baseEnv: options.baseEnv,
     context: options.docker.context,
     host: options.docker.host,
     processRunner: options.processRunner,
   });
+}
+
+export function createRedroidBackend(options: RedroidBackendOptions): AndroidBackend {
+  const docker = dockerOf(options);
   const adbEnv = (): NodeJS.ProcessEnv => ({
     ...options.baseEnv,
     ANDROID_ADB_SERVER_PORT: String(options.adbServerPort),
@@ -202,13 +205,31 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     await docker.run(["rm", "-f", data.container]);
   }
 
+  async function listManaged(): Promise<DriverReality> {
+    const rows = await docker.run([
+      "ps",
+      "-a",
+      "--filter",
+      `label=simlock.instance=${options.instanceId}`,
+      "--filter",
+      "label=simlock.backend=redroid",
+      "--format",
+      CONTAINER_LIST_FORMAT,
+    ]);
+    if (rows.code !== 0) {
+      throw new BackendRejectedError("engine-unreachable", rows.stderr.trim().split("\n")[0] ?? "");
+    }
+    return { devices: [], processes: [] };
+  }
+
   return {
+    check: async () => verifyEngine(docker),
     destroy,
     destroySource: async () => unbuilt("destroySource"),
     estimate: () => 0,
     leaseEnvironment: () => ({}),
     listCatalog: async () => unbuilt("listCatalog"),
-    listManaged: async () => unbuilt("listManaged"),
+    listManaged,
     listSources: async () => [],
     makeReady,
     passthrough: async () => unbuilt("passthrough"),
