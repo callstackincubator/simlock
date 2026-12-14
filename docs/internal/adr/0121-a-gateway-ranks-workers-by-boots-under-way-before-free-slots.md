@@ -6,8 +6,7 @@
   (from request [#2301](https://github.com/callstackincubator/simlock/issues/2301))
 - **Narrows:** [ADR 0009](0009-gateway-routing-is-a-list-of-stages.md) §2: the
   list gains one rank between `ram-budget` and `free-capacity`, and
-  `free-capacity` decides only among workers with equally many boots under
-  way
+  `free-capacity` decides only among workers that rank equal on it
 
 ## Context
 
@@ -38,7 +37,8 @@ above are from one worker.
 
 1. **A rank named `boots-under-way` stands after `ram-budget` and before
    `free-capacity`.** The worker with the fewest boots under way stays; a
-   tie goes on to free slots. Everything before it is unchanged: a matching
+   tie goes to the one this gateway has fewer unanswered requests on (§3), and
+   then on to free slots. Everything before it is unchanged: a matching
    warm device still settles the pick, and a worker paused for memory or at
    its RAM budget still ranks below one that is not.
 2. **The count is plain.** iOS and Android boots count alike, whatever the
@@ -48,7 +48,10 @@ above are from one worker.
    lease requests it has sent for a device to be booted and not yet had
    answered. The worker's count is the larger of that and the reported
    figure, never their sum, since the reported figure soon holds the same
-   boots. The gateway's count lives in memory only.
+   boots. Because the larger one wins, boots a worker reports for others can
+   hide the gateway's own, so that count also breaks a tie: without it two equal
+   workers that each report two boots get a burst as a, a, a, b, b, b. It
+   lives in memory only.
 4. **The stage stays pure.** The dispatcher puts its count on the view it
    hands to the stages. The stage reads the view and the request, as every
    stage does.
@@ -61,8 +64,8 @@ flowchart LR
 
 ## Consequences
 
-- A burst spreads over the workers that can serve it, one each, before any
-  worker gets a second.
+- A burst spreads over equally busy workers that can serve it, one each,
+  before any of them gets a second.
 - A small worker gets as many leases of a burst as a large one until its
   slots are full. An idle two-slot worker is picked before an eight-slot one
   with a boot under way.
