@@ -138,6 +138,30 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
       ],
     ],
     [
+      "the alpine run exits 1 with an error line",
+      new ScriptedProcessRunner([linux, { match: BINDER, result: fails("grep: unreadable\n", 1) }]),
+      [
+        {
+          message: "could not check binder: grep: unreadable",
+          prerequisite: "redroid-binder-unknown",
+          remedy:
+            "The check runs `docker run --rm alpine:3.20 grep -w binder /proc/filesystems`, which pulls alpine:3.20 (about 4 MB) once: run it yourself, and look at what it prints.",
+        },
+      ],
+    ],
+    [
+      "the alpine run exits 2 and prints nothing",
+      new ScriptedProcessRunner([linux, { match: BINDER, result: fails("", 2) }]),
+      [
+        {
+          message: "could not check binder: docker run exited 2",
+          prerequisite: "redroid-binder-unknown",
+          remedy:
+            "The check runs `docker run --rm alpine:3.20 grep -w binder /proc/filesystems`, which pulls alpine:3.20 (about 4 MB) once: run it yourself, and look at what it prints.",
+        },
+      ],
+    ],
+    [
       "the alpine run does not finish",
       new ScriptedProcessRunner([
         linux,
@@ -154,7 +178,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
     ],
   ];
 
-  it("reports docker missing, a missing context, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context", async () => {
+  it("reports docker missing, a missing context, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context and host", async () => {
     for (const [name, runner, expected, hostPlatform] of cases) {
       const found = await missingRedroidPrerequisites({
         baseEnv: {},
@@ -177,10 +201,14 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
     ]);
     await missingRedroidPrerequisites({
       baseEnv: {},
-      docker: { context: "colima" },
+      docker: { context: "colima", host: "tcp://engine:2375" },
       hostPlatform: "darwin",
       processRunner: aimed,
     });
     expect(aimed.calls.map((call) => call.options.timeoutMs)).toEqual([10_000, 120_000]);
+    expect(aimed.calls.map((call) => call.options.env?.DOCKER_HOST)).toEqual([
+      "tcp://engine:2375",
+      "tcp://engine:2375",
+    ]);
   });
 });

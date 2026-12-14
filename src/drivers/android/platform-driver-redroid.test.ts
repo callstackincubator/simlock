@@ -318,7 +318,7 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     "Unknown component redroid-99; known: redroid-31, redroid-33, redroid-34, redroid-35";
   const options = () => ({ onProgress: () => undefined, signal: new AbortController().signal });
 
-  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, lists the SDK components still when the engine stops during the listing, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
+  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, lists the SDK components still when the engine stops during the listing, leaves an SDK component to the phone part and refuses to remove an image the engine will not, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
     const runner = new ScriptedProcessRunner([
       inspectOf(undefined),
       inspectOf(undefined),
@@ -389,5 +389,25 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     await expect(dying.listComponents()).resolves.toEqual([
       expect.objectContaining({ version: "33" }),
     ]);
+
+    const sdk = driverOver(new ScriptedProcessRunner([]), true, ["33"]);
+    expect(sdk.componentFootprint("33")).toMatchObject({ bytes: 0 });
+    await expect(sdk.removeComponent({ preinstalled: "33" }, options())).resolves.toEqual({});
+    await expect(stopped.removeComponent(receipt, options())).rejects.toThrow(
+      BackendNotRunningError,
+    );
+
+    const refused = driverOver(
+      new ScriptedProcessRunner([
+        ...inspections({ "34": HELD }),
+        {
+          match: { command: "docker", args: ["image", "rm", IMAGE_34] },
+          result: { code: 1, stderr: "image is being used\n", stdout: "" },
+        },
+      ]),
+    );
+    await expect(refused.removeComponent(receipt, options())).rejects.toThrow(
+      `docker image rm ${IMAGE_34} failed: image is being used`,
+    );
   });
 });

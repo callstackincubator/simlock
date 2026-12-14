@@ -34,7 +34,10 @@ const pull = (
   args: readonly string[] = ["pull", IMAGE],
 ): ScriptedProcessExpectation => ({ match: { command: "docker", args }, ...extra });
 
-function backendOver(runner: ScriptedProcessRunner, docker: { context?: string } = {}) {
+function backendOver(
+  runner: ScriptedProcessRunner,
+  docker: { context?: string; host?: string } = {},
+) {
   const components = createRedroidBackend({
     adb: "/sdk/adb",
     adbServerPort: 5038,
@@ -51,7 +54,7 @@ function backendOver(runner: ScriptedProcessRunner, docker: { context?: string }
 }
 
 describe("a Redroid lease whose image is missing names redroid-<API level> to pull, and the pull reports a layer at a time and fails with the engine's words", () => {
-  it("names the component for a level it knows and none for one it does not, reports the percent of layers pulled, aims the pull at the operator's context, ends a pull its signal stops, and fails with the engine's message for a tag that is not upstream", async () => {
+  it("names the component for a level it knows and none for one it does not, reports the percent of layers pulled, aims the pull at the operator's context and host, pulls nothing for an image the engine holds, ends a pull its signal stops, and fails with the engine's message for a tag that is not upstream", async () => {
     const missing = () => TAGS.map((tag) => inspect(tag, false));
     const request = { model: "Pixel 8", platform: "android" } as const;
     const known = await backendOver(new ScriptedProcessRunner(missing()))
@@ -72,7 +75,9 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
             "14.0.0_64only-240527: Pulling from redroid/redroid",
             "a1: Pulling fs layer",
             "b2: Pulling fs layer",
+            "c3: Pulling fs layer",
             "a1: Pull complete",
+            "c3: Already exists",
             "b2: Pull complete",
             `Status: Downloaded newer image for ${IMAGE}`,
           ],
@@ -87,9 +92,32 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
     );
     expect(installed.outcome).toBe("installed");
     expect(progress).toEqual([
-      { percent: 50, stage: "downloading" },
+      { percent: 33, stage: "downloading" },
+      { percent: 66, stage: "downloading" },
       { percent: 100, stage: "downloading" },
     ]);
+
+    const hosted = new ScriptedProcessRunner([
+      inspect(TAGS[2]!, false),
+      pull({ stdoutLines: ["Status: Downloaded"] }),
+      inspect(TAGS[2]!, true),
+    ]);
+    await backendOver(hosted, { host: "tcp://engine:2375" }).components!.installComponent(
+      "redroid-34",
+      { onProgress: () => undefined, signal: new AbortController().signal },
+    );
+    expect(hosted.calls.find((call) => call.args[0] === "pull")?.options.env).toMatchObject({
+      DOCKER_HOST: "tcp://engine:2375",
+    });
+
+    const present = new ScriptedProcessRunner([inspect(TAGS[2]!, true)]);
+    await expect(
+      backendOver(present).components!.installComponent("redroid-34", {
+        onProgress: () => undefined,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toMatchObject({ outcome: "already-installed" });
+    expect(present.calls.some((call) => call.args[0] === "pull")).toBe(false);
 
     const stopping = new AbortController();
     const hung = backendOver(

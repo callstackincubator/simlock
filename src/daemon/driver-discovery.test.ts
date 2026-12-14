@@ -92,6 +92,7 @@ describe("discoverDrivers", () => {
     const discoverWith = async (
       virtualDevices: boolean | readonly string[],
       runner: ScriptedProcessRunner,
+      hostPlatform: NodeJS.Platform = "linux",
     ) => {
       const { prerequisiteChecks } = await discoverDrivers({
         androidVirtualDevices: virtualDevices,
@@ -101,7 +102,7 @@ describe("discoverDrivers", () => {
         eventBus: new EventBus(new FakeClock()),
         filesystem: new MemoryFilesystem(),
         hostArch: "arm64",
-        hostPlatform: "linux",
+        hostPlatform,
         idGenerator: new CryptoIdGenerator(),
         instanceId: "instance-1",
         logger: new JsonLinesLogger({
@@ -111,11 +112,11 @@ describe("discoverDrivers", () => {
         }),
         processRunner: runner,
         processSupervisor: new FakeProcessSupervisor(),
-        redroidSettings: { bytesPerDevice: 1, context: "colima" },
+        redroidSettings: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
         simlockHome: "/home/.simlock",
         tcpProbe: new FakeTcpProbe(),
       });
-      return await prerequisiteChecks[0]!.check();
+      return await prerequisiteChecks.find((check) => check.platform === "android")!.check();
     };
     const unlisted = new ScriptedProcessRunner([]);
     const phonesOnly = await discoverWith(["avd"], unlisted);
@@ -136,6 +137,38 @@ describe("discoverDrivers", () => {
       "android-sdk",
       "redroid-engine-not-linux",
     ]);
+    expect(listed.calls[0]?.options.env?.DOCKER_HOST).toBe("tcp://engine:2375");
+
+    const colima = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "docker",
+          args: ["--context", "colima", "info", "--format", "{{.OSType}} {{.Architecture}}"],
+        },
+        stdoutLines: ["linux aarch64"],
+      },
+      {
+        match: {
+          command: "docker",
+          args: [
+            "--context",
+            "colima",
+            "run",
+            "--rm",
+            "alpine:3.20",
+            "grep",
+            "-w",
+            "binder",
+            "/proc/filesystems",
+          ],
+        },
+        result: { code: 1, stderr: "", stdout: "" },
+      },
+    ]);
+    const onAMac = await discoverWith(["avd", "redroid"], colima, "darwin");
+    expect(onAMac.find((found) => found.prerequisite === "redroid-binder-missing")?.remedy).toMatch(
+      /^colima ssh/,
+    );
   });
 
   it("builds both prerequisite checks on macOS, whether or not a driver started", async () => {
