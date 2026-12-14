@@ -57,6 +57,13 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
     super([]);
   }
 
+  private list(): Promise<ProcessResult> {
+    this.lists += 1;
+    if (this.lists === 2 && this.secondList !== undefined) return this.secondList();
+    if (this.lists === 1 || this.everyListFails) return this.firstList();
+    return Promise.resolve({ code: 0, stderr: "", stdout: this.rules });
+  }
+
   override run(command: string, args: readonly string[]): Promise<ProcessResult> {
     const answer = (stdout: string) => Promise.resolve({ code: 0, stderr: "", stdout });
     const line = args.join(" ");
@@ -65,9 +72,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
       return answer(avdPathExpectation("emulator-5586").result?.stdout ?? "");
     }
     if (line.endsWith("reverse --list")) {
-      this.lists += 1;
-      if (this.lists === 2 && this.secondList !== undefined) return this.secondList();
-      return this.lists === 1 || this.everyListFails ? this.firstList() : answer(this.rules);
+      return this.list();
     }
     if (line.includes("reverse --no-rebind")) return answer("");
     throw new Error(`Unexpected process invocation: ${command} ${line}`);
