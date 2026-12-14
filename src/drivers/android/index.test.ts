@@ -205,6 +205,19 @@ describe("AndroidDriver.create", () => {
       signals: [],
       recordKept: true,
     },
+    {
+      // why: B29: a Redroid container outlives the daemon like an emulator, and its serial would be lost with the server.
+      attached: "a Redroid serial is connected",
+      devices: "List of devices attached\n127.0.0.1:5700\tdevice\n",
+      signals: [],
+      recordKept: true,
+    },
+    {
+      attached: "a Redroid serial is listed offline",
+      devices: "List of devices attached\n127.0.0.1:5700\toffline\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
   ])(
     "when the daemon disposes of the adb server it adopted and $attached, the server gets $signals and the record is kept: $recordKept",
     async ({ devices, listening, recordKept, signals }) => {
