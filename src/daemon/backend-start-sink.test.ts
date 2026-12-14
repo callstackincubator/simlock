@@ -16,10 +16,14 @@ describe("a started backend reaches core's resume once the sink is bound", () =>
     sink.bind(resume);
     expect(resumed).toEqual(["android:redroid"]);
 
-    sink.bind(resume);
+    const second: string[] = [];
+    sink.bind((platform, backend) => {
+      second.push(`${platform}:${backend}`);
+    });
     expect(resumed).toEqual(["android:redroid"]);
 
     sink.start("android", "other");
     expect(resumed).toEqual(["android:redroid", "android:other"]);
+    expect(second).toEqual([]);
   });
 });

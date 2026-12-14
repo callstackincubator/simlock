@@ -10,14 +10,12 @@ export interface BackendStartSink {
 
 export function createBackendStartSink(): BackendStartSink {
   let resume: Resume | undefined;
-  let queued: (readonly [Platform, string])[] = [];
+  const queued: (readonly [Platform, string])[] = [];
   return {
     bind: (bound) => {
       if (resume !== undefined) return;
       resume = bound;
-      const waiting = queued;
-      queued = [];
-      for (const [platform, backend] of waiting) bound(platform, backend);
+      for (const [platform, backend] of queued.splice(0)) bound(platform, backend);
     },
     start: (platform, backend) => {
       if (resume === undefined) queued.push([platform, backend]);

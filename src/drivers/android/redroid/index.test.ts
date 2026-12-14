@@ -553,6 +553,30 @@ describe("a Redroid device shut down is disconnected and stopped, and its contai
 
     expect(runner.calls).toEqual([`adb disconnect ${SERIAL}`, `docker stop -t 2 ${CONTAINER}`]);
   });
+
+  it("refuses with the engine's words when docker stop fails for a reason other than a missing container", async () => {
+    const runner = new AnsweringRunner((call) =>
+      call.startsWith("docker stop")
+        ? { code: 1, stderr: "Cannot connect to the Docker daemon\n" }
+        : {},
+    );
+    const device: VirtualDriverDevice = {
+      address: SERIAL,
+      deviceId: "dev1",
+      driverData: {
+        container: CONTAINER,
+        image: IMAGE,
+        imageId: "sha256:aa",
+        port: 5700,
+        serial: SERIAL,
+      },
+      physical: false,
+    };
+
+    await expect(backendOver(runner).shutdown(device)).rejects.toThrow(
+      `docker stop ${CONTAINER} failed: Cannot connect to the Docker daemon`,
+    );
+  });
 });
 
 describe("Redroid's resolveSpec with an image tag refuses one the request names, falls through for the worker's default tag, and picks the installed API level without one", () => {
@@ -573,7 +597,7 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
   });
   const request = { model: "Pixel 8", platform: "android" } as const;
 
-  it("answers BAD_REQUEST's error for a named tag, a missing runtime with no component for the default tag, and the installed level otherwise", async () => {
+  it("answers BAD_REQUEST's error for a named tag, a missing runtime with no component for the default tag, and the highest installed level otherwise", async () => {
     await expect(
       backendOver(new ScriptedProcessRunner([])).resolveSpec({
         ...request,
@@ -596,16 +620,16 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
       .catch((error: unknown) => error);
     expect(thrown).toMatchObject({ component: undefined, downloadable: false });
 
-    const installed34 = new ScriptedProcessRunner([
+    const installedFrom34 = new ScriptedProcessRunner([
       inspect("12.0.0_64only-240527", false),
       inspect("13.0.0_64only-240527", false),
       inspect("14.0.0_64only-240527", true),
-      inspect("15.0.0_64only-250627", false),
+      inspect("15.0.0_64only-250627", true),
     ]);
-    await expect(backendOver(installed34).resolveSpec(request)).resolves.toEqual({
+    await expect(backendOver(installedFrom34).resolveSpec(request)).resolves.toEqual({
       backend: "redroid",
       model: "Pixel 8",
-      osVersion: "34",
+      osVersion: "35",
       physical: false,
       platform: "android",
     });
@@ -774,6 +798,12 @@ describe("a worker with Redroid lists the phone and tablet library profiles and 
   it.each([
     { name: "image redroid-34 installed", installed: ["34"], runtimes: ["34"], fits: ["34"] },
     { name: "no image installed", installed: [], runtimes: [], fits: [] },
+    {
+      name: "every image installed, so a profile takes only the levels from its minimum",
+      installed: ["31", "33", "34", "35"],
+      runtimes: ["31", "33", "34", "35"],
+      fits: ["34", "35"],
+    },
   ])("$name", async ({ fits, installed, runtimes }) => {
     const runner = new ScriptedProcessRunner(
       TAGS.map((tag, index) =>
