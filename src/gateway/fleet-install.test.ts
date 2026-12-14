@@ -783,9 +783,9 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
     },
   );
 
-  it("keeps a request waiting while the installing worker's catalog lacks the version, then grants it once listed, ends it not-served when the catalog lists the version but no pair, and ends it timeout when the catalog never lists it", async () => {
-    for (const listing of ["pair", "no-pair", "never"] as const) {
-      const listsPair = listing === "pair";
+  it("keeps a request waiting while the installing worker's catalog lacks the version or lists it only as a level an image tag reaches, then grants it once listed, ends it not-served when the catalog lists the version but no pair, and ends it timeout when the catalog never lists it", async () => {
+    for (const listing of ["pair", "tag-only-then-pair", "no-pair", "never"] as const) {
+      const listsPair = listing === "pair" || listing === "tag-only-then-pair";
       const { clock, coordinator, directory, workers } = buildFleet({
         downloads: { policy: "workers" },
       });
@@ -819,6 +819,19 @@ describe("FleetLeaseCoordinator moves a request's install to the next worker, or
         expect(await outcome).toBeInstanceOf(QueueTimeoutError);
         expect(installCalls, listing).toBe(1);
         continue;
+      }
+      if (listing === "tag-only-then-pair") {
+        connectWorker(workers, "wrk_b", {
+          downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
+          refreshOnly: true,
+          runtimes: ["26.0", "16.4"],
+          tagOnlyRuntimes: { "iPhone 17": ["16.4"] },
+        });
+        await tick(100);
+        expect(state.state, listing).toBe("pending");
+        expect(coordinator.waitingRequests()).toEqual([
+          expect.objectContaining({ stage: "queued" }),
+        ]);
       }
       connectWorker(workers, "wrk_b", {
         downloadsTimeoutMs: DOWNLOADS_TIMEOUT_MS,
