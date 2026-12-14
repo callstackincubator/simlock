@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
 import {
   BackendNotRunningError,
+  type DriverReality,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
@@ -10,6 +11,13 @@ import { createAndroidPlatformDriver } from "./index.js";
 
 function spec(backend: string): VirtualSpec {
   return { backend, model: "Pixel 8", osVersion: "14", physical: false, platform: "android" };
+}
+
+function reality(deviceId: string): DriverReality {
+  return {
+    devices: [{ address: "", deviceId, driverData: {}, runState: "running" }],
+    processes: [],
+  };
 }
 
 function rig() {
@@ -30,6 +38,7 @@ function rig() {
       { backend: avd, id: "avd" },
       { backend: other, id: "fake" },
     ],
+    notRunning: ["redroid"],
     phones,
   });
   const operations = (driverCalls: FakeDriver) => driverCalls.calls.map((call) => call.operation);
@@ -72,5 +81,27 @@ describe("the Android platform driver", () => {
     await expect(driver.destroy(stranded)).rejects.toMatchObject({ backend: "redroid" });
     expect(operations(avd)).toEqual(lifecycle);
     expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical"]);
+  });
+
+  it("lists the backends that answer and names the one that fails or is not running unreadable, and the catalog leaves the failed one out", async () => {
+    const { avd, driver, other } = rig();
+    avd.setManagedReality(reality("avd-1"));
+    other.setManagedReality(reality("fake-1"));
+    const ids = async () => {
+      const listing = await driver.listManaged();
+      return [listing.devices.map((device) => device.deviceId), listing.unreadableBackends];
+    };
+
+    expect(await ids()).toEqual([["avd-1", "fake-1"], ["redroid"]]);
+
+    other.failOn("listManaged", 2, new Error("engine unreachable"));
+    expect(await ids()).toEqual([["avd-1"], ["fake", "redroid"]]);
+
+    avd.failOn("listCatalog", 1, new Error("sdk gone"));
+    expect(await driver.listCatalog()).toEqual(await other.listCatalog());
+
+    other.failOn("listCatalog", 3, new Error("engine unreachable"));
+    avd.failOn("listCatalog", 2, new Error("sdk gone"));
+    await expect(driver.listCatalog()).rejects.toThrow("sdk gone");
   });
 });

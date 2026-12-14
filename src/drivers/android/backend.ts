@@ -23,4 +23,6 @@ export interface AndroidPlatformDriverOptions {
   /** why: serves every phone verb, and the platform-wide ones (root, components, seeds, tools). */
   readonly phones: Driver;
   readonly backends: readonly AndroidBackendEntry[];
+  /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
+  readonly notRunning?: readonly string[];
 }
