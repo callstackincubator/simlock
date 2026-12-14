@@ -101,14 +101,47 @@ async function hostGpuWorld(emulation: Emulation = {}) {
 const gpuOf = (args: readonly string[]): string | undefined =>
   args.includes("-gpu") ? args[args.indexOf("-gpu") + 1] : undefined;
 
+const trialLog = (...lines: string[]) => `${lines.join("\n")}\n`;
+
 describe("a worker on host-if-usable with no answer", () => {
+  const translator = (adapter: string) =>
+    `Graphics Adapter Android Emulator OpenGL ES Translator (${adapter})`;
+  const hostMode = "emuglConfig_init: vulkan_mode_selected:host gles_mode_selected:host";
+  const plainVersion = "Android emulator version 36.1.9";
+
   it("makes a seed on a host whose GPU works; the trial boot is the seed's first boot, no boot is added, the answer is recorded and logged", async () => {
-    const hostLog = "emuglConfig_init: vulkan_mode_selected:host gles_mode_selected:host\n";
-    for (const { detail, log } of [
-      { detail: "Apple M3 Pro", log: appleLog },
-      { detail: "host", log: hostLog },
+    const hostLog = `${hostMode}\n`;
+    for (const { detail, log, version } of [
+      { detail: "Apple M3 Pro", log: appleLog, version: plainVersion },
+      { detail: "host", log: hostLog, version: plainVersion },
+      {
+        detail: "Apple M3 Pro",
+        log: trialLog(
+          "emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle",
+          translator("llvmpipe (LLVM 15.0.7, 256 bits)"),
+          hostMode,
+          translator("Apple M3 Pro"),
+        ),
+        version: plainVersion,
+      },
+      {
+        detail: "Apple M3 Pro",
+        log: trialLog(
+          hostMode,
+          translator("Apple M3 Pro"),
+          "Graphics Adapter Vendor Google (Apple)",
+        ),
+        version: plainVersion,
+      },
+      // why: S2: a rebuild of one emulator version keeps its answer, so the key stops before ` (build_id`.
+      {
+        detail: "Apple M3 Pro",
+        log: appleLog,
+        version: `${plainVersion} (build_id 13823996) (CL:N/A)\nsecond line`,
+      },
     ]) {
       const world = await hostGpuWorld();
+      world.host.version = version;
       world.host.launchBehaviour = () => ({ log });
 
       await world.driver.makeReady(await world.driver.provision(await world.specOf("34")));
@@ -119,7 +152,7 @@ describe("a worker on host-if-usable with no answer", () => {
       expect(world.checks()).toEqual([
         {
           detail,
-          emulatorVersion: "Android emulator version 36.1.9",
+          emulatorVersion: plainVersion,
           kind: "host-gpu-checked",
           usable: true,
         },
@@ -137,7 +170,6 @@ describe("a worker on host-if-usable with no answer", () => {
 });
 
 const emulatorVersion = "Android emulator version 36.1.9";
-const trialLog = (...lines: string[]) => `${lines.join("\n")}\n`;
 const softwareAdapter =
   "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver-5.0.0)";
 
@@ -153,6 +185,13 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
       output: ["emulator: starting", "last words"],
       reason: "the emulator exited (code 1) before it booted; its log ends: last words",
       trial: { ends: "exits", log: trialLog("emulator: starting", "last words") },
+    },
+    {
+      // why: S2: the kept detail is cut at 300 characters, the cut of the logged one.
+      name: "the first boot exits with a long last line",
+      output: ["emulator: starting", "x".repeat(400)],
+      reason: `${"the emulator exited (code 1) before it booted; its log ends: ".padEnd(300, "x")}`,
+      trial: { ends: "exits", log: trialLog("emulator: starting", "x".repeat(400)) },
     },
     {
       name: "the first boot times out",
@@ -233,6 +272,31 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
       expect(world.launches().slice(4).map(gpuOf), context).toEqual([undefined, undefined]);
       expect(world.checks(), context).toHaveLength(1);
     }
+  });
+});
+
+describe("two kinds whose trials finish at once", () => {
+  it("keep the first answer row, and each trial is still logged", async () => {
+    const world = await hostGpuWorld();
+    let launched = 0;
+    world.host.launchBehaviour = () => ({
+      log: trialLog(
+        "vulkan_mode_selected:host gles_mode_selected:host",
+        `Graphics Adapter Android Emulator OpenGL ES Translator (Apple M${String(++launched)})`,
+      ),
+    });
+
+    await Promise.all([
+      world.driver.provision(await world.specOf("34")),
+      world.driver.provision(await world.specOf("35")),
+    ]);
+
+    const [first, second] = world.checks();
+    expect(world.checks()).toHaveLength(2);
+    expect(first?.detail).not.toBe(second?.detail);
+    expect(world.database.prepare("SELECT detail FROM android_host_gpu").all()).toEqual([
+      { detail: first?.detail },
+    ]);
   });
 });
 
@@ -461,6 +525,21 @@ describe("a worker on host-if-usable with no answer lists its seeds and baseline
     const record = await named.world.filesystem.readFile(named.config(`sources/${saved}`));
     expect(record).toContain("simlock.headless=true");
     expect(record).toContain("simlock.gpu=host");
+
+    const recorded = await madeUnder({ gpu: "auto", headless: false });
+    const afterRecorded = await restart(recorded.world, { gpu: "host-if-usable", headless: true });
+    const recordedReady = await afterRecorded.makeReady(recorded.copy);
+    await afterRecorded.saveSource({ ...recordedReady, physical: false as const });
+    const recordedSaved = recorded.sourceOf("baseline");
+    const recordedRecord = await recorded.world.filesystem.readFile(
+      recorded.config(`sources/${recordedSaved}`),
+    );
+    expect(recordedRecord).toContain("simlock.headless=false");
+    expect(recordedRecord).toContain("simlock.gpu=auto");
+    const afterSave = await restart(recorded.world, { gpu: "host-if-usable", headless: true });
+    expect(
+      (await afterSave.listSources()).find(({ kind }) => kind === "baseline")?.staleReason,
+    ).toBeUndefined();
 
     const bare = await madeUnder({ gpu: "auto", headless: false });
     await bare.withoutRecord(bare.config(bare.copy.deviceId), `hw.ramSize=2048\n${savedIdentity}`);
