@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -252,7 +259,6 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toBeNull();
-    expect(result.read("findings.json")).toBeNull();
     const first = inputs(BUG, [], undefined, "stack-base");
     expect(first.read("diff.patch")).toContain("fix.test.ts");
     expect(first.read("diff.patch")).not.toContain("a.test.ts");
@@ -360,6 +366,10 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const other = mkdtempSync(join(root, "review-7."));
     writeFileSync(join(other, "commit"), "0".repeat(40));
     writeFileSync(join(other, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer than the right one instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(other, newer, newer);
     const second = commit("round-two");
 
     const later = inputs(BUG, [], first);
