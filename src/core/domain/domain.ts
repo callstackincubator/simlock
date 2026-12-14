@@ -48,7 +48,7 @@ export function specMode(spec: DeviceSpec): DeviceMode {
 
 /**
  * why: Spec identity as every selection path means it: same type (physical or virtual), platform,
- * model, OS version, mode, and image tag. A spec with no tag and a spec with one never match, so
+ * model, OS version, mode, image tag, and backend. A spec with no tag and a spec with one never match, so
  * neither pool serves the other, and a physical spec never matches a virtual one.
  */
 export function sameSpec(left: DeviceSpec, right: DeviceSpec): boolean {
@@ -59,6 +59,7 @@ export function sameSpec(left: DeviceSpec, right: DeviceSpec): boolean {
     left.osVersion === right.osVersion &&
     specMode(left) === specMode(right) &&
     left.imageTag === right.imageTag &&
+    left.backend === right.backend &&
     sameBaseline(left.baseline, right.baseline)
   );
 }
