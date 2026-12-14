@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { DeviceTcpError } from "../../driver-api/io/tcp/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import {
   FakeTcpListenerFactory,
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type TcpStream,
 } from "../../ports/tcp/index.js";
+import type { ProcessResult } from "../../ports/process/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import {
   androidFilesystem,
@@ -39,6 +41,41 @@ class RepliesTcpStreamConnector extends FakeTcpStreamConnector {
 class HangingTcpStreamConnector extends FakeTcpStreamConnector {
   override connect(): Promise<TcpStream> {
     return new Promise<TcpStream>(() => undefined);
+  }
+}
+
+// why: stands in for adb at a restart: the first `reverse --list` fails as the test says and every later one shows the rules, unless `everyListFails` makes every one fail or `secondList` answers the second as the test says; it answers by command, not by order, so it does not say when a fix reads again.
+class FirstListFailsRunner extends EmulatorExitingRunner {
+  lists = 0;
+
+  constructor(
+    private readonly firstList: () => Promise<ProcessResult>,
+    private readonly rules: string,
+    private readonly everyListFails = false,
+    private readonly secondList?: () => Promise<ProcessResult>,
+  ) {
+    super([]);
+  }
+
+  private list(): Promise<ProcessResult> {
+    this.lists += 1;
+    if (this.lists === 2 && this.secondList !== undefined) return this.secondList();
+    if (this.lists === 1 || this.everyListFails) return this.firstList();
+    return Promise.resolve({ code: 0, stderr: "", stdout: this.rules });
+  }
+
+  override run(command: string, args: readonly string[]): Promise<ProcessResult> {
+    const answer = (stdout: string) => Promise.resolve({ code: 0, stderr: "", stdout });
+    const line = args.join(" ");
+    if (line === "version") return answer("Android Debug Bridge version 1.0.41\n");
+    if (line.endsWith("emu avd path")) {
+      return answer(avdPathExpectation("emulator-5586").result?.stdout ?? "");
+    }
+    if (line.endsWith("reverse --list")) {
+      return this.list();
+    }
+    if (line.includes("reverse --no-rebind")) return answer("");
+    throw new Error(`Unexpected process invocation: ${command} ${line}`);
   }
 }
 
@@ -426,6 +463,160 @@ describe("AndroidDriver deviceTcp", () => {
     await leased.driver.deviceTcp?.release(emulator);
     const afterReclaim = await leased.driver.deviceTcp?.reverse(emulator, 5175, signal());
     expect(afterReclaim?.hostPort).toBe(47_000);
+  });
+
+  it.each([
+    {
+      device: emulator,
+      firstList: () => Promise.resolve({ code: 1, stderr: "error: device offline", stdout: "" }),
+      name: "an offline emulator",
+    },
+    {
+      device: emulator,
+      firstList: () => Promise.reject(new Error("adb did not answer in 10000 ms")),
+      name: "a slow emulator",
+    },
+    {
+      device: PHYSICAL_DEVICE,
+      firstList: () => Promise.reject(new Error("adb did not answer in 10000 ms")),
+      name: "a slow phone",
+    },
+  ])(
+    "when the sweep cannot list the rules of $name under a lease, gives another device's next reverses none of the ports they point to (#2360)",
+    async ({ device, firstList }) => {
+      const probe = new FakeTcpProbe([5038, 5037]);
+      probe.replyWith("OKAY00040029");
+      const runner = new FirstListFailsRunner(
+        firstList,
+        "host-19 tcp:5173 tcp:47000\nhost-19 tcp:3000 tcp:47002\n",
+      );
+      const driver = await createDriver(await androidFilesystem(), runner, {
+        tcpListener: new FakeTcpListenerFactory(),
+        tcpProbe: probe,
+      });
+      const other = {
+        address: "emulator-5588",
+        deviceId: "simlock_two",
+        driverData: {
+          ...emulator.driverData,
+          avdName: "simlock_two",
+          port: 5588,
+          serial: "emulator-5588",
+        },
+        physical: false,
+      } as const;
+
+      await driver.deviceTcp?.sweep([{ device, leased: true }]);
+      expect(runner.lists).toBeGreaterThan(0);
+      const first = await driver.deviceTcp?.reverse(other, 5173, signal());
+      const second = await driver.deviceTcp?.reverse(other, 3000, signal());
+
+      expect([first?.hostPort, second?.hostPort]).toEqual([47_001, 47_003]);
+      expect(runner.lists).toBe(2);
+    },
+  );
+
+  it.each([
+    {
+      device: emulator,
+      everyListFails: false,
+      name: "an emulator destroyed after the sweep could not list its rules is not listed again",
+      release: true,
+      ports: [47_000, 47_001],
+      warnsOnReverse: false,
+    },
+    {
+      device: PHYSICAL_DEVICE,
+      everyListFails: false,
+      name: "a phone reclaimed after the sweep could not list its rules is still listed again",
+      release: true,
+      ports: [47_001, 47_002],
+      warnsOnReverse: false,
+    },
+    {
+      device: emulator,
+      everyListFails: true,
+      name: "a device whose second listing fails too still gets its ports handed out, with a warning",
+      release: false,
+      ports: [47_000, 47_001],
+      warnsOnReverse: true,
+    },
+  ])(
+    "after a failed sweep listing under a lease, $name (#2360)",
+    async ({ device, everyListFails, ports, release, warnsOnReverse }) => {
+      const probe = new FakeTcpProbe([5038, 5037]);
+      probe.replyWith("OKAY00040029");
+      const runner = new FirstListFailsRunner(
+        () => Promise.resolve({ code: 1, stderr: "error: device offline", stdout: "" }),
+        "host-19 tcp:5173 tcp:47000\n",
+        everyListFails,
+      );
+      const sink = new MemoryLogSink();
+      const driver = await createDriver(await androidFilesystem(), runner, {
+        logger: new JsonLinesLogger({ clock: new FakeClock(), sink }),
+        tcpListener: new FakeTcpListenerFactory(),
+        tcpProbe: probe,
+      });
+      const other = {
+        address: "emulator-5588",
+        deviceId: "simlock_two",
+        driverData: {
+          ...emulator.driverData,
+          avdName: "simlock_two",
+          port: 5588,
+          serial: "emulator-5588",
+        },
+        physical: false,
+      } as const;
+      const warnings = () => sink.records.filter(({ level }) => level === "warn").length;
+
+      await driver.deviceTcp?.sweep([{ device, leased: true }]);
+      if (release) await driver.deviceTcp?.release(device);
+      const warnedBefore = warnings();
+      const first = await driver.deviceTcp?.reverse(other, 5173, signal());
+      const second = await driver.deviceTcp?.reverse(other, 3000, signal());
+
+      expect([first?.hostPort, second?.hostPort]).toEqual(ports);
+      expect(warnings() > warnedBefore).toBe(warnsOnReverse);
+    },
+  );
+
+  it("an emulator destroyed while its listing is in flight keeps no port the listing read (#2360)", async () => {
+    const probe = new FakeTcpProbe([5038, 5037]);
+    probe.replyWith("OKAY00040029");
+    let answerSecond: (result: ProcessResult) => void = () => undefined;
+    const runner = new FirstListFailsRunner(
+      () => Promise.resolve({ code: 1, stderr: "error: device offline", stdout: "" }),
+      "",
+      false,
+      () => new Promise<ProcessResult>((resolve) => (answerSecond = resolve)),
+    );
+    const driver = await createDriver(await androidFilesystem(), runner, {
+      tcpListener: new FakeTcpListenerFactory(),
+      tcpProbe: probe,
+    });
+    const other = {
+      address: "emulator-5588",
+      deviceId: "simlock_two",
+      driverData: {
+        ...emulator.driverData,
+        avdName: "simlock_two",
+        port: 5588,
+        serial: "emulator-5588",
+      },
+      physical: false,
+    } as const;
+
+    await driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
+    const reversing = driver.deviceTcp?.reverse(other, 5173, signal());
+    await vi.waitFor(() => expect(runner.lists).toBe(2));
+    await driver.deviceTcp?.release(emulator);
+    answerSecond({ code: 0, stderr: "", stdout: "host-19 tcp:5173 tcp:47000\n" });
+    const next = await reversing;
+    await driver.deviceTcp?.reverse(other, 3000, signal());
+
+    expect(next?.hostPort).toBe(47_000);
+    expect(runner.lists).toBe(2);
   });
 });
 

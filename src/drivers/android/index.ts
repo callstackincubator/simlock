@@ -56,9 +56,10 @@ import {
   WIFI_PER_EMULATOR_FLAGS,
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
+import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
+import { AndroidHostGpuTable } from "./source-data.js";
 import {
   type AndroidDriverConfig,
-  type AndroidEmulatorLaunchOptions,
   DEFAULT_ADB_SERVER_PORT,
   defaultAndroidDeviceRoot,
 } from "./definition.js";
@@ -171,7 +172,10 @@ export interface AndroidDriverOptions {
   readonly defaultImageTag?: string | undefined;
 }
 
-export type AndroidDriverDiagnostic = SnapshotColdBootDiagnostic | DeviceProfileSourceDiagnostic;
+export type AndroidDriverDiagnostic =
+  | SnapshotColdBootDiagnostic
+  | DeviceProfileSourceDiagnostic
+  | HostGpuCheckedDiagnostic;
 
 export class SdkMissingError extends Error {
   constructor(readonly searchedPaths: readonly string[]) {
@@ -204,6 +208,7 @@ export class AndroidDriver implements Driver {
   readonly #deviceTable: DeviceTable;
   readonly #deviceRoot: string;
   readonly #filesystem: Filesystem;
+  readonly #hostGpu: HostGpu;
   readonly #legacyAvdHome: string;
   readonly #onDiagnostic: ((diagnostic: AndroidDriverDiagnostic) => void) | undefined;
   readonly #consolePorts: ConsolePorts;
@@ -245,12 +250,20 @@ export class AndroidDriver implements Driver {
       emulator: sdk.emulator,
       processRunner: options.processRunner,
     });
+    const launch = options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH;
+    this.#hostGpu = new HostGpu({
+      clock: options.clock,
+      configured: { headless: launch.headless, gpu: launch.gpu },
+      emulatorVersion: () => this.#emulator.version(),
+      onChecked: options.onDiagnostic,
+      table: new AndroidHostGpuTable(options.database),
+    });
     this.#avdConfigPart = new AvdConfig({
       adb: sdk.adb,
       adbTools: this.#adbTools,
       filesystem: options.filesystem,
       idGenerator: idGeneratorFor(options),
-      seedLaunchInputs: seedLaunchInputs(options.config?.emulator),
+      graphics: { headless: launch.headless, gpu: launch.gpu },
       cores: options.config?.emulator?.cores,
       seedOnlyInputs: seedOnlyInputs(),
     });
@@ -357,6 +370,7 @@ export class AndroidDriver implements Driver {
       deviceTable: this.#deviceTable,
       emulator: this.#emulator,
       filesystem: options.filesystem,
+      hostGpu: this.#hostGpu,
       idGenerator: idGeneratorFor(options),
       logger: options.logger,
       ownership: this.#ownership,
@@ -401,6 +415,7 @@ export class AndroidDriver implements Driver {
       emulator: sdk.emulator,
       emulatorLaunch: options.config?.emulator,
       filesystem: options.filesystem,
+      hostGpu: this.#hostGpu,
       onDiagnostic: options.onDiagnostic,
       ownership: this.#ownership,
       processRunner: options.processRunner,
@@ -835,10 +850,24 @@ export class AndroidDriver implements Driver {
     return [
       ...physical,
       ...(await this.#defaultImageTagAdvisories()),
+      ...(await this.#hostGpuAdvisories()),
       ...hidden.map(({ libraryName, userName }) => ({
         code: "device-profile-hidden",
         message: `"${userName}" in devices.xml is not used: Simlock's own ${libraryName} profile answers to that name`,
       })),
+    ];
+  }
+
+  // why: ADR 0120 §5: a worker whose host GPU check failed draws on the CPU, and says so with the reason the check kept.
+  async #hostGpuAdvisories(): Promise<readonly DriverAdvisory[]> {
+    // why: a version that cannot be read is no reason to drop the other advisories `doctor` lists; the warning waits for a read that works.
+    const answer = await this.#hostGpu.notUsable().catch(() => undefined);
+    if (answer === undefined) return [];
+    return [
+      {
+        code: "host-gpu-not-usable",
+        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail}. An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+      },
     ];
   }
 
@@ -1007,23 +1036,6 @@ function idGeneratorFor(options: AndroidDriverOptions): IdGenerator {
 
 function bootTimeoutFor(options: AndroidDriverOptions): number {
   return options.config?.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS;
-}
-
-/**
- * why: The launch settings a seed's boot snapshot depends on: the window and the GPU mode change the
- * emulator's graphics state, so a snapshot taken under one does not load cleanly under the
- * other; the core count is part of the snapshot's hardware. Audio and the boot animation do not,
- * and stay out. Nothing is added while all are at their defaults.
- */
-function seedLaunchInputs(
-  launch: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
-): string[] {
-  const graphics =
-    launch.headless === DEFAULT_EMULATOR_LAUNCH.headless &&
-    launch.gpu === DEFAULT_EMULATOR_LAUNCH.gpu
-      ? []
-      : [`headless=${String(launch.headless)}`, `gpu=${launch.gpu}`];
-  return launch.cores === undefined ? graphics : [...graphics, `cores=${launch.cores}`];
 }
 
 /**

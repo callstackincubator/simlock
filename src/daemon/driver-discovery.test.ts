@@ -8,6 +8,7 @@ import {
   binaries,
   fakeBackendFactory,
   installedImage,
+  memoryAndroidSourceDatabase,
   withWindowsExtension,
 } from "../drivers/android/testing.js";
 import { androidBackendFactories, type AndroidBackendFactory } from "../drivers/android/index.js";
@@ -174,6 +175,97 @@ describe("discoverDrivers", () => {
     expect(onAMac.find((found) => found.prerequisite === "redroid-binder-missing")?.remedy).toMatch(
       /^colima ssh/,
     );
+  });
+
+  it("asks a worker that lists only redroid for adb alone in the Android prerequisite check (#2399): nothing with adb on the PATH and no SDK, one adb finding with no adb anywhere, a phones-only worker the same, and the whole SDK once avd is listed too", async () => {
+    const engineAnswers = () =>
+      new ScriptedProcessRunner([
+        {
+          match: { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] },
+          stdoutLines: ["linux aarch64"],
+        },
+        {
+          match: {
+            command: "docker",
+            args: ["run", "--rm", "alpine:3.20", "grep", "-w", "binder", "/proc/filesystems"],
+          },
+          stdoutLines: ["nodev\tbinder"],
+        },
+      ]);
+    const androidFindings = async (
+      virtualDevices: boolean | readonly string[],
+      adbOnPath: boolean,
+    ): Promise<readonly { prerequisite: string; message: string; remedy: string }[]> => {
+      const filesystem = new MemoryFilesystem();
+      // why: a root another instance owns refuses the Android driver before it runs adb, so the runner sees only the check's calls; the check is built whether the driver started or not.
+      await filesystem.mkdirp(ANDROID_ROOT);
+      await filesystem.writeFileAtomic(
+        join(ANDROID_ROOT, OWNED_ROOT_MARKER_FILE),
+        JSON.stringify({
+          instanceId: "someone-else",
+          owner: "simlock",
+          platform: "android",
+          schemaVersion: 1,
+        }),
+      );
+      if (adbOnPath) {
+        await filesystem.mkdirp("/opt/platform-tools");
+        await filesystem.writeFileAtomic(
+          withWindowsExtension("/opt/platform-tools/adb", process.platform, ".exe"),
+          "binary",
+        );
+      }
+      const previousPath = process.env.PATH;
+      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(delimiter);
+      try {
+        const { prerequisiteChecks } = await discoverDrivers({
+          androidVirtualDevices: virtualDevices,
+          clock: new FakeClock(),
+          database: await memorySourceDatabase(),
+          driversConfig: {},
+          eventBus: new EventBus(new FakeClock()),
+          filesystem,
+          hostArch: "arm64",
+          hostPlatform: "linux",
+          idGenerator: new CryptoIdGenerator(),
+          instanceId: "instance-1",
+          logger: new JsonLinesLogger({
+            clock: new FakeClock(),
+            level: "debug",
+            sink: new MemoryLogSink(),
+          }),
+          processRunner: engineAnswers(),
+          processSupervisor: new FakeProcessSupervisor(),
+          simlockHome: SIMLOCK_HOME,
+          tcpProbe: new FakeTcpProbe(),
+        });
+        return await prerequisiteChecks.find((check) => check.platform === "android")!.check();
+      } finally {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+      }
+    };
+
+    expect(await androidFindings(["redroid"], true), "redroid only, adb on the PATH").toEqual([]);
+
+    const noAdb = await androidFindings(["redroid"], false);
+    expect(
+      noAdb.map((found) => found.prerequisite),
+      "redroid only, no adb anywhere",
+    ).toEqual(["android-platform-tools"]);
+    expect(noAdb[0]?.message).toContain("adb");
+    expect(noAdb[0]?.remedy).toContain("PATH");
+
+    expect(await androidFindings(false, true), "phones only, adb on the PATH").toEqual([]);
+    expect(
+      (await androidFindings(false, false)).map((found) => found.prerequisite),
+      "phones only, no adb anywhere",
+    ).toEqual(["android-platform-tools"]);
+
+    expect(
+      (await androidFindings(["avd", "redroid"], true)).map((found) => found.prerequisite),
+      "avd and redroid, adb on the PATH and no SDK",
+    ).toEqual(["android-sdk"]);
   });
 
   it("builds both prerequisite checks on macOS, whether or not a driver started", async () => {
@@ -908,6 +1000,55 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
   });
 
+  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", () => {
+    const sink = new MemoryLogSink();
+    const logger = new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink });
+    const emulatorVersion = "Android emulator version 36.5.11.0";
+
+    logAndroidDiagnostic(logger, {
+      detail: "Apple M3 Pro",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: true,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator chose swangle",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: false,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      output: ["starting", "bye"],
+      usable: false,
+    });
+
+    expect(sink.records.map(({ fields, level, message }) => ({ fields, level, message }))).toEqual([
+      {
+        fields: { detail: "Apple M3 Pro", emulatorVersion, usable: true },
+        level: "info",
+        message: "Android host GPU check: usable",
+      },
+      {
+        fields: { detail: "the emulator chose swangle", emulatorVersion, usable: false },
+        level: "warn",
+        message: "Android host GPU check: not usable",
+      },
+      {
+        fields: {
+          detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+          emulatorVersion,
+          output: ["starting", "bye"],
+          usable: false,
+        },
+        level: "warn",
+        message: "Android host GPU check: not usable",
+      },
+    ]);
+  });
+
   it("a worker's discovered drivers boot within the deadlines of its config: ios.full.bootTimeoutMs, android.bootTimeoutMs", async () => {
     // why: a hand-off dropped in `discoverDrivers` leaves the driver on its 300 s default, so each case configures another value and watches the boot end exactly there.
     const bootIos = async (clock: FakeClock): Promise<readonly [Promise<unknown>]> => {
@@ -968,7 +1109,11 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         }),
       );
       const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-        androidConfig: { ...androidDriverConfig.defaults, bootTimeoutMs: 600_000 },
+        androidConfig: {
+          ...androidDriverConfig.defaults,
+          bootTimeoutMs: 600_000,
+          emulator: { ...androidDriverConfig.defaults.emulator, gpu: "auto" },
+        },
         clock,
         processRunner: runner,
       });
@@ -1161,7 +1306,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     > = {},
   ) {
     return discoverDrivers({
-      database: await memorySourceDatabase(),
+      database: await memoryAndroidSourceDatabase(),
       clock: new FakeClock(),
       driversConfig: {},
       eventBus: new EventBus(new FakeClock()),
