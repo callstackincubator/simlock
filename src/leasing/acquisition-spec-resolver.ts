@@ -111,7 +111,7 @@ export class AcquisitionSpecResolver {
     return this.options.defaultImageTags[request.platform];
   }
 
-  /** why: a spec chosen from a kept listing may be an older OS than the host has now, so a mode refusal on a request settled from the listing is tried once more from a fresh one, like the refusals #fromListing retries. */
+  /** why: a spec the driver chose from a kept listing may be an older OS than the host has now, so a mode refusal is tried once more after a fresh listing, for every request, like the refusals #fromListing retries. */
   async #resolveAttempt(
     driver: Driver,
     request: DeviceRequest,
@@ -125,12 +125,7 @@ export class AcquisitionSpecResolver {
     try {
       return await attempt(false);
     } catch (error: unknown) {
-      if (
-        !(error instanceof ModeUnavailableError) ||
-        !this.#readsListing(request, requestedRange(request))
-      ) {
-        throw error;
-      }
+      if (!(error instanceof ModeUnavailableError)) throw error;
       return attempt(true);
     }
   }
@@ -147,11 +142,7 @@ export class AcquisitionSpecResolver {
     const mode = request.mode ?? this.defaultMode(request.platform);
     this.#requireMode(request, mode, requireServed);
     const range = requestedRange(request);
-    const target =
-      range === undefined
-        ? (this.#exactTarget(request, mode) ??
-          (await this.#resolveClass(request, mode, undefined, fresh)))
-        : await this.#resolveRanged(request, mode, range, fresh);
+    const target = await this.#target(request, mode, range, fresh);
     // why: A range was settled against the catalog above, so it never installs (ADR 0015 §5).
     const exact = defaultTag ? { ...target.exact, defaultTag: true as const } : target.exact;
     const resolved = await this.#resolveOrInstall(onProgress, driver, exact, {
@@ -167,9 +158,18 @@ export class AcquisitionSpecResolver {
     };
   }
 
-  /** why: a request names its model exactly only when it has a model and no OS range; any other request is settled from the driver's listing. */
-  #readsListing(request: DeviceRequest, range: OsRange | undefined): boolean {
-    return range !== undefined || request.model === undefined;
+  /** why: an exact model reads no listing itself, but the driver resolves its OS from the kept one, so a retry drops it first. */
+  async #target(
+    request: DeviceRequest,
+    mode: DeviceMode,
+    range: OsRange | undefined,
+    fresh: boolean,
+  ): Promise<ResolvedTarget> {
+    if (range !== undefined) return this.#resolveRanged(request, mode, range, fresh);
+    const exact = this.#exactTarget(request, mode);
+    if (exact === undefined) return this.#resolveClass(request, mode, undefined, fresh);
+    if (fresh) await this.options.catalog.listCatalog(request.platform, { fresh });
+    return exact;
   }
 
   /** why: the mode checks that run before the spec is resolved, so a refused request downloads nothing; a seed is made in a mode no lease is asked for, so it skips the served check. */
