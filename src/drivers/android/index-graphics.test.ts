@@ -155,6 +155,75 @@ async function madeUnder(
   };
 }
 
+const savedHome = join(avdDirectory, "sources", "baseline_four");
+const newCopy = join(avdDirectory, "simlock_four");
+const serial = "emulator-5586";
+const savedConfig =
+  "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n";
+
+/** why: a baseline saved from a leased device, made under `made`, then the daemon restarted under another config. */
+async function baselineMadeUnder(made: AndroidEmulatorLaunchOptions) {
+  const flags = flagsOf(made);
+  const filesystem = await androidFilesystem();
+  await writeSeedFiles(filesystem, seedHome, savedConfig);
+  const database = await memoryAndroidSourceDatabase();
+  const stage = seedStages(savedHome, "Android emulator version 36.1.9", flags);
+  const driver = await createDriver(
+    filesystem,
+    new EmulatorExitingRunner([
+      processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+      ...makingTheSeed(seedHome, "Android emulator version 36.1.9", flags),
+      processResult(binaries.adb, ["devices"], "List of devices attached\n"),
+      ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 0, flags),
+      markWriteExpectation(serial, "three"),
+      processResult(
+        binaries.adb,
+        ["-s", serial, "emu", "avd", "path"],
+        `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
+      ),
+      processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
+      processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
+      stage.devices,
+      ...stage.secondBoot,
+      stage.save,
+      stage.list,
+      stage.probe,
+      stage.kill,
+    ]),
+    { database, emulator: made, ids: ["one", "two", "three", "four"] },
+  );
+  const spec = await driver.resolveSpec({
+    model: "Pixel 5",
+    osVersion: "34",
+    platform: "android",
+  });
+  const ready = await driver.makeReady(await driver.provision(spec));
+  await driver.saveSource({ ...ready, physical: false as const });
+  return {
+    database,
+    filesystem,
+    olderHash: async (graphicsInputs: readonly string[]) => {
+      const row = database
+        .prepare(
+          "SELECT image_identity, emulator_version FROM android_source_data WHERE kind = 'baseline'",
+        )
+        .get() as { image_identity: string; emulator_version: string };
+      await filesystem.writeFileAtomic(join(savedHome, "simlock.avd", "config.ini"), savedConfig);
+      database
+        .prepare("UPDATE android_source_data SET config_hash = ? WHERE kind = 'baseline'")
+        .run(
+          legacyHash([
+            row.image_identity,
+            row.emulator_version,
+            "hw.device.name=pixel_5\nhw.ramSize=2048\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/",
+            ...graphicsInputs,
+          ]),
+        );
+    },
+    spec,
+  };
+}
+
 describe("AndroidDriver graphics of a source", () => {
   it("boots a copy of a source with the graphics it records, and one with no record with the configured ones", async () => {
     const swiftshader = { ...launch, gpu: "swiftshader_indirect", headless: true };
@@ -261,76 +330,6 @@ describe("AndroidDriver graphics of a source", () => {
   });
 
   it("keeps a baseline usable whatever the config says now, and boots its copy under the graphics the baseline has", async () => {
-    const savedHome = join(avdDirectory, "sources", "baseline_four");
-    const newCopy = join(avdDirectory, "simlock_four");
-    const serial = "emulator-5586";
-    const savedConfig =
-      "hw.device.name=pixel_5\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/\nhw.ramSize=2048\n";
-    /** why: a baseline saved from a leased device, made under `made`, then the daemon restarted under another config. */
-    const baselineMadeUnder = async (made: AndroidEmulatorLaunchOptions) => {
-      const flags = flagsOf(made);
-      const filesystem = await androidFilesystem();
-      await writeSeedFiles(filesystem, seedHome, savedConfig);
-      const database = await memoryAndroidSourceDatabase();
-      const stage = seedStages(savedHome, "Android emulator version 36.1.9", flags);
-      const driver = await createDriver(
-        filesystem,
-        new EmulatorExitingRunner([
-          processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
-          ...makingTheSeed(seedHome, "Android emulator version 36.1.9", flags),
-          processResult(binaries.adb, ["devices"], "List of devices attached\n"),
-          ...bootingAt(copyHome, ["-snapshot", "simlock_boot"], true, 0, flags),
-          markWriteExpectation(serial, "three"),
-          processResult(
-            binaries.adb,
-            ["-s", serial, "emu", "avd", "path"],
-            `${join(copyHome, "simlock.avd")}\r\nOK\r\n`,
-          ),
-          processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
-          processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
-          stage.devices,
-          ...stage.secondBoot,
-          stage.save,
-          stage.list,
-          stage.probe,
-          stage.kill,
-        ]),
-        { database, emulator: made, ids: ["one", "two", "three", "four"] },
-      );
-      const spec = await driver.resolveSpec({
-        model: "Pixel 5",
-        osVersion: "34",
-        platform: "android",
-      });
-      const ready = await driver.makeReady(await driver.provision(spec));
-      await driver.saveSource({ ...ready, physical: false as const });
-      return {
-        database,
-        filesystem,
-        olderHash: async (graphicsInputs: readonly string[]) => {
-          const row = database
-            .prepare(
-              "SELECT image_identity, emulator_version FROM android_source_data WHERE kind = 'baseline'",
-            )
-            .get() as { image_identity: string; emulator_version: string };
-          await filesystem.writeFileAtomic(
-            join(savedHome, "simlock.avd", "config.ini"),
-            savedConfig,
-          );
-          database
-            .prepare("UPDATE android_source_data SET config_hash = ? WHERE kind = 'baseline'")
-            .run(
-              legacyHash([
-                row.image_identity,
-                row.emulator_version,
-                "hw.device.name=pixel_5\nhw.ramSize=2048\nimage.sysdir.1=system-images/android-34/google_apis/arm64-v8a/",
-                ...graphicsInputs,
-              ]),
-            );
-        },
-        spec,
-      };
-    };
     const outcome = async (
       made: AndroidEmulatorLaunchOptions,
       now: AndroidEmulatorLaunchOptions,
@@ -383,6 +382,77 @@ describe("AndroidDriver graphics of a source", () => {
         ["-no-window", "-gpu", "host", ...snapshot],
       ],
       "older, a hash no graphics match": changed,
+    });
+  });
+
+  it("saves a leased device as a baseline under the graphics wanted now, not those of the device, so the save's boot and later copies start under them", async () => {
+    const host = ["-gpu", "host"];
+    const secondSaved = join(avdDirectory, "sources", "baseline_six");
+    const deviceHome = join(avdDirectory, "simlock_four");
+    const laterCopy = join(avdDirectory, "simlock_seven");
+    const snapshot = ["-snapshot", "simlock_boot"];
+    const afterSave = async (recordedOnDevice: boolean) => {
+      const world = await baselineMadeUnder(launch);
+      const stage = seedStages(secondSaved, "Android emulator version 36.1.9", host);
+      const runner = new EmulatorExitingRunner([
+        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
+        processResult(binaries.adb, ["devices"], "List of devices attached\n"),
+        ...bootingAt(deviceHome, snapshot, true, 0, recordedOnDevice ? [] : host),
+        markWriteExpectation(serial, "five"),
+        processResult(
+          binaries.adb,
+          ["-s", serial, "emu", "avd", "path"],
+          `${join(deviceHome, "simlock.avd")}\r\nOK\r\n`,
+        ),
+        processResult(binaries.adb, ["-s", serial, "shell", "sync"]),
+        processResult(binaries.adb, ["-s", serial, "shell", "reboot", "-p"]),
+        stage.devices,
+        ...stage.secondBoot,
+        stage.save,
+        stage.list,
+        stage.probe,
+        stage.kill,
+        processResult(binaries.adb, ["devices"], "List of devices attached\n"),
+        ...bootingAt(laterCopy, snapshot, true, 0, host),
+        markWriteExpectation(serial, "eight"),
+      ]);
+      const restarted = await createDriver(world.filesystem, runner, {
+        database: world.database,
+        emulator: { ...launch, gpu: "host" },
+        ids: ["four", "five", "six", "seven", "eight"],
+      });
+      const copy = await restarted.provision(world.spec, { source: "baseline_four" });
+      if (!recordedOnDevice) {
+        // why: a device leased before the update has no record.
+        const path = join(deviceHome, "simlock.avd", "config.ini");
+        await world.filesystem.writeFileAtomic(
+          path,
+          (await world.filesystem.readFile(path))
+            .split("\n")
+            .filter((line) => !/^simlock\.(headless|gpu)=/.test(line))
+            .join("\n"),
+        );
+      }
+      const device = await restarted.makeReady(copy);
+      await restarted.saveSource({ ...device, physical: false as const });
+      await restarted.makeReady(await restarted.provision(world.spec, { source: "baseline_six" }));
+      return emulatorLaunchArgs(runner).map((args) => args.slice(seedEmulatorLine.length + 2));
+    };
+
+    expect({
+      "a device copied from a baseline recorded under auto": await afterSave(true),
+      "a device with no record": await afterSave(false),
+    }).toEqual({
+      "a device copied from a baseline recorded under auto": [
+        snapshot,
+        [...host, "-no-snapshot-load"],
+        [...host, ...snapshot],
+      ],
+      "a device with no record": [
+        [...host, ...snapshot],
+        [...host, "-no-snapshot-load"],
+        [...host, ...snapshot],
+      ],
     });
   });
 });
