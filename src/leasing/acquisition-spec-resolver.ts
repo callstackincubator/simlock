@@ -258,8 +258,8 @@ export class AcquisitionSpecResolver {
   }
 
   /**
-   * why: The exact request an exact-model request already is, answered without awaiting anything so
-   * its path takes no extra turn of the event loop; `undefined` for one that names no model.
+   * why: The exact request an exact-model request already is, answered without reading a listing;
+   * `undefined` for one that names no model.
    */
   #exactTarget(request: DeviceRequest, mode: DeviceMode): ResolvedTarget | undefined {
     const { class: _class, model, ...rest } = request;
