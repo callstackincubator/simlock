@@ -94,6 +94,7 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  isGatewayOwnEventName,
 } from "../gateway/index.js";
 import {
   createUpgradeRouter,
@@ -745,6 +746,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       idGenerator,
       logger: logger.child("alerts"),
       poster: options.webhookPoster ?? new FetchWebhookPoster(),
+      isRelayedName: (name) => !isGatewayOwnEventName(name),
       version: options.version,
       workerLabel: (workerId) => gatewayService.workers.view(workerId)?.label,
     });
