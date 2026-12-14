@@ -322,10 +322,10 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       ),
     });
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 8 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 12 }, () => "a"))),
     ).not.toThrow();
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 9 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 13 }, () => "a"))),
     ).toThrow();
     expect(() => OPERATIONS["catalog.get"].output.parse(output(["Bank"]))).toThrow();
   });

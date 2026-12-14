@@ -228,6 +228,7 @@ describe("Catalog", () => {
       }
       const spec = await resolve(row.model, row.os, row.tag);
       expect(spec).toEqual({
+        backend: "avd",
         ...(row.resolvedTag === undefined ? {} : { imageTag: row.resolvedTag }),
         model: row.model,
         osVersion: row.resolves,

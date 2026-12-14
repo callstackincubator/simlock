@@ -417,7 +417,7 @@ export class OutOfProcessFakeDriver implements Driver {
     this.#installCount += 1;
     const receipt = { install: String(this.#installCount) };
     this.#installed.set(component, receipt);
-    return { outcome: "installed", receipt, version: component };
+    return { outcome: "installed", receipt, serves: { osVersion: component }, version: component };
   }
 
   /**
