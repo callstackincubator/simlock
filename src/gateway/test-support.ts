@@ -565,6 +565,8 @@ export class ScriptedWorkerClient {
 
   /** why: the worker's own history, oldest first, which `events.replay` pages through newest first as a real worker does. */
   readonly replayLog: EventEnvelope[] = [];
+  /** why: makes the n-th `events.replay` call (counted from 1) throw `error`; every other call answers. */
+  failReplayAt: { readonly call: number; readonly error: unknown } | undefined;
   /** why: the input of each `events.replay` call, to see where a catch-up asked back to. */
   readonly replayRequests: Array<{ readonly beforeId?: string; readonly limit?: number }> = [];
 
@@ -574,6 +576,7 @@ export class ScriptedWorkerClient {
   }): Promise<EventEnvelope[]> {
     this.calls.push("events.replay");
     this.replayRequests.push(input);
+    if (this.failReplayAt?.call === this.replayRequests.length) throw this.failReplayAt.error;
     this.#throwIfFailing();
     const end =
       input.beforeId === undefined

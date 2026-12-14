@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventEnvelope } from "../bus/index.js";
+import { SimlockError } from "../admin/index.js";
 import { memoryRelayCursors } from "./index.js";
-import { fleet } from "./test-service.js";
+import { fleet, RecordingLogger } from "./test-service.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 
 function workerEvent(n: number, event = "queue.changed"): EventEnvelope {
@@ -99,6 +100,38 @@ describe("GatewayService catch-up of a worker's missed events", () => {
       harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id),
     ).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
     expect(worker.replayRequests).toEqual([{ limit: 500 }]);
+
+    await harness.service.stop();
+  });
+
+  it("a catch-up that cannot finish ends with what it has, republishes it, and the daemon log says a gap is left", async () => {
+    const logger = new RecordingLogger();
+    const harness = fleet({
+      logger,
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_000));
+    worker.failReplayAt = {
+      call: 2,
+      error: new SimlockError("HISTORY_UNAVAILABLE", "domain", "The history is not available", {}),
+    };
+
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.calls).toContain("list.get:devices"));
+
+    const relayed = harness.events.filter((event) => event.event === "queue.changed");
+    expect(relayed.map((event) => event.id)).toEqual(numbered(501, 1_000).map((event) => event.id));
+    expect(logger.warnings).toContainEqual({
+      fields: {
+        caughtUp: 500,
+        message: "The history is not available",
+        reason: "failed",
+        workerId: "wrk_1",
+      },
+      message: "Could not catch up every event a worker emitted while away; earlier ones are lost",
+    });
 
     await harness.service.stop();
   });
