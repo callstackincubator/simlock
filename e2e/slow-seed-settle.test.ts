@@ -179,10 +179,9 @@ describe.skipIf(process.platform !== "darwin")(
           await release(env, settled);
 
           if (ratio !== undefined) {
-            expect(
-              total(settledMinutes),
-              `quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}, seed answered ${seeded.stdout.trim()}`,
-            ).toBeLessThan(total(quickMinutes) * ratio);
+            const figures = `quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}, seed answered ${seeded.stdout.trim()}`;
+            console.info(`seed-settle CPU figures: ${figures}`);
+            expect(total(settledMinutes), figures).toBeLessThan(total(quickMinutes) * ratio);
           }
           if (platform === "ios") {
             for (const seconds of settledMinutes.slice(2)) {
