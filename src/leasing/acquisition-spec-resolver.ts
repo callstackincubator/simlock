@@ -61,7 +61,6 @@ interface ResolvedSpec {
   readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
-/** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
 /** why: a missing runtime that a download could supply, named by its component. */
 function isInstallable(error: unknown): boolean {
   return (
@@ -69,6 +68,7 @@ function isInstallable(error: unknown): boolean {
   );
 }
 
+/** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
 export class AcquisitionSpecResolver {
   constructor(private readonly options: AcquisitionSpecResolverOptions) {}
 
@@ -104,7 +104,7 @@ export class AcquisitionSpecResolver {
     return this.#walk(driver, request, candidates, options, onProgress, requireServed);
   }
 
-  /** why: ADR 0102 §4: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting; else the first candidate's error. */
+  /** why: ADR 0102 §4: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting, and answers its own error when downloads are off; with no such failure, the first candidate's error answers. */
   async #walk(
     driver: Driver,
     request: DeviceRequest,
@@ -115,7 +115,7 @@ export class AcquisitionSpecResolver {
   ): Promise<ResolvedSpec> {
     const offline = { ...options, allowDownload: false };
     let firstError: unknown;
-    let installable: { readonly backend: string } | undefined;
+    let installable: { readonly backend: string; readonly error: unknown } | undefined;
     for (const backend of candidates) {
       try {
         return await this.#resolveOn(
@@ -127,10 +127,11 @@ export class AcquisitionSpecResolver {
         );
       } catch (error: unknown) {
         firstError ??= error;
-        if (isInstallable(error)) installable ??= { backend };
+        if (isInstallable(error)) installable ??= { backend, error };
       }
     }
-    if (installable === undefined || options.allowDownload !== true) throw firstError;
+    if (installable === undefined) throw firstError;
+    if (options.allowDownload !== true) throw installable.error;
     return this.#resolveOn(
       driver,
       { ...request, backend: installable.backend },

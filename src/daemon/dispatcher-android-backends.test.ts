@@ -12,7 +12,11 @@ describe("Dispatcher: android backends", () => {
   function android(
     backends: readonly (
       | string
-      | { readonly id: string; readonly runtimes: readonly string[] }
+      | {
+          readonly id: string;
+          readonly runtimes: readonly string[];
+          readonly models?: readonly string[];
+        }
       | { readonly id: string; readonly imageTags: false }
     )[],
   ): FakeDriver {
@@ -26,7 +30,7 @@ describe("Dispatcher: android backends", () => {
             : {
                 availableOsVersions: backend.runtimes,
                 id: backend.id,
-                knownModels: ["Pixel 7"],
+                knownModels: backend.models ?? ["Pixel 7"],
                 modelClasses: { "Pixel 7": "phone" },
               },
       ),
@@ -67,6 +71,10 @@ describe("Dispatcher: android backends", () => {
       { id: "fake", runtimes: ["34"] },
       { id: "avd", runtimes: ["34", "35"] },
     ] as const;
+    const unknownFirst = [
+      { id: "fake", runtimes: ["34"], models: ["Pixel 9"] },
+      { id: "avd", runtimes: ["34"] },
+    ] as const;
     const rows = [
       { backends: both, requires: ["fake"], osVersion: "35", refused: true },
       { backends: both, requires: undefined, osVersion: "36", refused: true },
@@ -91,6 +99,13 @@ describe("Dispatcher: android backends", () => {
         exact: { allowDownload: false, model: "Pixel 7", osVersion: "36" },
         osVersion: "36",
         refused: true,
+      },
+      {
+        backends: unknownFirst,
+        exact: { allowDownload: false, model: "Pixel 7", osVersion: "36" },
+        osVersion: "36",
+        refused: true,
+        component: "36",
       },
     ] as const;
 
@@ -127,7 +142,11 @@ describe("Dispatcher: android backends", () => {
         await expect(
           dispatcher.dispatch("lease.request", request, session()),
           JSON.stringify(row),
-        ).rejects.toMatchObject({ downloadable: "exact" in row, name: "RuntimeMissingError" });
+        ).rejects.toMatchObject({
+          downloadable: "exact" in row,
+          name: "RuntimeMissingError",
+          ...("component" in row ? { component: row.component } : {}),
+        });
       } else {
         const grant = await dispatcher.dispatch("lease.request", request, session());
         expect(grant.device.spec, JSON.stringify(row)).toMatchObject({
