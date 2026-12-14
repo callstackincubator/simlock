@@ -252,6 +252,13 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     git(work, "commit", "-q", "-m", "test: fix");
     git(work, "push", "-q", "origin", "stack-base", "bug/12:refs/pull/7/head");
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    const stranger = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(stranger, "commit"), "0".repeat(40));
+    writeFileSync(join(stranger, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(stranger, newer, newer);
     const result = inputs(BUG, [], previous, "stack-base");
     expect(result.read("base")).toBe(`${previous}\n`);
     expect(result.read("merge-base")).toBe(`${previous}\n`);
