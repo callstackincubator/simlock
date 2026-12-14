@@ -34,15 +34,21 @@ memory pressure uses: the quick seed stays usable, the stop is no failure,
 and the seed is settled again later by the rules of ADR 0107 and ADR 0119.
 
 Every other lease runs beside the settle, as before: one that copies a
-seed, takes a device that exists, copies a baseline, or leases a physical
-device. ADR 0119 §2 repeats the line this narrows; its own rules, when a
+seed, takes a device that exists, copies a baseline, makes a Redroid
+container, or leases a physical device. A `--no-wait` request on a full
+worker is refused and stops nothing: it takes no slot, so the settle goes
+on. ADR 0119 §2 repeats the line this narrows; its own rules, when a
 settle starts and when it saves, do not change.
 
 ```mermaid
 flowchart TD
-  A[A lease needs a new virtual device] --> B{Is there a seed it can copy?}
-  B -- yes --> K[The settle goes on]
-  B -- no --> C{Did simlock seed ask for the settle, or does a call wait for it?}
+  A[A lease is asked for] --> P{A baseline, a Redroid container or a physical device?}
+  P -- yes --> K[The settle goes on]
+  P -- no --> B{Is there a seed it can copy?}
+  B -- yes --> K
+  B -- no --> N{Is it a no-wait request on a full worker?}
+  N -- yes --> R[The request is refused; the settle goes on]
+  N -- no --> C{Did simlock seed ask for the settle, or does a call wait for it?}
   C -- yes --> K
   C -- no --> D{Is the settle already saving?}
   D -- yes --> F[It finishes]
