@@ -239,10 +239,10 @@ describe("IosSimctlDriver DeviceHub clipboard", () => {
     expect(bootEnvironments, "a simulator already booted is booted once, with no jail key").toEqual(
       [undefined],
     );
-    expect(calls, "prepare of a booted simulator: the write, one boot, no shutdown").toEqual([
-      rename,
-      ...syncOffThenBoot,
-    ]);
+    expect(
+      calls,
+      "prepare of a booted simulator: the write, one boot, no shutdown, no rename to the name it has",
+    ).toEqual(syncOffThenBoot);
 
     calls.length = 0;
     hub.warm = true;

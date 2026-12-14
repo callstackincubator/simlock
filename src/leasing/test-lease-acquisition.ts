@@ -91,6 +91,7 @@ export async function createHarness(
     readonly defaultImageTags?: Readonly<Partial<Record<Platform, string>>>;
     readonly defaultModes?: Readonly<Partial<Record<Platform, DeviceMode>>>;
     readonly drivers?: readonly Driver[];
+    readonly servedModes?: LeaseAcquisitionCoordinatorOptions["servedModes"];
     readonly freeDiskBytes?: number;
     readonly lifecycle?: (
       lifecycle: ManagedDeviceLifecycle,
@@ -213,7 +214,8 @@ export async function createHarness(
       options.catalogReader === undefined
         ? catalog
         : {
-            listCatalog: (platform) => options.catalogReader!.listCatalog(platform),
+            listCatalog: (platform, listing) =>
+              options.catalogReader!.listCatalog(platform, listing),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,
@@ -221,7 +223,7 @@ export async function createHarness(
     decisions,
     defaultImageTags: options.defaultImageTags ?? {},
     defaultModes: options.defaultModes ?? {},
-    servedModes: {},
+    servedModes: options.servedModes ?? {},
     drivers: catalog,
     endLease: async () => undefined,
     eventBus: bus,
