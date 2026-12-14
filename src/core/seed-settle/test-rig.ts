@@ -122,6 +122,8 @@ export async function settlerRig(options: RigOptions = {}) {
     pressure.reader,
   );
   const disk = { freeBytes: options.freeBytes ?? THRESHOLD };
+  /** why: how often the settler woke the leasing queue. */
+  const wakes = { count: 0 };
   const sink = new MemoryLogSink();
   const ios: DriverRig = { asked: [], ensures: [], listCalls: 0, settles: [], sources: [] };
   const android: DriverRig = { asked: [], ensures: [], listCalls: 0, settles: [], sources: [] };
@@ -186,7 +188,9 @@ export async function settlerRig(options: RigOptions = {}) {
     filesystem: { diskFree: async () => disk.freeBytes },
     logger: new JsonLinesLogger({ clock: harness.clock, sink }),
     memoryPressure: pressure.reader,
-    notifyAvailability: () => undefined,
+    notifyAvailability: () => {
+      wakes.count += 1;
+    },
     registry: harness.registry,
   });
   /** why: the time a test lets pass; the settler's work is microtasks only, so flushing ends it. */
@@ -206,6 +210,7 @@ export async function settlerRig(options: RigOptions = {}) {
     logs: () => sink.records,
     pressure,
     settler,
+    wakes,
     /** why: starts the settler and lets its first check run. */
     async started() {
       settler.start();

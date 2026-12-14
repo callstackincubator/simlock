@@ -111,6 +111,8 @@ class SeedSettlerImpl implements SeedSettler {
   #stopped = false;
   #stopping = false;
   #holds = 0;
+  /** why: a settle ended while a hold was on and its wake to the leasing queue waits for the last hold to end. */
+  #wakeOwed = false;
   #checking = false;
   #again = false;
   #underWay = 0;
@@ -190,7 +192,13 @@ class SeedSettlerImpl implements SeedSettler {
       this.#listHolds += 1;
       this.#kept = [];
       this.#marks += 1;
-      if (this.#holds === 0) this.#requestCheck();
+      if (this.#holds === 0) {
+        this.#requestCheck();
+        if (this.#wakeOwed) {
+          this.#wakeOwed = false;
+          this.options.notifyAvailability();
+        }
+      }
     }
   }
 
@@ -681,7 +689,9 @@ class SeedSettlerImpl implements SeedSettler {
       held.release();
       this.#running = undefined;
       this.#marks += 1;
-      this.options.notifyAvailability();
+      // why: a nuke's work closes the queue after the settle it aborted has ended, so a wake now would let a waiting lease start a creation first; the wake comes when the last hold ends.
+      if (this.#holds > 0) this.#wakeOwed = true;
+      else this.options.notifyAvailability();
       this.#requestCheck();
     }
   }
