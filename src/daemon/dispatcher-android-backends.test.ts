@@ -5,6 +5,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: android backends", () => {
+  const admin = session({ principal: "operator", role: "admin" });
   const LEASE = { model: "Pixel 7", osVersion: "34", platform: "android" } as const;
 
   function android(
@@ -104,6 +105,33 @@ describe("Dispatcher: android backends", () => {
         });
       }
       expect(installs, JSON.stringify(row)).toEqual([]);
+    }
+  });
+
+  it("catalog.get lists the running backends' ids in the platform's virtualTags after the configured tags, each once", async () => {
+    const rows = [
+      { backends: ["avd"], configured: [], expected: ["avd"] },
+      { backends: ["fake", "avd"], configured: [], expected: ["fake", "avd"] },
+      { backends: ["avd", "fake"], configured: ["lab", "fake"], expected: ["lab", "fake", "avd"] },
+      {
+        backends: ["avd", "fake"],
+        configured: ["a", "b", "c", "d", "e", "f", "g", "h"],
+        expected: ["a", "b", "c", "d", "e", "f", "g", "h", "avd", "fake"],
+      },
+      { backends: [], configured: [], expected: undefined },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({
+        extraDrivers: [android(row.backends)],
+        virtualTags: { android: [...row.configured] },
+      });
+      const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+
+      expect(
+        platforms.find((entry) => entry.platform === "android")?.virtualTags,
+        JSON.stringify(row),
+      ).toEqual(row.expected === undefined ? undefined : [...row.expected]);
     }
   });
 });
