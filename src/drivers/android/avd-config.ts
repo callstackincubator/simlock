@@ -16,6 +16,13 @@ const DURABLE_MARK_KEY = "simlock.mark";
 const HEADLESS_KEY = "simlock.headless";
 const GPU_KEY = "simlock.gpu";
 
+/** why: ADR 0120 §2: a source made before the record has the defaults of its time, a window and `gpu: auto`, whatever today's defaults are. */
+const LEGACY_GRAPHICS: Graphics = { headless: false, gpu: "auto" };
+
+export function sameGraphics(left: Graphics, right: Graphics): boolean {
+  return left.headless === right.headless && left.gpu === right.gpu;
+}
+
 /** why: the window and GPU mode an emulator was started under: what a snapshot saved under them needs again. */
 export interface Graphics {
   readonly headless: boolean;
@@ -27,8 +34,7 @@ export interface AvdConfigOptions {
   readonly adbTools: AdbTools;
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
-  readonly seedLaunchInputs: readonly string[];
-  /** why: `android.emulator.headless` and `gpu`, which a source made now records. */
+  /** why: `android.emulator.headless` and `gpu`, the graphics a source made now records and a seed is judged against. */
   readonly graphics: Graphics;
   /** why: `android.emulator.cores`; unset leaves the profile's own count. */
   readonly cores: number | undefined;
@@ -69,8 +75,8 @@ export class AvdConfig {
   }
 
   /** why: a source records the graphics it was made under in its own `config.ini`, so every copy of it carries them (ADR 0120 §1). */
-  async recordGraphics(folder: string): Promise<void> {
-    const { headless, gpu } = this.#options.graphics;
+  async recordGraphics(folder: string, graphics: Graphics = this.#options.graphics): Promise<void> {
+    const { headless, gpu } = graphics;
     await this.#mergeConfigIniLines(folder, { [HEADLESS_KEY]: String(headless), [GPU_KEY]: gpu });
   }
 
@@ -90,27 +96,71 @@ export class AvdConfig {
     await this.#mergeConfigIniLines(folder, { "hw.cpu.ncore": String(this.#options.cores) });
   }
 
+  get wantedGraphics(): Graphics {
+    return this.#options.graphics;
+  }
+
   /**
-   * why: What a seed's boot snapshot depends on. A mismatch against the hash stored with the seed
-   * makes it stale, so it is made again rather than copied into devices whose snapshot the
-   * emulator would refuse.
+   * why: What a source's boot snapshot depends on. A mismatch against the hash stored with the
+   * source makes it stale; the graphics it names are the ones the source records, always.
    */
   async currentConfigHash(
     folder: string,
     imageIdentity: string,
     kind: "seed" | "baseline",
-    knownEmulatorVersion?: string,
+    knownEmulatorVersion: string | undefined,
+    graphics: Graphics,
   ): Promise<string> {
     const [emulatorVersion, config] = await Promise.all([
       knownEmulatorVersion ?? this.#options.adbTools.emulatorVersion(),
       this.#avdConfig(folder),
     ]);
+    return this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy: false });
+  }
+
+  /**
+   * why: ADR 0120 §1 and §2: the graphics a source has. One that records them has those, when its
+   * hash still holds; one made before the record has the defaults of that time or the ones wanted
+   * now, whichever its hash was made under, and none when neither matches (it is stale).
+   */
+  async graphicsOf(
+    folder: string,
+    imageIdentity: string,
+    kind: "seed" | "baseline",
+    emulatorVersion: string,
+    storedHash: string,
+  ): Promise<Graphics | undefined> {
+    const [config, recorded] = await Promise.all([
+      this.#avdConfig(folder),
+      readRecordedGraphics(this.#options.filesystem, folder),
+    ]);
+    const hashed = (graphics: Graphics, legacy: boolean) =>
+      this.#hash({ config, emulatorVersion, graphics, imageIdentity, kind, legacy }) === storedHash;
+    if (recorded !== undefined) return hashed(recorded, false) ? recorded : undefined;
+    return [LEGACY_GRAPHICS, this.#options.graphics].find((graphics) => hashed(graphics, true));
+  }
+
+  #hash(input: {
+    readonly config: string;
+    readonly emulatorVersion: string;
+    readonly graphics: Graphics;
+    readonly imageIdentity: string;
+    readonly kind: "seed" | "baseline";
+    readonly legacy: boolean;
+  }): string {
+    const { graphics } = input;
+    const named =
+      input.legacy && sameGraphics(graphics, LEGACY_GRAPHICS)
+        ? []
+        : [`headless=${String(graphics.headless)}`, `gpu=${graphics.gpu}`];
+    const { cores } = this.#options;
     return stableHash([
-      imageIdentity,
-      emulatorVersion,
-      config,
-      ...this.#options.seedLaunchInputs,
-      ...(kind === "seed" ? this.#options.seedOnlyInputs : []),
+      input.imageIdentity,
+      input.emulatorVersion,
+      input.config,
+      ...named,
+      ...(cores === undefined ? [] : [`cores=${cores}`]),
+      ...(input.kind === "seed" ? this.#options.seedOnlyInputs : []),
     ]);
   }
 

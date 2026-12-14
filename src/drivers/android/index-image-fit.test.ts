@@ -508,6 +508,14 @@ describe("AndroidDriver image fit", () => {
           )
           .get() as { image_identity: string; emulator_version: string };
         const saved = await harness.filesystem.readFile(`${savedHome}/simlock.avd/config.ini`);
+        // why: a baseline of a version before the graphics record carries none.
+        await harness.filesystem.writeFileAtomic(
+          `${savedHome}/simlock.avd/config.ini`,
+          saved
+            .split("\n")
+            .filter((line) => !/^simlock\.(headless|gpu)=/.test(line))
+            .join("\n"),
+        );
         // why: the hash a driver before the flag stored, rebuilt here with the same FNV-1a over the same parts, because no public surface writes an old hash.
         let hash = 0x811c9dc5;
         for (const character of [

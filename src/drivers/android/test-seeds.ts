@@ -48,7 +48,6 @@ export function createPart(
     readonly hostAbi?: string;
     readonly ids?: readonly string[];
     readonly logger?: Logger;
-    readonly seedLaunchInputs?: readonly string[];
     readonly seedOnlyInputs?: readonly string[];
   },
 ) {
@@ -71,7 +70,6 @@ export function createPart(
     adbTools,
     filesystem,
     idGenerator,
-    seedLaunchInputs: options.seedLaunchInputs ?? [],
     graphics: {
       headless: options.emulator?.headless ?? false,
       gpu: options.emulator?.gpu ?? "auto",

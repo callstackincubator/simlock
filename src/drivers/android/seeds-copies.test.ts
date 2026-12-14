@@ -35,7 +35,7 @@ const copyHome = join(avdDirectory, "simlock_one");
 function reopened(
   harness: Awaited<ReturnType<typeof seedHarness>>,
   expectations: readonly ScriptedProcessExpectation[],
-  options: { readonly clock?: FakeClock; readonly seedLaunchInputs?: readonly string[] } = {},
+  options: { readonly clock?: FakeClock; readonly emulator?: AndroidEmulatorLaunchOptions } = {},
 ) {
   const runner = new EmulatorExitingRunner([...expectations]);
   const part = createPart(harness.filesystem, runner, {
@@ -254,7 +254,7 @@ describe("Seeds", () => {
         {
           emulatorVersion: original,
           reason: "android.emulator launch settings changed",
-          seedLaunchInputs: ["headless=true", "gpu=auto"],
+          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
         },
       ] as const;
 
@@ -267,7 +267,7 @@ describe("Seeds", () => {
         const changed = await reopened(
           harness,
           [processResult(binaries.emulator, ["-version"], stale.emulatorVersion)],
-          "seedLaunchInputs" in stale ? { seedLaunchInputs: stale.seedLaunchInputs } : {},
+          "emulator" in stale ? { emulator: stale.emulator } : {},
         );
         await expect(changed.seeds.listSources()).resolves.toMatchObject([
           { id: "seed_two", staleReason: stale.reason },
