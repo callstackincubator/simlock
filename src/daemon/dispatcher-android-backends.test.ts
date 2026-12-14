@@ -30,6 +30,7 @@ describe("Dispatcher: android backends", () => {
               },
       ),
       clock: new FakeClock(0),
+      images: [{ abi: "arm64-v8a", runtime: "34", tag: "google_apis" }],
       knownModels: ["Pixel 7"],
       modelClasses: { "Pixel 7": "phone" },
       platform: "android",
