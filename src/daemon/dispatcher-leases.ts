@@ -1,11 +1,11 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
-import { RuntimeMissingError, type DeviceRequest, type Platform } from "../driver-api/index.js";
+import { RuntimeMissingError, type DeviceRequest } from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
 import { DispatchError, principalAsRequester } from "../dispatch/index.js";
-import { requireCapabilities, unservedNames } from "./dispatcher-capabilities.js";
+import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
@@ -193,11 +193,4 @@ export class LeaseHandlers {
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({
     leases: leasesFor(this.options, session),
   });
-}
-
-/** why: ADR 0102 §5: the tags a virtual device of this platform carries: the configured ones, then the id of each running backend. */
-function virtualTagsOf(options: DispatcherOptions, platform: Platform): readonly string[] {
-  const configured = options.config[platform].virtualTags;
-  const ids = options.catalog.backends(platform).filter((id) => !configured.includes(id));
-  return [...configured, ...ids];
 }

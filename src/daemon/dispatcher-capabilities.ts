@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { Platform } from "../driver-api/index.js";
 import { unmetNames } from "../core/domain/index.js";
 import { capabilityReason, type capabilitySchema } from "../contract/index.js";
 import type { TimerHandle } from "../ports/clock/index.js";
@@ -82,4 +83,11 @@ export async function requireCapabilities(
   throw new DispatchError("CAPABILITY_MISSING", `This worker cannot serve ${missing.join(", ")}`, {
     capabilities: missing,
   });
+}
+
+/** why: ADR 0102 §5: the tags a virtual device of this platform carries: the configured ones, then the id of each running backend. */
+export function virtualTagsOf(options: DispatcherOptions, platform: Platform): readonly string[] {
+  const configured = options.config[platform].virtualTags;
+  const ids = options.catalog.backends(platform).filter((id) => !configured.includes(id));
+  return [...configured, ...ids];
 }
