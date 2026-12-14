@@ -217,13 +217,22 @@ class AndroidPlatformDriver implements Driver {
       : this.#listOwnersOf(component);
   }
 
-  /** why: unreadable is not gone: a removal reads only the backend that owns the component's id, and while Redroid is configured but its engine is down or unreadable, a `redroid-<level>` removal rejects naming the engine, at every call. An SDK image stays removable meanwhile. */
+  /** why: unreadable is not gone: a removal reads only the backend that owns the component's id. While Redroid is configured but its engine is down or unreadable, a `redroid-<level>` removal rejects with `BackendNotRunningError` at every call; while this worker does not run Redroid (not listed, or drained) it is the unknown-component refusal of `installComponent`, never an empty listing, which would read as "not installed". An SDK image stays removable meanwhile. */
   async #listOwnersOf(component: string) {
     if (!isRedroidComponent(component)) return this.#phones.listComponents();
     const redroid = this.#runningBackend("redroid")?.components;
-    if (redroid !== undefined) return this.#readRedroid(redroid);
+    if (redroid !== undefined) {
+      try {
+        return await this.#readRedroid(redroid);
+      } catch (error: unknown) {
+        if (error instanceof BackendRejectedError) {
+          throw new BackendNotRunningError("android", "redroid");
+        }
+        throw error;
+      }
+    }
     if (this.#redroidConfigured()) throw new BackendNotRunningError("android", "redroid");
-    return [];
+    throw unknownRedroidComponent(component);
   }
 
   /** why: a display listing (`partial`) keeps the SDK images and leaves out only the engine's, and says why; a listing that is not `partial` rejects while the engine cannot be read. */

@@ -820,7 +820,8 @@ export class DriverCrashError extends Error {
 
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
- * engine is down). It never reaches a caller: core and leasing treat it as a wait.
+ * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
+ * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
  */
 export class BackendNotRunningError extends Error {
   constructor(

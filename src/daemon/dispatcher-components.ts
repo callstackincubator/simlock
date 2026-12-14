@@ -7,7 +7,7 @@ import {
 } from "../core/errors/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
-import { ComponentInUseError } from "../driver-api/index.js";
+import { BackendNotRunningError, ComponentInUseError } from "../driver-api/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { describeEnrollmentError } from "./dispatcher-devices.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
@@ -157,6 +157,14 @@ export class ComponentHandlers {
           devices: error.devices,
           foreignDevices: error.foreignDevices,
         });
+      }
+      // why: the engine that holds the component is down, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the message the way back.
+      if (error instanceof BackendNotRunningError) {
+        throw new DispatchError(
+          "CAPABILITY_MISSING",
+          `The ${error.backend} engine is not running, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`,
+          { capabilities: [error.backend] },
+        );
       }
       throw error;
     }

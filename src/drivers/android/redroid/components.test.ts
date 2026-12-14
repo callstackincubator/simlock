@@ -5,7 +5,10 @@ import { ComponentInstaller, DriverCatalog } from "../../../core/index.js";
 import { ComponentInstallTimeoutError } from "../../../core/errors/index.js";
 import { SerializedDecision } from "../../../core/domain/index.js";
 import {
+  BackendNotRunningError,
   BackendRejectedError,
+  BadDeviceRequestError,
+  ComponentNotOwnedError,
   DiskSpaceGuard,
   type ComponentInstallProgress,
 } from "../../../driver-api/index.js";
@@ -201,39 +204,66 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
     }
     const request = { component: "redroid-34", platform: "android" } as const;
 
-    /** why: the engine answers no inspect, so its images are unreadable, while an SDK image 33 is installed. */
-    async function unreadableEngine() {
-      const clock = new FakeClock(1_000);
-      const runner = new ScriptedProcessRunner([
-        {
-          match: {
-            command: "docker",
-            args: [
-              "image",
-              "inspect",
-              `redroid/redroid:${TAGS[0]}`,
-              "--format",
-              "{{.Id}} {{.Size}}",
-            ],
-          },
-          result: {
-            code: 1,
-            stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
-            stdout: "",
-          },
+    type Engine =
+      | "running"
+      | "unreadable"
+      | "down"
+      | "never-answered"
+      | "not-listed"
+      | "drained-running"
+      | "drained-down";
+    const DOCKER_DOWN = {
+      code: 1,
+      stderr: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock\n",
+      stdout: "",
+    };
+    const inspectAll = (held: Readonly<Record<number, string>>): ScriptedProcessExpectation[] =>
+      TAGS.map((tag, index) => ({
+        match: {
+          command: "docker",
+          args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
         },
-      ]);
-      const supervisor = new BackendSupervisor({
-        clock,
-        onRejected: () => undefined,
-        starters: [{ id: "redroid", imageTags: false, start: async () => backendOver(runner) }],
+        ...(held[index] === undefined ? { result: ABSENT } : { stdoutLines: [held[index]] }),
+      }));
+    const REMOVE_IMAGE: ScriptedProcessExpectation = {
+      match: { command: "docker", args: ["image", "rm", IMAGE] },
+    };
+
+    /** why: the platform driver in one of the states a worker's Redroid can be in, with an SDK image 33 beside it, under a real installer whose registry holds a record of redroid-34's image id (or none). */
+    async function installerWith(
+      engine: Engine,
+      script: readonly ScriptedProcessExpectation[],
+      record = true,
+    ) {
+      const clock = new FakeClock(1_000);
+      const backend = backendOver(new ScriptedProcessRunner([...script]));
+      const starter = (drained: boolean) => ({
+        drained,
+        id: "redroid",
+        imageTags: false,
+        start: async () => {
+          if (engine === "down" || engine === "drained-down") {
+            throw new BackendRejectedError("engine-unreachable", "down");
+          }
+          return backend;
+        },
       });
-      await supervisor.start();
+      const supervised = ["unreadable", "down", "drained-running", "drained-down"].includes(engine);
+      const supervisor = supervised
+        ? new BackendSupervisor({
+            clock,
+            onRejected: () => undefined,
+            starters: [starter(engine.startsWith("drained"))],
+          })
+        : undefined;
+      await supervisor?.start();
       const driver = createAndroidPlatformDriver({
-        backends: [],
+        backends: engine === "running" ? [{ backend, id: "redroid" }] : [],
+        ...(engine === "never-answered" ? { notRunning: ["redroid"] } : {}),
         phones: new FakeDriver({ availableOsVersions: ["33"], clock, platform: "android" }),
-        supervisor,
+        ...(supervisor === undefined ? {} : { supervisor }),
       });
+      const deleted: string[] = [];
       const installer = new ComponentInstaller({
         clock,
         decisions: new SerializedDecision(),
@@ -242,17 +272,22 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         eventBus: new EventBus(clock),
         filesystem: new MemoryFilesystem(),
         registry: {
-          deleteComponent: () => Promise.resolve(),
+          deleteComponent: (_platform: string, version: string) => {
+            deleted.push(version);
+            return Promise.resolve();
+          },
           recordComponent: () => Promise.resolve(),
           snapshot: {
-            components: [
-              {
-                installedAt: 1_000,
-                platform: "android",
-                receipt: { imageId: "sha256:0a61" },
-                version: "redroid-34",
-              },
-            ],
+            components: record
+              ? [
+                  {
+                    installedAt: 1_000,
+                    platform: "android",
+                    receipt: { imageId: "sha256:0a61" },
+                    version: "redroid-34",
+                  },
+                ]
+              : [],
             devices: [],
             leases: [],
             virtualDevices: [],
@@ -260,26 +295,141 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         },
         timeoutMs,
       });
-      return { installer, supervisor };
+      return { deleted, installer, supervisor };
     }
+    const removal = (version = "redroid-34") =>
+      ({ platform: "android", requesterId: "tok_admin", version }) as const;
 
-    it("lists every SDK image and leaves out only the Redroid images while the engine cannot be read, and a removal of one still rejects with the engine's failure, never as not installed", async () => {
-      const listing = await unreadableEngine();
-      expect((await listing.installer.list("android")).map(({ version }) => version)).toEqual([
-        "33",
+    it("lists every SDK image and leaves out only the Redroid images while the engine cannot be read", async () => {
+      const { installer, supervisor } = await installerWith("unreadable", [
+        { match: inspectAll({})[0]!.match, result: DOCKER_DOWN },
       ]);
-      listing.supervisor.stop();
-
-      const removal = await unreadableEngine();
-      await expect(
-        removal.installer.remove({
-          platform: "android",
-          requesterId: "tok_admin",
-          version: "redroid-34",
-        }),
-      ).rejects.toBeInstanceOf(BackendRejectedError);
-      removal.supervisor.stop();
+      expect((await installer.list("android")).map(({ version }) => version)).toEqual(["33"]);
+      supervisor?.stop();
     });
+
+    /** why: unreadable is not gone: "not installed" is said only where the engine answered and the image is gone; where the worker does not run Redroid the id is unknown, and where the engine cannot be read the removal rejects naming it, at every call and as an error the operator gets a code for. */
+    it.each([
+      {
+        name: "listed, running and the recorded image held: the image is removed and its record deleted",
+        engine: "running",
+        script: [
+          ...inspectAll({ 2: "sha256:0a61 674553971" }),
+          ...inspectAll({ 2: "sha256:0a61 674553971" }),
+          REMOVE_IMAGE,
+          ...inspectAll({}),
+        ],
+        removed: true,
+      },
+      {
+        name: "listed, running and the image gone: not installed",
+        engine: "running",
+        script: inspectAll({}),
+        failure: ComponentNotOwnedError,
+        message: "No android redroid-34 is installed now, so there is nothing to remove",
+      },
+      {
+        name: "listed, running and another image under the tag: not the one Simlock installed",
+        engine: "running",
+        script: inspectAll({ 2: "sha256:ffff 1" }),
+        failure: ComponentNotOwnedError,
+        message: "installed now is not the one Simlock installed",
+      },
+      {
+        name: "engine unreadable: the removal rejects naming the engine, now and at the next call",
+        engine: "unreadable",
+        script: [{ match: inspectAll({})[0]!.match, result: DOCKER_DOWN }],
+        failure: BackendNotRunningError,
+        message: "The redroid backend of android is not running",
+        again: true,
+      },
+      {
+        name: "engine down at a check: the removal rejects naming the engine",
+        engine: "down",
+        script: [],
+        failure: BackendNotRunningError,
+        message: "The redroid backend of android is not running",
+      },
+      {
+        name: "engine that never answered: the removal rejects naming the engine",
+        engine: "never-answered",
+        script: [],
+        failure: BackendNotRunningError,
+        message: "The redroid backend of android is not running",
+      },
+      {
+        name: "not listed: unknown component, the engine never asked",
+        engine: "not-listed",
+        script: [],
+        failure: BadDeviceRequestError,
+        message:
+          "Unknown component redroid-34; known: redroid-31, redroid-33, redroid-34, redroid-35",
+      },
+      {
+        name: "drained and running: unknown component, the engine never asked",
+        engine: "drained-running",
+        script: [],
+        failure: BadDeviceRequestError,
+        message:
+          "Unknown component redroid-34; known: redroid-31, redroid-33, redroid-34, redroid-35",
+      },
+      {
+        name: "drained and down: unknown component",
+        engine: "drained-down",
+        script: [],
+        failure: BadDeviceRequestError,
+        message:
+          "Unknown component redroid-34; known: redroid-31, redroid-33, redroid-34, redroid-35",
+      },
+      {
+        name: "no record of the install: not owned, the engine never asked",
+        engine: "running",
+        script: [],
+        record: false,
+        failure: ComponentNotOwnedError,
+        message: "Simlock has no record of installing android redroid-34",
+      },
+      {
+        name: "a level simlock has no image of: not owned, the engine never asked",
+        engine: "running",
+        script: [],
+        version: "redroid-99",
+        failure: ComponentNotOwnedError,
+        message: "Simlock has no record of installing android redroid-99",
+      },
+    ] as {
+      name: string;
+      engine: Engine;
+      script: ScriptedProcessExpectation[];
+      record?: boolean;
+      version?: string;
+      removed?: true;
+      failure?: new (...args: never[]) => Error;
+      message?: string;
+      again?: true;
+    }[])(
+      "removes redroid-34 through the installer, $name",
+      async ({ again, engine, failure, message, record, removed, script, version }) => {
+        const { deleted, installer, supervisor } = await installerWith(engine, script, record);
+        if (removed === true) {
+          await expect(installer.remove(removal(version))).resolves.toMatchObject({
+            outcome: "removed",
+          });
+          expect(deleted).toEqual(["redroid-34"]);
+        } else {
+          const error = await installer.remove(removal(version)).catch((caught: unknown) => caught);
+          expect(error).toBeInstanceOf(failure);
+          expect(error).toMatchObject({
+            message: expect.stringContaining(message ?? "") as unknown,
+          });
+          if (again === true) {
+            await expect(installer.remove(removal(version))).rejects.toBeInstanceOf(failure);
+          }
+          expect(deleted).toEqual([]);
+        }
+        supervisor?.stop();
+      },
+    );
 
     it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {
       const joined = new ScriptedProcessRunner([

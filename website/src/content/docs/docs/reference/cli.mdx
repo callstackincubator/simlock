@@ -749,7 +749,7 @@ Remove a runtime or system image that Simlock installed. Needs the admin role.
 | `--dry-run` | Report what would be removed, without removing it or asking. | Off |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
 
-Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
+Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). While the engine of a Redroid image (`android redroid-34`) is not running, or cannot be read, the removal fails with `CAPABILITY_MISSING` naming `redroid`: start the engine and run it again. A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock baseline
 

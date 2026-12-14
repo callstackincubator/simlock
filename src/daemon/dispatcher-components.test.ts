@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
-import { RuntimeMissingError } from "../driver-api/index.js";
+import { BackendNotRunningError, RuntimeMissingError } from "../driver-api/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
@@ -735,6 +735,25 @@ describe("Dispatcher: component.remove", () => {
 
     expect(classifyError(error)).toBe("COMPONENT_NOT_OWNED");
     expect(driverCalls(driver, "removeComponent")).toBe(0);
+  });
+
+  it("answers a removal that meets a Redroid engine that is not running as CAPABILITY_MISSING naming redroid and what to do, never INTERNAL", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    vi.spyOn(components, "remove").mockRejectedValue(
+      new BackendNotRunningError("android", "redroid"),
+    );
+
+    const error = await dispatcher
+      .dispatch("component.remove", { platform: "android", version: "redroid-34" }, admin())
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DispatchError);
+    expect(error).toMatchObject({
+      code: "CAPABILITY_MISSING",
+      details: { capabilities: ["redroid"] },
+      message: expect.stringMatching(/redroid.*not running.*start.*again/is) as unknown,
+    });
+    expect(classifyError(error)).toBe("CAPABILITY_MISSING");
   });
 
   it("refuses a component a leased device uses with COMPONENT_IN_USE, carrying both counts as details", async () => {
