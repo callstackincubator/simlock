@@ -11,7 +11,7 @@ Containment:
 - The gate (`ownership.ts`): before any `emu kill`, `adb emu avd path` must name this device's own AVD folder. It is asked every time, never cached; unreachable, timed out or another path sends nothing.
 - Every `adb`, `emulator` and `avdmanager` call carries `ANDROID_AVD_HOME` (the root; a seed's or settle's folder while it is made; a copy's at its boot) and `ANDROID_ADB_SERVER_PORT`. Without them a call reaches the user's AVD home and the shared adb server.
 - The user's AVD home and devices.xml are only read, except `destroyLegacy` for an AVD the registry names (safety rule 1).
-- A stored port is not trusted after a restart (#52). A `destroy` after a restart stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, and another path is left alone. With no process handle the folder is deleted only once adb lists no serial and the `qemu-system` pids recorded before `emu kill` are gone (a process table that cannot be read counts as running; 180 s, then refused, and a retry waits for the same pids). Never killed by pid (#2359).
+- A stored port is not trusted after a restart (#52). A `destroy` after a restart stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, and another path is left alone.
 - `listManaged` never lists `<root>/sources/`: a seed is never a device.
 
 Simlock's adb server:
