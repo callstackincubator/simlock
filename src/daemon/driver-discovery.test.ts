@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
 import { androidDriverConfig } from "../drivers/android/index.js";
-import { binaries, installedImage } from "../drivers/android/testing.js";
+import {
+  binaries,
+  installedImage,
+  memoryAndroidSourceDatabase,
+} from "../drivers/android/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
@@ -741,7 +745,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     > = {},
   ) {
     return discoverDrivers({
-      database: await memorySourceDatabase(),
+      database: await memoryAndroidSourceDatabase(),
       clock: new FakeClock(),
       driversConfig: {},
       eventBus: new EventBus(new FakeClock()),
