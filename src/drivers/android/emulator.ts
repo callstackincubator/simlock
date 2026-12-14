@@ -247,7 +247,7 @@ export class Emulator {
     try {
       return readRendererLog(await this.#options.filesystem.readFile(this.#logPath(data)));
     } catch {
-      return { adapter: undefined, glesMode: undefined };
+      return { adapters: [], glesMode: undefined };
     }
   }
 
@@ -453,8 +453,10 @@ export class Emulator {
 
     // why: an emulator that exits before it boots never will; waiting out the boot timeout for it hides the reason it left in its log.
     let waiting = true;
+    let exitResult: ProcessResult | undefined;
     const exited = handle.wait().then(async (result): Promise<never> => {
       if (!waiting) return new Promise<never>(() => undefined);
+      exitResult = result;
       throw await this.#exitedBeforeBoot(data, logPath, result);
     });
     exited.catch(() => undefined);
@@ -464,12 +466,17 @@ export class Emulator {
       await Promise.race([readiness, exited]);
     } catch (error: unknown) {
       waiting = false;
+      // why: an emulator that dies after `boot_completed` fails an adb probe before its exit is read; the probe's error is a symptom, and the exit is the cause a caller acts on.
+      const cause =
+        exitResult !== undefined && !(error instanceof EmulatorExitedError)
+          ? await this.#exitedBeforeBoot(data, logPath, exitResult)
+          : error;
       handle.kill("SIGKILL");
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
       if (signal?.aborted === true) throw signal.reason;
-      throw await this.#withLogTail(error, data, logPath);
+      throw await this.#withLogTail(cause, data, logPath);
     }
     waiting = false;
 

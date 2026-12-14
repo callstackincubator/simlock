@@ -15,6 +15,8 @@ const SOFTWARE_ADAPTERS = [
   "softpipe",
   "microsoft basic render",
 ];
+/** why: the emulator's own line when another process holds its console port; that exit says nothing of the GPU. */
+const PORT_HELD = /already (used|in use)|address in use|could not bind|failed to bind/i;
 const TRANSLATOR_PREFIX = "Android Emulator OpenGL ES Translator (";
 
 /** why: ADR 0120 §5: the answer of a host GPU check, as `doctor` and the daemon log name it. */
@@ -27,9 +29,9 @@ export interface HostGpuCheckedDiagnostic {
   readonly output?: readonly string[];
 }
 
-/** why: the two lines of the emulator's log the trial reads (I3): the renderer it selected for GLES, and the adapter it named. */
+/** why: what the trial reads of the emulator's log (I3): the renderer it last selected for GLES, and every adapter it named, in order. */
 export interface RendererLog {
-  readonly adapter: string | undefined;
+  readonly adapters: readonly string[];
   readonly glesMode: string | undefined;
 }
 
@@ -44,35 +46,34 @@ function hostGpuVersionKey(version: string): string {
   return (buildId < 0 ? firstLine : firstLine.slice(0, buildId)).slice(0, VERSION_KEY_MAX_LENGTH);
 }
 
-/** why: I3: what the emulator's log says of its renderer; the last `gles_mode_selected` and the last adapter line count, the vendor line before the adapter's is skipped. */
+/** why: I3: what the emulator's log says of its renderer; the last `gles_mode_selected` and every adapter line count, the vendor line before the adapter's is skipped. */
 export function readRendererLog(log: string): RendererLog {
   const modes = [...log.matchAll(/gles_mode_selected:(\S+)/g)];
   const adapters = [...log.matchAll(/^.*?Graphics Adapter (?!Vendor )(.+)$/gm)];
-  const adapter = adapters.at(-1)?.[1]?.trim();
   return {
-    adapter:
-      adapter === undefined
-        ? undefined
-        : adapter.startsWith(TRANSLATOR_PREFIX) && adapter.endsWith(")")
-          ? adapter.slice(TRANSLATOR_PREFIX.length, -1)
-          : adapter,
+    adapters: adapters.map(([, name = ""]) => {
+      const adapter = name.trim();
+      return adapter.startsWith(TRANSLATOR_PREFIX) && adapter.endsWith(")")
+        ? adapter.slice(TRANSLATOR_PREFIX.length, -1)
+        : adapter;
+    }),
     glesMode: modes.at(-1)?.[1],
   };
 }
 
-/** why: ADR 0120 §5: the host GPU is usable when the boot is ready, the log says the host was selected for GLES and no adapter it names is a software renderer. */
+/** why: ADR 0120 §5: the host GPU is usable when the boot is ready, the log says the host was selected for GLES and none of the adapters it names is a software renderer. */
 export function judgeRendererLog(log: RendererLog): HostGpuVerdict {
-  const { adapter, glesMode } = log;
+  const { adapters, glesMode } = log;
   if (glesMode === undefined)
     return { reason: "the emulator's log names no renderer", usable: false };
   if (glesMode !== "host") return { reason: `the emulator chose ${glesMode}`, usable: false };
-  if (
-    adapter !== undefined &&
-    SOFTWARE_ADAPTERS.some((name) => adapter.toLowerCase().includes(name))
-  ) {
-    return { reason: `the emulator drew with ${adapter}`, usable: false };
+  const software = adapters.find((adapter) =>
+    SOFTWARE_ADAPTERS.some((name) => adapter.toLowerCase().includes(name)),
+  );
+  if (software !== undefined) {
+    return { reason: `the emulator drew with ${software}`, usable: false };
   }
-  return { detail: adapter ?? "host", usable: true };
+  return { detail: adapters.at(-1) ?? "host", usable: true };
 }
 
 /** why: ADR 0120 §5: the first boot of a trial that says the host GPU does not work; the make is made again under `auto`. */
@@ -94,6 +95,7 @@ export function refusalOfFirstBoot(
   const ending = (lines: readonly string[]) =>
     `its log ends: ${lines.at(-1) ?? "(the emulator's log could not be read)"}`;
   if (error instanceof EmulatorExitedError) {
+    if (error.logLines.some((line) => PORT_HELD.test(line))) return undefined;
     return new HostGpuRefused(
       cutDetail(
         `the emulator exited (${error.termination}) before it booted; ${ending(error.logLines)}`,
@@ -168,9 +170,18 @@ export class HostGpu {
     return (await this.wanted()) ?? { headless: this.headless, gpu: "auto" };
   }
 
-  /** why: the answer is kept and the check is announced, once per check. */
-  async record(usable: boolean, detail: string, output: readonly string[] = []): Promise<void> {
-    const emulatorVersion = hostGpuVersionKey(await this.#options.emulatorVersion());
+  /** why: the version a trial is keyed by, read before its boot, so an emulator upgraded while it runs keeps the answer under the version that was tried. */
+  async versionKey(): Promise<string> {
+    return hostGpuVersionKey(await this.#options.emulatorVersion());
+  }
+
+  /** why: the answer is kept and the check is announced, once per check, under the version key read before the trial. */
+  record(
+    emulatorVersion: string,
+    usable: boolean,
+    detail: string,
+    output: readonly string[] = [],
+  ): void {
     const kept = cutDetail(detail);
     this.#options.table.insert({
       checkedAt: this.#options.clock.now(),

@@ -31,7 +31,7 @@ import { emulatorHelpListing, writeSeedFiles } from "./test-seed-harness.js";
  */
 /** why: what one `emulator -avd` launch does: the text its log file holds, and whether it boots (the default), exits at once or never gets ready. */
 export interface LaunchBehaviour {
-  readonly ends?: "boots" | "exits" | "hangs";
+  readonly ends?: "boots" | "dies" | "exits" | "hangs";
   readonly log?: string;
 }
 
@@ -40,6 +40,8 @@ export class EmulatorHost {
   readonly #listening = new Map<number, string>();
   readonly #exits = new Map<number, () => void>();
   readonly #pids = new Map<number, number>();
+  /** why: the console ports whose emulator exits when its boot animation is first asked, after its boot properties passed. */
+  readonly #dying = new Set<number>();
   /** why: the `logcat` listeners a driver has open; a default network that comes up is announced to each. */
   readonly #logcats = new Set<(line: string) => void>();
   #nextPid = 1;
@@ -53,6 +55,8 @@ export class EmulatorHost {
   launchBehaviour: (args: readonly string[]) => LaunchBehaviour = () => ({});
   /** why: the first line `emulator -version` prints. */
   version = "Android emulator version 36.1.9";
+  /** why: `emulator -version` exits 1 with this error; `undefined` leaves it answering. */
+  versionError: string | undefined;
   /** why: the folder `emu avd path` answers in place of the running emulator's own; `undefined` leaves the emulator's own. */
   avdPathAnswer: string | undefined;
   /** why: the error `avdmanager create` prints and exits 1 with; `undefined` leaves it working. */
@@ -173,6 +177,10 @@ export class EmulatorHost {
       return { code: 1, stderr: `adb: device '${args[1]}' not found`, stdout: "" };
     }
     const rest = args.slice(2).join(" ");
+    if (rest === "shell getprop init.svc.bootanim" && this.#dying.delete(port)) {
+      this.#exit(port);
+      return { code: 1, stderr: `error: device '${args[1]}' offline`, stdout: "" };
+    }
     if (rest === "emu kill" || rest === "shell reboot -p") {
       this.#exit(port);
       return ok("OK: killing emulator, bye bye\n");
@@ -217,15 +225,31 @@ export class EmulatorHost {
     const exited = new Promise<ProcessResult>((resolve) => {
       exit = resolve;
     });
-    const { ends, written } = this.#launched(args, options);
-    const bound = ends === "boots" && !this.#listening.has(port);
+    const launched = this.#launched(args, options);
+    const { ends } = launched;
+    let { written } = launched;
+    const bound = (ends === "boots" || ends === "dies") && !this.#listening.has(port);
+    if (bound && ends === "dies") this.#dying.add(port);
     const pid = this.#nextPid++;
     if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
     if (bound) {
       this.#listening.set(port, avdName);
       this.#pids.set(port, pid);
       this.#exits.set(port, () => exit({ code: 0, stderr: "", stdout: "" }));
-    } else if (ends === "boots") {
+    } else if (ends === "boots" || ends === "dies") {
+      // why: the real emulator prints the refusal to its own log, which a failed boot quotes.
+      if (typeof options?.stdio === "object") {
+        const { file } = options.stdio;
+        written = written.then(
+          async () =>
+            await this.filesystem.writeFileInPlace(
+              file,
+              `emulator: console port ${port} is already used\n`,
+              { mode: 0o600 },
+            ),
+        );
+        this.#logWrites.push(written);
+      }
       exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
     }
     return {
@@ -261,7 +285,11 @@ export class EmulatorHost {
 
   /** why: the two read-only `emulator` calls the fake answers; any other is unexpected. */
   #emulatorQuery(args: readonly string[]): ProcessResult | undefined {
-    if (args[0] === "-version") return ok(this.version);
+    if (args[0] === "-version") {
+      return this.versionError === undefined
+        ? ok(this.version)
+        : { code: 1, stderr: this.versionError, stdout: "" };
+    }
     if (args[0] === "-help") return ok(emulatorHelpListing);
     return undefined;
   }

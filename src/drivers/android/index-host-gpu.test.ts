@@ -116,12 +116,7 @@ describe("a worker on host-if-usable with no answer", () => {
       { detail: "host", log: hostLog, version: plainVersion },
       {
         detail: "Apple M3 Pro",
-        log: trialLog(
-          "emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle",
-          translator("llvmpipe (LLVM 15.0.7, 256 bits)"),
-          hostMode,
-          translator("Apple M3 Pro"),
-        ),
+        log: trialLog(hostMode, translator("Apple M2"), translator("Apple M3 Pro")),
         version: plainVersion,
       },
       {
@@ -227,6 +222,26 @@ describe("a worker on host-if-usable with no answer, on a host whose GPU does no
         },
       }),
     ),
+    {
+      // why: I3: a software adapter named before the host was selected still says the emulator drew with it.
+      name: "a software adapter is named before the host is selected",
+      reason: "the emulator drew with llvmpipe (LLVM 15.0.7, 256 bits)",
+      trial: {
+        log: trialLog(
+          "vulkan_mode_selected:lavapipe gles_mode_selected:swangle",
+          "Graphics Adapter Android Emulator OpenGL ES Translator (llvmpipe (LLVM 15.0.7, 256 bits))",
+          "vulkan_mode_selected:host gles_mode_selected:host",
+          "Graphics Adapter Android Emulator OpenGL ES Translator (Apple M3 Pro)",
+        ),
+      },
+    },
+    {
+      // why: the emulator can die after its boot properties passed, before the make saw it ready; the exit is the first boot's, not the adb probe's.
+      name: "the first boot's emulator dies after its boot properties pass",
+      output: ["emulator: starting", "last words"],
+      reason: "the emulator exited (code 0) before it booted; its log ends: last words",
+      trial: { ends: "dies", log: trialLog("emulator: starting", "last words") },
+    },
     {
       name: "the log names no renderer",
       reason: "the emulator's log names no renderer",
@@ -337,6 +352,19 @@ describe("a seed make on host-if-usable that fails for a reason that is not the 
     expect(elsewhere.checks()).toEqual([]);
     expect(elsewhere.seedRows()).toEqual([]);
 
+    const held = await hostGpuWorld();
+    held.host.launchBehaviour = (args) =>
+      gpuOf(args) === "host"
+        ? { ends: "exits", log: trialLog("emulator: console port 5554 is already used") }
+        : {};
+    const heldFailed = await outcome(held.driver.provision(await held.specOf("34")));
+
+    expect(heldFailed).toBeInstanceOf(DriverCrashError);
+    expect((heldFailed as Error).message).toContain("console port 5554 is already used");
+    expect(held.launches().map(gpuOf)).toEqual(["host"]);
+    expect(held.checks()).toEqual([]);
+    expect(held.seedRows()).toEqual([]);
+
     const creating = await hostGpuWorld();
     creating.host.avdmanagerCreateError = "avdmanager: no space left on device";
     const creatingFailed = await outcome(creating.driver.provision(await creating.specOf("34")));
@@ -413,6 +441,23 @@ describe("a worker on host-if-usable whose answer was found under another emulat
     expect(await makeUnder({ headless: false })).toEqual({ checks: 3, gpus: ["host", "host"] });
     expect(await makeUnder({ gpu: "auto" })).toEqual({ checks: 3, gpus: [undefined, undefined] });
     expect(await makeUnder({ gpu: "host" })).toEqual({ checks: 3, gpus: ["host", "host"] });
+  });
+
+  it("keeps the answer under the version the trial began with when the emulator is upgraded while the trial runs", async () => {
+    const world = await hostGpuWorld();
+    const upgrades: Promise<void>[] = [];
+    world.host.launchBehaviour = () => {
+      world.host.version = "Android emulator version 36.5.11.0";
+      upgrades.push(world.filesystem.writeFileAtomic(binaries.emulator, "an upgraded launcher"));
+      return { log: appleLog };
+    };
+
+    await world.driver.provision(await world.specOf("34"));
+    await Promise.all(upgrades);
+
+    expect(world.checks().map(({ emulatorVersion }) => emulatorVersion)).toEqual([
+      "Android emulator version 36.1.9",
+    ]);
   });
 });
 
@@ -584,6 +629,14 @@ describe("simlock doctor on a worker with a host GPU answer", () => {
     world.host.launchBehaviour = () => ({ log: appleLog });
     await (await reopened()).provision(await world.specOf("34"));
     expect(await hostAdvisories(await reopened())).toEqual([]);
+
+    const unreadable = await hostGpuWorld();
+    await unreadable.driver.provision(await unreadable.specOf("34"));
+    unreadable.host.versionError = "emulator: crashed";
+
+    expect(await (await unreadable.start(["u1"], {})).advisories()).not.toContainEqual(
+      expect.objectContaining({ code: advisoryCode }),
+    );
 
     const usable = await hostGpuWorld();
     usable.host.launchBehaviour = () => ({ log: appleLog });

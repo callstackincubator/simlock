@@ -814,7 +814,8 @@ export class AndroidDriver implements Driver {
 
   // why: ADR 0120 §5: a worker whose host GPU check failed draws on the CPU, and says so with the reason the check kept.
   async #hostGpuAdvisories(): Promise<readonly DriverAdvisory[]> {
-    const answer = await this.#hostGpu.notUsable();
+    // why: a version that cannot be read is no reason to drop the other advisories `doctor` lists; the warning waits for a read that works.
+    const answer = await this.#hostGpu.notUsable().catch(() => undefined);
     if (answer === undefined) return [];
     return [
       {

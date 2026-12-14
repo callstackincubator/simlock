@@ -104,7 +104,7 @@ function savedKindOf(config: string):
 /** why: ADR 0120 §5: what a make does around its first boot: `failed` turns a boot that ended badly into the make's refusal, `ready` runs once that boot is ready. */
 interface FirstBoot {
   readonly failed?: (error: unknown) => Error | undefined;
-  readonly ready: (booted: AndroidDriverData) => Promise<void>;
+  readonly ready: (booted: AndroidDriverData) => Promise<void> | void;
 }
 
 interface SeedMakeRequest {
@@ -1000,7 +1000,8 @@ export class Seeds {
   /**
    * why: A seed is the source every Android device of one kind is copied from: made once, booted
    * twice (the second boot starts from a disk that was powered off cleanly), saved as one boot
-   * snapshot, and never booted again (ADR 0061 §1). Its row is written `making` before any
+   * snapshot, and never booted again (ADR 0061 §1). A first boot that is the host GPU trial and
+   * fails makes the seed again under `auto`, which boots twice more (ADR 0120 §5). Its row is written `making` before any
    * folder exists, so a crash leaves a row that names the folder to clean.
    */
   async #makeSeed(request: SeedMakeRequest): Promise<SeedRecord> {
@@ -1008,6 +1009,7 @@ export class Seeds {
     if (wanted !== undefined) return await this.#makeSeedUnder(request, wanted);
     // why: ADR 0120 §5: with no answer yet, the seed's first boot is the trial, under `host`; a make whose trial says the GPU does not work is made again under `auto`, and "not usable" is recorded once that boot is ready.
     const { headless } = this.#hostGpu;
+    const version = await this.#hostGpu.versionKey();
     let refused: HostGpuRefused;
     try {
       return await this.#makeSeedUnder(
@@ -1018,7 +1020,7 @@ export class Seeds {
           ready: async (booted) => {
             const verdict = judgeRendererLog(await this.#emulator.rendererLog(booted));
             if (!verdict.usable) throw new HostGpuRefused(verdict.reason, []);
-            await this.#hostGpu.record(true, verdict.detail);
+            this.#hostGpu.record(version, true, verdict.detail);
           },
         },
       );
@@ -1030,7 +1032,7 @@ export class Seeds {
       request,
       { headless, gpu: "auto" },
       {
-        ready: async () => await this.#hostGpu.record(false, refused.reason, refused.output),
+        ready: () => this.#hostGpu.record(version, false, refused.reason, refused.output),
       },
     );
   }
