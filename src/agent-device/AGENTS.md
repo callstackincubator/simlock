@@ -34,6 +34,7 @@ Front:
 - The front serves only the `agent` role.
 - `checkRequest` runs first: no platform but iOS and Android, no device selector but the leased one, no device set or allowlist, `install` only from an upload, `devices` alone, forwarded without `requestProgress`.
 - A `devices` answer is cut to the token's leases.
+- A `GET /health` reply loses `lease-admission` from `capabilities` and `upstream.capabilities`: a client that sees it sends no heartbeat before a command, and the heartbeat's reply is where a lease is restored or ended (ADR 0071).
 - An `open` reply loses its four worker-path keys.
 - The host overwrites the client's tenant. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal's. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call naming a lease the token does not hold is refused 403.
 - A heartbeat is forwarded with `ttlMs` raised to `agentDeviceLeaseMaxTtlMs`, then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time; a failed re-allocate is retryable and keeps the lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and one simlock no longer holds release the simlock lease: "ended by simlock".

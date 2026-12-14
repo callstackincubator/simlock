@@ -501,7 +501,19 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const tenantHeader = request.headers.get("x-agent-device-tenant") ?? undefined;
     if (url.pathname === "/health") {
       this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
-      return Response.json({ ok: true, rpcProtocolVersion: 3, service: "agent-device-daemon" });
+      return Response.json({
+        capabilities: [
+          "script-artifacts",
+          "checked-rpc",
+          "lease-admission",
+          "android-dp-coordinates",
+          "session-lease-id",
+        ],
+        instanceId: "ad-instance-1",
+        ok: true,
+        rpcProtocolVersion: 3,
+        service: "agent-device-daemon",
+      });
     }
     if (url.pathname === "/upload/preflight") {
       this.preflightHeaders.push(Object.fromEntries(request.headers));
