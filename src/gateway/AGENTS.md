@@ -11,7 +11,7 @@ Trust in a worker:
 
 - A worker must not crash, stall or corrupt its gateway: a bad reply fails that call, every view read is bounded, a link whose refreshes keep timing out is closed.
 - Only `WorkerLink` republishes onto the bus, live or caught up, adding `workerId` and keeping the worker's event id, name and timestamp.
-- On connect, `events.replay` is paged back to the worker's cursor (newest relayed event: `state.db`, else history) and republished oldest first; live pushes and a refresh wait. No cursor, none.
+- On connect, `events.replay` is paged back to the worker's cursor (newest relayed event: `state.db`, else history) and republished oldest first; live pushes wait, and a refresh asked while it pages reads nothing (the refresh after the catch-up reads the worker). A refresh asked while it republishes waits. No cursor, none.
 - A worker event named like one only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`), nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped; any other name is forwarded, known here or not.
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.

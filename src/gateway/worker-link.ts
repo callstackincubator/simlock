@@ -134,8 +134,12 @@ export class WorkerLink {
   #held: RelayedEnvelope[] | undefined;
   /** why: ADR 0109 §3: set when the held pushes passed `HELD_PUSH_LIMIT` and the hold ended early, so the catch-up in flight republishes nothing more. */
   #holdOverflowed = false;
-  /** why: ADR 0109 §3: open while a catch-up runs; a refresh asked meanwhile waits for it, so a snapshot never reads a lease the catch-up is about to end. */
+  /** why: ADR 0109 §3: open while a catch-up runs; a refresh asked once it republishes waits for it, so a snapshot never reads a lease the catch-up is about to end. */
   #catchUpGate: Promise<void> | undefined;
+  /** why: ADR 0109 §3, §7: true while a catch-up still pages the worker's history, which can take minutes; a refresh asked meanwhile reads nothing, so one slow worker never holds up a caller (the tick of every worker, a dispatch), and the refresh that follows the catch-up reads the worker in full. */
+  #catchUpPaging = false;
+  /** why: ADR 0109 §3: the ids the catch-up has republished so far, so held pushes released by an overflow between two batches skip them. */
+  #republished = new Set<string>();
   #refreshing = false;
   #queuedRefresh: QueuedRefresh | undefined;
   /** why: P1/C-1: consecutive `status.get` timeouts, reset to 0 the instant any `status.get` answers
@@ -263,7 +267,7 @@ export class WorkerLink {
       else {
         // why: ADR 0109 §3: a worker that keeps pushing and never answers must not grow this list without bound; past the limit the hold ends and every push goes out in arrival order.
         this.#holdOverflowed = true;
-        this.#releaseHeld(new Set());
+        this.#releaseHeld();
         if (!this.#superseded()) this.#onWorkerEvent(push.event);
       }
     });
@@ -302,7 +306,7 @@ export class WorkerLink {
           workerId: this.workerId,
           message: errorMessage(error),
         });
-        this.#releaseHeld(new Set());
+        this.#releaseHeld();
       }
     }
     if (subscribed) await this.#catchUpAndRelease(client);
@@ -315,15 +319,20 @@ export class WorkerLink {
     this.#catchUpGate = new Promise<void>((resolve) => {
       open = resolve;
     });
+    this.#catchUpPaging = true;
+    this.#republished = new Set();
     try {
-      this.#releaseHeld(await this.#catchUp(client));
+      await this.#catchUp(client);
+      this.#releaseHeld();
     } finally {
+      this.#catchUpPaging = false;
       this.#catchUpGate = undefined;
       open();
     }
   }
 
-  #releaseHeld(caughtUp: ReadonlySet<string>): void {
+  #releaseHeld(): void {
+    const caughtUp = this.#republished;
     const held = this.#held ?? [];
     this.#held = undefined;
     if (this.#superseded()) return;
@@ -337,21 +346,24 @@ export class WorkerLink {
    * from the worker's own history, back to the newest one this gateway relayed from it, and
    * republished oldest first through the same relay as a live event.
    */
-  async #catchUp(client: GatewayWorkerClient): Promise<ReadonlySet<string>> {
+  async #catchUp(client: GatewayWorkerClient): Promise<void> {
     const cursor = await this.options.relayCursors?.read(this.workerId);
-    if (cursor === undefined) return new Set();
+    if (cursor === undefined) return;
     const { caughtUp, gap } = await this.#pageBack(client, cursor);
-    if (this.#superseded()) return new Set();
-    if (this.#holdOverflowed) return this.#stopForOverflow([]);
+    this.#catchUpPaging = false;
+    if (this.#superseded()) return;
+    if (this.#holdOverflowed) return this.#stopForOverflow();
     for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
       // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
       if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
-      if (this.#superseded()) return new Set();
-      if (this.#holdOverflowed) return this.#stopForOverflow(caughtUp.slice(0, from));
-      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
+      if (this.#superseded()) return;
+      if (this.#holdOverflowed) return this.#stopForOverflow();
+      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) {
+        this.#relay(envelope);
+        this.#republished.add(envelope.id);
+      }
     }
     this.#logCatchUp(caughtUp.length, gap);
-    return new Set(caughtUp.map((envelope) => envelope.id));
   }
 
   /** why: a catch-up ends without paging or republishing more once its link is gone or its hold ended early. */
@@ -360,12 +372,11 @@ export class WorkerLink {
   }
 
   /** why: the hold ended early, so the pushes already went out; the catch-up stops where it is and says it left a gap. */
-  #stopForOverflow(republished: readonly RelayedEnvelope[]): ReadonlySet<string> {
-    this.#logCatchUp(republished.length, {
+  #stopForOverflow(): void {
+    this.#logCatchUp(this.#republished.size, {
       reason: "failed",
       failure: new Error(HELD_PUSH_LIMIT_MESSAGE),
     });
-    return new Set(republished.map((envelope) => envelope.id));
   }
 
   /** why: pages the worker's history newest first until a page holds the cursor, and answers what came after it, oldest first, with why it stopped early when it did. */
@@ -432,6 +443,7 @@ export class WorkerLink {
    * queued follow-up waits for that follow-up, not for the one already in flight. Never rejects.
    */
   async refresh(options: RefreshOptions = {}): Promise<void> {
+    if (this.#catchUpPaging) return;
     if (this.#catchUpGate !== undefined) await this.#catchUpGate;
     const client = this.#client;
     if (client === undefined || this.#closed) return;

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { EventEnvelope } from "../bus/index.js";
 import { SimlockError } from "../admin/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { memoryRelayCursors } from "./index.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { GatewayOwnerRoutedFacts, type OwnerRoutedFact } from "./owner-routed-facts.js";
@@ -50,6 +51,10 @@ async function connectWithHeldPushes(options: {
   readonly logger?: RecordingLogger;
   readonly log: readonly EventEnvelope[];
   readonly pushes: readonly EventEnvelope[];
+  /** why: pushes sent between the first and second republish batch, once evt_2 is on the bus. */
+  readonly betweenBatches?: readonly EventEnvelope[];
+  /** why: the catch-up ends with the overflow warning, which the test waits for. */
+  readonly overflows?: boolean;
 }) {
   const inner = memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } });
   let openCursor!: () => void;
@@ -78,13 +83,21 @@ async function connectWithHeldPushes(options: {
     expect(worker.replayRequests).toEqual([]);
   }
   for (const push of options.pushes) worker.pushEvent(push);
+  const between = options.betweenBatches;
+  if (between !== undefined)
+    harness.eventBus.subscribeAll((event) => {
+      if (event.id === "evt_2")
+        setImmediate(() => {
+          for (const push of between) worker.pushEvent(push);
+        });
+    });
   answer();
   openCursor();
-  const last = options.pushes.at(-1)?.id;
+  const last = (between ?? options.pushes).at(-1)?.id;
   const ids = () =>
     harness.events.filter((event) => event.event === "queue.changed").map((event) => event.id);
   await vi.waitFor(() => expect(ids()).toContain(last));
-  if (options.logger !== undefined)
+  if (options.overflows === true)
     await vi.waitFor(() => expect(options.logger?.warnings).not.toEqual([]));
   await harness.service.stop();
   return { ids: ids(), worker };
@@ -179,12 +192,28 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     expect(alsoCaughtUp.ids).toEqual(["evt_2", "evt_3", "evt_4", "evt_5"]);
 
     const limit = 20_000;
-    const flood = numbered(1_000, 1_000 + limit + 1);
+    const atLimitLogger = new RecordingLogger();
+    const atLimit = await connectWithHeldPushes({
+      hold: "subscribe-answer",
+      log: numbered(1, 4),
+      logger: atLimitLogger,
+      pushes: numbered(1_000, 1_000 + limit - 1),
+    });
+    expect(atLimit.ids).toEqual([
+      "evt_2",
+      "evt_3",
+      "evt_4",
+      ...numbered(1_000, 1_000 + limit - 1).map((push) => push.id),
+    ]);
+    expect(atLimitLogger.warnings).toEqual([]);
+
+    const flood = numbered(1_000, 1_000 + limit);
     const logger = new RecordingLogger();
     const overflowed = await connectWithHeldPushes({
       hold: "subscribe-answer",
       log: numbered(1, 4),
       logger,
+      overflows: true,
       pushes: flood,
     });
     expect(overflowed.ids).toEqual(flood.map((push) => push.id));
@@ -200,6 +229,24 @@ describe("GatewayService catch-up of a worker's missed events", () => {
           "Could not catch up every event a worker emitted while away; earlier ones are lost",
       },
     ]);
+
+    const heldOverlap = [...numbered(2, 201), ...numbered(5_000, 5_000 + limit - 201)];
+    expect(heldOverlap).toHaveLength(limit);
+    const midLogger = new RecordingLogger();
+    const mid = await connectWithHeldPushes({
+      betweenBatches: [workerEvent(30_000)],
+      hold: "subscribe-answer",
+      log: numbered(1, 1_101),
+      logger: midLogger,
+      overflows: true,
+      pushes: heldOverlap,
+    });
+    expect(mid.ids).toEqual([
+      ...numbered(2, 101).map((event) => event.id),
+      ...heldOverlap.slice(100).map((push) => push.id),
+      "evt_30000",
+    ]);
+    expect(midLogger.warnings).toMatchObject([{ fields: { caughtUp: 100 } }]);
   });
 
   it("a push that arrives while the catch-up pages follows every caught-up event, and a refused subscribe relays the held push with no catch-up", async () => {
@@ -366,10 +413,21 @@ describe("GatewayService catch-up of a worker's missed events", () => {
     hung.hangReplayAt = 2;
     await ticking.join("wrk_1", hung);
     await vi.waitFor(() => expect(hung.replayRequests).toHaveLength(2));
-    const statusReads = () => hung.calls.filter((call) => call === "status.get").length;
-    const before = statusReads();
+    const healthy = new ScriptedWorkerClient();
+    await ticking.join("wrk_2", healthy);
+    await vi.waitFor(() => expect(healthy.calls).toContain("list.get:devices"));
+    const statusReads = (client: ScriptedWorkerClient) =>
+      client.calls.filter((call) => call === "status.get").length;
+    const before = statusReads(hung);
+    const healthyBefore = statusReads(healthy);
     ticking.clock.advance(3_000);
-    expect(statusReads()).toBe(before);
+    await vi.waitFor(() => expect(statusReads(healthy)).toBeGreaterThan(healthyBefore));
+    const afterFirstTick = statusReads(healthy);
+    await advanceUntil(ticking.clock, () => statusReads(healthy) > afterFirstTick, {
+      stepMs: 3_000,
+      withinMs: 3_000 * 4,
+    });
+    expect(statusReads(hung)).toBe(before);
     ticking.clock.advance(WORKER_CALL_TIMEOUT_MS);
     await vi.waitFor(() => expect(hung.calls).toContain("list.get:devices"));
     await ticking.service.stop();
