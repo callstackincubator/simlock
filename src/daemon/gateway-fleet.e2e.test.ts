@@ -52,7 +52,7 @@ import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js"
 import { NoopLogger } from "../ports/logging/index.js";
 import { NodeProcessRunner } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import { SystemClock } from "../ports/clock/index.js";
+import { type Clock, FakeClock, SystemClock } from "../ports/clock/index.js";
 import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
 import type { DispatchSession } from "../dispatch/index.js";
@@ -254,6 +254,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     readonly realFilesystem?: boolean;
     /** why: holds the gateway's first catalog read open, so a view shows `connected` before it lists the worker's model. */
     readonly catalogLatencyMs?: number;
+    readonly clock?: Clock;
   }): Promise<{ daemon: DaemonServer; filesystem: Filesystem; directory: string }> {
     const directory =
       options.existing?.directory ??
@@ -284,6 +285,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
       ...hostFakes(),
       // why: `device.exec` runs a real child process on this worker; with fseventsd off below, it is the only one.
       processRunner: new NodeProcessRunner(),
+      ...(options.clock === undefined ? {} : { clock: options.clock }),
       configOverrides: {
         capabilities: { fseventsd: { enabled: false } },
         gateway: {
@@ -821,6 +823,92 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
       agentSession({ principal: "fleet-owner" }),
     );
   }, 55_000);
+
+  it("a worker its gateway drained starts no background seed settle, before or after the worker's restart, still runs simlock seed, and settles again once undrained", async () => {
+    const gateway = await startGateway();
+    const { secret: token } = await gateway.dispatch(
+      "token.create",
+      { role: "worker", label: "worker-a" },
+      adminSession(),
+    );
+    const quick = (id: string) => ({
+      id,
+      kind: "seed" as const,
+      leases: 4,
+      model: "Pixel-Q",
+      osVersion: "18.0",
+      settled: false,
+    });
+    const boot = async (existing?: { filesystem: Filesystem; directory: string }) => {
+      const clock = new FakeClock();
+      const worker = await startWorker({
+        clock,
+        label: "worker-a",
+        model: "Pixel-A",
+        stdout: "",
+        token,
+        ...(existing === undefined ? {} : { existing }),
+        onDriver: (driver) => {
+          driver.setSources([quick("quick-seed")]);
+          Object.assign(driver, {
+            ensureSeed: async () => ({ leases: 0, settled: false, sourceId: "made-seed" }),
+            settleSeed: async (sourceId: string) => {
+              if (sourceId === "quick-seed") driver.setSources([]);
+              return { reason: "idle", settledAfterMs: 1_000, sourceId: `${sourceId}-settled` };
+            },
+          });
+        },
+      });
+      const id = await vi.waitFor(async () => {
+        const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+        expect(workerServes(workers, "Pixel-A")).toBe(true);
+        return workers[0]?.id ?? "";
+      });
+      const settles = async () => {
+        const events = (await worker.daemon.dispatch("events.replay", {}, adminSession())) as {
+          readonly event: string;
+          readonly payload: { readonly sourceId?: string; readonly trigger?: string };
+        }[];
+        return events
+          .filter(({ event }) => event === "seed.settle-started")
+          .map(({ payload }) => `${String(payload.trigger)} ${String(payload.sourceId)}`);
+      };
+      // why: checks run one at a time, so a settle the advance set off has started before the operator's, whose answer ends the wait.
+      const passCheckThenSeed = async () => {
+        clock.advance(5 * 60_000);
+        await worker.daemon.dispatch(
+          "seed.make",
+          { model: "Pixel-A", osVersion: "18.0", platform: "android" },
+          adminSession(),
+        );
+      };
+      return { ...worker, clock, id, passCheckThenSeed, settles };
+    };
+
+    const first = await boot();
+    await gateway.dispatch("worker.drain", { workerId: first.id }, adminSession());
+    await first.passCheckThenSeed();
+    const whileDrained = await first.settles();
+    await first.daemon.stop("test");
+    daemons.splice(daemons.indexOf(first.daemon), 1);
+    await vi.waitFor(async () => {
+      const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+      expect(workers).toMatchObject([{ connection: "disconnected", drained: true }]);
+    });
+
+    const restarted = await boot(first);
+    await restarted.passCheckThenSeed();
+    expect({ afterRestart: await restarted.settles(), whileDrained }).toEqual({
+      afterRestart: ["operator made-seed"],
+      whileDrained: ["operator made-seed"],
+    });
+
+    await gateway.dispatch("worker.undrain", { workerId: first.id }, adminSession());
+    restarted.clock.advance(5 * 60_000);
+    await vi.waitFor(async () => {
+      expect(await restarted.settles()).toEqual(["operator made-seed", "background quick-seed"]);
+    });
+  });
 
   const destinationFor = (overrides: Partial<AlertDestination>): AlertDestination => ({
     name: "audit",
