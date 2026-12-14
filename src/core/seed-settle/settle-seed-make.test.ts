@@ -7,7 +7,10 @@ import {
   iphoneSpec,
   minute,
   quick,
+  reserved,
   seedEvents,
+  settledResult,
+  expectSettled,
   settlerRig,
   type SettlerRig,
 } from "./test-rig.js";
@@ -140,6 +143,113 @@ describe("seed settler: a lease that needs a new device", () => {
       if (row.asksItself !== true) rig.settler.leaseNeedsDevice(androidSpec);
       await flush();
       expect(rig.ios.settles[0]?.signal.aborted, row.name).toBe(row.stops);
+    }
+  });
+
+  it("keeps the quick seed of a settle it stopped and settles it again, with no warning, no failure delay and no reservation, and asks the driver once per kind and settle", async () => {
+    const stopped = await settlerRig();
+    const events = seedEvents(stopped);
+    stopped.ios.sources = [quick("seed", 3)];
+    stopped.ios.needsSeedMake = async () => true;
+    stopped.ios.settleSeed = (_id, signal) => abortable(signal);
+    await stopped.started();
+    await stopped.advance(5 * minute);
+    stopped.settler.leaseNeedsDevice(iphoneSpec);
+    await flush();
+    expect(events.at(-1), "the end").toMatchObject({
+      event: "seed.settle-ended",
+      payload: { outcome: "aborted", reason: "seed-make" },
+    });
+    expect(reserved(stopped), "the reservation is released").toBe(0);
+    expect(stopped.logs(), "an abort is no failure: no warning").toEqual([]);
+    stopped.ios.settleSeed = async (sourceId) => settledResult(sourceId);
+    await stopped.advance(5 * minute);
+    expectSettled(stopped, ["seed", "seed"], "chosen again at the next check, with no delay");
+
+    const saving = await settlerRig();
+    const savingEvents = seedEvents(saving);
+    saving.ios.sources = [quick("seed", 3)];
+    saving.ios.needsSeedMake = async () => true;
+    saving.ios.settleSeed = async (sourceId, signal) => {
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      return settledResult(sourceId);
+    };
+    await saving.started();
+    await saving.advance(5 * minute);
+    saving.settler.leaseNeedsDevice(iphoneSpec);
+    await flush();
+    expect(
+      savingEvents.at(-1)?.payload,
+      "a save that finishes after the abort ends settled",
+    ).toMatchObject({
+      outcome: "settled",
+    });
+
+    const ending = await settlerRig();
+    const answer = deferred<boolean>();
+    ending.ios.sources = [quick("seed", 3), quick("other", 2, { model: "iPhone 16" })];
+    ending.ios.needsSeedMake = () => answer.promise;
+    let first = true;
+    ending.ios.settleSeed = (sourceId, signal) => {
+      if (!first) return abortable(signal);
+      first = false;
+      ending.ios.sources = ending.ios.sources.filter((source) => source.id !== sourceId);
+      return Promise.resolve(settledResult(sourceId));
+    };
+    await ending.started();
+    await ending.advance(5 * minute);
+    ending.settler.leaseNeedsDevice(iphoneSpec);
+    await ending.advance(5 * minute);
+    answer.resolve(true);
+    await flush();
+    expect(
+      ending.ios.settles.map((call) => call.signal.aborted),
+      "the settle that ended is not aborted, nor the next one",
+    ).toEqual([false, false]);
+
+    const once = await settlerRig();
+    const questions = deferred<boolean>();
+    once.ios.sources = [quick("seed", 3)];
+    once.ios.needsSeedMake = () => questions.promise;
+    once.ios.settleSeed = (_id, signal) => abortable(signal);
+    await once.started();
+    await once.advance(5 * minute);
+    once.settler.leaseNeedsDevice(iphoneSpec);
+    once.settler.leaseNeedsDevice(iphoneSpec);
+    await flush();
+    expect(once.ios.asked, "asked once for the kind").toHaveLength(1);
+    once.settler.leaseNeedsDevice({ ...iphoneSpec, model: "iPhone 16" });
+    await flush();
+    expect(once.ios.asked, "another kind is asked too").toHaveLength(2);
+  });
+
+  it("warns once and lets the settle go on when the driver's answer fails or takes 60 s, and asks again at the next need", async () => {
+    for (const failure of ["fails", "hangs"] as const) {
+      const rig = await settlerRig();
+      rig.ios.sources = [quick("seed", 3)];
+      rig.ios.needsSeedMake = () =>
+        failure === "fails"
+          ? Promise.reject(new Error("simctl is gone"))
+          : new Promise(() => undefined);
+      rig.ios.settleSeed = (_id, signal) => abortable(signal);
+      await rig.started();
+      await rig.advance(5 * minute);
+      rig.settler.leaseNeedsDevice(iphoneSpec);
+      await rig.advance(minute - 1);
+      expect(
+        rig.logs(),
+        `${failure}: ${failure === "hangs" ? "under 60 s is still waited for" : "warned at once"}`,
+      ).toHaveLength(failure === "fails" ? 1 : 0);
+      await rig.advance(1);
+      expect(
+        rig.logs().map(({ level, message }) => ({ level, message })),
+        failure,
+      ).toEqual([{ level: "warn", message: "could not tell whether a lease makes a new seed" }]);
+      expect(rig.ios.settles[0]?.signal.aborted, `${failure}: the settle goes on`).toBe(false);
+      rig.ios.needsSeedMake = async () => true;
+      rig.settler.leaseNeedsDevice(iphoneSpec);
+      await flush();
+      expect(rig.ios.settles[0]?.signal.aborted, `${failure}: asked again`).toBe(true);
     }
   });
 });
