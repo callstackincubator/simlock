@@ -29,9 +29,11 @@ export class StartupRead {
    */
   isDeviceReadable(device: Pick<DeviceRecord, "spec">): boolean {
     const { backend, platform } = device.spec;
-    const reality = this.realities.get(platform);
-    if (reality === undefined) return false;
-    return backend === undefined || !reality.unreadableBackends?.includes(backend);
+    return (
+      this.isReadable(platform) &&
+      (backend === undefined ||
+        !this.realities.get(platform)?.unreadableBackends?.includes(backend))
+    );
   }
 }
 
