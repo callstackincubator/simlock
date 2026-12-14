@@ -14,7 +14,6 @@ import type {
 } from "../../ports/process/index.js";
 import type { TcpProbe } from "../../ports/tcp/index.js";
 import { AndroidDriver } from "./index.js";
-import { autoGpuLaunch } from "./test-driver-harness.js";
 import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 const sdk = "/android-sdk";
@@ -128,7 +127,6 @@ class Machine {
     let nextId = 0;
     return AndroidDriver.create({
       clock: new FakeClock(),
-      config: { emulator: autoGpuLaunch },
       database: await memoryAndroidSourceDatabase(),
       driverConfig: { adbServerPort: instance.adbServerPort },
       env: { ANDROID_HOME: sdk },
