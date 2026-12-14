@@ -348,6 +348,7 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
     });
     return;
   }
+  if (diagnostic.kind === "host-gpu-checked") return;
   logger.warn("Android device profile source could not be read", {
     path: diagnostic.path,
     reason: diagnostic.reason,

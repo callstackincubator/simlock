@@ -56,6 +56,7 @@ import {
   WIFI_PER_EMULATOR_FLAGS,
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
+import type { HostGpuCheckedDiagnostic } from "./host-gpu.js";
 import {
   type AndroidDriverConfig,
   DEFAULT_ADB_SERVER_PORT,
@@ -161,7 +162,10 @@ export interface AndroidDriverOptions {
   readonly defaultImageTag?: string | undefined;
 }
 
-export type AndroidDriverDiagnostic = SnapshotColdBootDiagnostic | DeviceProfileSourceDiagnostic;
+export type AndroidDriverDiagnostic =
+  | SnapshotColdBootDiagnostic
+  | DeviceProfileSourceDiagnostic
+  | HostGpuCheckedDiagnostic;
 
 export class SdkMissingError extends Error {
   constructor(readonly searchedPaths: readonly string[]) {
