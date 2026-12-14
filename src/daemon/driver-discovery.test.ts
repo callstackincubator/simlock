@@ -957,6 +957,54 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(resumed).toHaveLength(1);
   });
 
+  it("tells the bus once, as driver.backend-rejected, that a running backend's engine stopped answering, and takes it out of the platform driver", async () => {
+    const clock = new FakeClock();
+    const eventBus = new EventBus(clock);
+    const rejected: unknown[] = [];
+    eventBus.subscribe("driver.backend-rejected", (envelope) => rejected.push(envelope.payload));
+    const late = fakeBackendFactory("late");
+    let engineAnswers = true;
+    const filesystem = await androidSdk();
+    await filesystem.mkdirp(SIMLOCK_HOME);
+    await filesystem.writeFileAtomic(
+      join(SIMLOCK_HOME, "adb-server.json"),
+      JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+    );
+    const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+      androidBackendFactories: [
+        {
+          ...late,
+          start: async (phones) =>
+            Object.assign(await late.start(phones), {
+              check: async () => {
+                if (!engineAnswers) {
+                  throw new BackendRejectedError("engine-unreachable", "the engine stopped");
+                }
+              },
+            }),
+        },
+      ],
+      androidVirtualDevices: ["late"],
+      clock,
+      eventBus,
+    });
+    const driver = drivers.find((candidate) => candidate.platform === "android");
+    expect(backendsOf(driver)).toEqual(["late"]);
+    expect(rejected).toEqual([]);
+
+    engineAnswers = false;
+    await advanceUntil(clock, () => rejected.length > 0, { stepMs: 30_000, withinMs: 30_000 });
+    expect(rejected).toEqual([
+      {
+        backend: "late",
+        message: "the engine stopped",
+        platform: "android",
+        reason: "engine-unreachable",
+      },
+    ]);
+    expect(backendsOf(driver)).toEqual([]);
+  });
+
   async function discoverAndroid(
     filesystem: MemoryFilesystem,
     tcpProbe: FakeTcpProbe,

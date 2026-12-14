@@ -575,7 +575,7 @@ export class AndroidDriver implements Driver {
   /** why: ADR 0102 §1: the Redroid backend runs on this driver's adb, adb server, clock and ports, so the factory that starts it asks for them here and the SDK is found once. */
   redroidBackendOptions(): RedroidBackendOptions {
     const options = this.#options;
-    const { context, host } = options.redroid ?? {};
+    const { context, cpus, host, memoryMiB } = options.redroid ?? {};
     return {
       adb: this.#adbPath,
       adbServerPort: this.#adbServerPort,
@@ -591,6 +591,7 @@ export class AndroidDriver implements Driver {
         : { filesystem: options.filesystem, scrcpyServerPath: options.scrcpyServerPath }),
       idGenerator: idGeneratorFor(options),
       instanceId: options.instanceId,
+      limits: { cpus, memoryMiB },
       processRunner: options.processRunner,
       tcpProbe: options.tcpProbe,
       ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),

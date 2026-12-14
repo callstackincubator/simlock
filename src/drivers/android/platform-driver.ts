@@ -321,6 +321,7 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async dispose() {
+    this.#supervisor?.stop();
     return this.#phones.dispose?.();
   }
 

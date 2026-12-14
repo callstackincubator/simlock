@@ -18,6 +18,7 @@ import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/in
 import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
+import type { RedroidDriverData } from "./device-data.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
@@ -33,6 +34,7 @@ const PORT_FIRST = 5700;
 const PORT_LAST = 5799;
 const ADB_TIMEOUT_MS = 10_000;
 const BOOT_POLL_MS = 1_000;
+const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
 
 /** why: B29: the Redroid serials simlock's adb server lists as a connected `device`, so a daemon that stops leaves the server while one is up. */
 export function connectedRedroidSerials(adbDevices: string): readonly string[] {
@@ -41,13 +43,13 @@ export function connectedRedroidSerials(adbDevices: string): readonly string[] {
     .map((match) => match[1]!);
 }
 
-/** why: what provision stores in the registry (S3) and every later verb reads back, never the engine. */
-interface RedroidDriverData {
-  readonly container: string;
-  readonly image: string;
-  readonly port: number;
-  readonly serial: string;
-}
+export type { RedroidDriverData } from "./device-data.js";
+export {
+  isRedroidDriverData,
+  readRedroidDeviceData,
+  REDROID_DEVICE_DATA_MIGRATION,
+  writeRedroidDeviceData,
+} from "./device-data.js";
 
 function dataOf(device: DriverDevice): RedroidDriverData {
   return device.driverData as RedroidDriverData;
@@ -81,6 +83,8 @@ export interface RedroidBackendOptions {
   readonly filesystem?: Filesystem;
   readonly scrcpyServerPath?: string;
   readonly tcpStreamConnector?: TcpStreamConnector;
+  /** why: I9: the operator's `android.redroid.cpus` and `memoryMiB`, passed to `docker create` when set. */
+  readonly limits?: { readonly cpus?: number | undefined; readonly memoryMiB?: number | undefined };
   /** why: tunnels listen on the worker's loopback, so the backend offers them only with a listener factory. */
   readonly tcpListener?: TcpListenerFactory;
 }
@@ -215,7 +219,8 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     const container = `simlock-${options.instanceId.slice(0, 8)}-${deviceId}`;
     const image = `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[spec.osVersion] ?? ""}`;
     const screen = screenOf(spec.model);
-    await docker.run([
+    const { cpus, memoryMiB } = options.limits ?? {};
+    const created = await docker.run([
       "create",
       "--name",
       container,
@@ -230,12 +235,24 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       `simlock.port=${port}`,
       "-p",
       `127.0.0.1:${port}:5555`,
+      ...(cpus === undefined ? [] : ["--cpus", String(cpus)]),
+      ...(memoryMiB === undefined ? [] : ["--memory", `${memoryMiB}m`]),
       image,
       `androidboot.redroid_width=${screen.width}`,
       `androidboot.redroid_height=${screen.height}`,
       `androidboot.redroid_dpi=${screen.dpi}`,
     ]);
-    const data: RedroidDriverData = { container, image, port, serial: `127.0.0.1:${port}` };
+    if (created.code !== 0) {
+      throw new Error(`docker create ${container} failed: ${created.stderr.trim().split("\n")[0]}`);
+    }
+    const inspected = await docker.run(["inspect", "--format", INSPECT_FORMAT, container]);
+    const data: RedroidDriverData = {
+      container,
+      image,
+      imageId: inspected.stdout.trim().split(" ")[2] ?? "",
+      port,
+      serial: `127.0.0.1:${port}`,
+    };
     return { address: data.serial, deviceId, driverData: data, physical: false };
   }
 
@@ -258,12 +275,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     const deadline = options.clock.now() + options.bootTimeoutMs;
     for (;;) {
       const [status, exitCode] = (
-        await docker.run([
-          "inspect",
-          "--format",
-          "{{.State.Status}} {{.State.ExitCode}} {{.Image}}",
-          data.container,
-        ])
+        await docker.run(["inspect", "--format", INSPECT_FORMAT, data.container])
       ).stdout
         .trim()
         .split(" ");
@@ -273,9 +285,12 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
           new BootTimeoutError(device.deviceId, `container exited with code ${exitCode ?? ""}`),
         );
       }
-      await adb(["connect", data.serial]);
-      const boot = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
-      if (boot.stdout.trim() === "1") break;
+      // why: I8: a refused `adb connect` exits 0 and prints `failed to connect`, so the text decides whether to read the property.
+      const connected = await adb(["connect", data.serial]);
+      if (!connected.stdout.includes("failed to connect")) {
+        const ready = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
+        if (ready.stdout.trim() === "1") break;
+      }
       if (options.clock.now() >= deadline) {
         return await failBoot(data, new BootTimeoutError(device.deviceId));
       }
@@ -325,7 +340,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
         // why: Reconnaissance only: an observed device is never granted, and the registry's own row holds the image.
         address: "",
         deviceId: row.deviceId,
-        driverData: { container: row.name, image: "", port: row.port, serial },
+        driverData: { container: row.name, image: "", imageId: "", port: row.port, serial },
         runState,
       });
     }
@@ -437,6 +452,6 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     saveRefusal: () =>
       "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
     saveSource: async () => unbuilt("saveSource"),
-    shutdown: async () => unbuilt("shutdown"),
+    shutdown: async (device) => stopContainer(dataOf(device)),
   };
 }

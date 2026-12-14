@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   BackendNotRunningError,
+  BackendRejectedError,
   type BackendRejection,
   type VirtualSpec,
 } from "../../driver-api/index.js";
@@ -128,5 +129,39 @@ describe("a running Redroid backend whose engine stops goes back to not running,
     expect(onStarted).toHaveBeenCalledTimes(2);
     expect(rejected).toHaveLength(2);
     supervisor.stop();
+  });
+});
+
+describe("the platform driver's dispose stops the engine checks of its backends", () => {
+  it("starts no backend again at a 30 s tick after dispose, though one ran before it", async () => {
+    const clock = new FakeClock();
+    let starts = 0;
+    const supervisor = new BackendSupervisor({
+      clock,
+      starters: [
+        {
+          id: "redroid",
+          imageTags: false,
+          start: async () => {
+            starts += 1;
+            throw new BackendRejectedError("engine-unreachable", "down");
+          },
+        },
+      ],
+    });
+    const driver = createAndroidPlatformDriver({
+      backends: [],
+      phones: new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" }),
+      supervisor,
+    });
+    await supervisor.start();
+    await advanceUntil(clock, () => starts >= 2, { stepMs: 30_000, withinMs: 30_000 });
+    expect(starts).toBe(2);
+
+    await driver.dispose?.();
+    clock.advance(120_000);
+    await Promise.resolve();
+
+    expect(starts).toBe(2);
   });
 });

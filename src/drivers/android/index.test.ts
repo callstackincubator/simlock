@@ -588,3 +588,29 @@ describe("AndroidDriver listComponents()", () => {
     });
   });
 });
+
+describe("AndroidDriver redroidBackendOptions", () => {
+  it.each([
+    {
+      name: "carries the engine the operator named and the limits it set",
+      redroid: { bytesPerDevice: 1, context: "colima", cpus: 2, memoryMiB: 4096 },
+      docker: { context: "colima" },
+      limits: { cpus: 2, memoryMiB: 4096 },
+    },
+    {
+      name: "carries a host and no limits when none is set",
+      redroid: { bytesPerDevice: 1, host: "tcp://10.0.0.5:2375" },
+      docker: { host: "tcp://10.0.0.5:2375" },
+      limits: {},
+    },
+  ])("$name", async ({ docker, limits, redroid }) => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]), {
+      redroid,
+    });
+
+    const options = driver.redroidBackendOptions();
+
+    expect(options.docker).toStrictEqual(docker);
+    expect(options.limits).toStrictEqual({ cpus: limits.cpus, memoryMiB: limits.memoryMiB });
+  });
+});

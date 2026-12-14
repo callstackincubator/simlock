@@ -50,6 +50,13 @@ const LIST_FORMAT = '{{.Names}} {{.State}} {{.Label "simlock.device"}} {{.Label 
 const CONTAINER = "simlock-01234567-dev1";
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
 const SERIAL = "127.0.0.1:5700";
+const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
+const CREATE_ARGS = [/^create$/, ...Array<RegExp>(17).fill(/.*/)];
+/** why: provision reads the image's id back from the container it created, the answer `docker inspect` gives it. */
+const inspectCreated: ScriptedProcessExpectation = {
+  match: { command: "docker", args: ["inspect", "--format", INSPECT_FORMAT, CONTAINER] },
+  stdoutLines: ["created 0 sha256:aa"],
+};
 
 describe("an agent leases Redroid: simlock takes a free port of the range, creates a labelled container, starts it, connects adb on simlock's server and waits for boot, then grants serial 127.0.0.1:<port>", () => {
   it("grants the first free port of the range as the serial, with the container created and started and adb connected before the boot is read", async () => {
@@ -61,9 +68,10 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
         },
       },
       {
-        match: { command: "docker", args: [/^create$/, ...Array<RegExp>(17).fill(/.*/)] },
+        match: { command: "docker", args: CREATE_ARGS },
         stdoutLines: ["c0ffee"],
       },
+      inspectCreated,
       { match: { command: "docker", args: ["start", CONTAINER] }, stdoutLines: [CONTAINER] },
       {
         match: {
@@ -97,6 +105,13 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
       purpose: "prepare",
     });
 
+    expect(created.driverData).toStrictEqual({
+      container: CONTAINER,
+      image: IMAGE,
+      imageId: "sha256:aa",
+      port: 5700,
+      serial: SERIAL,
+    });
     expect(ready.address).toBe(SERIAL);
     expect(runner.calls.map((call) => call.args)).toContainEqual([
       "create",
@@ -123,6 +138,129 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
       "5038",
       "5038",
     ]);
+  });
+});
+
+describe("a Redroid container is created with the operator's limits and its image's id is stored, and a create the engine refuses fails the lease", () => {
+  const createdCall = (runner: AnsweringRunner): string =>
+    runner.calls.find((call) => call.startsWith("docker create")) ?? "";
+
+  it.each([
+    { name: "no limit", limits: {}, flags: "-p 127.0.0.1:5700:5555 redroid/redroid" },
+    {
+      name: "cpus",
+      limits: { cpus: 1.5 },
+      flags: "-p 127.0.0.1:5700:5555 --cpus 1.5 redroid/redroid",
+    },
+    {
+      name: "memory",
+      limits: { memoryMiB: 2048 },
+      flags: "-p 127.0.0.1:5700:5555 --memory 2048m redroid/redroid",
+    },
+    {
+      name: "cpus and memory",
+      limits: { cpus: 2, memoryMiB: 4096 },
+      flags: "-p 127.0.0.1:5700:5555 --cpus 2 --memory 4096m redroid/redroid",
+    },
+  ])("$name", async ({ flags, limits }) => {
+    const runner = new AnsweringRunner((call) =>
+      call.startsWith("docker inspect") ? { stdout: "created 0 sha256:bb" } : {},
+    );
+
+    const created = await backendOver(runner, new FakeTcpProbe(), { limits }).provision(spec);
+
+    expect(createdCall(runner)).toContain(flags);
+    expect(created.driverData).toMatchObject({ imageId: "sha256:bb" });
+  });
+
+  it("fails the provision with the engine's words when the container name is already in use, and starts nothing", async () => {
+    const runner = new AnsweringRunner((call) =>
+      call.startsWith("docker create")
+        ? {
+            code: 1,
+            stderr: `Conflict. The container name "/${CONTAINER}" is already in use by container "ab12"`,
+          }
+        : {},
+    );
+
+    await expect(backendOver(runner).provision(spec)).rejects.toThrow(
+      `docker create ${CONTAINER} failed: Conflict. The container name "/${CONTAINER}" is already in use`,
+    );
+    expect(runner.calls.filter((call) => call.startsWith("docker start"))).toEqual([]);
+  });
+});
+
+describe("a Redroid boot goes on through an adb connect that failed and a device that is offline", () => {
+  const device: VirtualDriverDevice = {
+    address: SERIAL,
+    deviceId: "dev1",
+    driverData: {
+      container: CONTAINER,
+      image: IMAGE,
+      imageId: "sha256:aa",
+      port: 5700,
+      serial: SERIAL,
+    },
+    physical: false,
+  };
+
+  it.each([
+    {
+      name: "adb connect prints failed to connect with exit 0, so the poll reads no property and the next connect succeeds",
+      answer: (call: string, polls: number): Partial<ProcessResult> =>
+        call === `adb connect ${SERIAL}` && polls === 1
+          ? { stdout: `failed to connect to '${SERIAL}': Connection refused` }
+          : call.endsWith("getprop sys.boot_completed")
+            ? { stdout: "1\n" }
+            : {},
+      adbCalls: [
+        `adb connect ${SERIAL}`,
+        `adb connect ${SERIAL}`,
+        `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+      ],
+    },
+    {
+      name: "the first getprop answers device offline, and the next poll connects again and reads 1",
+      answer: (call: string, polls: number): Partial<ProcessResult> =>
+        call.endsWith("getprop sys.boot_completed")
+          ? polls === 1
+            ? { code: 1, stderr: "adb: device offline" }
+            : { stdout: "1\n" }
+          : {},
+      adbCalls: [
+        `adb connect ${SERIAL}`,
+        `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+        `adb connect ${SERIAL}`,
+        `adb -s ${SERIAL} shell getprop sys.boot_completed`,
+      ],
+    },
+  ])("$name", async ({ adbCalls, answer }) => {
+    let polls = 0;
+    const runner = new AnsweringRunner((call) => {
+      if (call.startsWith("docker inspect")) return { stdout: "running 0 sha256:aa" };
+      if (call === `adb connect ${SERIAL}`) polls += 1;
+      return answer(call, polls);
+    });
+    const clock = new FakeClock();
+    const backend = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 60_000,
+      clock,
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner: runner,
+      tcpProbe: new FakeTcpProbe(),
+    });
+
+    const outcome = backend.makeReady(device, { mode: "full", purpose: "prepare" });
+    await advanceUntil(clock, outcome, { stepMs: 1_000, withinMs: 60_000 });
+
+    expect((await outcome).address).toBe(SERIAL);
+    expect(runner.calls.filter((call) => call.startsWith("adb "))).toEqual(adbCalls);
+    expect(runner.calls.filter((call) => call === `docker rm -f ${CONTAINER}`)).toEqual([]);
   });
 });
 
@@ -155,9 +293,10 @@ describe("a Redroid port is taken only when nothing holds it", () => {
           stdoutLines: attempt.held,
         },
         {
-          match: { command: "docker", args: [/^create$/, ...Array<RegExp>(17).fill(/.*/)] },
+          match: { command: "docker", args: CREATE_ARGS },
           stdoutLines: ["c0ffee"],
         },
+        inspectCreated,
       ]);
 
       const created = await backendOver(runner, new FakeTcpProbe(attempt.listening)).provision(
@@ -249,7 +388,13 @@ describe("a Redroid boot that does not finish removes its container and fails th
     const device: VirtualDriverDevice = {
       address: SERIAL,
       deviceId: "dev1",
-      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      driverData: {
+        container: CONTAINER,
+        image: IMAGE,
+        imageId: "sha256:aa",
+        port: 5700,
+        serial: SERIAL,
+      },
       physical: false,
     };
 
@@ -300,7 +445,13 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
     const device: VirtualDriverDevice = {
       address: SERIAL,
       deviceId: "dev1",
-      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      driverData: {
+        container: CONTAINER,
+        image: IMAGE,
+        imageId: "sha256:aa",
+        port: 5700,
+        serial: SERIAL,
+      },
       physical: false,
     };
 
@@ -311,6 +462,28 @@ describe("a Redroid lease ends: simlock disconnects adb, stops the container and
       `docker stop -t 2 ${CONTAINER}`,
       `docker rm -f ${CONTAINER}`,
     ]);
+  });
+});
+
+describe("a Redroid device shut down is disconnected and stopped, and its container stays", () => {
+  it("disconnects the serial and stops the container without removing it", async () => {
+    const runner = new AnsweringRunner(() => ({}));
+    const device: VirtualDriverDevice = {
+      address: SERIAL,
+      deviceId: "dev1",
+      driverData: {
+        container: CONTAINER,
+        image: IMAGE,
+        imageId: "sha256:aa",
+        port: 5700,
+        serial: SERIAL,
+      },
+      physical: false,
+    };
+
+    await backendOver(runner).shutdown(device);
+
+    expect(runner.calls).toEqual([`adb disconnect ${SERIAL}`, `docker stop -t 2 ${CONTAINER}`]);
   });
 });
 
@@ -443,7 +616,7 @@ describe("after a daemon restart the Redroid backend lists the containers labell
       {
         address: "",
         deviceId: "dev1",
-        driverData: { container: CONTAINER, image: "", port: 5700, serial: SERIAL },
+        driverData: { container: CONTAINER, image: "", imageId: "", port: 5700, serial: SERIAL },
         runState: "running",
       },
       {
@@ -452,6 +625,7 @@ describe("after a daemon restart the Redroid backend lists the containers labell
         driverData: {
           container: "simlock-01234567-dev2",
           image: "",
+          imageId: "",
           port: 5701,
           serial: "127.0.0.1:5701",
         },
@@ -559,7 +733,13 @@ describe("a Redroid device cannot be saved as a baseline", () => {
     const device: VirtualDriverDevice = {
       address: SERIAL,
       deviceId: "dev1",
-      driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+      driverData: {
+        container: CONTAINER,
+        image: IMAGE,
+        imageId: "sha256:aa",
+        port: 5700,
+        serial: SERIAL,
+      },
       physical: false,
     };
 
@@ -577,7 +757,13 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     address: SERIAL,
     backend: "redroid",
     deviceId: "dev1",
-    driverData: { container: CONTAINER, image: IMAGE, port: 5700, serial: SERIAL },
+    driverData: {
+      container: CONTAINER,
+      image: IMAGE,
+      imageId: "sha256:aa",
+      port: 5700,
+      serial: SERIAL,
+    },
     physical: false,
   } as const satisfies VirtualDriverDevice;
   const adbFor = (args: readonly string[]) =>
