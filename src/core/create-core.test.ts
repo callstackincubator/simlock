@@ -32,6 +32,7 @@ async function build(
     readonly withAndroid?: boolean;
     /** why: a host with no iOS driver at all, as a Windows or Linux worker (#1689). */
     readonly androidOnly?: boolean;
+    readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
   } = {},
 ) {
   const clock = new FakeClock(1_000);
@@ -81,6 +82,9 @@ async function build(
     registry,
     state: testStateOf(registry),
     systemStats,
+    ...(options.backendBytesPerDevice === undefined
+      ? {}
+      : { backendBytesPerDevice: options.backendBytesPerDevice }),
     ...testComponentWiring({ clock, drivers, eventBus, registry }),
   });
   return { androidDriver, clock, core, driver, eventBus, registry };
@@ -779,5 +783,26 @@ describe("createCore on a host with no iOS driver (#1689)", () => {
       global: { maxRunning: 2, overLimit: false },
       reserveRunning: { android: 1, ios: 0 },
     });
+  });
+});
+
+describe("createCore with a backend's own RAM figure", () => {
+  it("counts a device of that backend at the figure in the RAM budget", async () => {
+    const GIBIBYTE = 1024 ** 3;
+    const { core, registry } = await build({
+      androidOnly: true,
+      backendBytesPerDevice: { redroid: 3 * GIBIBYTE },
+    });
+    const register = (backend: string) =>
+      registry.registerDevice({
+        driverData: { fakeDeviceId: `fk-${backend}` },
+        driverDeviceId: `drv-${backend}`,
+        provisionDuration: 0,
+        spec: { backend, model: "Pixel 8", osVersion: "34", physical: false, platform: "android" },
+      });
+
+    await register("redroid");
+
+    expect(core.capacityReader.ramBudget?.usedBytes).toBe(3 * GIBIBYTE);
   });
 });

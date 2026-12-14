@@ -83,6 +83,33 @@ describe("Registry: state.db rows", () => {
     ]);
   });
 
+  it("a device's backend is stored in its row and read back after a restart, and a device with none reads back none", async () => {
+    const { open, registry, state } = await world();
+    const withBackend = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fk-1" },
+      driverDeviceId: "drv-1",
+      provisionDuration: 0,
+      spec: { ...spec, backend: "redroid" },
+    });
+    const without = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fk-2" },
+      driverDeviceId: "drv-2",
+      provisionDuration: 0,
+      spec,
+    });
+
+    expect(state.database.prepare("SELECT id, backend FROM devices ORDER BY id").all()).toEqual([
+      { backend: "redroid", id: withBackend.id },
+      { backend: null, id: without.id },
+    ]);
+    const reloaded = await open({ generate: () => "unused" });
+    expect(
+      Object.fromEntries(
+        reloaded.snapshot.devices.map((device) => [device.id, device.spec.backend]),
+      ),
+    ).toEqual({ [withBackend.id]: "redroid", [without.id]: undefined });
+  });
+
   it("a renew with a fractional ttl is stored and read back unchanged", async () => {
     const { open, readyDevice, registry } = await world();
     const device = await readyDevice("fk-1");

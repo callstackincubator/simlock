@@ -285,12 +285,16 @@ describe("ComponentInstaller.remove", () => {
       requesterId: "tok_admin",
       version,
     });
-    const deviceOn = async (harness: Awaited<ReturnType<typeof androidHarness>>, backend: string) =>
+    const deviceOn = async (
+      harness: Awaited<ReturnType<typeof androidHarness>>,
+      backend: string,
+      osVersion = "34",
+    ) =>
       harness.registry.registerDevice({
         driverData: { fakeDeviceId: `fk-${backend}` },
         driverDeviceId: `drv-${backend}`,
         provisionDuration: 0,
-        spec: { backend, model: "Pixel 8", osVersion: "34", physical: false, platform: "android" },
+        spec: { backend, model: "Pixel 8", osVersion, physical: false, platform: "android" },
       });
 
     const cases = [
@@ -298,12 +302,13 @@ describe("ComponentInstaller.remove", () => {
       ["redroid-34", "avd", "removed"],
       ["34", "redroid", "removed"],
       ["34", "avd", "refused"],
+      ["34", "avd", "removed", "35"],
     ] as const;
-    for (const [version, deviceBackend, outcome] of cases) {
+    for (const [version, deviceBackend, outcome, deviceOs] of cases) {
       const harness = await androidHarness();
-      await deviceOn(harness, deviceBackend);
+      await deviceOn(harness, deviceBackend, deviceOs);
       const removed = harness.installer.remove(removeAndroid(version));
-      const name = `${version} with a ${deviceBackend} device`;
+      const name = `${version} with a ${deviceBackend} device on API ${deviceOs ?? "34"}`;
       if (outcome === "refused") {
         await expect(removed, name).rejects.toMatchObject({
           devices: 1,
