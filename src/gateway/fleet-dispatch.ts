@@ -350,12 +350,16 @@ export class FleetDispatch {
    * `#settleGrant` while `queue.resolve` quietly answers `false`, leaving an orphan lease no
    * client holds a reference to release.
    */
-  // why: ADR 0121 §3: the one place the gateway's own count of boots goes up. A request sent for a warm device or a phone boots nothing.
+  // why: ADR 0121 §3: the one place the gateway's own count of boots goes up and down: down as the wait settles, before any branch of `#attempt` runs (architecture rule 12). A request sent for a warm device or a phone boots nothing.
   #countedAsBoot<T>(waiter: FleetWaiter, decision: RoutingDecision, wait: Promise<T>): Promise<T> {
     if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return wait;
     const { workerId } = decision;
     this.#unansweredBoots.set(workerId, (this.#unansweredBoots.get(workerId) ?? 0) + 1);
-    return wait;
+    return wait.finally(() => {
+      const left = (this.#unansweredBoots.get(workerId) ?? 1) - 1;
+      if (left > 0) this.#unansweredBoots.set(workerId, left);
+      else this.#unansweredBoots.delete(workerId);
+    });
   }
 
   #beginAttempt(waiter: FleetWaiter, decision: RoutingDecision, rename: ModelName): void {
