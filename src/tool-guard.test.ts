@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 const SCRIPT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -653,6 +653,11 @@ describe("tool-guard.mjs", () => {
     const body = bodyFile(`Closes #1\n\n${FOOTER}\n`);
     const repro = slashed(mkdtempSync(join(tmpdir(), "tool-guard-repro-")));
     execFileSync("git", ["init", "-q", "-b", "bug/5-repro", repro]);
+    // why: a triage runs these tests from a `-repro` branch (#2338), so no case may take its
+    // verdict from the folder they run in.
+    const home = process.cwd();
+    onTestFinished(() => process.chdir(home));
+    process.chdir(repro);
 
     expect(
       bash(`gh pr create --title x --body-file ${body}`, "a1", "implementer").stderr,
