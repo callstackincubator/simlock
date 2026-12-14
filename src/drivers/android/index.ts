@@ -87,6 +87,7 @@ import {
 } from "./system-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
+import { connectedRedroidSerials } from "./redroid/index.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
 
@@ -601,6 +602,7 @@ export class AndroidDriver implements Driver {
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
       if (result.code !== 0) return false;
+      if (connectedRedroidSerials(result.stdout).length > 0) return true;
       for (const port of portsFromAdbDevices(result.stdout)) {
         if (await consolePortsInUse(this.#tcpProbe, port)) return true;
       }

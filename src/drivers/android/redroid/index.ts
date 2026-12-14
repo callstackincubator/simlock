@@ -25,6 +25,13 @@ const PORT_LAST = 5799;
 const ADB_TIMEOUT_MS = 10_000;
 const BOOT_POLL_MS = 1_000;
 
+/** why: B29: the Redroid serials simlock's adb server lists as a connected `device`, so a daemon that stops leaves the server while one is up. */
+export function connectedRedroidSerials(adbDevices: string): readonly string[] {
+  return [...adbDevices.matchAll(/^(127\.0\.0\.1:(\d+))\s+device\s*$/gm)]
+    .filter((match) => Number(match[2]) >= PORT_FIRST && Number(match[2]) <= PORT_LAST)
+    .map((match) => match[1]!);
+}
+
 /** why: what provision stores in the registry (S3) and every later verb reads back, never the engine. */
 export interface RedroidDriverData {
   readonly container: string;
