@@ -11,7 +11,7 @@ import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
 import { runInstallerProcess } from "../../installer-process.js";
 import type { BackendComponents } from "../backend.js";
-import type { Docker } from "./docker.js";
+import { NO_SUCH_IMAGE, type Docker } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 const COMPONENT_PREFIX = "redroid-";
@@ -149,6 +149,8 @@ export function createRedroidComponents(options: {
           if (removed.endedBy === "timeout") {
             throw new DriverTimeoutError(`docker image rm ${name} timed out`);
           }
+          // why: an image that went between the listing and the delete is the answer the removal wanted; the re-listing after it decides.
+          if (removed.code === 1 && NO_SUCH_IMAGE.test(removed.stderr)) return {};
           if (removed.code !== 0) {
             // why: only a refusal the engine words as a conflict is its answer about the image; any other failure is an engine that gave no usable answer.
             throw new DriverCrashError(`docker image rm ${name} failed: ${removed.stderr.trim()}`, {

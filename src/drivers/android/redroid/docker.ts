@@ -14,7 +14,7 @@ const ENGINE_DOWN =
   /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?|context not found|permission denied while trying to connect to the Docker/i;
 
 /** why: `docker image inspect` of an image the engine does not hold exits 1 and says so, in Docker 28 and 29. */
-const NO_SUCH_IMAGE = /No such image/i;
+export const NO_SUCH_IMAGE = /No such image/i;
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
 type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "run" | "start" | "stop";

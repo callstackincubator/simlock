@@ -484,6 +484,19 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         down: false,
       },
       {
+        name: "image gone between the listing and the delete: the removal ends as removed",
+        engine: "running",
+        script: [
+          ...atDelete({
+            code: 1,
+            stderr: "Error response from daemon: No such image: redroid/redroid:14.0.0-latest\n",
+            stdout: "",
+          }),
+          ...inspectAll({}),
+        ],
+        removed: true,
+      },
+      {
         name: "not listed: unknown component, the engine never asked",
         engine: "not-listed",
         script: [],
