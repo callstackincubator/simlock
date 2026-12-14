@@ -571,7 +571,7 @@ describe("warm pool learned kinds", () => {
     expect(new LearnedKinds(state).kinds(rig.clock.now())).toHaveLength(0);
   });
 
-  it("forgets an untagged learned kind on a level only an image tag reaches, judged on the entry of the backend the kind names, else on the platform's, and reads each backend once", async () => {
+  it("forgets an untagged learned kind on a level only an image tag reaches, judged on the entry of the backend the kind names, else on the platform's, and reads a backend no more often for two kinds naming it than for one", async () => {
     const pixel = (extra: Partial<PlatformCatalog> = {}): PlatformCatalog => ({
       ...iosListing,
       images: [{ abi: "arm64", runtime: "35", tag: "aosp_atd" }],
@@ -611,7 +611,10 @@ describe("warm pool learned kinds", () => {
       );
       const rig = harness([device("d1", "ready", 0)], {
         backends: answers.backends ?? [],
-        baselines: { checkout: { version: 4 } },
+        baselineLearnAfter: 1,
+        baselines: {
+          checkout: { model: "Pixel 8", osVersion: "35", platform: "android", version: 4 },
+        },
         catalog: listCatalog,
         state,
       });
@@ -645,6 +648,14 @@ describe("warm pool learned kinds", () => {
     const split = { avd: tagOnly, backends: ["avd"], platform: pixel() };
     expect((await run([kindAt("35")], split)).kept).toEqual([]);
     expect((await run([kindAt("35")], { ...split, backends: [] })).kept).toEqual(["35"]);
+    expect(
+      (
+        await run([kindAt("35", { imageTag: "aosp_atd" })], {
+          ...split,
+          avd: pixel({ ...tagOnly, images: [] }),
+        })
+      ).kept,
+    ).toEqual(["35"]);
     expect(
       (await run([kindAt("35")], { ...split, avd: "not running", platform: tagOnly })).kept,
     ).toEqual([]);

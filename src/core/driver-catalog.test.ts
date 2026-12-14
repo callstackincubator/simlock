@@ -561,6 +561,9 @@ describe("DriverCatalog", () => {
       expect(await defaultOf({ "Pixel 7": ["34"], "Pixel 9": ["34", "36"] })).toEqual({
         phone: "Pixel 9",
       });
+      expect(await defaultOf({ "Pixel 7": ["36"], "Pixel 9": [] })).toEqual({
+        phone: "Pixel 7",
+      });
     });
 
     it("is the first name on the preference list the catalog lists", async () => {

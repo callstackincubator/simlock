@@ -479,11 +479,12 @@ describe("Catalog", () => {
       });
     });
 
-    it("names every fitting automated test device tag sorted, keeps another image at the level, and takes a tag that only has atd inside a word", async () => {
+    it("names every fitting automated test device tag once, keeps another image at the level, and takes a tag that only has atd inside a word", async () => {
       const arm = "arm64-v8a";
       const atdTags = await fitHarness([
         ["36", "google_atd", arm],
         ["36", "aosp_atd", arm],
+        ["36", "aosp_atd", "x86_64"],
       ]);
       const withGoogleApis = await fitHarness([
         ["36", "google_apis", arm],
