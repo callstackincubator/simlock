@@ -198,26 +198,26 @@ function fastTrackMerge(r, commits, broken, bug) {
   if (commits.length !== 1 || !broken.some((t) => t.cls === "reach")) return null;
   const merged = api("GET", `commits/${r.head}/pulls`).find((p) => p.merged_at !== null);
   if (merged === undefined) return null;
-  const fixes = new Set([
-    ...(/^bug\/(\d+)$/.exec(merged.head.ref)?.slice(1) ?? []),
-    ...[...(merged.body ?? "").matchAll(CLOSES)].map((m) => m[1]),
-  ]);
-  // why: reopening a request removes its `fast-track`, so a later run knows that request only
-  // from the record an earlier run left, written before anything was reopened.
   const earlier = bug === undefined ? null : progress(bug, merged.number);
-  const tracked = [];
-  const requests = [];
-  for (const n of fixes) {
-    const recorded = earlier?.requests.includes(n) === true;
-    const labels = recorded
-      ? []
-      : api("GET", `issues/${n}`).labels.map((l) => (typeof l === "string" ? l : l.name));
-    if (!recorded && !labels.includes("fast-track")) continue;
-    tracked.push(n);
-    if (recorded || labels.includes("request:new")) requests.push(n);
-  }
+  const kinds = closedBy(merged).map((n) => [n, kind(n, earlier?.requests ?? [])]);
+  const tracked = kinds.filter(([, k]) => k !== null).map(([n]) => n);
+  const requests = kinds.filter(([, k]) => k === "request").map(([n]) => n);
   if (tracked.length === 0) return null;
   return { ...merged, tracked, requests, earlier, held: held(tracked.length, requests.length) };
+}
+
+function closedBy(merged) {
+  const branch = /^bug\/(\d+)$/.exec(merged.head.ref)?.slice(1) ?? [];
+  return [...new Set([...branch, ...[...(merged.body ?? "").matchAll(CLOSES)].map((m) => m[1])])];
+}
+
+// why: reopening a request removes its `fast-track`, so a later run knows that request only
+// from the record an earlier run left, written before anything was reopened.
+function kind(n, recorded) {
+  if (recorded.includes(n)) return "request";
+  const labels = api("GET", `issues/${n}`).labels.map((l) => (typeof l === "string" ? l : l.name));
+  if (!labels.includes("fast-track")) return null;
+  return labels.includes("request:new") ? "request" : "bug";
 }
 
 // why: a request has no blocked label; with `fast-track` gone no unattended run builds it again.
