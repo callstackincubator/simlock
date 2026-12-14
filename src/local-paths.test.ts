@@ -33,6 +33,20 @@ describe("local-paths.mjs", () => {
     ["a Windows home with a space", "C:\\Users\\Jane Doe\\x\\a.log", "a.log"],
     ["a volume and folders with spaces", "/Volumes/Jane Doe/My Files/x.log", "x.log"],
     ["a home folder before a relative path", "/Users/jane makes src/a.ts", "~ makes src/a.ts"],
+    [
+      "before capitalised prose",
+      "/Users/jane/x/a.log. The Android/iOS run",
+      "a.log. The Android/iOS run",
+    ],
+    [
+      "before a list of ids",
+      "/private/tmp/a/b.log R1/R2, /Users/jane R1/R2",
+      "b.log R1/R2, ~ R1/R2",
+    ],
+    ["a Windows home with an accent", "C:\\Users\\Jane Müller\\x\\a.log", "a.log"],
+    ["a Windows home in lower case", "C:\\Users\\jane van doe\\a b\\a.log", "a.log"],
+    ["a Windows file before prose", "C:\\x\\a.log and src\\b.ts", "a.log and src\\b.ts"],
+    ["after any tag", "<sub>/tmp/a/x</sub> <details>/Users/jane/y", "<sub>x</sub> <details>y"],
     ["after an HTML tag", "<code>/Users/jane/x</code>", "<code>x</code>"],
     ["after a flag's letter", "-I/Users/jane/a.h", "-Ia.h"],
     ["a long Windows path", "\\\\?\\C:\\Users\\jane\\a.log", "a.log"],
@@ -51,7 +65,7 @@ describe("local-paths.mjs", () => {
     const kept = [
       "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
       "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... <dir>/tmp/x /data/local/tmp/x",
-      "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs",
+      "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs /c/Windows/System32/x",
       "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
     for (const text of kept) expect(withoutLocalPaths(text, PROJECTS)).toBe(text);
