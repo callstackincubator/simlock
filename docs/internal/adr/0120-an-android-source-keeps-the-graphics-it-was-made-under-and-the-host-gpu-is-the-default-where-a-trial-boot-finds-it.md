@@ -1,6 +1,6 @@
 # 0120. An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-13
 - **Accepted:** by the maintainer on 2026-12-13; §5 on 2026-12-14, with
   the check moved from the end of the trial boot to its start
