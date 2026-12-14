@@ -8,6 +8,7 @@ import {
   binaries,
   fakeBackendFactory,
   installedImage,
+  memoryAndroidSourceDatabase,
   withWindowsExtension,
 } from "../drivers/android/testing.js";
 import { androidBackendFactories, type AndroidBackendFactory } from "../drivers/android/index.js";
@@ -947,6 +948,55 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     ]);
   });
 
+  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", () => {
+    const sink = new MemoryLogSink();
+    const logger = new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink });
+    const emulatorVersion = "Android emulator version 36.5.11.0";
+
+    logAndroidDiagnostic(logger, {
+      detail: "Apple M3 Pro",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: true,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator chose swangle",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: false,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      output: ["starting", "bye"],
+      usable: false,
+    });
+
+    expect(sink.records.map(({ fields, level, message }) => ({ fields, level, message }))).toEqual([
+      {
+        fields: { detail: "Apple M3 Pro", emulatorVersion, usable: true },
+        level: "info",
+        message: "Android host GPU check: usable",
+      },
+      {
+        fields: { detail: "the emulator chose swangle", emulatorVersion, usable: false },
+        level: "warn",
+        message: "Android host GPU check: not usable",
+      },
+      {
+        fields: {
+          detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+          emulatorVersion,
+          output: ["starting", "bye"],
+          usable: false,
+        },
+        level: "warn",
+        message: "Android host GPU check: not usable",
+      },
+    ]);
+  });
+
   it("a worker's discovered drivers boot within the deadlines of its config: ios.full.bootTimeoutMs, android.bootTimeoutMs", async () => {
     // why: a hand-off dropped in `discoverDrivers` leaves the driver on its 300 s default, so each case configures another value and watches the boot end exactly there.
     const bootIos = async (clock: FakeClock): Promise<readonly [Promise<unknown>]> => {
@@ -1007,7 +1057,11 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         }),
       );
       const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-        androidConfig: { ...androidDriverConfig.defaults, bootTimeoutMs: 600_000 },
+        androidConfig: {
+          ...androidDriverConfig.defaults,
+          bootTimeoutMs: 600_000,
+          emulator: { ...androidDriverConfig.defaults.emulator, gpu: "auto" },
+        },
         clock,
         processRunner: runner,
       });
@@ -1200,7 +1254,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     > = {},
   ) {
     return discoverDrivers({
-      database: await memorySourceDatabase(),
+      database: await memoryAndroidSourceDatabase(),
       clock: new FakeClock(),
       driversConfig: {},
       eventBus: new EventBus(new FakeClock()),
