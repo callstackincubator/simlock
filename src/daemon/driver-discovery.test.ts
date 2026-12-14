@@ -537,6 +537,45 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(noSdk.driver?.deviceRoot, "adb on PATH, no SDK directory at all").toBe(ANDROID_ROOT);
   });
 
+  it("hands core an Android driver that settles seeds early when its avd backend runs, wherever that is listed, and that leaves settlesSeedsEarly unset when Redroid runs alone, beside a drained avd too, or no backend runs", async () => {
+    const start = async (listed: readonly string[], recorded: readonly string[] = []) => {
+      const filesystem = await androidSdk();
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+        androidBackendFactories: [
+          ...androidBackendFactories.filter((factory) => factory.id === "avd"),
+          fakeBackendFactory("redroid"),
+        ],
+        androidVirtualDevices: listed,
+        recordedBackends: new Map([["android", recorded]]),
+      });
+      const driver = drivers.find((candidate) => candidate.platform === "android");
+      return {
+        drained: drainedOf(driver),
+        early: driver?.settlesSeedsEarly,
+        running: backendsOf(driver),
+      };
+    };
+
+    expect({
+      avd: await start(["avd"]),
+      "avd after redroid": await start(["redroid", "avd"]),
+      none: await start([]),
+      "redroid alone": await start(["redroid"]),
+      "redroid, avd drained": await start(["redroid"], ["avd"]),
+    }).toEqual({
+      avd: { drained: [], early: true, running: ["avd"] },
+      "avd after redroid": { drained: [], early: true, running: ["redroid", "avd"] },
+      none: { drained: [], early: undefined, running: [] },
+      "redroid alone": { drained: [], early: undefined, running: ["redroid"] },
+      "redroid, avd drained": { drained: ["avd"], early: undefined, running: ["redroid"] },
+    });
+  });
+
   it("loads a backend taken off the list while records name it as drained: it serves the verbs of the devices it made but provisions none, is in no catalog, and one whose engine is down is unreadable, refuses a baseline save from its factory, is never rejected, and tells the start sink when its engine answers", async () => {
     const started = new Map<string, FakeDriver>();
     const gone = new BackendRejectedError("engine-unreachable", "the engine does not answer");
