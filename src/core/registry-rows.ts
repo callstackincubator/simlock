@@ -173,6 +173,7 @@ const DEVICE_COLUMNS = [
   "hardware_serial",
   "tags",
   "needs",
+  "backend",
 ] as const;
 
 const LEASE_COLUMNS = [
@@ -291,10 +292,13 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     ...physicalColumns(device),
     ...baselineColumns(device),
     commaList(device.except),
-    device.physical ? (device.hardwareSerial ?? null) : null,
-    device.physical ? tagsText(device.tags) : null,
-    device.physical ? null : commaList(device.needs),
+    ...kindColumns(device),
   ];
+}
+
+function kindColumns(device: DeviceRecord): SqliteValue[] {
+  if (device.physical) return [device.hardwareSerial ?? null, tagsText(device.tags), null, null];
+  return [null, null, commaList(device.needs), device.spec.backend ?? null];
 }
 
 function commaList(names: readonly string[] | undefined): string | null {
@@ -565,6 +569,7 @@ function deviceFromRow(
     physical: false,
     spec: {
       ...baselineOf(reader),
+      ...present("backend", reader.optText("backend")),
       ...present("imageTag", reader.optText("image_tag")),
       ...present("mode", reader.optOneOf("spec_mode", ["slim"] as const)),
       model,

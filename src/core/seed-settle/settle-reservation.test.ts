@@ -76,4 +76,36 @@ describe("seed settler: reservation and claim", () => {
     await expect(asked).resolves.toMatchObject({ outcome: "settled", sourceId: "made-settled" });
     expect(reserved(operator)).toBe(0);
   });
+
+  it("holds the component claim of an Android seed settle on the avd backend, so the removal of its API level is refused meanwhile and allowed after", async () => {
+    const rig = await settlerRig({ androidApi: "34" });
+    await rig.harness.registry.recordComponent({
+      installedAt: 1_000,
+      platform: "android",
+      receipt: { preinstalled: "34" },
+      version: "34",
+    });
+    const end = deferred<ReturnType<typeof settledResult>>();
+    rig.android.settleSeed = () => end.promise;
+    rig.android.sources = [quick("seed", 3, { model: "Pixel 9", osVersion: "34" })];
+    const dryRemoveAndroid = () =>
+      rig.harness.installer.remove({
+        dryRun: true,
+        platform: "android",
+        requesterId: "tok_admin",
+        version: "34",
+      });
+    await expect(dryRemoveAndroid()).resolves.toMatchObject({ outcome: "would-remove" });
+
+    await rig.started();
+    await rig.advance(5 * minute);
+
+    expect(rig.android.settles).toHaveLength(1);
+    await expect(dryRemoveAndroid()).rejects.toMatchObject({ name: "ComponentInUseError" });
+    // why: a settled seed leaves the listing, as the real driver's does; an early-settling driver would otherwise settle it again at once.
+    rig.android.sources = [];
+    end.resolve(settledResult("seed"));
+    await flush();
+    await expect(dryRemoveAndroid()).resolves.toMatchObject({ outcome: "would-remove" });
+  });
 });

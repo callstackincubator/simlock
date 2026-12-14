@@ -169,6 +169,11 @@ ALTER TABLE devices ADD COLUMN needs TEXT;
 ALTER TABLE lease_requests ADD COLUMN needs TEXT;
 `;
 
+const REGISTRY_V13 = `
+ALTER TABLE devices ADD COLUMN backend TEXT;
+UPDATE devices SET backend = 'avd' WHERE platform = 'android' AND physical = 0;
+`;
+
 export const registryOwner: SqliteSchemaOwner = {
   migrations: [
     REGISTRY_V1,
@@ -183,7 +188,8 @@ export const registryOwner: SqliteSchemaOwner = {
     REGISTRY_V10,
     REGISTRY_V11,
     REGISTRY_V12,
+    REGISTRY_V13,
   ],
   name: "registry",
-  version: 12,
+  version: 13,
 };

@@ -485,8 +485,8 @@ export class BaselineService {
     database
       .prepare(
         `INSERT INTO baselines
-           (name, version, platform, model, os_version, mode, image_tag, note, saved_at, source_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (name, version, platform, model, os_version, mode, image_tag, note, saved_at, source_id, backend)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         request.name,
@@ -499,6 +499,7 @@ export class BaselineService {
         request.note ?? null,
         savedAt,
         saved.sourceId,
+        device.spec.backend ?? null,
       );
     return {
       mode: device.mode,

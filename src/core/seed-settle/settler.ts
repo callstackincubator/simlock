@@ -4,6 +4,7 @@ import type { TimerHandle } from "../../ports/clock/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import { capacityDevices } from "../capacity/index.js";
 import {
+  AVD_BACKEND,
   type Platform,
   type VirtualSpec,
   type VirtualState,
@@ -552,7 +553,9 @@ class SeedSettlerImpl implements SeedSettler {
       if (target.operator === undefined && this.#leaseWaiting()) return undefined;
       let releaseClaim: () => void;
       try {
+        // why: seeds and settles stay with the `avd` backend (ADR 0102), so the claim names it: a removal of the API level's component matches claims by backend and version.
         releaseClaim = this.options.components.claimProvision({
+          ...(target.platform === "android" ? { backend: AVD_BACKEND } : {}),
           osVersion: target.kind.osVersion,
           platform: target.platform,
         });

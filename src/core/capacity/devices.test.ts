@@ -53,6 +53,15 @@ describe("capacity devices", () => {
     );
   });
 
+  it("carries the backend of a registered and of a planned device, and none for a device with none", () => {
+    const avd: VirtualSpec = { ...fullSpec, backend: "avd", platform: "android" };
+
+    expect(capacityDevice(record({ spec: avd })).backend).toBe("avd");
+    expect(plannedCapacityDevice(avd).backend).toBe("avd");
+    expect(capacityDevice(record({ spec: fullSpec }))).not.toHaveProperty("backend");
+    expect(plannedCapacityDevice(fullSpec)).not.toHaveProperty("backend");
+  });
+
   it("counts a planned device at the full size whatever its spec's mode", () => {
     expect(plannedCapacityDevice(slimSpec)).toEqual({ mode: "full", platform: "ios" });
     expect(plannedCapacityDevice({ ...fullSpec, platform: "android" })).toEqual({

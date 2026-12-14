@@ -230,6 +230,7 @@ describe("AndroidDriver", () => {
 
       const spec = await harness.resolve("Custom A");
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         model: "Custom A",
         osVersion: "35",
@@ -270,6 +271,7 @@ describe("AndroidDriver", () => {
         await harness.driver.provision(spec);
 
         expect(spec).toEqual({
+          backend: "avd",
           model: "Pixel 9",
           osVersion: "35",
           physical: false,
@@ -457,7 +459,7 @@ describe("AndroidDriver", () => {
       const filesystem = await androidFilesystem();
       const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));
 
-      expect(driver.componentFootprint).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
+      expect(driver.componentFootprint()).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
     });
   });
 });
@@ -481,6 +483,14 @@ describe("AndroidDriver defaultModels", () => {
       tv: ["Television (1080p)", "Television (4K)"],
       watch: ["Wear OS Large Round", "Wear OS Small Round"],
     });
+  });
+});
+
+describe("AndroidDriver backends", () => {
+  it("runs the emulator backend alone", async () => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    expect(driver.backends()).toEqual(["avd"]);
   });
 });
 

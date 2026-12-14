@@ -17,6 +17,7 @@ import {
   type Driver,
   type DriverCatalogEntry,
   type DriverCatalogImage,
+  type ComponentServes,
   type DriverComponent,
   DriverCrashError,
   type DriverDevice,
@@ -97,6 +98,10 @@ export interface FakeDriverOptions {
   readonly taggedRefusals?: readonly string[];
   readonly clock: Clock;
   readonly componentFootprint?: { readonly path: string; readonly bytes: number };
+  /** why: the backend and API level a component serves, by component id; a component not listed serves its own version on this fake's `backend`, and on none when it has none. */
+  readonly componentServes?: Readonly<Record<string, { backend?: string; osVersion: string }>>;
+  /** why: components whose install reserves no disk space, as a Docker image's does. */
+  readonly componentsWithoutFootprint?: readonly string[];
   readonly installProgress?: readonly number[];
   readonly componentSizes?: Readonly<Record<string, number>>;
   readonly foreignDevices?: Readonly<Record<string, number>>;
@@ -134,6 +139,8 @@ export interface FakeDriverOptions {
     context?: PassthroughContext,
   ) => PassthroughCommand;
   readonly platform: Platform;
+  /** why: the backend an Android fake's resolved specs name, as the real driver's does. */
+  readonly backend?: string;
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
@@ -160,6 +167,8 @@ export class FakeDriver implements Driver {
   readonly #install: Pick<
     FakeDriverOptions,
     | "componentFootprint"
+    | "componentServes"
+    | "componentsWithoutFootprint"
     | "componentSizes"
     | "foreignDevices"
     | "installProgress"
@@ -175,6 +184,7 @@ export class FakeDriver implements Driver {
   readonly #estimateMs: FakeDriverOptions["estimateMs"];
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
+  readonly #backend: string | undefined;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
@@ -226,6 +236,7 @@ export class FakeDriver implements Driver {
     this.#clock = options.clock;
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
+    this.#backend = options.backend;
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
     this.#slimCategories =
@@ -278,7 +289,10 @@ export class FakeDriver implements Driver {
     return this.#slimTurnsOff;
   }
 
-  get componentFootprint(): { readonly path: string; readonly bytes: number } {
+  componentFootprint(
+    component: string,
+  ): { readonly path: string; readonly bytes: number } | undefined {
+    if (this.#install.componentsWithoutFootprint?.includes(component) === true) return undefined;
     return this.#install.componentFootprint ?? { bytes: 0, path: this.deviceRoot };
   }
 
@@ -327,10 +341,17 @@ export class FakeDriver implements Driver {
       osVersion,
       physical: false,
       platform: this.platform,
-      ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
+      ...this.#taggedFields(request),
       ...(request.mode === "slim" && this.#slimmableOsVersions.has(osVersion)
         ? { mode: "slim" as const }
         : {}),
+    };
+  }
+
+  #taggedFields(request: ExactDeviceRequest): Pick<VirtualSpec, "backend" | "imageTag"> {
+    return {
+      ...(this.#backend === undefined ? {} : { backend: this.#backend }),
+      ...(request.imageTag === undefined ? {} : { imageTag: request.imageTag }),
     };
   }
 
@@ -387,7 +408,7 @@ export class FakeDriver implements Driver {
     const receipt = { install: String(this.#installCount), version };
     this.#availableOsVersions.add(version);
     this.#receipts.set(version, receipt);
-    return { outcome: "installed", receipt, version };
+    return { outcome: "installed", receipt, serves: this.#serves(version), version };
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -447,10 +468,19 @@ export class FakeDriver implements Driver {
     for (const resolve of this.#pendingInstalls.splice(0)) resolve();
   }
 
+  #serves(version: string): ComponentServes {
+    return (
+      this.#install.componentServes?.[version] ?? {
+        ...(this.#backend === undefined ? {} : { backend: this.#backend }),
+        osVersion: version,
+      }
+    );
+  }
+
   #installed(version: string): InstalledComponent | undefined {
     const receipt = this.#receipts.get(version);
     return this.#availableOsVersions.has(version) && receipt !== undefined
-      ? { receipt: { ...receipt }, version }
+      ? { receipt: { ...receipt }, serves: this.#serves(version), version }
       : undefined;
   }
 
@@ -740,6 +770,11 @@ export class FakeDriver implements Driver {
     return readPhysical(device, id);
   }
 
+  /** why: the one backend this fake was given, as a driver of several would answer; none when it has none. */
+  backends(): readonly string[] {
+    return this.#backend === undefined ? [] : [this.#backend];
+  }
+
   async listCatalog(): Promise<DriverCatalogEntry> {
     await this.#beforeCall("listCatalog");
     const runtimes = [...this.#availableOsVersions].sort(compareVersions);
@@ -923,6 +958,7 @@ function statusFor(runState: ObservedRunState): "provisioned" | "ready" | "shutd
 
 function cloneReality(reality: DriverReality): DriverReality {
   return {
+    ...reality,
     devices: reality.devices.map((device) => ({ ...device })),
     processes: reality.processes.map((device) => ({ ...device })),
   };

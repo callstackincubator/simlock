@@ -29,6 +29,8 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
   readonly defaultTag?: true;
@@ -142,6 +144,11 @@ export interface ObservedDevice extends DriverDevice {
 export interface DriverReality {
   readonly devices: readonly ObservedDevice[];
   readonly processes: readonly DriverDevice[];
+  /**
+   * why: a backend of this platform whose devices could not be listed (its engine is down): a device
+   * whose spec names it is neither running nor missing, so core leaves it alone.
+   */
+  readonly unreadableBackends?: readonly string[];
 }
 
 export interface ReclaimResult {
@@ -308,7 +315,10 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  componentFootprint(
+    component: string,
+  ): { readonly path: string; readonly bytes: number } | undefined;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
@@ -386,8 +396,15 @@ export interface Driver {
   listPresentPhysical(enrolled: readonly EnrolledPhysical[]): Promise<readonly PresentPhysical[]>;
   /** why: a read made beyond enrolled IDs; canonical IDs of the phones on USB in any state, sorted, no duplicates, and a throw (never an empty list) when the platform cannot be read. */
   listAttachedPhysical(): Promise<readonly string[]>;
-  /** why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. */
-  listCatalog(options?: { readonly fresh?: boolean }): Promise<DriverCatalogEntry>;
+  /**
+   * why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. `backend` answers that backend's own entry; without it a driver of several backends answers the merged one.
+   */
+  listCatalog(options?: {
+    readonly fresh?: boolean;
+    readonly backend?: string;
+  }): Promise<DriverCatalogEntry>;
+  /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
+  backends?(): readonly string[];
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,
@@ -565,9 +582,16 @@ export function sameReceipt(left: ComponentReceipt, right: ComponentReceipt): bo
   );
 }
 
+/** why: the backend and OS version (API level) of the devices a component makes possible; no backend on iOS. */
+export interface ComponentServes {
+  readonly backend?: string;
+  readonly osVersion: string;
+}
+
 export interface InstalledComponent {
   readonly version: string;
   readonly receipt: ComponentReceipt;
+  readonly serves: ComponentServes;
 }
 
 export interface DriverComponent extends InstalledComponent {
@@ -750,6 +774,20 @@ export class DriverCrashError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "DriverCrashError";
+  }
+}
+
+/**
+ * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
+ * engine is down). It never reaches a caller: core and leasing treat it as a wait.
+ */
+export class BackendNotRunningError extends Error {
+  constructor(
+    readonly platform: Platform,
+    readonly backend: string,
+  ) {
+    super(`The ${backend} backend of ${platform} is not running`);
+    this.name = "BackendNotRunningError";
   }
 }
 

@@ -1,6 +1,7 @@
 import { type OsRange } from "../contract/grammar/index.js";
 import { requestedClass } from "../contract/index.js";
 import {
+  AVD_BACKEND,
   BadDeviceRequestError,
   type DeviceRequest,
   type Driver,
@@ -481,6 +482,7 @@ export class AcquisitionSpecResolver {
 export function baselineSpec(current: CurrentBaseline): VirtualSpec {
   return {
     baseline: { name: current.name, version: current.version },
+    ...(current.platform === "android" ? { backend: AVD_BACKEND } : {}),
     model: current.model,
     osVersion: current.osVersion,
     physical: false,

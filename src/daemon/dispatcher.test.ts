@@ -294,7 +294,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(output("not a tag!"))).toThrow();
   });
 
-  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 8 capability names", async () => {
+  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 12 capability names", async () => {
     const android = () =>
       new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });
     const entries = async (virtualTags: { ios?: string[]; android?: string[] }) =>
@@ -322,10 +322,10 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       ),
     });
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 8 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 12 }, () => "a"))),
     ).not.toThrow();
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 9 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 13 }, () => "a"))),
     ).toThrow();
     expect(() => OPERATIONS["catalog.get"].output.parse(output(["Bank"]))).toThrow();
   });

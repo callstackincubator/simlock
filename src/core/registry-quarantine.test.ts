@@ -330,6 +330,30 @@ describe("Registry", () => {
     expect(cleared.recoveryAttempts).toBeUndefined();
   });
 
+  it("takes one recovery attempt back, and clears both markers when it was the only one", async () => {
+    const clock = new FakeClock(1_000);
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus: new EventBus(clock),
+      idGenerator: { generate: () => "test" },
+    });
+    const device = await registry.registerDevice({
+      driverData: { fakeDeviceId: "fake-1" },
+      driverDeviceId: "driver_test",
+      provisionDuration: 0,
+      spec,
+    });
+    await registry.markRecoveryAttempt(device.id, 1_500);
+    await registry.markRecoveryAttempt(device.id, 2_000);
+
+    const one = await registry.forgetRecoveryAttempt(device.id);
+    expect(one).toMatchObject({ recoveringSince: 1_500, recoveryAttempts: 1 });
+
+    const none = await registry.forgetRecoveryAttempt(device.id);
+    expect(none.recoveringSince).toBeUndefined();
+    expect(none.recoveryAttempts).toBeUndefined();
+  });
+
   it("persists readyAt and shutdownAt across a reload", async () => {
     const clock = new FakeClock(1_000);
     const state = await openTestState();

@@ -1,4 +1,5 @@
 export {
+  AVD_BACKEND,
   DEVICE_CLASSES,
   type AbsentReason,
   type DeviceClass,
@@ -19,6 +20,7 @@ export {
   type VirtualState,
 } from "./device.js";
 export {
+  BackendNotRunningError,
   BadDeviceRequestError,
   BootTimeoutError,
   COMPONENT_REMOVAL_TIMEOUT_MS,
@@ -43,6 +45,7 @@ export {
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
+  type ComponentServes,
   type ComponentRemoval,
   type DeviceDataTable,
   type DeviceRequest,

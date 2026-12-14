@@ -88,6 +88,11 @@ export class Doctor {
         reality.devices.map((device) => [key(driver.platform, device.deviceId), device] as const),
       ),
     );
+    const unreadableBackends = new Set(
+      realities.flatMap(({ driver, reality }) =>
+        (reality.unreadableBackends ?? []).map((backend) => key(driver.platform, backend)),
+      ),
+    );
     const registryDeviceKeys = new Set(
       snapshot.devices.map((device) => key(device.spec.platform, device.driverDeviceId)),
     );
@@ -102,9 +107,12 @@ export class Doctor {
         observedDevices,
         observedPlatforms,
         realDeviceKeys,
+        unreadableBackends,
       })),
     );
-    findings.push(...this.#stalledFindings(snapshot.devices, driversByPlatform));
+    findings.push(
+      ...this.#stalledFindings(snapshot.devices, driversByPlatform, unreadableBackends),
+    );
     findings.push(...driverUnavailableFindings(this.options.driverRejections ?? []));
     findings.push(...orphanFindings(realities, registryDeviceKeys));
     findings.push(...expiredLeaseFindings(snapshot.leases, this.options.clock.now()));
@@ -324,11 +332,14 @@ export class Doctor {
       readonly observedDevices: ReadonlyMap<string, ObservedDevice>;
       readonly observedPlatforms: ReadonlySet<Platform>;
       readonly realDeviceKeys: ReadonlySet<string>;
+      readonly unreadableBackends: ReadonlySet<string>;
     },
   ): Promise<DoctorFinding[]> {
     const findings: DoctorFinding[] = [];
     for (const device of devices) {
       if (!reality.observedPlatforms.has(device.spec.platform)) continue;
+      // why: a backend whose devices could not be listed says nothing of them, as an unobserved platform.
+      if (inUnreadableBackend(device, reality.unreadableBackends)) continue;
       const deviceFindings = await this.#withLegacyDevice(
         device,
         registryDriftFindings(
@@ -357,8 +368,11 @@ export class Doctor {
   #stalledFindings(
     devices: readonly DeviceRecord[],
     driversByPlatform: ReadonlyMap<Platform, Driver>,
+    unreadableBackends: ReadonlySet<string>,
   ): DoctorFinding[] {
     return devices.flatMap((device) => {
+      // why: a device waiting in `reclaiming` on a backend that could not be listed is waiting, not stalled (ADR 0102 §7).
+      if (inUnreadableBackend(device, unreadableBackends)) return [];
       const stalled = stalledTransitionFinding(
         device,
         driversByPlatform,
@@ -800,4 +814,14 @@ export class Doctor {
     }
     await this.options.quarantine.enterFromStalledTransition(finding.deviceId, finding.state);
   }
+}
+
+function inUnreadableBackend(
+  device: Pick<DeviceRecord, "spec">,
+  unreadableBackends: ReadonlySet<string>,
+): boolean {
+  return (
+    device.spec.backend !== undefined &&
+    unreadableBackends.has(key(device.spec.platform, device.spec.backend))
+  );
 }

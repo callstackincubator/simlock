@@ -5,6 +5,7 @@ import {
   DriverCrashError,
   LicenseNotAcceptedError,
   RuntimeMissingError,
+  AVD_BACKEND,
   sameReceipt,
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -255,7 +256,11 @@ export class SystemImages {
   }
 
   async #installedComponent(image: SystemImage): Promise<InstalledComponent> {
-    return { receipt: await this.#imageReceipt(image), version: image.apiLevel };
+    return {
+      receipt: await this.#imageReceipt(image),
+      serves: { backend: AVD_BACKEND, osVersion: image.apiLevel },
+      version: image.apiLevel,
+    };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { WARM_POOL_LEARNED_KINDS_MAX } from "../../contract/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../../ports/storage/index.js";
 import type { StateDatabase } from "../../state/index.js";
-import type { Platform, VirtualSpec } from "../../driver-api/index.js";
+import { AVD_BACKEND, type Platform, type VirtualSpec } from "../../driver-api/index.js";
 
 const WARM_POOL_V1 = `
 CREATE TABLE warm_kinds (
@@ -303,6 +303,7 @@ function specOf(row: Record<string, unknown>): VirtualSpec {
     osVersion: String(row.os_version),
     physical: false,
     platform: String(row.platform) as Platform,
+    ...(row.platform === "android" ? { backend: AVD_BACKEND } : {}),
     ...(row.mode === "slim" ? { mode: "slim" as const } : {}),
     ...(row.image_tag === "" ? {} : { imageTag: String(row.image_tag) }),
     // why: the version is the baseline's current one, which the converger reads at each pass; a learned kind stores only the name.
