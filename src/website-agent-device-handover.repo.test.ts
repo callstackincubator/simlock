@@ -71,3 +71,23 @@ describe("the handed-over lease section quotes what agent-device's client shows 
     });
   });
 });
+
+describe("a default agent-device client never sends a command to `/rpc/checked`, which Simlock does not route (#2282)", () => {
+  // why: the 0.22 proxy advertises `checked-rpc` on `/health`, and Simlock serves only `/rpc`. A client uses the
+  // checked route only when a remote-config profile sets `daemonRpc` (a key with no flag and no environment
+  // variable) and `connect` records its target, so the default is `health`. A release that flips any of the
+  // three turns this red, and then Simlock must route the checked route or stop advertising it.
+  it("the installed client defaults `daemonRpc` to health, reads it only from a remote-config profile, and sends `checked` only for a target `connect` recorded", () => {
+    const client = installedClient();
+
+    expect({
+      defaultsToHealth: /\w+===void 0\|\|\w+===``\)return`health`/.test(client),
+      profileOnlyKey: /key:`daemonRpc`,type:`enum`,enumValues:\w+,env:!1/.test(client),
+      checkedOnlyForRecordedTarget: /daemonRpc:\w+\?`checked`:void 0/.test(client),
+    }).toEqual({
+      defaultsToHealth: true,
+      profileOnlyKey: true,
+      checkedOnlyForRecordedTarget: true,
+    });
+  });
+});

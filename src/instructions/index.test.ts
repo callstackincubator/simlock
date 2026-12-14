@@ -143,7 +143,7 @@ describe("the rules text", () => {
     );
   });
 
-  // why: agent-device 0.21.42 and 0.21.43 refuse `connect proxy` with no session named
+  // why: agent-device 0.21.42 to 0.22.4 refuse `connect proxy` with no session named
   // ("A leased remote connection needs its session named"), whether or not other agents run.
   it("the agent-device section has every agent name its session before it runs connect proxy, not only when other agents share the machine (#2124)", () => {
     const body = sections.get("## agent-device") ?? "";
