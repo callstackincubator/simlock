@@ -287,7 +287,24 @@ export class WorkerLink {
         });
       }
     }
+    await this.#catchUp(client);
     await this.refresh({ includeCatalog: true });
+  }
+
+  /**
+   * why: ADR 0109 §1: the events the worker emitted while this gateway was not listening are fetched
+   * from the worker's own history, back to the newest one this gateway relayed from it, and
+   * republished oldest first through the same relay as a live event.
+   */
+  async #catchUp(client: GatewayWorkerClient): Promise<void> {
+    const cursor = await this.options.relayCursors?.read(this.workerId);
+    if (cursor === undefined) return;
+    const page = await this.#withTimeout(
+      client.replayEvents({ limit: CATCH_UP_PAGE_LIMIT }),
+      "events.replay",
+    );
+    const cursorAt = page.findIndex((envelope) => envelope.id === cursor.id);
+    for (const envelope of page.slice(cursorAt + 1)) this.#relay(envelope);
   }
 
   /**
@@ -530,19 +547,25 @@ export class WorkerLink {
    * event whose payload nests deeper than `MAX_RELAYED_PAYLOAD_DEPTH`, or cannot be serialized,
    * is dropped with one logged error.
    */
-  #onWorkerEvent(envelope: {
-    readonly id: string;
-    readonly timestamp: number;
-    readonly event: string;
-    readonly payload?: unknown;
-    readonly module: string;
-  }): void {
+  #onWorkerEvent(envelope: RelayedEnvelope): void {
+    if (!this.#relay(envelope)) return;
+    // why: ADR 0010 §7: an installed component is a new catalog entry, so that refresh re-reads it.
+    if (changesCapacityOrLeases(envelope.event))
+      void this.refresh({
+        includeCatalog:
+          (WORKER_VIEW_CATALOG_EVENTS as readonly string[]).includes(envelope.event) ||
+          (WORKER_VIEW_BASELINE_EVENTS as readonly string[]).includes(envelope.event),
+      });
+  }
+
+  /** why: whether the event crossed onto the bus; the one rule for a live push and a caught-up event alike. */
+  #relay(envelope: RelayedEnvelope): boolean {
     if (GATEWAY_OWN_EVENTS.has(envelope.event)) {
       this.#logger.warn("Worker sent an event name reserved for the gateway itself; dropping it", {
         workerId: this.workerId,
         event: envelope.event,
       });
-      return;
+      return false;
     }
     const payload = isRecord(envelope.payload)
       ? { ...envelope.payload, workerId: this.workerId }
@@ -572,16 +595,10 @@ export class WorkerLink {
         eventId: envelope.id,
         error: errorMessage(error),
       });
-      return;
+      return false;
     }
     this.options.eventBus.republish(stamped);
-    // why: ADR 0010 §7: an installed component is a new catalog entry, so that refresh re-reads it.
-    if (changesCapacityOrLeases(envelope.event))
-      void this.refresh({
-        includeCatalog:
-          (WORKER_VIEW_CATALOG_EVENTS as readonly string[]).includes(envelope.event) ||
-          (WORKER_VIEW_BASELINE_EVENTS as readonly string[]).includes(envelope.event),
-      });
+    return true;
   }
 }
 
@@ -628,6 +645,17 @@ const INSTALL_EVENTS: ReadonlySet<string> = new Set([
   "component.installed",
   "component.install-failed",
 ]);
+
+interface RelayedEnvelope {
+  readonly id: string;
+  readonly timestamp: number;
+  readonly event: string;
+  readonly payload?: unknown;
+  readonly module: string;
+}
+
+/** why: the most one `events.replay` answers (`eventsPageQuery`'s bound). */
+const CATCH_UP_PAGE_LIMIT = 500;
 
 interface RefreshOptions {
   readonly includeCatalog?: boolean;
