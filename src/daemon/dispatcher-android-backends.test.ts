@@ -141,6 +141,23 @@ describe("Dispatcher: android backends", () => {
     expect(grant.device.spec.platform).toBe("android");
   });
 
+  it("refuses a lease whose requires names two running backends as CAPABILITY_MISSING, and one naming a single running backend is served", async () => {
+    const lease = async (requires: string[]) => {
+      const { dispatcher } = await buildDispatcher({ extraDrivers: [android(["avd", "fake"])] });
+      return dispatcher.dispatch(
+        "lease.request",
+        { ...LEASE, requesterId: "a", requires },
+        session(),
+      );
+    };
+
+    expect((await lease(["fake"])).device.spec.backend).toBe("fake");
+    await expect(lease(["avd", "fake"])).rejects.toMatchObject({
+      code: "CAPABILITY_MISSING",
+      message: "No one android backend here carries avd, fake",
+    });
+  });
+
   it("catalog.get lists the running backends' ids in the platform's virtualTags after the configured tags, each once", async () => {
     const rows = [
       { backends: ["avd"], configured: [], expected: ["avd"] },
