@@ -94,6 +94,41 @@ describe("NodeTcpProbe.send", () => {
     await expect(new NodeTcpProbe().send(port, "ping", 50)).resolves.toBe("");
   });
 
+  it("delivers the payload to a listening peer when the process is held past the timeout before the connection opens (#2363)", async () => {
+    const received: string[] = [];
+    const port = await listen();
+    const peerClosed = new Promise<void>((resolve) => {
+      server?.on("connection", (socket) => {
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => received.push(chunk));
+        socket.on("error", () => undefined);
+        socket.on("close", () => resolve());
+      });
+    });
+
+    // why: a starved host runs no callback for longer than the timeout. Held from the check
+    // phase, as a daemon busy in an I/O callback is, the loop's next turn runs its timers before
+    // it polls the socket that the kernel has meanwhile connected.
+    const outcome = await new Promise<{ readonly reply: string } | { readonly error: string }>(
+      (resolve) => {
+        setImmediate(() => {
+          const sending = new NodeTcpProbe().send(port, "0012host:emulator:5589", 50);
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+          sending.then(
+            (reply) => resolve({ reply }),
+            (error: unknown) => resolve({ error: String(error) }),
+          );
+        });
+      },
+    );
+    await peerClosed;
+
+    expect({ outcome, received }).toEqual({
+      outcome: { reply: "" },
+      received: ["0012host:emulator:5589"],
+    });
+  });
+
   it("rejects when there was no peer to send to", async () => {
     const port = await listen();
     await close();
