@@ -37,7 +37,7 @@ import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
-import { judgeRendererLog, type HostGpu } from "./host-gpu.js";
+import { HostGpuRefused, judgeRendererLog, refusalOfFirstBoot, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -98,6 +98,12 @@ function savedKindOf(config: string):
     osVersion,
     packageName: systemImagePackage(osVersion, imageTag, abi),
   };
+}
+
+/** why: ADR 0120 §5: what a make does around its first boot: `failed` turns a boot that ended badly into the make's refusal, `ready` runs once that boot is ready. */
+interface FirstBoot {
+  readonly failed?: (error: unknown) => Error | undefined;
+  readonly ready: (booted: AndroidDriverData) => Promise<void>;
 }
 
 interface SeedMakeRequest {
@@ -995,14 +1001,31 @@ export class Seeds {
   async #makeSeed(request: SeedMakeRequest): Promise<SeedRecord> {
     const wanted = await this.#hostGpu.wanted();
     if (wanted !== undefined) return await this.#makeSeedUnder(request, wanted);
-    // why: ADR 0120 §5: with no answer yet, the seed's first boot is the trial, under `host`.
+    // why: ADR 0120 §5: with no answer yet, the seed's first boot is the trial, under `host`; a make whose trial says the GPU does not work is made again under `auto`, and "not usable" is recorded once that boot is ready.
+    const { headless } = this.#hostGpu;
+    let refused: HostGpuRefused;
+    try {
+      return await this.#makeSeedUnder(
+        request,
+        { headless, gpu: "host" },
+        {
+          failed: (error) => refusalOfFirstBoot(error, this.#bootTimeoutMs),
+          ready: async (booted) => {
+            const verdict = judgeRendererLog(await this.#emulator.rendererLog(booted));
+            if (!verdict.usable) throw new HostGpuRefused(verdict.reason, []);
+            await this.#hostGpu.record(true, verdict.detail);
+          },
+        },
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof HostGpuRefused)) throw error;
+      refused = error;
+    }
     return await this.#makeSeedUnder(
       request,
-      { headless: this.#hostGpu.headless, gpu: "host" },
-      async (booted) => {
-        const verdict = judgeRendererLog(await this.#emulator.rendererLog(booted));
-        if (!verdict.usable) throw new DriverCrashError(verdict.reason);
-        await this.#hostGpu.record(true, verdict.detail);
+      { headless, gpu: "auto" },
+      {
+        ready: async () => await this.#hostGpu.record(false, refused.reason, refused.output),
       },
     );
   }
@@ -1010,7 +1033,7 @@ export class Seeds {
   async #makeSeedUnder(
     request: SeedMakeRequest,
     graphics: Graphics,
-    afterFirstBoot?: (booted: AndroidDriverData) => Promise<void>,
+    firstBoot?: FirstBoot,
   ): Promise<SeedRecord> {
     const { image, packageName, profile, signal, spec, specKey } = request;
     if (profile.kind === "library") {
@@ -1072,7 +1095,7 @@ export class Seeds {
           serial: "",
         },
         signal,
-        afterFirstBoot,
+        firstBoot,
       );
       signal.throwIfAborted();
       // why: taken after the boots, since the emulator normalizes the config.ini it boots from; a hash from before would read as a launch-settings change at once.
@@ -1108,7 +1131,7 @@ export class Seeds {
     sourceId: string,
     seed: AndroidDriverData,
     signal: AbortSignal,
-    afterFirstBoot?: (booted: AndroidDriverData) => Promise<void>,
+    firstBoot?: FirstBoot,
   ): Promise<void> {
     signal.throwIfAborted();
     const state = this.#coldState(seed);
@@ -1117,8 +1140,14 @@ export class Seeds {
     const stop = (): void => state.handle?.kill("SIGKILL");
     signal.addEventListener("abort", stop, { once: true });
     try {
-      state.handle = await this.#startSeedEmulator(sourceId, "first boot", booted, signal);
-      await afterFirstBoot?.(booted);
+      state.handle = await this.#startSeedEmulator(
+        sourceId,
+        "first boot",
+        booted,
+        signal,
+        firstBoot?.failed,
+      );
+      await firstBoot?.ready(booted);
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "sync"], {
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
@@ -1179,10 +1208,13 @@ export class Seeds {
     boot: string,
     booted: AndroidDriverData,
     signal?: AbortSignal,
+    refusal?: (error: unknown) => Error | undefined,
   ): ReturnType<Emulator["start"]> {
     try {
       return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal);
     } catch (error: unknown) {
+      const refused = refusal?.(error);
+      if (refused !== undefined) throw refused;
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
         sourceId,

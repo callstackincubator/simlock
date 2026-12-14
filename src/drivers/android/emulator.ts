@@ -56,6 +56,28 @@ export const DEFAULT_EMULATOR_LAUNCH = androidDriverConfig.defaults.emulator;
 
 const EMULATOR_HELP_TIMEOUT_MS = 30_000;
 
+/** why: ADR 0120 §5: an emulator that exited before it booted, with what it left in its log, which the host GPU trial quotes. */
+export class EmulatorExitedError extends DriverCrashError {
+  constructor(
+    message: string,
+    readonly termination: string,
+    readonly logLines: readonly string[],
+  ) {
+    super(message);
+  }
+}
+
+/** why: ADR 0120 §5: a boot that ran out of time, with the last lines of the emulator's log. */
+export class EmulatorBootTimeoutError extends BootTimeoutError {
+  constructor(
+    deviceId: string,
+    reason: string,
+    readonly logLines: readonly string[],
+  ) {
+    super(deviceId, reason);
+  }
+}
+
 export interface SnapshotColdBootDiagnostic {
   readonly deviceId: string;
   readonly kind: "snapshot-cold-boot";
@@ -225,7 +247,7 @@ export class Emulator {
   }
 
   /** why: bounded, since an emulator that ran a while may have written a lot before it exited. */
-  async #logTail(logPath: string): Promise<string> {
+  async #logLines(logPath: string): Promise<readonly string[]> {
     try {
       const { size } = await this.#options.filesystem.stat(logPath);
       const text = await this.#options.filesystem.readFileFrom(
@@ -235,10 +257,9 @@ export class Emulator {
       return text
         .split(/\r?\n/)
         .filter((line) => line.trim() !== "")
-        .slice(-EMULATOR_LOG_TAIL_LINES)
-        .join("\n");
+        .slice(-EMULATOR_LOG_TAIL_LINES);
     } catch {
-      return "(the emulator's log could not be read)";
+      return ["(the emulator's log could not be read)"];
     }
   }
 
@@ -372,9 +393,11 @@ export class Emulator {
   /** why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file. */
   async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
     if (!(error instanceof BootTimeoutError)) return error;
-    return new BootTimeoutError(
+    const logLines = await this.#logLines(logPath);
+    return new EmulatorBootTimeoutError(
       data.avdName,
-      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${logLines.join("\n")}`,
+      logLines,
     );
   }
 
@@ -435,8 +458,11 @@ export class Emulator {
       if (!waiting) return new Promise<never>(() => undefined);
       const termination =
         result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
-      throw new DriverCrashError(
-        `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${await this.#logTail(logPath)}`,
+      const logLines = await this.#logLines(logPath);
+      throw new EmulatorExitedError(
+        `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${logLines.join("\n")}`,
+        termination,
+        logLines,
       );
     });
     exited.catch(() => undefined);

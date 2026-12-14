@@ -1,5 +1,6 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Graphics } from "./avd-config.js";
+import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator.js";
 import type { AndroidHostGpuTable } from "./source-data.js";
 
 /** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
@@ -74,6 +75,43 @@ export function judgeRendererLog(log: RendererLog): HostGpuVerdict {
   return { detail: adapter ?? "host", usable: true };
 }
 
+/** why: ADR 0120 §5: the first boot of a trial that says the host GPU does not work; the make is made again under `auto`. */
+export class HostGpuRefused extends Error {
+  constructor(
+    readonly reason: string,
+    readonly output: readonly string[],
+  ) {
+    super(reason);
+    this.name = "HostGpuRefused";
+  }
+}
+
+/** why: ADR 0120 §5: only a boot that exits or runs out of time says anything of the GPU; any other error (a console port another emulator holds, an AVD path of another AVD) is the make's own. */
+export function refusalOfFirstBoot(
+  error: unknown,
+  bootTimeoutMs: number,
+): HostGpuRefused | undefined {
+  const ending = (lines: readonly string[]) =>
+    `its log ends: ${lines.at(-1) ?? "(the emulator's log could not be read)"}`;
+  if (error instanceof EmulatorExitedError) {
+    return new HostGpuRefused(
+      cutDetail(
+        `the emulator exited (${error.termination}) before it booted; ${ending(error.logLines)}`,
+      ),
+      error.logLines,
+    );
+  }
+  if (error instanceof EmulatorBootTimeoutError) {
+    return new HostGpuRefused(
+      cutDetail(
+        `the first boot did not finish within ${String(bootTimeoutMs)} ms; ${ending(error.logLines)}`,
+      ),
+      error.logLines,
+    );
+  }
+  return undefined;
+}
+
 export function cutDetail(text: string): string {
   return text.slice(0, DETAIL_MAX_LENGTH);
 }
@@ -118,7 +156,7 @@ export class HostGpu {
   }
 
   /** why: the answer is kept and the check is announced, once per check. */
-  async record(usable: boolean, detail: string): Promise<void> {
+  async record(usable: boolean, detail: string, output: readonly string[] = []): Promise<void> {
     const emulatorVersion = hostGpuVersionKey(await this.#options.emulatorVersion());
     const kept = cutDetail(detail);
     this.#options.table.insert({
@@ -128,6 +166,12 @@ export class HostGpu {
       headless: this.headless,
       usable,
     });
-    this.#options.onChecked?.({ detail: kept, emulatorVersion, kind: "host-gpu-checked", usable });
+    this.#options.onChecked?.({
+      detail: kept,
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable,
+      ...(output.length === 0 ? {} : { output }),
+    });
   }
 }
