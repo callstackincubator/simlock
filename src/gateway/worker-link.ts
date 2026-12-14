@@ -309,10 +309,14 @@ export class WorkerLink {
         }),
         "events.replay",
       );
-      const cursorAt = page.findIndex((envelope) => envelope.id === cursor.id);
-      missed.unshift(page.slice(cursorAt + 1));
+      // why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it.
+      const idAt = page.findIndex((envelope) => envelope.id === cursor.id);
+      const reached = idAt >= 0 || page.some((envelope) => envelope.timestamp < cursor.timestamp);
+      const newerAt = page.findIndex((envelope) => envelope.timestamp >= cursor.timestamp);
+      const from = idAt >= 0 ? idAt + 1 : newerAt < 0 ? page.length : newerAt;
+      missed.unshift(page.slice(from));
       const oldest = page[0];
-      if (cursorAt >= 0 || oldest === undefined) break;
+      if (reached || oldest === undefined) break;
       beforeId = oldest.id;
     }
     for (const envelope of missed.flat()) this.#relay(envelope);

@@ -55,5 +55,28 @@ describe("GatewayService catch-up of a worker's missed events", () => {
 
     const cursorGone = await connectWithCursor(numbered(1, 4), { id: "evt_gone", timestamp: 25 });
     expect(cursorGone.map((event) => event.id)).toEqual(["evt_3", "evt_4"]);
+
+    const cursorNewerThanAll = await connectWithCursor(numbered(1, 4), {
+      id: "evt_gone",
+      timestamp: 99,
+    });
+    expect(cursorNewerThanAll).toEqual([]);
+
+    const nothingNew = await connectWithCursor(numbered(1, 4), 4);
+    expect(nothingNew).toEqual([]);
+
+    const refused = await connectWithCursor(
+      [
+        workerEvent(1),
+        workerEvent(2, "request.granted"),
+        {
+          ...workerEvent(3),
+          payload: { nested: JSON.parse("[".repeat(64) + "]".repeat(64)) as unknown },
+        } as unknown as EventEnvelope,
+        workerEvent(4),
+      ],
+      0,
+    );
+    expect(refused.map((event) => event.id)).toEqual(["evt_1", "evt_4"]);
   });
 });
