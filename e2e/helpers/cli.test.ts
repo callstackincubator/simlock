@@ -31,7 +31,10 @@ describe("cli timeout", () => {
       );
       const nextLoopTurn = () => new Promise((resolve) => setImmediate(resolve));
       while (!existsSync(printed)) await nextLoopTurn();
-      // why: both writes are in the pipes by now, and one whole turn of the event loop reads them.
+      // why: both writes are in the pipes by now. A turn that starts in the middle of an event-loop
+      // iteration can end before that iteration's poll phase reads them, and the turn after it
+      // always begins with a poll phase, so two turns read both pipes however late this ran.
+      await nextLoopTurn();
       await nextLoopTurn();
       vi.advanceTimersByTime(60_000);
 
