@@ -249,18 +249,18 @@ describe("LeaseReconciler", () => {
   });
 
   it.each([
-    ["a device of the unreadable backend", ["redroid"], "redroid", "reclaiming", 0],
-    ["a device of another backend, missing", ["redroid"], "avd", "deleted", 0],
-    ["a device when no backend is unreadable", [], "redroid", "deleted", 0],
+    ["a device of the unreadable backend", ["redroid"], "redroid", "leased", 1, 0],
+    ["a device of another backend, missing", ["redroid"], "avd", "deleted", 0, 0],
+    ["a device when no backend is unreadable", [], "redroid", "deleted", 0, 0],
   ] as const)(
     "leaves %s alone and judges the other backends as usual",
-    async (_name, unreadable, backend, deviceState, reclaimCount) => {
+    async (_name, unreadable, backend, deviceState, leaseCount, reclaimCount) => {
       const harness = await createHarness();
       const lease = await leaseOn(harness, "android", "d1", 5_000, backend);
 
       await harness.reconciler.run(read({ android: realityWith(unreadable) }));
 
-      expect(harness.registry.snapshot.leases).toEqual([]);
+      expect(harness.registry.snapshot.leases).toHaveLength(leaseCount);
       expect(harness.registry.snapshot.devices.find((d) => d.id === lease.deviceId)?.state).toBe(
         deviceState,
       );
