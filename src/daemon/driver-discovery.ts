@@ -348,7 +348,13 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
     });
     return;
   }
-  if (diagnostic.kind === "host-gpu-checked") return;
+  if (diagnostic.kind === "host-gpu-checked") {
+    const { detail, emulatorVersion, output, usable } = diagnostic;
+    const fields = { detail, emulatorVersion, usable, ...(output === undefined ? {} : { output }) };
+    if (usable) logger.info("Android host GPU check: usable", fields);
+    else logger.warn("Android host GPU check: not usable", fields);
+    return;
+  }
   logger.warn("Android device profile source could not be read", {
     path: diagnostic.path,
     reason: diagnostic.reason,
