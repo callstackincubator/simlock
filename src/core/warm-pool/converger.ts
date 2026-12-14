@@ -57,7 +57,14 @@ export interface WarmPoolOptions {
     ):
       | Pick<
           CurrentBaseline,
-          "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason" | "version"
+          | "backend"
+          | "imageTag"
+          | "mode"
+          | "model"
+          | "osVersion"
+          | "platform"
+          | "staleReason"
+          | "version"
         >
       | undefined;
   };
@@ -255,6 +262,13 @@ export class WarmPool {
     return first === undefined || spec.backend === undefined || spec.backend === first;
   }
 
+  /** why: ADR 0102 §4: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
+  #onFirstRunning(spec: VirtualSpec): VirtualSpec {
+    if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
+    const [first] = this.options.catalog.backends(spec.platform);
+    return first === undefined ? spec : { ...spec, backend: first };
+  }
+
   /** why: a grant of a simulator or emulator starts the wait before the pool refills; the timer's pass is the one that fills, as no other event need come. */
   #holdRefill(): void {
     const delay = this.options.config.refillDelayMs;
@@ -308,7 +322,7 @@ export class WarmPool {
       osVersion: current.osVersion,
       physical: false,
       platform: current.platform,
-      ...(current.platform === "android" ? { backend: AVD_BACKEND } : {}),
+      ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
       ...(current.mode === "slim" ? { mode: "slim" as const } : {}),
       ...(current.imageTag === undefined ? {} : { imageTag: current.imageTag }),
       baseline: { name: named.name, version: current.version },
@@ -321,7 +335,7 @@ export class WarmPool {
     try {
       return this.#learned
         .kinds(this.options.clock.now())
-        .map((kind) => ({ ...kind, spec: this.#newestVersion(kind.spec) }));
+        .map((kind) => ({ ...kind, spec: this.#newestVersion(this.#onFirstRunning(kind.spec)) }));
     } catch (error: unknown) {
       if (!this.#readLogged) {
         this.#logger.warn("the warm pool's record could not be read", {

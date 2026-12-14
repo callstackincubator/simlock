@@ -307,6 +307,43 @@ describe("warm pool learned kinds", () => {
     expect(new LearnedKinds(state).kinds(failing.clock.now())).toEqual([]);
   });
 
+  it("warms a plain learned Android kind on the platform's first running backend, whichever that is now, and a baseline kind on the backend that saved its baseline", async () => {
+    const androidListing: PlatformCatalog = {
+      ...iosListing,
+      modelRuntimes: { "Pixel 8": ["35"] },
+      models: ["Pixel 8"],
+      platform: "android",
+      runtimes: ["35"],
+    };
+    const plain = { ...device("d2", "ready", 0, "android").spec, backend: "avd" };
+    const based = { ...plain, baseline: { name: "checkout", version: 1 } };
+    const run = async (learnedAs: VirtualSpec, backends: readonly string[]) => {
+      const state = await openMemoryState([warmPoolOwner]);
+      new LearnedKinds(state).learn(learnedAs, "l1", now - minute);
+      const rig = harness([], {
+        backends,
+        baselines: {
+          checkout: {
+            backend: "avd",
+            model: "Pixel 8",
+            osVersion: "35",
+            platform: "android",
+            version: 2,
+          },
+        },
+        catalog: async () => [androidListing],
+        state,
+      });
+      await rig.pool.pass();
+      await rig.pool.settle();
+      return rig.provisionCalls.map((call) => call.spec.backend);
+    };
+
+    expect(await run(plain, ["redroid", "avd"])).toEqual(["redroid"]);
+    expect(await run(plain, ["avd", "redroid"])).toEqual(["avd"]);
+    expect(await run(based, ["redroid", "avd"])).toEqual(["avd"]);
+  });
+
   it("closes at start() the lease rows the registry no longer holds, and the first pass boots the recorded kinds", async () => {
     const ipad = {
       model: "iPad Pro",
