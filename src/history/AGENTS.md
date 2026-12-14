@@ -9,7 +9,7 @@ The file:
 
 - The history deletes rows, never files. A damaged file is renamed aside, never deleted: `-wal` and `-shm` first, the main file last; then a fresh one opens.
 - A lock held past the busy timeout is never damage: nothing is set aside and events are not written.
-- Only the socket-claim holder starts it: a second daemon never opens, checks or renames the file.
+- Only the socket-claim holder starts it: a second daemon never opens, checks or renames it.
 - The file lives on the real disk: the daemon builds the history with its own `NodeFilesystem`.
 - Never imports core, leasing, drivers or gateway.
 
@@ -38,7 +38,7 @@ Projections:
 - The history's own code never names a projection (architecture rule 21): the host hands `HISTORY_PROJECTIONS` in. `index.ts` re-exports only that registry and the usage read side; `core/usage` reads `usage.get`.
 - `migrations[n]` takes a projection from `n` to `n + 1`.
 - A projection whose `check` fails or whose rebuild mark is set takes no step and is rebuilt after the start prune, before the prune timer arms. Events written meanwhile go in stepless and the rebuild's cursor reaches them; the last batch clears the mark and resumes live steps in the same tick.
-- The mark lives in the database, so a stop or crash mid-way rebuilds at the next start.
+- The mark lives in the database, so a stop or crash mid-way rebuilds next start.
 - A rebuild that throws logs one `error`, sets `rebuildFailed` and leaves the deleted rows deleted; the projection takes no step for the run, events still go in.
 
 The usage projection (`projections/usage/`):
@@ -49,7 +49,7 @@ The usage projection (`projections/usage/`):
 - `projections/usage/minutes.ts` writes a row only for a minute in which a value changed; its integral runs to the minute's end as if the last value held, and `projections/usage/reads.ts` carries each value across rowless minutes.
 - A relayed step stamped before its worker's latest `worker.connected` steps the charts at that time, the ledger at the event's.
 - A cut (`daemon.stopping`, a gateway's `worker.disconnected`) trims the row and sets `carryUntil`.
-- Nothing carries over a crash: the first step of a key in a run, and the start for the keys left, close the key's last open row; a start keeps the levels its convergence set.
+- Nothing carries over a crash: the first step of a key in a run, and the start for the keys left, close the key's last open row; a start keeps the levels its convergence set before it.
 - A replay has no process start, so `apply` takes an envelope whose `seq` does not rise as a new run and forgets what the earlier run left: a rebuild equals the live rows across a crash.
 - A step stamped before its key's last step counts at that step.
 - Counts (`waiting`, held leases) are restored from the tables on first use; `waiting` ignores probes.
