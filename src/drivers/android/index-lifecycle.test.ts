@@ -841,13 +841,18 @@ describe("AndroidDriver console ports across a restart", () => {
       clock,
       tcpProbe: new HandshakingServer([adbServerPort, 5586, 5587, 5588, 5589]),
     }).then((after) => after.listManaged());
+    const startedAt = clock.now();
     await advanceUntil(clock, listed, { stepMs: 100, withinMs: 10_000 });
+    const waitedMs = clock.now() - startedAt;
 
     const { devices, processes } = await listed;
     expect({
+      // why: the wait ends when the last serial turns to `device` (1 s), not at its 5 s limit.
+      waitedMs,
       attached: processes.map(({ address, deviceId }) => ({ address, deviceId })),
       runStates: Object.fromEntries(devices.map(({ deviceId, runState }) => [deviceId, runState])),
     }).toEqual({
+      waitedMs: 1_000,
       attached: [
         { address: "emulator-5586", deviceId: first.deviceId },
         { address: "emulator-5588", deviceId: second.deviceId },
