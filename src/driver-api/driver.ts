@@ -306,7 +306,10 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  componentFootprint(
+    component: string,
+  ): { readonly path: string; readonly bytes: number } | undefined;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
@@ -562,9 +565,16 @@ export function sameReceipt(left: ComponentReceipt, right: ComponentReceipt): bo
   );
 }
 
+/** why: the backend and OS version (API level) of the devices a component makes possible; no backend on iOS. */
+export interface ComponentServes {
+  readonly backend?: string;
+  readonly osVersion: string;
+}
+
 export interface InstalledComponent {
   readonly version: string;
   readonly receipt: ComponentReceipt;
+  readonly serves: ComponentServes;
 }
 
 export interface DriverComponent extends InstalledComponent {

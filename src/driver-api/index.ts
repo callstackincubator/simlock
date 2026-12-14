@@ -44,6 +44,7 @@ export {
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
+  type ComponentServes,
   type ComponentRemoval,
   type DeviceDataTable,
   type DeviceRequest,

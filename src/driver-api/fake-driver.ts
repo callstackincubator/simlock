@@ -17,6 +17,7 @@ import {
   type Driver,
   type DriverCatalogEntry,
   type DriverCatalogImage,
+  type ComponentServes,
   type DriverComponent,
   DriverCrashError,
   type DriverDevice,
@@ -166,6 +167,8 @@ export class FakeDriver implements Driver {
   readonly #install: Pick<
     FakeDriverOptions,
     | "componentFootprint"
+    | "componentServes"
+    | "componentsWithoutFootprint"
     | "componentSizes"
     | "foreignDevices"
     | "installProgress"
@@ -286,7 +289,10 @@ export class FakeDriver implements Driver {
     return this.#slimTurnsOff;
   }
 
-  get componentFootprint(): { readonly path: string; readonly bytes: number } {
+  componentFootprint(
+    component: string,
+  ): { readonly path: string; readonly bytes: number } | undefined {
+    if (this.#install.componentsWithoutFootprint?.includes(component) === true) return undefined;
     return this.#install.componentFootprint ?? { bytes: 0, path: this.deviceRoot };
   }
 
@@ -396,7 +402,7 @@ export class FakeDriver implements Driver {
     const receipt = { install: String(this.#installCount), version };
     this.#availableOsVersions.add(version);
     this.#receipts.set(version, receipt);
-    return { outcome: "installed", receipt, version };
+    return { outcome: "installed", receipt, serves: this.#serves(version), version };
   }
 
   async listComponents(): Promise<readonly DriverComponent[]> {
@@ -456,10 +462,19 @@ export class FakeDriver implements Driver {
     for (const resolve of this.#pendingInstalls.splice(0)) resolve();
   }
 
+  #serves(version: string): ComponentServes {
+    return (
+      this.#install.componentServes?.[version] ?? {
+        ...(this.#backend === undefined ? {} : { backend: this.#backend }),
+        osVersion: version,
+      }
+    );
+  }
+
   #installed(version: string): InstalledComponent | undefined {
     const receipt = this.#receipts.get(version);
     return this.#availableOsVersions.has(version) && receipt !== undefined
-      ? { receipt: { ...receipt }, version }
+      ? { receipt: { ...receipt }, serves: this.#serves(version), version }
       : undefined;
   }
 

@@ -133,7 +133,7 @@ export class IosSimctlDriver implements Driver {
   readonly defaultModels = IOS_DEFAULT_MODELS;
   readonly #clock: Clock;
   readonly #logger: Logger | undefined;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #processRunner: ProcessRunner;
   readonly #physical: IosPhysicalHandler;
   readonly #simctl: Simctl;
@@ -165,7 +165,7 @@ export class IosSimctlDriver implements Driver {
   ) {
     this.#clock = options.clock;
     this.#logger = options.logger;
-    this.componentFootprint = {
+    this.#componentFootprint = {
       bytes: IOS_RUNTIME_MIN_FREE_BYTES,
       path: options.coreSimulatorRoot ?? ".",
     };
@@ -420,6 +420,10 @@ export class IosSimctlDriver implements Driver {
 
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
     return this.#catalog.resolveSpec(request);
+  }
+
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
   }
 
   findComponent(component: string): Promise<InstalledComponent | undefined> {

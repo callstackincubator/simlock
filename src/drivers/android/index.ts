@@ -206,7 +206,7 @@ export class AndroidDriver implements Driver {
   readonly #defaultImageTag: string | undefined;
   readonly #hostAbi: string;
   readonly #seeds: Seeds;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly screenCapture: ScreenCapture | undefined;
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
@@ -305,7 +305,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       register: (consolePort) => this.#emulator.register(consolePort),
     });
-    this.componentFootprint = { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: sdk.root };
+    this.#componentFootprint = { bytes: ANDROID_SYSTEM_IMAGE_MIN_FREE_BYTES, path: sdk.root };
     const deviceTarget = this.#deviceTargetFor(options, sdk.adb, adbServerPort);
     const targetFor = this.#screenTargetFor(options, deviceTarget);
     this.screenCapture = this.#screenCaptureFor(options, targetFor);
@@ -840,6 +840,10 @@ export class AndroidDriver implements Driver {
   // fallow-ignore-next-line unused-class-member -- called through the Driver interface, and by its tests through a test-* harness.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return this.#systemImages.toolVersions();
+  }
+
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
   }
 
   async findComponent(component: string): Promise<InstalledComponent | undefined> {

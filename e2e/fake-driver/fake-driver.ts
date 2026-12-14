@@ -243,7 +243,7 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly deviceRoot: string;
   readonly passthroughTools: readonly string[];
   readonly screenCapture: ScreenCapture;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #clock: FakeDriverClock;
   /** Versions `installComponent` put in place, with each one's receipt. */
   readonly #installed = new Map<string, Readonly<Record<string, string>>>();
@@ -266,7 +266,7 @@ export class OutOfProcessFakeDriver implements Driver {
     this.deviceRoot = `/fake/${options.platform}`;
     this.passthroughTools = PASSTHROUGH_TOOLS[options.platform];
     // A real directory: the installer measures its free space before every install.
-    this.componentFootprint = { bytes: 0, path: tmpdir() };
+    this.#componentFootprint = { bytes: 0, path: tmpdir() };
     this.#clock = options.clock;
     this.#logPath = options.logPath;
     this.#scriptPath = options.scriptPath;
@@ -390,6 +390,10 @@ export class OutOfProcessFakeDriver implements Driver {
     ];
   }
 
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
+  }
+
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
     const script = await this.#beforeCall("findComponent", [component]);
     return this.#find(component, script);
@@ -467,6 +471,7 @@ export class OutOfProcessFakeDriver implements Driver {
     if (!this.#available(script).includes(component)) return undefined;
     return {
       receipt: this.#installed.get(component) ?? { preinstalled: component },
+      serves: { osVersion: component },
       version: component,
     };
   }

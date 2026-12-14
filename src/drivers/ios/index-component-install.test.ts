@@ -97,6 +97,7 @@ describe("IosSimctlDriver", () => {
       await expect(install(driver, "18.6")).resolves.toEqual({
         outcome: "installed",
         receipt: { build: "22G86", image: "IMG-186" },
+        serves: { osVersion: "18.6" },
         version: "18.6",
       });
       const xcodebuildCall = runner.calls.find((call) => call.command === "xcodebuild");
@@ -116,6 +117,7 @@ describe("IosSimctlDriver", () => {
       await expect(install(driver, "latest")).resolves.toEqual({
         outcome: "already-installed",
         receipt: { build: "23F77", image: "IMG-265" },
+        serves: { osVersion: "26.5" },
         version: "26.5",
       });
     });
@@ -315,6 +317,7 @@ describe("IosSimctlDriver", () => {
 
       await expect(driver.findComponent("26.5")).resolves.toEqual({
         receipt: { build: "23F79", image: "IMG-NEW" },
+        serves: { osVersion: "26.5" },
         version: "26.5",
       });
     });
@@ -365,6 +368,7 @@ describe("IosSimctlDriver", () => {
 
       await expect(driver.findComponent("26.5")).resolves.toEqual({
         receipt: { build: "23F77", image: "IMG-265" },
+        serves: { osVersion: "26.5" },
         version: "26.5",
       });
       await expect(driver.findComponent("latest")).resolves.toBeUndefined();
@@ -386,7 +390,7 @@ describe("IosSimctlDriver", () => {
         simlockHome: "/home/.simlock",
       });
 
-      expect(driver.componentFootprint).toEqual({
+      expect(driver.componentFootprint()).toEqual({
         bytes: 8 * 1024 ** 3,
         path: "/Users/agent/Library/Developer/CoreSimulator",
       });
