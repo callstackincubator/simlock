@@ -346,6 +346,7 @@ describe("a worker on host-if-usable whose answer was found under another emulat
       "Android emulator version 36.1.9",
     ]);
 
+    expect(await makeUnder({ headless: false })).toEqual({ checks: 3, gpus: ["host", "host"] });
     expect(await makeUnder({ gpu: "auto" })).toEqual({ checks: 3, gpus: [undefined, undefined] });
     expect(await makeUnder({ gpu: "host" })).toEqual({ checks: 3, gpus: ["host", "host"] });
   });
@@ -500,6 +501,9 @@ describe("simlock doctor on a worker with a host GPU answer", () => {
     expect(await hostAdvisories(await reopened({ gpu: "auto" }))).toEqual([]);
     expect(await hostAdvisories(await reopened({ gpu: "host" }))).toEqual([]);
     world.host.version = "Android emulator version 36.5.11.0";
+    expect(await hostAdvisories(await reopened())).toEqual([]);
+    world.host.launchBehaviour = () => ({ log: appleLog });
+    await (await reopened()).provision(await world.specOf("34"));
     expect(await hostAdvisories(await reopened())).toEqual([]);
 
     const usable = await hostGpuWorld();
