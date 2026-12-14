@@ -102,6 +102,8 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
+  /** why: the RAM of a device of each backend that has its own figure, read from the backends' definitions at the daemon's start, whether the backend runs or not. */
+  readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CorePorts {
@@ -214,7 +216,11 @@ export function createCore(options: CoreOptions): Core {
 
   const capacity = new CapacityCoordinator(
     servingOnly(
-      createCapacityStrategy(options.config.capacity, options.systemStats),
+      createCapacityStrategy(
+        options.config.capacity,
+        options.systemStats,
+        options.backendBytesPerDevice,
+      ),
       (platform) =>
         options.drivers.some((driver) => driver.platform === platform) ||
         (options.driverRejections ?? []).some((rejection) => rejection.platform === platform),
