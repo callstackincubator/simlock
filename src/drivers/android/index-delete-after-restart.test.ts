@@ -19,8 +19,12 @@ const qemu = entry(
   9_001,
   "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd simlock -port 5586 -no-snapshot-save -grpc 8586",
 );
-/** why: what outlives the stopped emulator: another lease's emulator, and on Windows the console wrapper of this one (#1759). */
+/** why: what outlives the stopped emulator: another lease's emulator, and on Windows the console wrapper of this one (#1759), and an emulator whose port only begins with this one's. */
 const lasting = [
+  entry(
+    9_004,
+    "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd simlock -port 55860 -no-snapshot-save -grpc 56860",
+  ),
   entry(
     9_002,
     "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd simlock -port 5588 -no-snapshot-save -grpc 8588",
