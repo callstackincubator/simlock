@@ -176,6 +176,91 @@ describe("discoverDrivers", () => {
     );
   });
 
+  it("asks a worker that lists only redroid for adb alone in the Android prerequisite check (#2399): nothing with adb on the PATH and no SDK, one adb finding with no adb anywhere, and the whole SDK once avd is listed too", async () => {
+    const engineAnswers = () =>
+      new ScriptedProcessRunner([
+        {
+          match: { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] },
+          stdoutLines: ["linux aarch64"],
+        },
+        {
+          match: {
+            command: "docker",
+            args: ["run", "--rm", "alpine:3.20", "grep", "-w", "binder", "/proc/filesystems"],
+          },
+          stdoutLines: ["nodev\tbinder"],
+        },
+      ]);
+    const androidFindings = async (
+      virtualDevices: readonly string[],
+      adbOnPath: boolean,
+    ): Promise<readonly { prerequisite: string; message: string; remedy: string }[]> => {
+      const filesystem = new MemoryFilesystem();
+      // why: a root another instance owns refuses the Android driver before it runs adb, so the runner sees only the check's calls; the check is built whether the driver started or not.
+      await filesystem.mkdirp(ANDROID_ROOT);
+      await filesystem.writeFileAtomic(
+        join(ANDROID_ROOT, OWNED_ROOT_MARKER_FILE),
+        JSON.stringify({
+          instanceId: "someone-else",
+          owner: "simlock",
+          platform: "android",
+          schemaVersion: 1,
+        }),
+      );
+      if (adbOnPath) {
+        await filesystem.mkdirp("/opt/platform-tools");
+        await filesystem.writeFileAtomic(
+          withWindowsExtension("/opt/platform-tools/adb", process.platform, ".exe"),
+          "binary",
+        );
+      }
+      const previousPath = process.env.PATH;
+      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(delimiter);
+      try {
+        const { prerequisiteChecks } = await discoverDrivers({
+          androidVirtualDevices: virtualDevices,
+          clock: new FakeClock(),
+          database: await memorySourceDatabase(),
+          driversConfig: {},
+          eventBus: new EventBus(new FakeClock()),
+          filesystem,
+          hostArch: "arm64",
+          hostPlatform: "linux",
+          idGenerator: new CryptoIdGenerator(),
+          instanceId: "instance-1",
+          logger: new JsonLinesLogger({
+            clock: new FakeClock(),
+            level: "debug",
+            sink: new MemoryLogSink(),
+          }),
+          processRunner: engineAnswers(),
+          processSupervisor: new FakeProcessSupervisor(),
+          simlockHome: SIMLOCK_HOME,
+          tcpProbe: new FakeTcpProbe(),
+        });
+        return await prerequisiteChecks.find((check) => check.platform === "android")!.check();
+      } finally {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+      }
+    };
+
+    expect(await androidFindings(["redroid"], true), "redroid only, adb on the PATH").toEqual([]);
+
+    const noAdb = await androidFindings(["redroid"], false);
+    expect(
+      noAdb.map((found) => found.prerequisite),
+      "redroid only, no adb anywhere",
+    ).toEqual(["android-platform-tools"]);
+    expect(noAdb[0]?.message).toContain("adb");
+    expect(noAdb[0]?.remedy).toContain("PATH");
+
+    expect(
+      (await androidFindings(["avd", "redroid"], true)).map((found) => found.prerequisite),
+      "avd and redroid, adb on the PATH and no SDK",
+    ).toEqual(["android-sdk"]);
+  });
+
   it("builds both prerequisite checks on macOS, whether or not a driver started", async () => {
     // why: The refused root costs the iOS driver; it must not cost the check that explains it.
     const { drivers, prerequisiteChecks } = await discoverIos({
