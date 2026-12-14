@@ -151,6 +151,31 @@ describe("GatewayService", () => {
       await harness.service.stop();
     });
 
+    it.each(["driver.backend-started", "driver.backend-rejected"])(
+      "reads the worker's catalog again at once after %s, so the gateway routes on the backends it runs now",
+      async (event) => {
+        const worker = new ScriptedWorkerClient();
+        worker.catalog = catalogFixture([
+          { models: [], platform: "android", runtimes: [], virtualTags: ["avd"] },
+        ]);
+        const harness = await joined(worker);
+        expect(harness.service.workers.view("wrk_1")?.catalog?.[0]?.virtualTags).toEqual(["avd"]);
+
+        worker.catalog = catalogFixture([
+          { models: [], platform: "android", runtimes: [], virtualTags: ["avd", "fake"] },
+        ]);
+        worker.pushEvent({ event });
+
+        await vi.waitFor(() =>
+          expect(harness.service.workers.view("wrk_1")?.catalog?.[0]?.virtualTags).toEqual([
+            "avd",
+            "fake",
+          ]),
+        );
+        await harness.service.stop();
+      },
+    );
+
     it.each(["baseline.saved", "baseline.removed", "baseline.stale"])(
       "lists the worker's baselines in its view, and reads them again after %s, without waiting for the periodic refresh",
       async (event) => {

@@ -173,8 +173,8 @@ importers:
   .:
     dependencies:
       '@agent-device/proxy':
-        specifier: 0.21.43
-        version: 0.21.43
+        specifier: 0.22.4
+        version: 0.22.4
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.22)
@@ -324,8 +324,8 @@ importers:
         specifier: 0.12.9
         version: 0.12.9(@e2e-dev/core@0.25.0)(e2e@0.25.0)
       agent-device:
-        specifier: 0.21.43
-        version: 0.21.43
+        specifier: 0.22.4
+        version: 0.22.4
       e2e:
         specifier: 0.25.0
         version: 0.25.0
@@ -335,8 +335,8 @@ packages:
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
 
-  '@agent-device/proxy@0.21.43':
-    resolution: {integrity: sha512-JImC0gWCluIl40JbENYJDR9Beft+6yLzjtfEvvU7w074jqSZWBdyncqivQD+72bNdmepcnZCWjI2BcyrCjO1sQ==}
+  '@agent-device/proxy@0.22.4':
+    resolution: {integrity: sha512-+/bdM/17QJm+S7N/3IwX0ybos12RyxxrlbfG1BzZQykDajD3m3iX5U06ovPnKjJm4Pa9fiM/KIDWwzkZomtUnw==}
     engines: {node: '>=22.12'}
 
   '@ai-sdk/provider@4.0.39':
@@ -2178,8 +2178,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.21.43:
-    resolution: {integrity: sha512-DrypBuG5+HnbL9E8sRoeq/QWphQA7u9pBF6L0cE7oxBprORz7ySnYo2RemxPvLLmD2AOwHsZxKv871cITdc83w==}
+  agent-device@0.22.4:
+    resolution: {integrity: sha512-TL5XZPUqoVAQRAcOoMXaGPFPrImNVVlPtx69BaOBUs/YU5lCDCqDkCA48apMUYRK4671E7ylA7JVQqzg3U3b/w==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -4419,7 +4419,7 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@agent-device/proxy@0.21.43': {}
+  '@agent-device/proxy@0.22.4': {}
 
   '@ai-sdk/provider@4.0.39':
     dependencies:
@@ -5956,7 +5956,7 @@ snapshots:
 
   agent-device@0.21.42: {}
 
-  agent-device@0.21.43: {}
+  agent-device@0.22.4: {}
 
   ajv-draft-04@1.0.0(ajv@8.20.0):
     optionalDependencies:

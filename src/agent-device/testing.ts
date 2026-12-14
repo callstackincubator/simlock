@@ -34,6 +34,8 @@ export interface FakeAgentDeviceRequest {
   readonly method: string;
   readonly path: string;
   readonly tenant: string | undefined;
+  // why: agent-device 0.22 serves a leased artifact or diagnostics record only to a request naming the lease that made it, in `x-agent-device-lease-id`.
+  readonly leaseHeader?: string;
   readonly rpcMethod?: string;
   readonly params?: Readonly<Record<string, unknown>>;
 }
@@ -499,7 +501,19 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     const tenantHeader = request.headers.get("x-agent-device-tenant") ?? undefined;
     if (url.pathname === "/health") {
       this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
-      return Response.json({ ok: true, rpcProtocolVersion: 3, service: "agent-device-daemon" });
+      return Response.json({
+        capabilities: [
+          "script-artifacts",
+          "checked-rpc",
+          "lease-admission",
+          "android-dp-coordinates",
+          "session-lease-id",
+        ],
+        instanceId: "ad-instance-1",
+        ok: true,
+        rpcProtocolVersion: 3,
+        service: "agent-device-daemon",
+      });
     }
     if (url.pathname === "/upload/preflight") {
       this.preflightHeaders.push(Object.fromEntries(request.headers));
@@ -515,12 +529,24 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       await this.#keepUpload(request);
       return Response.json({ ok: true });
     }
+    const leaseHeader = request.headers.get("x-agent-device-lease-id") ?? undefined;
+    const leased = leaseHeader === undefined ? {} : { leaseHeader };
     if (url.pathname.startsWith("/artifacts/")) {
-      this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
+      this.requests.push({
+        method: request.method,
+        path: url.pathname,
+        tenant: tenantHeader,
+        ...leased,
+      });
       return this.#artifactResponse();
     }
     if (url.pathname !== "/rpc") {
-      this.requests.push({ method: request.method, path: url.pathname, tenant: tenantHeader });
+      this.requests.push({
+        method: request.method,
+        path: url.pathname,
+        tenant: tenantHeader,
+        ...leased,
+      });
       return new Response("Not found", { status: 404 });
     }
     return this.#rpc(request);
@@ -691,12 +717,18 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (held !== undefined && held.tenant === tenant && held.scope.runId === params["runId"]) {
       return this.#answerWith(id, held, true);
     }
-    // why: an allocate with a new id and the scope of a live lease is answered with that lease under its own id, `reused: true` (`allocateOrRenewLease` marks every lease that was already active, v0.21.41 `handlers/lease.ts`).
-    const same =
-      held === undefined && !this.#issued.has(leaseId)
-        ? [...this.leases.values()].find((lease) => sameScope(lease, params, tenant))
-        : undefined;
-    if (same !== undefined) return this.#answerWith(id, same, true);
+    // why: since 0.22.0 an allocate with a new id and the scope of a live lease is refused, for the lease id alone proves who holds it (v0.22.4 `assertNoRunBindingLease`).
+    const taken =
+      held === undefined &&
+      !this.#issued.has(leaseId) &&
+      [...this.leases.values()].some((lease) => sameScope(lease, params, tenant));
+    if (taken) {
+      return errorEnvelope(id, {
+        code: "DEVICE_IN_USE",
+        details: { reason: "DEVICE_LEASE_BUSY" },
+        message: "device is in use by another session",
+      });
+    }
     if (!this.#issued.has(leaseId)) return undefined;
     return errorEnvelope(id, {
       code: "INVALID_ARGS",

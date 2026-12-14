@@ -141,6 +141,7 @@ describe("AndroidDriver", () => {
     const driver = await createDriver(filesystem, runner);
 
     await expect(driver.resolveSpec({ model: "Pixel 5", platform: "android" })).resolves.toEqual({
+      backend: "avd",
       physical: false,
       model: "Pixel 5",
       osVersion: "34",
@@ -164,6 +165,7 @@ describe("AndroidDriver", () => {
       await driver.provision(spec);
 
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         imageTag: "google_apis_playstore",
         model: "Pixel 5",
@@ -186,6 +188,7 @@ describe("AndroidDriver", () => {
       await driver.provision(spec);
 
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         model: "Pixel 5",
         osVersion: "34",

@@ -46,6 +46,7 @@ function writeDoctorFindings(
   writeMissingPrerequisites(environment, report);
   writeBrokenService(environment, report);
   writeUnreachableWarmTargets(environment, report);
+  writeAbsentBackendTags(environment, report);
   writeModuleUnavailable(environment, report);
   writeModuleAdvisories(environment, report);
 }
@@ -106,6 +107,18 @@ function writeUnreachableWarmTargets(
     if (finding.kind !== "warm-pool-target-unreachable") continue;
     environment.stderr.write(
       `${finding.kind}  ${esc(finding.target)}: ${esc(finding.message)}; ${esc(finding.remedy)}\n`,
+    );
+  }
+}
+
+function writeAbsentBackendTags(
+  environment: CommandContext["environment"],
+  report: DoctorReport,
+): void {
+  for (const finding of report.findings) {
+    if (finding.kind !== "tag-names-absent-backend") continue;
+    environment.stderr.write(
+      `${finding.kind}  ${esc(finding.key)}: ${esc(finding.message)}; ${esc(finding.remedy)}\n`,
     );
   }
 }

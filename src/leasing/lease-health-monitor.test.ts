@@ -11,9 +11,11 @@ import {
 import { type Config } from "../core/config/index.js";
 import { SerializedDecision } from "../core/domain/index.js";
 import {
+  BackendNotRunningError,
   type ObservedDevice,
   type ObservedMark,
   type ObservedRunState,
+  type VirtualSpec,
 } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry } from "../core/testing.js";
@@ -106,7 +108,7 @@ async function seedLeased(
   options: {
     readonly driverDeviceId?: string;
     readonly requesterId?: string;
-    readonly spec?: typeof spec | typeof androidSpec;
+    readonly spec?: VirtualSpec;
   } = {},
 ) {
   deviceCounter += 1;
@@ -452,6 +454,101 @@ describe("LeaseHealthMonitor", () => {
     harness.monitor.dispose();
   });
 
+  it("keeps the lease and counts no attempt when the last allowed reboot meets a backend that stopped answering", async () => {
+    const harness = await createHarness();
+    const { device, lease } = await seedLeased(harness);
+    harness.driver.setManagedReality({
+      devices: [observedDevice(device.driverDeviceId, "stopped")],
+      processes: [],
+    });
+    harness.driver.failOn("makeReady", 1, new Error("boom-1"));
+    harness.driver.failOn("makeReady", 2, new Error("boom-2"));
+    harness.driver.failOn("makeReady", 3, new BackendNotRunningError("android", "redroid"));
+
+    harness.monitor.start();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(5_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(10_000);
+    await flush();
+
+    expect(makeReadyCalls(harness.driver)).toBe(3);
+    expect(harness.releaseCalls).toEqual([]);
+    expect(harness.registry.snapshot.leases.map((record) => record.id)).toEqual([lease.id]);
+    expect(
+      harness.eventBus.replay().filter((event) => event.event === "device.recovery-failed"),
+    ).toEqual([]);
+    expect(harness.registry.snapshot.devices.find((d) => d.id === device.id)).toMatchObject({
+      recoveryAttempts: 2,
+    });
+    harness.monitor.dispose();
+  });
+
+  it("counts a wait that lands while a tick is still listing by the attempts the registry holds, so two failed reboots do not end the lease", async () => {
+    const harness = await createHarness();
+    const { device, lease } = await seedLeased(harness);
+    harness.driver.setManagedReality({
+      devices: [observedDevice(device.driverDeviceId, "stopped")],
+      processes: [],
+    });
+    harness.driver.failOn("makeReady", 1, new Error("boom-1"));
+    harness.driver.failOn("makeReady", 2, new Error("boom-2"));
+    const makeReady = harness.driver.makeReady.bind(harness.driver);
+    let makeReadyCount = 0;
+    let rejectThird: () => void = () => undefined;
+    harness.driver.makeReady = async (...args: Parameters<typeof makeReady>) => {
+      makeReadyCount += 1;
+      if (makeReadyCount === 3) {
+        await new Promise<void>((resolve) => {
+          rejectThird = resolve;
+        });
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      return makeReady(...args);
+    };
+    const listManaged = harness.driver.listManaged.bind(harness.driver);
+    let listCount = 0;
+    let releaseListing: () => void = () => undefined;
+    harness.driver.listManaged = async () => {
+      listCount += 1;
+      if (listCount === 5) {
+        await new Promise<void>((resolve) => {
+          releaseListing = resolve;
+        });
+      }
+      return listManaged();
+    };
+
+    harness.monitor.start();
+    for (const step of [30_000, 30_000, 30_000, 5_000, 30_000, 10_000]) {
+      harness.clock.advance(step);
+      await flush();
+    }
+    expect(makeReadyCount).toBe(3);
+    harness.clock.advance(30_000);
+    await flush();
+    expect(listCount).toBe(5);
+
+    rejectThird();
+    await flush();
+    releaseListing();
+    await flush();
+
+    expect(harness.releaseCalls).toEqual([]);
+    expect(harness.registry.snapshot.leases.map((record) => record.id)).toEqual([lease.id]);
+    expect(
+      harness.eventBus.replay().filter((event) => event.event === "device.recovery-failed"),
+    ).toEqual([]);
+    harness.monitor.dispose();
+  });
+
   it("gives up a device absent from driver reality after stableObservations ticks, but not on a single absent reading", async () => {
     const harness = await createHarness();
     const { device, lease } = await seedLeased(harness);
@@ -552,6 +649,37 @@ describe("LeaseHealthMonitor", () => {
     expect(makeReadyCalls(harness.driver)).toBe(0);
     harness.monitor.dispose();
   });
+
+  it.each([
+    ["a backend the listing reports unreadable", ["redroid"], ["avd"]],
+    ["no backend unreadable", [], ["redroid", "avd"]],
+  ] as const)(
+    "skips the devices of a backend the platform driver reports unreadable and judges the others as usual: %s",
+    async (_name, unreadableBackends, releasedBackends) => {
+      const harness = await createHarness({}, "android");
+      const leases = new Map<string, string>();
+      for (const backend of ["redroid", "avd"]) {
+        const { lease } = await seedLeased(harness, {
+          driverDeviceId: `simlock-${backend}`,
+          requesterId: `agent-${backend}`,
+          spec: { ...androidSpec, backend },
+        });
+        leases.set(backend, lease.id);
+      }
+      harness.driver.setManagedReality({ devices: [], processes: [], unreadableBackends });
+
+      harness.monitor.start();
+      harness.clock.advance(30_000);
+      await flush();
+      harness.clock.advance(30_000);
+      await flush();
+
+      expect([...harness.releaseCalls].sort()).toEqual(
+        releasedBackends.map((backend) => leases.get(backend)).sort(),
+      );
+      harness.monitor.dispose();
+    },
+  );
 
   it("a listManaged failure causes no recovery and no lease loss this tick", async () => {
     const harness = await createHarness();

@@ -37,6 +37,9 @@ function settle(): Promise<void> {
 
 const connected = (workerId = "wrk_1") => ({ workerId });
 
+/** why: the names only a gateway emits; production passes the gateway's own predicate, which this module may not import. */
+const GATEWAY_OWN: ReadonlySet<string> = new Set(["worker.connected", "worker.disconnected"]);
+
 class Harness {
   readonly clock = new FakeClock(1_000);
   readonly eventBus = new EventBus(this.clock);
@@ -55,6 +58,7 @@ class Harness {
       logger: new JsonLinesLogger({ clock: this.clock, level: "debug", sink: this.sink }).child(
         "alerts",
       ),
+      isRelayedName: (name) => !GATEWAY_OWN.has(name),
       version: "9.9.9",
       workerLabel: (id) => this.labels.get(id),
     });
@@ -554,6 +558,54 @@ describe("alerts", () => {
     );
   });
 
+  it("sends no relayed event stamped before its worker's latest worker.connected, and the gateway's own events and a worker never seen connected as before", async () => {
+    for (const events of [
+      ["disk.pressure-detected", "worker.connected", "worker.disconnected"],
+      ["disk.pressure-detected"],
+    ] as const) {
+      const h = harness([destination({ events: [...events] })]);
+      h.clock.advance(7_200_000);
+      const relay = (id: string, workerId: string, timestamp: number) =>
+        h.eventBus.republish({
+          event: "disk.pressure-detected",
+          id,
+          module: "host-load",
+          payload: { workerId } as never,
+          timestamp,
+        });
+      const sent = async () => {
+        await settle();
+        return h.poster.requests.map((request) => (JSON.parse(request.body) as { id: string }).id);
+      };
+      const connectedAt = h.clock.now();
+
+      relay("never_connected", "wrk_2", connectedAt - 3_600_000);
+      h.emit("worker.connected", connected());
+      relay("before", "wrk_1", connectedAt - 3_600_000);
+      relay("after", "wrk_1", connectedAt + 1_000);
+      h.eventBus.republish({
+        event: "worker.disconnected",
+        id: "own_before",
+        module: "gateway",
+        payload: { leaseCount: 0, workerId: "wrk_1" } as never,
+        timestamp: connectedAt - 1,
+      });
+      await h.advance(600_000);
+      const secondConnectAt = h.clock.now();
+      h.emit("worker.connected", connected());
+      relay("between", "wrk_1", connectedAt + 300_000);
+      relay("later", "wrk_1", secondConnectAt + 1_000);
+
+      const ids = await sent();
+      expect(ids).toContain("never_connected");
+      expect(ids).toContain("after");
+      expect(ids).toContain("later");
+      expect(ids).not.toContain("before");
+      expect(ids).not.toContain("between");
+      expect(ids.includes("own_before")).toBe(events.length > 1);
+    }
+  });
+
   it("posts nothing for an event the destination did not list", async () => {
     const h = harness();
     h.emit("worker.connected", connected());
@@ -984,6 +1036,7 @@ describe("alerts", () => {
       clock: h.clock,
       idGenerator: { generate: () => "sample-id" },
       logger: new JsonLinesLogger({ clock: h.clock, level: "debug", sink: h.sink }),
+      isRelayedName: () => false,
       version: "9.9.9",
       workerLabel: () => undefined,
     });

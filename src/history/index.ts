@@ -79,6 +79,8 @@ export interface EventHistoryHandle {
     readonly workerId?: string;
   }): Promise<EventsPageRead>;
   status(): EventHistoryStatus;
+  /** why: resolves once `start()` has opened the file and set it readable and writing, or ended without opening it; never rejects. */
+  opened(): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -125,6 +127,10 @@ class EventHistory implements EventHistoryHandle {
   #settled = false;
   readonly #seenBeforeStart = new Set<string>();
   #stopped = false;
+  #resolveOpened: () => void = () => undefined;
+  readonly #openSettled = new Promise<void>((resolve) => {
+    this.#resolveOpened = resolve;
+  });
   #timer: ReturnType<Clock["setTimer"]> | undefined;
 
   constructor(options: EventHistoryOptions) {
@@ -144,6 +150,10 @@ class EventHistory implements EventHistoryHandle {
       ...(this.#rebuiltAt === undefined ? {} : { rebuiltAt: this.#rebuiltAt }),
       ...(this.#rebuildFailed ? { rebuildFailed: true as const } : {}),
     };
+  }
+
+  opened(): Promise<void> {
+    return this.#openSettled;
   }
 
   async replay(
@@ -220,6 +230,7 @@ class EventHistory implements EventHistoryHandle {
     } finally {
       this.#settled = true;
       this.#seenBeforeStart.clear();
+      this.#resolveOpened();
     }
   }
 
@@ -239,6 +250,7 @@ class EventHistory implements EventHistoryHandle {
     this.#opened = true;
     this.#writing = true;
     this.#readable = true;
+    this.#resolveOpened();
     // why: `replay()` orders by time, but a run's `seq` is its order, and a relayed event or a stepped-back clock breaks the two apart
     const ring = this.#options.bus.replay().sort((a, b) => a.seq - b.seq);
     for (const envelope of ring) {
@@ -330,6 +342,7 @@ class EventHistory implements EventHistoryHandle {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#resolveOpened();
     this.#seenBeforeStart.clear();
     if (this.#timer !== undefined) this.#options.clock.cancel(this.#timer);
     this.#timer = undefined;

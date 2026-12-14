@@ -55,6 +55,8 @@ What a lease is and how it ends: [Leases and requesters](/simlock/docs/concepts/
    {"device":{"id":"dev_0f6e2b4c-8d1a-4c3e-9b7f-5a2d1e8c4b90","driverDeviceId":"6B1F3A2C-9E47-4D8B-A0C5-2F7E1D93B468","spec":{"physical":false,"platform":"ios","model":"iPhone 16","osVersion":"18.4"},"address":"6B1F3A2C-9E47-4D8B-A0C5-2F7E1D93B468","physical":false,"mode":"full"},"environment":{"SIMLOCK_IOS_DEVICE_SET":"/Users/dana/.simlock/devices/ios"},"lease":{"id":"lse_3c9a7e10-52b4-4f6d-8e21-b07d4a9c6f35","deviceId":"dev_0f6e2b4c-8d1a-4c3e-9b7f-5a2d1e8c4b90","requesterId":"48213","ownerId":"48213","grantedAt":1792584000000,"ttlMs":900000,"ttlDeadline":1792584900000,"lastRenewedAt":1792584000000,"idChosenByRequester":false},"timing":{"estimatedProvisionMs":500,"estimatedBootMs":60000,"estimatedReclaimMs":34000,"estimatedReadyMs":60500},"role":"admin"}
    ```
 
+   An Android emulator's `device.spec` also carries a `backend` field, which names what made the emulator: `avd`. An iOS spec has none.
+
    You need four fields:
 
    | Field | What it is |

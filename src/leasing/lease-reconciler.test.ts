@@ -67,12 +67,19 @@ async function leaseOn(
   platform: Platform,
   driverDeviceId: string,
   ttlDeadline: number,
+  backend?: string,
 ): Promise<LeaseRecord> {
   const device = await harness.registry.registerDevice({
     driverData: { fakeDeviceId: driverDeviceId },
     driverDeviceId,
     provisionDuration: 0,
-    spec: { physical: false, model: "Phone", osVersion: "1", platform },
+    spec: {
+      physical: false,
+      model: "Phone",
+      osVersion: "1",
+      platform,
+      ...(backend === undefined ? {} : { backend }),
+    },
   });
   await harness.registry.transitionDevice(
     device.id,
@@ -89,7 +96,15 @@ async function leaseOn(
 }
 
 function reality(...devices: readonly (readonly [string, ObservedRunState])[]): DriverReality {
+  return realityWith([], ...devices);
+}
+
+function realityWith(
+  unreadableBackends: readonly string[],
+  ...devices: readonly (readonly [string, ObservedRunState])[]
+): DriverReality {
   return {
+    unreadableBackends,
     devices: devices.map(([deviceId, runState]) => ({
       address: `${deviceId}-address`,
       deviceId,
@@ -232,6 +247,26 @@ describe("LeaseReconciler", () => {
       harness.registry.snapshot.devices.find((device) => device.id === ios.deviceId)?.state,
     ).toBe("reclaiming");
   });
+
+  it.each([
+    ["a device of the unreadable backend", ["redroid"], "redroid", "leased", 1, 0],
+    ["a device of another backend, missing", ["redroid"], "avd", "deleted", 0, 0],
+    ["a device when no backend is unreadable", [], "redroid", "deleted", 0, 0],
+  ] as const)(
+    "leaves %s alone and judges the other backends as usual",
+    async (_name, unreadable, backend, deviceState, leaseCount, reclaimCount) => {
+      const harness = await createHarness();
+      const lease = await leaseOn(harness, "android", "d1", 5_000, backend);
+
+      await harness.reconciler.run(read({ android: realityWith(unreadable) }));
+
+      expect(harness.registry.snapshot.leases).toHaveLength(leaseCount);
+      expect(harness.registry.snapshot.devices.find((d) => d.id === lease.deviceId)?.state).toBe(
+        deviceState,
+      );
+      expect(harness.reclaims).toHaveLength(reclaimCount);
+    },
+  );
 
   it("looks for a device by its driverDeviceId on its own platform only", async () => {
     const harness = await createHarness();

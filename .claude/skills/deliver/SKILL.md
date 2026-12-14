@@ -29,7 +29,7 @@ file>`. Act on what it prints, and on nothing else:
 - `park:`: park (step 5) with that reason. Resumed after the maintainer
   resolved it: `--restart`, with `--fix <line>` for a code change.
 - `done:`: the PR merged.
-- `note:`: run the command it names.
+- `note:`: run the command it names, if it names one.
 - An error: do what it says, then run it again.
 
 `--fix <line>` starts a fix run you need that no report asked for: a

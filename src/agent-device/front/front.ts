@@ -361,10 +361,33 @@ async function passThrough(
   try {
     const response = await context.link.forward(request, identity, leaseId);
     if (response.status >= 500) logFailedReply(context, response);
-    return response;
+    return probe ? withoutLeaseAdmission(response) : response;
   } catch (error) {
     const reply = notAvailable(errorMessage(error));
     return frontReply(probe ? { ...reply, status: HEALTH_STATUS } : reply, rpc);
+  }
+}
+
+const LEASE_ADMISSION = "lease-admission";
+
+function withoutCapability(holder: Record<string, unknown>): void {
+  if (Array.isArray(holder["capabilities"])) {
+    holder["capabilities"] = holder["capabilities"].filter((name) => name !== LEASE_ADMISSION);
+  }
+}
+
+// why: a client that sees `lease-admission` in a /health reply (agent-device 0.21.45 or later) sends no heartbeat before a command, and simlock restores or ends a lease in the heartbeat's reply (ADR 0071).
+async function withoutLeaseAdmission(response: Response): Promise<Response> {
+  const text = await response.text();
+  try {
+    const body = asRecord(JSON.parse(text) as unknown);
+    if (body === undefined) return relay({ response, text });
+    withoutCapability(body);
+    const upstream = asRecord(body["upstream"]);
+    if (upstream !== undefined) withoutCapability(upstream);
+    return relay({ response, text: JSON.stringify(body) });
+  } catch {
+    return relay({ response, text });
   }
 }
 

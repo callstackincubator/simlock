@@ -7,7 +7,7 @@ import {
   readsEveryLease,
   withoutQuarantineMessages,
 } from "../contract/index.js";
-import { readCapabilities } from "./dispatcher-capabilities.js";
+import { readCapabilities, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { decorateDevice, leasesFor, waitingFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import type { UpdateProgress } from "./update-coordinator.js";
@@ -63,8 +63,8 @@ export class StatusHandlers {
 
   /** why: ADR 0092 §2: sent only when non-empty, so an entry with none is what a worker from before it sends. */
   #withVirtualTags<Entry extends { readonly platform: string }>(entry: Entry): Entry {
-    const { ios, android } = this.options.config;
-    const tags = entry.platform === "ios" ? ios.virtualTags : android.virtualTags;
+    if (entry.platform !== "ios" && entry.platform !== "android") return entry;
+    const tags = virtualTagsOf(this.options, entry.platform);
     return tags.length === 0 ? entry : { ...entry, virtualTags: tags };
   }
 
