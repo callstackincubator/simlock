@@ -121,6 +121,8 @@ export interface FakeDriverOptions {
   readonly slimCategories?: readonly string[];
   /** why: what an iOS fake answers to `slimTurnsOff`, so a leasing test drives a need the worker turns off and one it does not; absent: false. */
   readonly slimTurnsOff?: boolean;
+  /** why: what a fake answers to `saveRefusal`, so a test names a device whose save its driver refuses; absent: none is refused. */
+  readonly saveRefusal?: (device: VirtualDriverDevice) => string | undefined;
   readonly knownModels?: readonly string[];
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
@@ -219,6 +221,7 @@ export class FakeDriver implements Driver {
   readonly #takesImageTags: boolean;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
+  readonly #saveRefusal: ((device: VirtualDriverDevice) => string | undefined) | undefined;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
   readonly #failures = new Map<string, Error>();
   #hangMakeReady = false;
@@ -275,6 +278,7 @@ export class FakeDriver implements Driver {
     this.#backendFakes = backendFakesOf(options);
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
+    this.#saveRefusal = options.saveRefusal;
     this.#slimCategories = setOf(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
     this.#knownModels = setOf(options.knownModels);
@@ -319,6 +323,10 @@ export class FakeDriver implements Driver {
 
   slimTurnsOff(_needs: readonly string[]): boolean {
     return this.#slimTurnsOff;
+  }
+
+  saveRefusal(device: VirtualDriverDevice): string | undefined {
+    return this.#saveRefusal?.(device);
   }
 
   componentFootprint(
