@@ -1,6 +1,6 @@
 # 0084. A worker may serve a platform's enrolled phones only
 
-- **Status:** Accepted
+- **Status:** Accepted. §1 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): `android.virtualDevices` also takes a list of backend ids.
 - **Date:** 2026-11-16
 - **Issue:** [#1588](https://github.com/callstackincubator/simlock/issues/1588) (request [#1181](https://github.com/callstackincubator/simlock/issues/1181))
 - **Narrows:** [ADR 0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md)
