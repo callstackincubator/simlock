@@ -42,7 +42,7 @@ export function connectedRedroidSerials(adbDevices: string): readonly string[] {
 }
 
 /** why: what provision stores in the registry (S3) and every later verb reads back, never the engine. */
-export interface RedroidDriverData {
+interface RedroidDriverData {
   readonly container: string;
   readonly image: string;
   readonly port: number;

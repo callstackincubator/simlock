@@ -1033,5 +1033,5 @@ function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe"
 export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
 export type { AndroidBackendEntry } from "./backend.js";
 export { createAndroidPlatformDriver } from "./platform-driver.js";
-export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
+export { BackendSupervisor } from "./backend-supervisor.js";
 export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";

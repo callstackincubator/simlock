@@ -259,7 +259,7 @@ export async function composeWorker(
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: driverConfig(config, androidDriverConfig),
-          redroidConfig: driverConfig(config, redroidDriverConfig),
+          redroidSettings: driverConfig(config, redroidDriverConfig).redroid,
           tcpProbe,
         })
       : {

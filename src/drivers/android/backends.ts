@@ -33,7 +33,7 @@ const avdBackend: AndroidBackendFactory = {
 // why: ADR 0102 §6: a Redroid backend runs only while the operator's Docker engine answers as Linux; the platform driver's supervisor asks again every 30 s.
 const redroidBackend: AndroidBackendFactory = {
   id: "redroid",
-  start: async (phones) => startRedroidBackend(phones.redroidBackendOptions()),
+  start: async (phones: AndroidDriver) => startRedroidBackend(phones.redroidBackendOptions()),
 };
 
 export const androidBackendFactories: readonly AndroidBackendFactory[] = [

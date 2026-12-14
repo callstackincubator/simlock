@@ -263,6 +263,16 @@ function containsSequence(
 }
 
 // why: The refusal text for the first REFUSED_ADB_SEQUENCES entry the arguments contain, or undefined when none is.
+function refuseEmuConsole(args: readonly string[]): void {
+  const walked = walkGlobals(args);
+  if (walked.kind === "subcommand" && args[walked.index] === "emu") {
+    throw new PassthroughRefusedError(
+      "adb",
+      `Refusing \`simlock adb emu\`: a Redroid device has no emulator console. ${RECLAIM_INSTEAD}`,
+    );
+  }
+}
+
 function refusedSequenceMessage(args: readonly string[]): string | undefined {
   const refused = REFUSED_ADB_SEQUENCES.find((candidate) =>
     containsSequence(args, candidate.sequence, candidate.allowedNext),
@@ -378,16 +388,7 @@ export class PassthroughRules {
         `Refusing \`simlock adb ${REFUSED_ADB_SUBCOMMAND}\`: it would detach other leased emulators, which adb treats as connections it can drop. Use \`simlock release\` to give a device back, or \`simlock cleanup\` to reclaim idle ones.`,
       );
     }
-    if (
-      this.#options.refusesEmu === true &&
-      walked.kind === "subcommand" &&
-      args[walked.index] === "emu"
-    ) {
-      throw new PassthroughRefusedError(
-        "adb",
-        `Refusing \`simlock adb emu\`: a Redroid device has no emulator console. ${RECLAIM_INSTEAD}`,
-      );
-    }
+    if (this.#options.refusesEmu === true) refuseEmuConsole(args);
     const refusedSequence = refusedSequenceMessage(args);
     if (refusedSequence !== undefined) throw new PassthroughRefusedError("adb", refusedSequence);
 

@@ -20,6 +20,7 @@ import type {
   AndroidBackendEntry,
   AndroidPlatformDriverOptions,
 } from "./backend.js";
+import type { BackendSupervisor } from "./backend-supervisor.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import {
   routedDeviceTcp,
@@ -52,7 +53,7 @@ function routedChannels(
 class AndroidPlatformDriver implements Driver {
   readonly #phones: Driver;
   readonly #fixed: AndroidPlatformDriverOptions["backends"];
-  readonly #supervisor: AndroidPlatformDriverOptions["supervisor"];
+  readonly #supervisor: BackendSupervisor | undefined;
   readonly #fixedNotRunning: readonly string[];
   readonly #drained: AndroidPlatformDriverOptions["backends"];
   readonly #drainedNotRunning: readonly string[];
