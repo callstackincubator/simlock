@@ -1,6 +1,6 @@
 # 0121. A gateway ranks workers by boots under way, before free slots
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Accepted:** by the maintainer on 2026-12-14
 - **Issue:** [#2344](https://github.com/callstackincubator/simlock/issues/2344)
