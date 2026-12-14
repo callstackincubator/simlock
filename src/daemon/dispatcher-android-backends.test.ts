@@ -185,7 +185,8 @@ describe("Dispatcher: android backends", () => {
       },
       {
         backends: [tagOnly, { ...stub, id: "fake" }],
-        message: "Runtime missing for android default",
+        message:
+          "No installed system image fits Pixel 9: only automated test device images do; name one with --image-tag",
       },
       {
         backends: [

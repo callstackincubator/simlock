@@ -356,12 +356,22 @@ describe("FakeDriver", () => {
     ).resolves.toMatchObject({ osVersion: "35" });
     await expect(
       driver.resolveSpec({ model: "Pixel 9", osVersion: "36", platform: "android" }),
-    ).rejects.toMatchObject({ component: "36", name: "RuntimeMissingError" });
+    ).rejects.toMatchObject({
+      component: "36",
+      message:
+        "No installed system image fits Pixel 9 at Android 36: only automated test device images do; name one with --image-tag",
+      name: "RuntimeMissingError",
+    });
     await expect(
       driver.resolveSpec({ model: "Pixel 9", platform: "android" }),
     ).resolves.toMatchObject({ osVersion: "35" });
     await expect(only.resolveSpec({ model: "Pixel 9", platform: "android" })).rejects.toMatchObject(
-      { name: "RuntimeMissingError" },
+      {
+        downloadable: false,
+        message:
+          "No installed system image fits Pixel 9: only automated test device images do; name one with --image-tag",
+        name: "RuntimeMissingError",
+      },
     );
   });
 

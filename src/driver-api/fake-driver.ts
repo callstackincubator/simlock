@@ -429,16 +429,23 @@ export class FakeDriver implements Driver {
     return osVersion;
   }
 
-  /** why: ADR 0118: a request naming no tag never takes a level its catalog lists as tag-only for the model: no level is a refusal naming no component, an exact one a refusal a download of that level fixes. */
+  /** why: ADR 0118: a request naming no tag never takes a level its catalog lists as tag-only for the model: no level is a refusal naming no component, an exact one a refusal a download of that level fixes; both carry the real driver's words (`system-images.ts`), so a caller of the fake sees the tag named. */
   #resolveUntaggedOsVersion(request: ExactDeviceRequest): string {
     const tagOnly = Object.hasOwn(this.#tagOnlyRuntimes ?? {}, request.model)
       ? (this.#tagOnlyRuntimes?.[request.model] ?? [])
       : [];
+    const refuse = (error: RuntimeMissingError, where: string): RuntimeMissingError => {
+      error.message = `No installed system image fits ${request.model}${where}: only automated test device images do; name one with --image-tag`;
+      return error;
+    };
     if (request.osVersion !== undefined) {
       if (tagOnly.includes(request.osVersion)) {
-        throw new RuntimeMissingError(this.platform, request.osVersion, {
-          component: request.osVersion,
-        });
+        throw refuse(
+          new RuntimeMissingError(this.platform, request.osVersion, {
+            component: request.osVersion,
+          }),
+          ` at Android ${request.osVersion}`,
+        );
       }
       return this.#resolveOsVersion(request.osVersion);
     }
@@ -446,7 +453,7 @@ export class FakeDriver implements Driver {
       new Set([...this.#availableOsVersions].filter((level) => !tagOnly.includes(level))),
     );
     if (usable === undefined && tagOnly.length > 0) {
-      throw new RuntimeMissingError(this.platform, "default");
+      throw refuse(new RuntimeMissingError(this.platform, "default"), "");
     }
     return this.#resolveOsVersion(usable);
   }
