@@ -1,4 +1,5 @@
 export {
+  AVD_BACKEND,
   DEVICE_CLASSES,
   type AbsentReason,
   type DeviceClass,
