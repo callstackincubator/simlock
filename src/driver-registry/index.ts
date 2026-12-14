@@ -27,8 +27,10 @@ export function driversWithDefaults(
     ...drivers,
   };
   for (const entry of driverConfigEntries) {
+    // why: a platform's second entry (Redroid's settings, under `android.*`) has no `drivers.*` defaults, and must not replace the merge its first entry made.
+    if (entry.settingDefaults === undefined) continue;
     const settings = drivers[entry.platform] ?? {};
-    const defaults = entry.settingDefaults?.(simlockHome, settings) ?? {};
+    const defaults = entry.settingDefaults(simlockHome, settings);
     const merged = { ...defaults, ...settings };
     if (Object.keys(merged).length > 0) result[entry.platform] = merged;
   }
