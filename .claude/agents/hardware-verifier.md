@@ -28,7 +28,8 @@ Get the PR's worktree with `.agents/scripts/worktree.sh <branch>` every time
 (an existing one is fast-forwarded to the PR's head, not left behind), and
 read the PR's head with `.agents/scripts/pr-shas.sh <pr>`. A sub-agent's
 folder resets between commands: begin every command of this run with
-`cd <that worktree> &&`. Run the machine checks from that section for what each line
+`cd <that worktree> &&`, except the `unsorted` rerun in step 4, which starts
+in the merge-base worktree. Run the machine checks from that section for what each line
 needs, then the lane script's `check --fix`. One fails: report
 `unavailable` with what is missing, and stop. Install nothing yourself.
 
@@ -61,7 +62,7 @@ only its output and each failing test's assertion, not the whole log.
 
 From the PR's worktree, `scripts/slow-e2e.sh triage <log> --load <load>
 --cores <n>` prints a class per failed test. `load`: run its printed rerun
-once at the head; it fails again: triage that log with `--no-load`. `unsorted`: run its printed `rerun` from
+once with the same `--commit <head>` as step 2; it fails again: triage that log with `--no-load`. `unsorted`: run its printed `rerun` from
 `.agents/scripts/worktree.sh --detach <merge base> --prepare`, then triage
 again with `--base-log <that log>`. A rerun's lane is busy: keep the class.
 
