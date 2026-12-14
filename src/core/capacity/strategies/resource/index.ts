@@ -105,7 +105,9 @@ class ResourceCapacityStrategy implements CapacityStrategy {
       .reduce((total, device) => total + this.#bytesPerDevice(device), 0);
   }
 
-  #bytesPerDevice({ platform, mode }: PlannedCapacityDevice): number {
+  #bytesPerDevice({ backend, platform, mode }: PlannedCapacityDevice): number {
+    const own = backend === undefined ? undefined : this.options.backendBytesPerDevice?.[backend];
+    if (own !== undefined) return own;
     const budget = this.options.ramBudget;
     const full = platform === "ios" ? budget.iosBytesPerDevice : budget.androidBytesPerDevice;
     if (mode === "full") return full;
