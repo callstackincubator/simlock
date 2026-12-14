@@ -4,6 +4,7 @@ import type { Logger } from "../ports/logging/index.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
 import {
   type AbsentReason,
+  BackendNotRunningError,
   type DeviceRecord,
   type DeviceTransitionUpdate,
   type PhysicalDevice,
@@ -386,6 +387,15 @@ export class ReclaimCoordinator {
     kind: QuarantinePurgeFailure["kind"],
     error: unknown,
   ): Promise<void> {
+    // why: a device of a backend that is not running is not dirty or broken: it waits for the
+    // backend, in the state it is in, and the startup converger or `resumeBackend` finishes it.
+    if (error instanceof BackendNotRunningError) {
+      this.options.logger?.warn("reclaim waits: the device's backend is not running", {
+        backend: error.backend,
+        deviceId,
+      });
+      return;
+    }
     await this.options.quarantine.enter({
       attemptedStrategy,
       deviceId,
