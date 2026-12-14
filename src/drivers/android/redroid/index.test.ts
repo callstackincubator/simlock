@@ -9,7 +9,11 @@ import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
-import { FakeTcpProbe, FakeTcpStreamConnector } from "../../../ports/tcp/index.js";
+import {
+  FakeTcpListenerFactory,
+  FakeTcpProbe,
+  FakeTcpStreamConnector,
+} from "../../../ports/tcp/index.js";
 import { createRedroidBackend, type RedroidBackendOptions } from "./index.js";
 import type { AndroidBackend } from "../backend.js";
 import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
@@ -647,5 +651,27 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
         new Set(runner.calls.map((call) => call.options.env?.ANDROID_ADB_SERVER_PORT)),
       ).toEqual(new Set(["5038"]));
     }
+
+    const reversing = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "/sdk/adb",
+          args: ["-s", SERIAL, "reverse", "--no-rebind", "tcp:8080", /^tcp:\d+$/],
+        },
+      },
+    ]);
+    const tunnels = backendOver(reversing, new FakeTcpProbe(), {
+      tcpListener: new FakeTcpListenerFactory(),
+      tcpStreamConnector: new FakeTcpStreamConnector(),
+    }).deviceTcp;
+    if (tunnels?.supportsEmulatorPort === undefined)
+      throw new Error("the backend offers no tunnels");
+
+    expect(tunnels.supports(leased)).toBe(true);
+    expect(tunnels.supportsEmulatorPort(leased)).toBe(false);
+    await expect(tunnels.reverse(leased, 8080, signal)).resolves.toMatchObject({
+      hostPort: expect.any(Number),
+    });
+    expect(reversing.calls[0]?.options.env?.ANDROID_ADB_SERVER_PORT).toBe("5038");
   });
 });

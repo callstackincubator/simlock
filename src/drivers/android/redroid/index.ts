@@ -16,7 +16,7 @@ import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
 import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
 import type { Filesystem } from "../../../ports/filesystem/index.js";
-import type { TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
@@ -80,6 +80,8 @@ export interface RedroidBackendOptions {
   readonly filesystem?: Filesystem;
   readonly scrcpyServerPath?: string;
   readonly tcpStreamConnector?: TcpStreamConnector;
+  /** why: tunnels listen on the worker's loopback, so the backend offers them only with a listener factory. */
+  readonly tcpListener?: TcpListenerFactory;
 }
 
 function unbuilt(verb: string): never {
@@ -394,6 +396,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
 
   return {
     check: async () => verifyEngine(docker),
+    deviceTcp: undefined,
     input,
     screenCapture,
     destroy,
