@@ -58,6 +58,20 @@ export type AcquisitionWorkflowOptions = Pick<
   readonly outcomes: WaiterOutcomes;
 };
 
+/** why: the two ways a ready device is prepared under a `boot` claim differ only in these words and the grant kind, so `rebootReady` picks one set once. */
+const REBOOT_STEP = {
+  noun: "Reboot",
+  logMessage: "rebooting a warm device for a waiter failed",
+  failedStep: "reboot",
+  grantStep: "reboot-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
+const CONFIRM_STEP = {
+  noun: "Confirmation",
+  logMessage: "confirming a warm device for a waiter failed",
+  failedStep: "confirm",
+  grantStep: "confirm-ready",
+} as const satisfies Record<string, string> & { grantStep: GrantingPlanKind };
+
 /** why: the lease workflows that drive a waiter from plan to grant, one claimed device step at a time; they reach the outcomes, gates and admission through the options, and own only the in-flight sets. */
 export class AcquisitionWorkflow {
   readonly #activeWorkflows = new Set<Promise<void>>();
@@ -514,6 +528,7 @@ export class AcquisitionWorkflow {
     restart: boolean,
   ): Promise<void> {
     let handoff: ReadyDeviceHandoff;
+    const step = restart ? REBOOT_STEP : CONFIRM_STEP;
     try {
       this.options.queue.notifyProgress(waiter, {
         stage: "booting",
@@ -529,27 +544,17 @@ export class AcquisitionWorkflow {
         needsOption(waiter).needs,
       );
       if (ready === undefined) {
-        throw new Error(
-          `${restart ? "Reboot" : "Confirmation"} target is no longer safe: ${device.id}`,
-        );
+        throw new Error(`${step.noun} target is no longer safe: ${device.id}`);
       }
       handoff = ready;
     } catch (error: unknown) {
-      this.options.outcomes.logFailure(
-        restart
-          ? "rebooting a warm device for a waiter failed"
-          : "confirming a warm device for a waiter failed",
-        waiter,
-        device,
-        restart ? "reboot" : "confirm",
-        error,
-      );
+      this.options.outcomes.logFailure(step.logMessage, waiter, device, step.failedStep, error);
       const retired = await this.destroyFailedBoot(waiter, device, "shutdown");
       // why: a confirmation that fails provisioned nothing for the request, and each failure that retires its device ends the plans, so it does not count toward `PROVISION_FAILED`; a reboot counts (ADR 0066 §3), and so does a confirmation whose device stayed `ready` (a failed registry write), which would be confirmed again forever.
       await (restart || !retired ? this.countFailure(waiter, error) : this.planAgain(waiter));
       return;
     }
-    await this.grantHandoff(waiter, handoff, restart ? "reboot-ready" : "confirm-ready");
+    await this.grantHandoff(waiter, handoff, step.grantStep);
   }
 
   /** why: a rename is cosmetic, so a failure of it is logged and the lease is granted as it is. */
