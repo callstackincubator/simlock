@@ -10,6 +10,7 @@ import {
 } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
@@ -410,10 +411,84 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     expect(said).toEqual([
       expect.objectContaining({ backend: "redroid", reason: "engine-unreachable" }),
     ]);
-    await expect(dying.listComponents()).resolves.toEqual([
+    // why: unreadable is not gone: once the engine is down a removal's listing rejects at every call, a display listing keeps the SDK images, and an SDK image stays removable.
+    await expect(dying.listComponents()).rejects.toThrow(BackendNotRunningError);
+    await expect(dying.listComponents({ component: "redroid-34" })).rejects.toThrow(
+      BackendNotRunningError,
+    );
+    await expect(dying.listComponents({ component: "redroid-34" })).rejects.toThrow(
+      BackendNotRunningError,
+    );
+    await expect(dying.listComponents({ partial: true })).resolves.toEqual([
+      expect.objectContaining({ version: "33" }),
+    ]);
+    await expect(dying.listComponents({ component: "33" })).resolves.toEqual([
       expect.objectContaining({ version: "33" }),
     ]);
     supervisor.stop();
+
+    const warned: { message: string; fields: Record<string, unknown> | undefined }[] = [];
+    const logger: Logger = {
+      debug: () => undefined,
+      error: () => undefined,
+      info: () => undefined,
+      warn: (message, fields) => warned.push({ fields, message }),
+      child: () => logger,
+    };
+    const unlistable = createAndroidPlatformDriver({
+      backends: [
+        {
+          backend: redroidOver(
+            new ScriptedProcessRunner([
+              {
+                match: {
+                  command: "docker",
+                  args: [
+                    "image",
+                    "inspect",
+                    `redroid/redroid:${TAGS[0][1]}`,
+                    "--format",
+                    INSPECT_FORMAT,
+                  ],
+                },
+                result: { code: 1, stderr: "permission denied\n", stdout: "" },
+              },
+            ]),
+            new FakeClock(),
+          ),
+          id: "redroid",
+        },
+      ],
+      logger,
+      phones: new FakeDriver({
+        availableOsVersions: ["33"],
+        clock: new FakeClock(),
+        platform: "android",
+      }),
+    });
+    await expect(unlistable.listComponents({ partial: true })).resolves.toEqual([
+      expect.objectContaining({ version: "33" }),
+    ]);
+    expect(warned).toEqual([
+      {
+        fields: expect.objectContaining({ platform: "android" }) as unknown,
+        message: "A driver could not list its installed components",
+      },
+    ]);
+
+    const neverAnswered = createAndroidPlatformDriver({
+      backends: [],
+      notRunning: ["redroid"],
+      phones: new FakeDriver({
+        availableOsVersions: ["33"],
+        clock: new FakeClock(),
+        platform: "android",
+      }),
+    });
+    await expect(neverAnswered.listComponents({ component: "redroid-34" })).rejects.toThrow(
+      BackendNotRunningError,
+    );
+    await expect(neverAnswered.listComponents()).rejects.toThrow(BackendNotRunningError);
 
     const unreadable = new ScriptedProcessRunner([
       {

@@ -334,6 +334,8 @@ export interface Driver {
   listComponents(options?: {
     /** why: a display listing may leave out the components of a part that cannot be read; a removal's count never may, so the default rejects. */
     readonly partial?: boolean;
+    /** why: a removal reads only the part that owns this component id, so another part that cannot be read does not decide it. */
+    readonly component?: string;
   }): Promise<readonly DriverComponent[]>;
   removeComponent(
     receipt: ComponentReceipt,

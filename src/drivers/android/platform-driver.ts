@@ -21,6 +21,8 @@ import type {
   AndroidBackendEntry,
   AndroidPlatformDriverOptions,
 } from "./backend.js";
+import type { Logger } from "../../ports/logging/index.js";
+import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
 import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
@@ -56,6 +58,7 @@ class AndroidPlatformDriver implements Driver {
   readonly #phones: Driver;
   readonly #fixed: AndroidPlatformDriverOptions["backends"];
   readonly #supervisor: BackendSupervisor | undefined;
+  readonly #logger: Logger | undefined;
   readonly #fixedNotRunning: readonly string[];
   readonly #drainedNotRunning: readonly string[];
   readonly platform: Driver["platform"];
@@ -77,6 +80,7 @@ class AndroidPlatformDriver implements Driver {
     this.#phones = phones;
     this.#fixed = options.backends;
     this.#supervisor = options.supervisor;
+    this.#logger = options.logger;
     this.#fixedNotRunning = options.notRunning ?? [];
     this.#drainedNotRunning = options.drainedNotRunning ?? [];
     this.platform = phones.platform;
@@ -206,16 +210,56 @@ class AndroidPlatformDriver implements Driver {
     return isRedroidComponent(component) ? undefined : this.#phones.componentFootprint(component);
   }
 
-  async listComponents(options: { readonly partial?: boolean } = {}) {
+  async listComponents(options: Parameters<Driver["listComponents"]>[0] = {}) {
+    const { component, partial } = options;
+    return component === undefined
+      ? this.#listAll(partial === true)
+      : this.#listOwnersOf(component);
+  }
+
+  /** why: unreadable is not gone: a removal reads only the backend that owns the component's id, and while Redroid is configured but its engine is down or unreadable, a `redroid-<level>` removal rejects naming the engine, at every call. An SDK image stays removable meanwhile. */
+  async #listOwnersOf(component: string) {
+    if (!isRedroidComponent(component)) return this.#phones.listComponents();
     const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid !== undefined) return this.#readRedroid(redroid);
+    if (this.#redroidConfigured()) throw new BackendNotRunningError("android", "redroid");
+    return [];
+  }
+
+  /** why: a display listing (`partial`) keeps the SDK images and leaves out only the engine's, and says why; a listing that is not `partial` rejects while the engine cannot be read. */
+  async #listAll(partial: boolean) {
     const phones = await this.#phones.listComponents();
-    if (redroid === undefined) return phones;
+    const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid === undefined) {
+      if (this.#redroidConfigured() && !partial) {
+        throw new BackendNotRunningError("android", "redroid");
+      }
+      return phones;
+    }
     try {
-      return [...phones, ...(await redroid.listComponents())];
+      return [...phones, ...(await this.#readRedroid(redroid))];
     } catch (error: unknown) {
-      // why: unreadable is not gone: a removal's listing fails, never "not installed"; a `partial` display listing keeps the SDK images and leaves out only the engine's. The backend is down from this call on.
+      if (!partial) throw error;
+      if (!(error instanceof BackendRejectedError)) {
+        this.#logger?.warn("A driver could not list its installed components", {
+          error: stableError(error),
+          platform: this.platform,
+        });
+      }
+      return phones;
+    }
+  }
+
+  #redroidConfigured(): boolean {
+    return this.#notRunning().includes("redroid");
+  }
+
+  /** why: an engine that does not answer is out of service from this call on, not at the next check. */
+  async #readRedroid(redroid: BackendComponents) {
+    try {
+      return await redroid.listComponents();
+    } catch (error: unknown) {
       if (error instanceof BackendRejectedError) this.#supervisor?.markDown("redroid", error);
-      if (options.partial === true) return phones;
       throw error;
     }
   }

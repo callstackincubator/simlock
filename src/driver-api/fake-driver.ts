@@ -453,7 +453,10 @@ export class FakeDriver implements Driver {
     return { outcome: "installed", receipt, serves: this.#serves(version), version };
   }
 
-  async listComponents(): Promise<readonly DriverComponent[]> {
+  async listComponents(
+    // why: the fake lists the same whatever it is asked; the argument lets a test see what a caller asked.
+    _options?: Parameters<Driver["listComponents"]>[0],
+  ): Promise<readonly DriverComponent[]> {
     await this.#beforeCall("listComponents");
     return this.#listedComponents();
   }

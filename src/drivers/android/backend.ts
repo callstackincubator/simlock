@@ -1,4 +1,5 @@
 import type { Driver } from "../../driver-api/index.js";
+import type { Logger } from "../../ports/logging/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
 
 /** why: I12: the component verbs of a backend whose images are not Android SDK system images; the platform driver sends it the ids it owns (`redroid-<API level>`). */
@@ -50,6 +51,8 @@ export interface AndroidPlatformDriverOptions {
   readonly backends: readonly AndroidBackendEntry[];
   /** why: the backends that start and stop with their engine (ADR 0102 §7): the ids that run, and the drained ones that are loaded, are read from it at every call, beside `backends`. */
   readonly supervisor?: BackendSupervisor;
+  /** why: a display listing that leaves out a part it could not read says so. */
+  readonly logger?: Logger;
   /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
   readonly notRunning?: readonly string[];
   /** why: drained ids no backend is registered under: their devices are unreadable, never gone. A drained backend that is registered is the supervisor's, running or not. */

@@ -445,6 +445,7 @@ async function discoverAndroidDriver(
       driver: createAndroidPlatformDriver({
         backends: [],
         drainedNotRunning: started.unknownDrained,
+        logger: logger.child("android"),
         phones,
         supervisor: started.supervisor,
       }),

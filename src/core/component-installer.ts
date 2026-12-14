@@ -348,7 +348,7 @@ export class ComponentInstaller {
         `Simlock has no record of installing ${platform} ${version}, so it will not remove it`,
       );
     }
-    const components = await this.#listDriver(driver);
+    const components = await this.#listDriver(driver, { component: version });
     const listed = components.find((entry) => sameReceipt(entry.receipt, record.receipt));
     if (listed === undefined) {
       // why: A record outlives a removal that failed after the driver deleted the component (ADR 0010
@@ -449,7 +449,7 @@ export class ComponentInstaller {
 
   async #listDriver(
     driver: Driver,
-    options: { readonly partial?: boolean } = {},
+    options: Parameters<Driver["listComponents"]>[0] = {},
   ): Promise<
     {
       readonly listing: InstalledComponentListing;
