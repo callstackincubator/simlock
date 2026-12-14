@@ -11,6 +11,7 @@ Trust in a worker:
 
 - A worker must not crash, stall or corrupt its gateway. A bad worker reply fails that call. Every view read is bounded; a link whose refreshes keep timing out is closed.
 - Only `WorkerLink` republishes onto the bus. It adds `workerId`, keeps the worker's event id, name and timestamp.
+- At each connect the link catches up (ADR 0109): between `events.subscribe` and the first refresh it pages the worker's `events.replay` back to the worker's relay cursor and republishes the missed events oldest first, in batches, through the same refusals as a live push. Live pushes are held from the subscribe until it ends. A worker with no cursor is relayed live only. A failed, capped or too-short catch-up logs the gap and goes on. A caught-up event triggers no refresh of its own; one follows the catch-up.
 - A worker event named like a fact only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`) is dropped; any other name is forwarded, known here or not. An event nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped.
 - Only a `worker` token pinned to the claimed worker id opens an uplink. A new uplink under a live worker id replaces the old. `token.revoke` closes the token's uplinks.
 - A protocol mismatch does not close the link: the view is `incompatible`, and that worker is asked only `daemon.update` with `query`.
@@ -33,7 +34,7 @@ Leases:
 
 State and reads:
 
-- Persisted: the drained ids, tokens and the ended chosen lease ids in `state.db`, `instance.json` and the event history. The lease index, views and fleet requests live in memory only.
+- Persisted: the drained ids, tokens, the ended chosen lease ids and each worker's relay cursor in `state.db`, `instance.json` and the event history. The lease index, views and fleet requests live in memory only.
 - The registry loads the drained ids before the uplink listener opens.
 - A disconnected view is kept for `gateway.disconnectedRetentionMs`, and while one of this gateway's leases on it is live.
 - Reads answer from the views, not a worker call. A `starting` view has no catalog and no baselines, and `routingViews` puts the last ones back.

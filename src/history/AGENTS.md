@@ -51,6 +51,7 @@ The usage projection (`projections/usage/`):
 - Nothing carries over a crash: the first step of a key in a run, and the start for the keys left, close the key's last open row. A start keeps the levels its convergence set before it.
 - A replay has no process start, so `apply` takes an envelope whose `seq` does not rise as a new run and forgets what the earlier run left. That makes a rebuild equal the live rows across a crash.
 - A step stamped before its key's last step counts at that step.
+- A relayed step stamped before its worker's latest `worker.connected` steps at that time (a caught-up event); the ledger keeps the event's own time.
 - Counts (`waiting`, held leases) are restored from the tables on first use; `waiting` ignores probes.
 
 ## Known gaps
