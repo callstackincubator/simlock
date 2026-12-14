@@ -4,7 +4,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { loadTestRegistry } from "./testing.js";
-import type { VirtualDevice } from "../driver-api/index.js";
+import { BackendNotRunningError, type VirtualDevice } from "../driver-api/index.js";
 import type { LeaseRecord } from "./domain/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
@@ -47,9 +47,11 @@ function createHarness(
   drivers: readonly FakeDriver[] = [],
   removeBaselines: () => Promise<{
     readonly failure?: unknown;
+    readonly left?: readonly string[];
     readonly names: readonly string[];
   }> = async () => ({ names: [] }),
   refusedDrivers: readonly FakeDriver[] = [],
+  sink?: MemoryLogSink,
 ) {
   const registry = new MutableRegistry(devices);
   const calls: string[] = [];
@@ -84,6 +86,9 @@ function createHarness(
     devices: lifecycle,
     drivers,
     refusedDrivers,
+    ...(sink === undefined
+      ? {}
+      : { logger: new JsonLinesLogger({ clock: new FakeClock(1_000), sink }) }),
     leases: {
       async beginMaintenance() {
         calls.push("release-maintenance:begin");
@@ -240,12 +245,23 @@ describe("NukeService", () => {
     expect((await swappedSeeds.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
   });
 
-  it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went", async () => {
+  it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went and logging the sources left, and leaves the seeds of an avd backend that did not load", async () => {
+    const sink = new MemoryLogSink();
+    const seed = { id: "seed-avd", kind: "seed", model: "Pixel", osVersion: "35" } as const;
+    const android = new FakeDriver({ clock: new FakeClock(), platform: "android" });
+    android.setSources([seed]);
+    android.failOn("listSources", 1, new BackendNotRunningError("android", "avd"));
     const harness = createHarness(
       [],
       () => undefined,
+      [android],
+      async () => ({
+        failure: new BackendNotRunningError("android", "avd"),
+        left: ["base-avd-1", "base-avd-2"],
+        names: ["checkout"],
+      }),
       [],
-      async () => ({ failure: new Error("destroySource failed"), names: ["checkout"] }),
+      sink,
     );
 
     await expect(harness.service.nuke(true)).resolves.toEqual({
@@ -254,6 +270,17 @@ describe("NukeService", () => {
       deletedSeeds: [],
     });
     expect(harness.calls.at(-1)).toBe("maintenance:end");
+    expect(sink.records.map((record) => record.fields)).toEqual([
+      {
+        error: "BackendNotRunningError: The avd backend of android is not running",
+        platform: "android",
+      },
+      {
+        error: "BackendNotRunningError: The avd backend of android is not running",
+        sources: ["base-avd-1", "base-avd-2"],
+      },
+    ]);
+    expect((await android.listSources()).map((source) => source.id)).toEqual(["seed-avd"]);
   });
 
   it("fences acquisition before releasing killed leases and returns their ids", async () => {

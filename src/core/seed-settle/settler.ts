@@ -4,6 +4,7 @@ import type { TimerHandle } from "../../ports/clock/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import { capacityDevices } from "../capacity/index.js";
 import {
+  AVD_BACKEND,
   type Platform,
   type VirtualSpec,
   type VirtualState,
@@ -110,15 +111,16 @@ class SeedSettlerImpl implements SeedSettler {
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
   readonly #failedUntil = new Map<string, number>();
-  /** why: ADR 0119: while the worker is not quiet, the early drivers' seeds the last listing found; between listings the settler decides on them. */
-  #earlyKept: readonly (SettleCandidate & { readonly target: Target })[] = [];
+  /** why: ADR 0119: the seeds the last listing found (the early drivers' only while the worker was not quiet); between listings the settler decides on them. */
+  #kept: readonly (SettleCandidate & { readonly target: Target })[] = [];
   #wasWaiting = false;
-  #earlyListedAt = 0;
-  /** why: a mark counts a change that can make an early candidate; a listing records the count it began under, so a mark made while it ran still shows. */
-  #earlyMarks = 0;
-  #earlyListedMarks = -1;
+  #listedAt = 0;
+  #keptEarlyOnly = false;
+  /** why: a mark counts a change that can make a candidate; a listing records the count it began under, so a mark made while it ran still shows. */
+  #marks = 0;
+  #listedMarks = -1;
   /** why: a nuke clears the kept list; a listing that began before it ends holds seeds the nuke may have deleted, so it keeps nothing. */
-  #earlyHolds = 0;
+  #listHolds = 0;
   readonly #cleanups: (() => void)[] = [];
 
   constructor(private readonly options: SeedSettlerOptions) {
@@ -162,7 +164,7 @@ class SeedSettlerImpl implements SeedSettler {
 
   async holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result> {
     this.#holds += 1;
-    this.#earlyHolds += 1;
+    this.#listHolds += 1;
     try {
       const running = this.#running;
       if (running !== undefined && (platform === undefined || running.platform === platform)) {
@@ -172,9 +174,9 @@ class SeedSettlerImpl implements SeedSettler {
       return await work();
     } finally {
       this.#holds -= 1;
-      this.#earlyHolds += 1;
-      this.#earlyKept = [];
-      this.#earlyMarks += 1;
+      this.#listHolds += 1;
+      this.#kept = [];
+      this.#marks += 1;
       if (this.#holds === 0) this.#requestCheck();
     }
   }
@@ -263,7 +265,7 @@ class SeedSettlerImpl implements SeedSettler {
         this.#bootedAt.set(id, now);
       }
     }
-    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#earlyMarks += 1;
+    if ([...present.keys()].some((id) => !this.#devices.has(id))) this.#marks += 1;
     const gone = [...this.#devices.keys()].filter((id) => !present.has(id));
     for (const id of gone) this.#bootedAt.delete(id);
     this.#devices = present;
@@ -362,12 +364,12 @@ class SeedSettlerImpl implements SeedSettler {
     })();
   }
 
-  /** why: ADR 0119: a kept early candidate becomes eligible when its failure delay ends, with no listing or device change to wake a check, so the next check is armed no later than that. */
+  /** why: ADR 0119: a kept candidate becomes eligible when its failure delay ends, with no listing or device change to wake a check, so the next check is armed no later than that. */
   async #check(): Promise<number> {
     const delay = await this.#decideCheck();
     const now = this.options.clock.now();
     let next = delay;
-    for (const { failedUntil } of this.#earlyKept) {
+    for (const { failedUntil } of this.#kept) {
       if (failedUntil !== undefined && failedUntil > now) next = Math.min(next, failedUntil - now);
     }
     return next;
@@ -403,7 +405,7 @@ class SeedSettlerImpl implements SeedSettler {
     quiet: boolean,
   ): Promise<readonly (SettleCandidate & { readonly target: Target })[] | undefined> {
     try {
-      return quiet ? await this.#candidates(false) : await this.#earlyCandidates();
+      return await this.#keptCandidates(!quiet);
     } catch (error: unknown) {
       this.#logger.warn("could not list seeds to settle", { error: stableError(error) });
       return undefined;
@@ -466,26 +468,30 @@ class SeedSettlerImpl implements SeedSettler {
     return decision;
   }
 
-  /** why: ADR 0119: a listing runs `emulator -version` and walks the system images, so a busy worker lists only when something that can make a candidate changed, or 5 minutes passed. */
-  async #earlyCandidates(): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
+  /** why: ADR 0119: a listing runs `simctl list` or walks the system images, so a worker lists only when something that can make a candidate changed, or 5 minutes passed, or the kept list holds only the early drivers' seeds and the worker is now quiet. */
+  async #keptCandidates(
+    earlyOnly: boolean,
+  ): Promise<readonly (SettleCandidate & { readonly target: Target })[]> {
     const now = this.options.clock.now();
     if (
-      this.#earlyMarks !== this.#earlyListedMarks ||
-      now - this.#earlyListedAt >= CHECK_INTERVAL_MS
+      this.#marks !== this.#listedMarks ||
+      now - this.#listedAt >= CHECK_INTERVAL_MS ||
+      (this.#keptEarlyOnly && !earlyOnly)
     ) {
-      const marks = this.#earlyMarks;
-      const holds = this.#earlyHolds;
+      const marks = this.#marks;
+      const holds = this.#listHolds;
       // why: a failed listing leaves nothing kept, not the list from before the settle that asked for it.
-      this.#earlyKept = [];
+      this.#kept = [];
       try {
-        const found = await this.#candidates(true);
-        if (holds === this.#earlyHolds) this.#earlyKept = found;
+        const found = await this.#candidates(earlyOnly);
+        if (holds === this.#listHolds) this.#kept = found;
       } finally {
-        this.#earlyListedAt = now;
-        this.#earlyListedMarks = marks;
+        this.#listedAt = now;
+        this.#listedMarks = marks;
+        this.#keptEarlyOnly = earlyOnly;
       }
     }
-    return this.#earlyKept;
+    return this.#kept;
   }
 
   async #candidates(
@@ -547,7 +553,9 @@ class SeedSettlerImpl implements SeedSettler {
       if (target.operator === undefined && this.#leaseWaiting()) return undefined;
       let releaseClaim: () => void;
       try {
+        // why: seeds and settles stay with the `avd` backend (ADR 0102), so the claim names it: a removal of the API level's component matches claims by backend and version.
         releaseClaim = this.options.components.claimProvision({
+          ...(target.platform === "android" ? { backend: AVD_BACKEND } : {}),
           osVersion: target.kind.osVersion,
           platform: target.platform,
         });
@@ -596,7 +604,7 @@ class SeedSettlerImpl implements SeedSettler {
     } finally {
       held.release();
       this.#running = undefined;
-      this.#earlyMarks += 1;
+      this.#marks += 1;
       this.#requestCheck();
     }
   }

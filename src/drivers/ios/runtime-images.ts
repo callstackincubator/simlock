@@ -187,7 +187,11 @@ export function installedComponent(
   runtime: Runtime,
   images: readonly RuntimeImage[],
 ): InstalledComponent {
-  return { receipt: runtimeReceipt(runtime, images), version: runtime.version };
+  return {
+    receipt: runtimeReceipt(runtime, images),
+    serves: { osVersion: runtime.version },
+    version: runtime.version,
+  };
 }
 
 export function withBareMajorHint(component: string, error: unknown): unknown {

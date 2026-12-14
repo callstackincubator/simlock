@@ -17,6 +17,14 @@ never enforce them only inside an individual rule or driver.
    live in, may be deleted too, only by the UDID its source's `making` row
    stores ([ADR 0076](../adr/0076-an-ios-clone-names-only-its-own-folders-before-its-first-boot.md) §1).
 
+   A Redroid container (the Android driver's `redroid` backend, [ADR
+   0102](../adr/0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md))
+   is destroyed by the lease that holds it, through the record the registry
+   holds. `doctor --purge-orphans` may also remove a container on the
+   operator's engine that carries this instance's label and
+   `simlock.backend=redroid` and that no table row names. A container of
+   another instance, or with none of these labels, is never reached.
+
    A physical device is the one kind of registry device Simlock did not
    create. It is Simlock's to act on only through its enrollment record,
    and the only destructive act that record allows is uninstalling a
@@ -114,7 +122,8 @@ never enforce them only inside an individual rule or driver.
    registry entries whose device vanished are marked, not silently recreated
    or re-deleted. "Reality" means the contents of Simlock's own device roots,
    scoped by `simctl --set` and `ANDROID_AVD_HOME` — never the machine's
-   default device locations. (Under iOS `deviceSet: "default"`, reality is Xcode's set read through
+   default device locations. For a Redroid device it is the containers the
+   operator's engine lists under this instance's label (`docker ps -a`). (Under iOS `deviceSet: "default"`, reality is Xcode's set read through
    devices whose durable mark names this instance, ADR 0048 §2.) For a physical device, reality is the platform
    tool's list of USB devices (under `android.networkDevices`, network phones too), read only for enrolled IDs. The one read made beyond
    enrolled IDs is the host-level USB list, `listAttachedPhysical()` (ADR 0073 §5); under
@@ -124,7 +133,9 @@ never enforce them only inside an individual rule or driver.
    called. `Driver.listManaged()` must answer from root membership; the
    `simlock-` / `simlock_` naming is a cosmetic label with no authority behind
    it. Never treat a name, a prefix, or a serial-to-name attribution as
-   evidence of ownership — a user can create a device with any name. Under iOS
+   evidence of ownership — a user can create a device with any name. A Redroid
+   container is Simlock's because it carries this instance's `simlock.instance`
+   label, never because of its name ([ADR 0102](../adr/0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) §7). Under iOS
    `deviceSet: "default"` the proof is the device's durable mark naming this
    instance, not root membership (ADR 0048 §2). A
    physical device is Simlock's because an admin enrolled it, or the worker did under

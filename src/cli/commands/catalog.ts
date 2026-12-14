@@ -37,7 +37,7 @@ async function run(
 function phonesOnlyLine(entry: CatalogGetOutput["platforms"][number]): string[] {
   if (entry.virtualDevices !== false) return [];
   return [
-    `  Virtual devices: off (${entry.platform}.virtualDevices is false); only enrolled physical devices are leased`,
+    `  Virtual devices: off (this worker makes no ${entry.platform} virtual devices); only enrolled physical devices are leased`,
   ];
 }
 

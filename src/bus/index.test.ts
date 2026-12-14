@@ -64,6 +64,8 @@ const EVENT_NAMES: Record<EventName, true> = {
   "driver.root-rejected": true,
   "driver.sandbox-rejected": true,
   "driver.adb-server-rejected": true,
+  "driver.backend-rejected": true,
+  "driver.backend-started": true,
   "worker.connected": true,
   "worker.rejected": true,
   "worker.disconnected": true,

@@ -22,6 +22,7 @@ import {
   LOCAL_LEASES_POLICIES,
   ROUTING_POLICIES,
   type DownloadPolicy,
+  type BackendDefinition,
   type DriverConfigEntry,
   type ModuleConfigEntry,
 } from "./config-types.js";
@@ -176,6 +177,7 @@ export function configValidators(
   modules: readonly ModuleConfigEntry[],
   authConfigs: readonly AuthStrategyConfig[],
   driverSections: readonly DriverConfigEntry[] = [],
+  backends: readonly BackendDefinition[] = [],
 ): Record<string, Validator> {
   return {
     capabilities: capabilitiesValidator(modules),
@@ -284,7 +286,9 @@ export function configValidators(
       ...driverValidators(driverSections, "android"),
       defaultImageTag: imageTagValidator,
       defaultModels: defaultModelsValidator,
-      virtualDevices: booleanValue,
+      virtualDevices: backendListValidator(
+        backends.filter((entry) => entry.platform === "android"),
+      ),
       virtualTags: tagsValidator(modules),
     }),
     stalledTransition: objectValidator({
@@ -298,6 +302,30 @@ const memoryPressureRuleValidator = objectValidator({
   level: stringUnion(["normal", "warn", "critical", "off"]),
   minAvailablePercent: numberInRange(0, 100),
 });
+
+// why: ADR 0102 §1: `true` and `false` keep their meaning, and a list names the backends in routing order, each one the registry knows, no id twice.
+function backendListValidator(known: readonly BackendDefinition[]): Validator {
+  return (value, path) => {
+    if (typeof value === "boolean") return value;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 4) {
+      throw invalidValue(path, "true, false, or a list of 1 to 4 backends");
+    }
+    const ids = value.map((id) => stringValue(id, path));
+    const knownIds = known.map((entry) => entry.id);
+    for (const [index, id] of ids.entries()) {
+      if (ids.indexOf(id) !== index) {
+        throw invalidValue(path, `each backend once, "${id}" is listed twice`);
+      }
+      if (!knownIds.includes(id)) {
+        throw invalidValue(
+          path,
+          `a backend this worker knows (${knownIds.join(", ")}), not "${id}"`,
+        );
+      }
+    }
+    return ids;
+  };
+}
 
 function driverValidators(
   driverSections: readonly DriverConfigEntry[],

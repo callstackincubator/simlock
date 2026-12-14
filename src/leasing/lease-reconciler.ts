@@ -28,9 +28,10 @@ export interface LeaseReconcilerOptions {
  * - `stopped` or `transitioning` (booting, shutting down, or an Android emulator `adb` cannot
  *   attribute): deleted by the ordinary reclaim (a physical device is cleaned and returned to the pool);
  * - absent from a platform that could be read: marked missing in the same write, nothing to delete;
- * - on a platform that could not be read: left `reclaiming` with no reclaim started, because "I
+ * - on a platform that could not be read: its lease ends and the device is left `reclaiming` with no reclaim started, because "I
  *   could not look" is not "the device is gone" and a driver that just failed would likely hang
- *   the reclaim. A later start whose read succeeds recovers it.
+ *   the reclaim. A later start whose read succeeds recovers it;
+ * - of a backend the platform's listing reported unreadable: lease and device untouched.
  *
  * A device is judged by its registry `driverDeviceId`, on its own platform, the key doctor uses.
  * A lease on a physical device is skipped: that device is in no root, so the read says nothing
@@ -47,6 +48,10 @@ export class LeaseReconciler {
       // why: A physical device is not in a root a start reads: its lease and its state stay as they
       // are (ADR 0022 §7), and the expiry timers restored next end the lease on its deadline.
       if (device === undefined || device.physical) continue;
+      // why: ADR 0102 §7: startup ends none of the leases of a backend its platform's listing
+      // reported unreadable; they run to their TTL and the lease that ends waits then.
+      if (read.reality(device.spec.platform) !== undefined && !read.isDeviceReadable(device))
+        continue;
       const outcome = deviceOutcome(device, read);
       if (outcome === undefined) continue;
       await this.options.ender.endAtStartup(lease.id, {

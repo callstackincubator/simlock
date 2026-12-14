@@ -163,6 +163,7 @@ describe("SystemImages", () => {
       expect(result).toEqual({
         outcome: "installed",
         receipt: { package: package35, revision: "1", stamp: expect.stringMatching(/^.+@\d+$/) },
+        serves: { backend: "avd", osVersion: "35" },
         version: "35",
       });
       expect(runner.calls.find((call) => call.args[0] === "--install")?.options).toEqual({
@@ -321,6 +322,7 @@ describe("SystemImages", () => {
           revision: "unknown",
           stamp: "",
         },
+        serves: { backend: "avd", osVersion: "34" },
         version: "34",
       });
       expect((await part.listComponents()).map((component) => component.version)).toEqual(["34"]);
@@ -374,6 +376,7 @@ describe("SystemImages", () => {
           revision: "7",
           stamp: expect.stringMatching(/^.+@\d+$/),
         },
+        serves: { backend: "avd", osVersion: "34" },
         version: "34",
       });
       await expect(part.findComponent("35")).resolves.toBeUndefined();
@@ -409,6 +412,7 @@ describe("SystemImages", () => {
             revision: "unknown",
             stamp: expect.stringMatching(/^.+@\d+$/),
           },
+          serves: { backend: "avd", osVersion: "35" },
           sizeBytes: 3,
           variant: "default/arm64-v8a",
           version: "35",
@@ -420,6 +424,7 @@ describe("SystemImages", () => {
             revision: "7",
             stamp: expect.stringMatching(/^.+@\d+$/),
           },
+          serves: { backend: "avd", osVersion: "35" },
           sizeBytes: "Pkg.Revision=7\n".length + 10,
           variant: "google_apis/arm64-v8a",
           version: "35",

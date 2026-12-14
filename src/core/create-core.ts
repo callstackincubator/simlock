@@ -29,6 +29,7 @@ import { DeviceProvisioner } from "./device-provisioner.js";
 import {
   Doctor,
   type DoctorConfig,
+  type DoctorOptions,
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
@@ -102,6 +103,10 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
+  /** why: the ids of every backend the registry defines and the operator's tag lists, so doctor can name a tag equal to a backend this worker does not run. */
+  readonly backendTags?: DoctorOptions["backendTags"];
+  /** why: the RAM of a device of each backend that has its own figure; a backend without a figure counts the platform's. */
+  readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CorePorts {
@@ -162,6 +167,11 @@ export interface Core {
   readStartup(): Promise<StartupRead>;
   converge(read: StartupRead): Promise<void>;
   /**
+   * why: a backend that was not running has started: runs startup's four steps for that backend's
+   * devices only, which `converge` skipped while its devices could not be listed.
+   */
+  resumeBackend(platform: Platform, backend: string): Promise<void>;
+  /**
    * why: Runs a warm pool pass now. Leasing calls it once a backgrounded reclaim has given up its
    * claim: `device.reclaimed` fires while that claim is still held, so the pass it triggers sees
    * the device as busy, and this is the first moment the pool can act on it.
@@ -214,7 +224,11 @@ export function createCore(options: CoreOptions): Core {
 
   const capacity = new CapacityCoordinator(
     servingOnly(
-      createCapacityStrategy(options.config.capacity, options.systemStats),
+      createCapacityStrategy(
+        options.config.capacity,
+        options.systemStats,
+        options.backendBytesPerDevice,
+      ),
       (platform) =>
         options.drivers.some((driver) => driver.platform === platform) ||
         (options.driverRejections ?? []).some((rejection) => rejection.platform === platform),
@@ -243,7 +257,7 @@ export function createCore(options: CoreOptions): Core {
     logger: options.logger,
     preferences: options.modelPreferences,
     virtualDevices: {
-      android: options.config.android.virtualDevices,
+      android: options.config.android.virtualDevices !== false,
       ios: options.config.ios.virtualDevices,
     },
   });
@@ -411,6 +425,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const doctor = new Doctor({
     baselines,
+    ...(options.backendTags === undefined ? {} : { backendTags: options.backendTags }),
     // why: Without this, a backgrounded reclaim -- which holds its device in `reclaiming` for a full
     // erase, and is now how every release purges -- reads as a stalled transition.
     claims,
@@ -436,6 +451,7 @@ export function createCore(options: CoreOptions): Core {
     claims,
     decisions,
     idleDeletion: {
+      backends: drivers.drainedBackends("android"),
       // why: a failed shutdown or delete must not stop the daemon from starting: the device stays in the state it reached and the next start tries again (ADR 0084 §2).
       deleteIdle: async (device) => {
         try {
@@ -538,6 +554,16 @@ export function createCore(options: CoreOptions): Core {
       warmPool.start();
       seedSettler.start();
       capacityObserver.start();
+    },
+    async resumeBackend(platform, backend) {
+      const driver = options.drivers.find((candidate) => candidate.platform === platform);
+      if (driver === undefined) return;
+      const read = await readStartup({
+        clock: options.clock,
+        drivers: [driver],
+        logger: options.logger,
+      });
+      await startup.converge(read.forBackend(platform, backend));
     },
     async passWarmPool() {
       await warmPool.pass();

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { request, createHarness, seedReady } from "./test-create-leasing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { androidRequest, request, createHarness, seedReady } from "./test-create-leasing.js";
 
 describe("createLeasing: a baseline is a pool key", () => {
   type Harness = Awaited<ReturnType<typeof createHarness>>;
@@ -72,5 +74,42 @@ describe("createLeasing: a baseline is a pool key", () => {
 
     expect(grant.device.id === device.id).toBe(reused);
     expect(grant.device.spec.baseline).toEqual(granted);
+  });
+
+  it("grants an idle copy of an Android baseline's current version of the avd backend for a request naming the baseline, and none of another backend", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      backend: "avd",
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+    const harness = await createHarness({ driver, drivers: [driver] });
+    const plainAndroid = { ...androidRequest, backend: "avd", physical: false } as const;
+    const driverDevice = await driver.provision(plainAndroid);
+    const ready = await driver.makeReady(driverDevice, { mode: "full", purpose: "prepare" });
+    const saved = await driver.saveSource({ ...ready, physical: false });
+    harness.state.database
+      .prepare(
+        `INSERT INTO baselines
+           (name, version, platform, model, os_version, mode, saved_at, source_id, backend)
+         VALUES ('checkout', 1, 'android', ?, '36', 'full', '2026-11-03T00:00:00.000Z', ?, 'avd')`,
+      )
+      .run(androidRequest.model, saved.sourceId);
+    const copy = (backend: string) => ({
+      ...plainAndroid,
+      backend,
+      baseline: { name: "checkout", version: 1 },
+    });
+    const other = await seedReady(harness, copy("redroid"), "full", driver);
+    const device = await seedReady(harness, copy("avd"), "full", driver);
+
+    const grant = await harness.engine.request(
+      { baseline: "checkout", platform: "android" },
+      { ownerId: "o", requesterId: "r" },
+    );
+
+    expect(grant.device.id).toBe(device.id);
+    expect(grant.device.id).not.toBe(other.id);
+    expect(grant.device.spec.backend).toBe("avd");
   });
 });

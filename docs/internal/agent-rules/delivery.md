@@ -233,8 +233,9 @@ is open, done means closed as completed.
     body, and PR body an agent writes ends with the line
     `*Written by an agent.*`, those exact characters — people and automation
     use it to tell agent text from a person's, since agents post under a
-    maintainer's account. `.agents/scripts/pr-body-check.mjs` checks a PR
-    body's shape and budget: the issue-state workflow runs it on every PR,
+    maintainer's account. A PR body holds no absolute local path: write one
+    relative to the project directory, or only its file name. `.agents/scripts/pr-body-check.mjs` checks a PR
+    body's shape, paths and budget: the issue-state workflow runs it on every PR,
     and the gate (rule 15) refuses a body it fails. It passes a PR that
     Dependabot opened, whose body Dependabot writes. The `gh` first on PATH
     (`.agents/shims/gh`) refuses, as it is posted, a body or comment without the footer, and a

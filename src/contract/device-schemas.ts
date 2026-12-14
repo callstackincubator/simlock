@@ -142,12 +142,16 @@ export const baselineEntrySchema = z.object({
 
 export type BaselineEntry = z.infer<typeof baselineEntrySchema>;
 
+/** why: a backend id as `VirtualSpec.backend` carries it: lower-case, digits and dashes, at most 32 characters. */
+const backendSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 const deviceSpecSchema = z.object({
   physical: z.boolean(),
   platform: platformSchema,
   model: z.string(),
   osVersion: z.string(),
   imageTag: imageTagSchema.optional(),
+  backend: backendSchema.optional(),
   baseline: z.object({ name: baselineNameSchema, version: z.number().int().min(1) }).optional(),
 });
 

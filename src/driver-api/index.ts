@@ -1,4 +1,5 @@
 export {
+  AVD_BACKEND,
   DEVICE_CLASSES,
   type AbsentReason,
   type DeviceClass,
@@ -19,6 +20,9 @@ export {
   type VirtualState,
 } from "./device.js";
 export {
+  BackendNotRunningError,
+  BackendRejectedError,
+  type BackendRejection,
   BadDeviceRequestError,
   BootTimeoutError,
   COMPONENT_REMOVAL_TIMEOUT_MS,
@@ -26,6 +30,7 @@ export {
   ComponentNotOwnedError,
   DiskSpaceGuard,
   DriverCrashError,
+  DriverTimeoutError,
   InsufficientDiskSpaceError,
   isPhysicalDriverDevice,
   KeptCategoriesError,
@@ -43,6 +48,7 @@ export {
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
+  type ComponentServes,
   type ComponentRemoval,
   type DeviceDataTable,
   type DeviceRequest,

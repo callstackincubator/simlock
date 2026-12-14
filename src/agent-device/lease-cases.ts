@@ -23,7 +23,13 @@ export interface LeaseCase {
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
-const scope = { clientId: "client-1", leaseProvider: "proxy", runId: "run-1" } as const;
+// why: agent-device 0.22.0 refuses a lease call that names no session, and simlock's own calls always name one.
+const scope = {
+  clientId: "client-1",
+  leaseProvider: "proxy",
+  runId: "run-1",
+  session: "lease",
+} as const;
 const key = "ios:mobile:no-such-device";
 
 function allocate(
@@ -70,7 +76,7 @@ export const leaseCases: readonly LeaseCase[] = [
     name: "a new id with the same scope",
     steps: [
       { call: allocate(A), expect: { lease: A } },
-      { call: allocate(B), expect: { lease: A, reused: true } },
+      { call: allocate(B), expect: busy },
     ],
   },
   {

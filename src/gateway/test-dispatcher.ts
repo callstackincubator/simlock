@@ -11,6 +11,7 @@ import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";
 import { FakeWebhookPoster } from "../ports/http/testing.js";
 import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
+import { isGatewayOwnEventName } from "./worker-link.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
@@ -224,6 +225,7 @@ export function harness(
           idGenerator: { generate: () => "sample-id" },
           logger: new JsonLinesLogger({ clock, module: "alerts", sink: logSink }),
           poster: options.webhookPoster ?? poster,
+          isRelayedName: (name) => !isGatewayOwnEventName(name),
           version: "9.9.9",
           workerLabel: () => undefined,
         });
