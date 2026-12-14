@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { businessEvent } from "../../test-support/events.js";
 import type { SeedSettleProgress } from "./types.js";
 import {
-  type SettlerRig,
   expectSettled,
   flush,
   iphoneSpec,
@@ -223,22 +222,19 @@ describe("seed settler: which seed it settles and when", () => {
     const rig = await settlerRig();
     rig.ios.sources = [quick("iphone-seed", 3, { settled: true })];
     rig.android.sources = [quick("pixel-seed", 3, { settled: true })];
-    const listings = ({ android, ios }: SettlerRig) => ({
-      android: android.listCalls,
-      ios: ios.listCalls,
-    });
-    const fiveMinutesOfReadings = async () => {
-      for (let reading = 0; reading < 20; reading += 1) {
-        await rig.advance(15_000);
-        rig.pressure.reading(none);
-        await flush();
-      }
-    };
     await rig.started();
-    await fiveMinutesOfReadings();
-    expect(listings(rig), "5 minutes, 20 readings").toEqual({ android: 1, ios: 1 });
-    await fiveMinutesOfReadings();
-    expect(listings(rig), "10 minutes, 40 readings").toEqual({ android: 2, ios: 2 });
+    const listingsAfterEachReading: { android: number; ios: number }[] = [];
+    for (let reading = 0; reading < 40; reading += 1) {
+      await rig.advance(15_000);
+      rig.pressure.reading(none);
+      await flush();
+      listingsAfterEachReading.push({ android: rig.android.listCalls, ios: rig.ios.listCalls });
+    }
+    // why: the first listing comes at the first reading, so the reading at 300 s (285 s on) must not list and the one at 315 s (300 s on) must.
+    expect(listingsAfterEachReading).toEqual([
+      ...Array.from({ length: 20 }, () => ({ android: 1, ios: 1 })),
+      ...Array.from({ length: 20 }, () => ({ android: 2, ios: 2 })),
+    ]);
   });
 
   it("lists again when a settle of a kept seed ends because the seed is gone, before the 5 minutes are over", async () => {
