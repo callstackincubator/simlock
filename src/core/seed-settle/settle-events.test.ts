@@ -7,22 +7,13 @@ import {
   minute,
   newDevicesPaused,
   quick,
+  seedEvents,
   settledResult,
   settlerRig,
   type SettlerRig,
 } from "./test-rig.js";
 
 const kind = { model: "iPhone 17", osVersion: "26.5", platform: "ios" } as const;
-
-function seedEvents(rig: SettlerRig) {
-  const seen: { event: string; payload: unknown }[] = [];
-  rig.harness.bus.subscribeAll((envelope) => {
-    if (envelope.event.startsWith("seed.")) {
-      seen.push({ event: envelope.event, payload: envelope.payload });
-    }
-  });
-  return seen;
-}
 
 const abortable = (signal: AbortSignal) =>
   new Promise<ReturnType<typeof settledResult>>((_resolve, reject) => {
