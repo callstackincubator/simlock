@@ -27,8 +27,8 @@ import type {
   SettlerDriver,
 } from "./types.js";
 
-/** why: a driver's `listSources` can walk a whole sources folder; a check that waits longer ends and the next one tries again. */
-const LIST_SOURCES_BOUND_MS = 60_000;
+/** why: a driver's `listSources` can walk a whole sources folder, and its `needsSeedMake` reads the same listing; a call that waits longer ends and the next one tries again. */
+const BOUND_MS = 60_000;
 
 /** why: a seed that cannot settle must not boot a device at every check (ADR 0090 §2). */
 const RETRY_AFTER_FAILURE_MS = 60 * 60_000;
@@ -43,6 +43,13 @@ class ListSourcesTimeout extends Error {
   constructor() {
     super("listing sources took longer than 60 s");
     this.name = "ListSourcesTimeout";
+  }
+}
+
+class NeedsSeedMakeTimeout extends Error {
+  constructor() {
+    super("the driver's answer took longer than 60 s");
+    this.name = "NeedsSeedMakeTimeout";
   }
 }
 
@@ -82,6 +89,8 @@ interface Running {
   /** why: an operator's settle is never stopped for a seed make (ADR 0123 §2). */
   readonly operator: boolean;
   abortReason?: AbortReason;
+  /** why: ADR 0123 §1: the kinds the driver was asked about during this settle; one question per kind. */
+  readonly asked: Set<string>;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
   done: Promise<void>;
@@ -190,11 +199,27 @@ class SeedSettlerImpl implements SeedSettler {
     if (!this.#stoppable(running) || spec.baseline !== undefined) return;
     const driver = this.#driverOf(spec.platform);
     if (driver?.needsSeedMake === undefined) return;
-    void driver.needsSeedMake(spec).then((makes) => {
-      if (makes && this.#running === running && this.#stoppable(running)) {
-        this.#abort("seed-make");
-      }
-    });
+    const kind = [spec.platform, spec.model, spec.osVersion, spec.imageTag ?? ""].join("|");
+    if (running.asked.has(kind)) return;
+    running.asked.add(kind);
+    void this.#askSeedMake(driver.needsSeedMake(spec), running, kind);
+  }
+
+  /** why: ADR 0123 §1: a question that fails or has no answer says nothing about a missing seed, so the settle goes on and the next need asks again. */
+  async #askSeedMake(answer: Promise<boolean>, running: Running, kind: string): Promise<void> {
+    let makes: boolean;
+    try {
+      makes = await this.#bounded(answer, () => new NeedsSeedMakeTimeout());
+    } catch (error: unknown) {
+      running.asked.delete(kind);
+      this.#logger.warn("could not tell whether a lease makes a new seed", {
+        error: stableError(error),
+      });
+      return;
+    }
+    if (makes && this.#running === running && this.#stoppable(running)) {
+      this.#abort("seed-make");
+    }
   }
 
   /** why: ADR 0123 §2: a background settle with no operator's call in line or being admitted; it is read again after the driver answers. */
@@ -563,14 +588,16 @@ class SeedSettlerImpl implements SeedSettler {
   }
 
   #listBounded(driver: SettlerDriver): Promise<readonly DriverSource[]> {
+    return this.#bounded(driver.listSources(), () => new ListSourcesTimeout());
+  }
+
+  #bounded<Value>(work: Promise<Value>, timedOut: () => Error): Promise<Value> {
     return new Promise((resolve, reject) => {
-      const timer = this.options.clock.setTimer(LIST_SOURCES_BOUND_MS, () =>
-        reject(new ListSourcesTimeout()),
-      );
-      driver.listSources().then(
-        (sources) => {
+      const timer = this.options.clock.setTimer(BOUND_MS, () => reject(timedOut()));
+      work.then(
+        (value) => {
           this.options.clock.cancel(timer);
-          resolve(sources);
+          resolve(value);
         },
         (error: unknown) => {
           this.options.clock.cancel(timer);
@@ -620,6 +647,7 @@ class SeedSettlerImpl implements SeedSettler {
     const running: Running = {
       platform: target.platform,
       operator: target.operator !== undefined,
+      asked: new Set(),
       controller: new AbortController(),
       done: Promise.resolve(),
     };
