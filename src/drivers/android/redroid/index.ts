@@ -1,6 +1,7 @@
 import {
   BackendRejectedError,
   BootTimeoutError,
+  type DriverCatalogEntry,
   type DriverDevice,
   type DriverReality,
   type ExactDeviceRequest,
@@ -135,6 +136,34 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       if (await docker.hasImage(`${REDROID_REPOSITORY}:${tag}`)) levels.push(level);
     }
     return levels;
+  }
+
+  async function listCatalog(): Promise<DriverCatalogEntry> {
+    const runtimes = await installedLevels();
+    const profiles = LIBRARY_PROFILES.filter(
+      (profile) => profile.deviceClass === "phone" || profile.deviceClass === "tablet",
+    );
+    const fits = (profile: (typeof profiles)[number]): readonly string[] =>
+      runtimes.filter(
+        (level) =>
+          Number(level) >= profile.apiRange.min &&
+          (profile.apiRange.max === undefined || Number(level) <= profile.apiRange.max),
+      );
+    return {
+      defaultRuntime: runtimes.at(-1),
+      modelAliases: Object.fromEntries(
+        profiles.map((profile) => [
+          profile.name,
+          profile.names.filter((name) => name !== profile.name),
+        ]),
+      ),
+      modelClasses: Object.fromEntries(
+        profiles.map((profile) => [profile.name, profile.deviceClass]),
+      ),
+      modelRuntimes: Object.fromEntries(profiles.map((profile) => [profile.name, fits(profile)])),
+      models: profiles.map((profile) => profile.name),
+      runtimes,
+    };
   }
 
   async function resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
@@ -311,7 +340,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     destroySource: async () => unbuilt("destroySource"),
     estimate: () => 0,
     leaseEnvironment: () => ({}),
-    listCatalog: async () => unbuilt("listCatalog"),
+    listCatalog,
     listManaged,
     listSources: async () => [],
     makeReady,
