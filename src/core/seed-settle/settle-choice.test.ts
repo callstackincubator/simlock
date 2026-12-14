@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { businessEvent } from "../../test-support/events.js";
 import type { SeedSettleProgress } from "./types.js";
 import {
+  type SettlerRig,
   expectSettled,
   flush,
   iphoneSpec,
@@ -216,5 +217,27 @@ describe("seed settler: which seed it settles and when", () => {
     delete hangs.ios.listSources;
     await hangs.advance(5 * minute);
     expectSettled(hangs, ["seed"], "the next check");
+  });
+
+  it("lists each driver's seeds once every 5 minutes on a quiet worker with no seed to settle, though memory is read every 15 seconds", async () => {
+    const rig = await settlerRig();
+    rig.ios.sources = [quick("iphone-seed", 3, { settled: true })];
+    rig.android.sources = [quick("pixel-seed", 3, { settled: true })];
+    const listings = ({ android, ios }: SettlerRig) => ({
+      android: android.listCalls,
+      ios: ios.listCalls,
+    });
+    const fiveMinutesOfReadings = async () => {
+      for (let reading = 0; reading < 20; reading += 1) {
+        await rig.advance(15_000);
+        rig.pressure.reading(none);
+        await flush();
+      }
+    };
+    await rig.started();
+    await fiveMinutesOfReadings();
+    expect(listings(rig), "5 minutes, 20 readings").toEqual({ android: 1, ios: 1 });
+    await fiveMinutesOfReadings();
+    expect(listings(rig), "10 minutes, 40 readings").toEqual({ android: 2, ios: 2 });
   });
 });
