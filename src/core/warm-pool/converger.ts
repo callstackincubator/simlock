@@ -251,9 +251,8 @@ export class WarmPool {
 
   /** why: ADR 0102 §4: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
   #onFirstBackend(spec: VirtualSpec): boolean {
-    return (
-      spec.backend === undefined || spec.backend === this.options.catalog.backends(spec.platform)[0]
-    );
+    const [first] = this.options.catalog.backends(spec.platform);
+    return first === undefined || spec.backend === undefined || spec.backend === first;
   }
 
   /** why: a grant of a simulator or emulator starts the wait before the pool refills; the timer's pass is the one that fills, as no other event need come. */
