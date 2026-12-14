@@ -17,7 +17,7 @@ const spec: VirtualSpec = {
   platform: "android",
 };
 
-function backendOver(runner: ScriptedProcessRunner, probe = new FakeTcpProbe()) {
+function backendOver(runner: ProcessRunner, probe = new FakeTcpProbe()) {
   return createRedroidBackend({
     adb: "/sdk/adb",
     adbServerPort: 5038,
@@ -354,5 +354,52 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
       physical: false,
       platform: "android",
     });
+  });
+});
+
+describe("a Redroid device booted again answers at the serial it was granted", () => {
+  const device: VirtualDriverDevice = {
+    address: "127.0.0.1:5701",
+    deviceId: "dev1",
+    driverData: { container: CONTAINER, image: IMAGE, port: 5701, serial: "127.0.0.1:5701" },
+    physical: false,
+  };
+
+  it.each([
+    {
+      name: "a recovery stops the container and starts it again, then waits for the boot at the stored port",
+      purpose: "recover" as const,
+      calls: [
+        "adb disconnect 127.0.0.1:5701",
+        `docker stop -t 2 ${CONTAINER}`,
+        `docker start ${CONTAINER}`,
+        `docker inspect --format {{.State.Status}} {{.State.ExitCode}} {{.Image}} ${CONTAINER}`,
+        "adb connect 127.0.0.1:5701",
+        "adb -s 127.0.0.1:5701 shell getprop sys.boot_completed",
+      ],
+    },
+    {
+      name: "a first boot starts the created container without stopping it",
+      purpose: "prepare" as const,
+      calls: [
+        `docker start ${CONTAINER}`,
+        `docker inspect --format {{.State.Status}} {{.State.ExitCode}} {{.Image}} ${CONTAINER}`,
+        "adb connect 127.0.0.1:5701",
+        "adb -s 127.0.0.1:5701 shell getprop sys.boot_completed",
+      ],
+    },
+  ])("$name", async ({ calls, purpose }) => {
+    const runner = new AnsweringRunner((call) =>
+      call.endsWith("getprop sys.boot_completed")
+        ? { stdout: "1\n" }
+        : call.startsWith("docker inspect")
+          ? { stdout: "running 0 sha256:aa" }
+          : {},
+    );
+
+    const ready = await backendOver(runner).makeReady(device, { mode: "full", purpose });
+
+    expect(runner.calls).toEqual(calls);
+    expect(ready.address).toBe("127.0.0.1:5701");
   });
 });
