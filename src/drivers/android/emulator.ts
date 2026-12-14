@@ -17,6 +17,7 @@ import { deviceIdOf, type AdbTools } from "./adb-tools.js";
 import { GRPC_PORT_OFFSET } from "./console-ports.js";
 import type { AndroidDriverData } from "./data.js";
 import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
+import { readRecordedGraphics, type Graphics } from "./avd-config.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { emulatorHelpLists } from "./sdk-paths.js";
@@ -79,7 +80,6 @@ export interface EmulatorOptions {
 
 export class Emulator {
   readonly #options: EmulatorOptions;
-  readonly #flags: readonly string[];
   readonly #registrar: AdbRegistrar;
   /** why: a refused delete leaves its pids here by AVD folder, so the retry, which finds no serial in adb, waits for them too. */
   readonly #refused = new Map<string, readonly number[]>();
@@ -88,7 +88,6 @@ export class Emulator {
 
   constructor(options: EmulatorOptions) {
     this.#options = options;
-    this.#flags = emulatorLaunchFlags(options.emulatorLaunch);
     this.#registrar = new AdbRegistrar({
       serverPort: options.adbServerPort,
       tcp: options.tcpProbe,
@@ -380,6 +379,12 @@ export class Emulator {
     // why: a stop that landed during the log write must not start `emulator -help`, which holds for 30 s and has no signal of its own; one that lands during it ends this wait at once, and the shared answer is kept for the next start.
     const crashReportFlags = await this.#untilAborted(() => this.#crashReportFlags(), signal);
     signal?.throwIfAborted();
+    // why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the configured ones.
+    const graphics = await readRecordedGraphics(
+      this.#options.filesystem,
+      this.#options.adbTools.avdFolder(data),
+    );
+    signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
     // by pid, never by awaiting its exit. Left referenced, its handle and stdio pipes would hold
@@ -397,7 +402,7 @@ export class Emulator {
         String(data.port + GRPC_PORT_OFFSET),
         "-grpc-use-token",
         ...crashReportFlags,
-        ...this.#flags,
+        ...emulatorLaunchFlags(this.#options.emulatorLaunch, graphics),
         ...launchArgs,
       ],
       // why: on Windows a kill otherwise ends `emulator.exe` alone, and its qemu child keeps
@@ -550,8 +555,10 @@ function bootPollIntervalMs(ageMs: number, afterWindowMs: number): number {
 }
 
 function emulatorLaunchFlags(
-  launch: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
+  configured: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
+  graphics: Graphics | undefined,
 ): string[] {
+  const launch = { ...configured, ...graphics };
   return [
     // why: #1586: a copy restores its seed's Wi-Fi MAC from the snapshot, so on netsim's one shared Wi-Fi network every copy but one is dropped; with the packet stream off each emulator has its own Wi-Fi router.
     ...WIFI_PER_EMULATOR_FLAGS,

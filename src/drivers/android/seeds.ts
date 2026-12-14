@@ -24,7 +24,13 @@ import {
   SEED_AVD_NAME,
   type AdbTools,
 } from "./adb-tools.js";
-import { assertLibraryProfileWritable, iniValues, type AvdConfig } from "./avd-config.js";
+import {
+  assertLibraryProfileWritable,
+  iniValues,
+  sameGraphics,
+  type AvdConfig,
+  type Graphics,
+} from "./avd-config.js";
 import type { Catalog } from "./catalog.js";
 import type { ConsolePorts } from "./console-ports.js";
 import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
@@ -292,17 +298,29 @@ export class Seeds {
       reason = `system image ${packageName} changed from revision ${revisionOf(row.imageIdentity)} to ${image.version}`;
     } else if (emulatorVersion !== undefined && emulatorVersion !== row.emulatorVersion) {
       reason = `emulator changed from ${row.emulatorVersion} to ${emulatorVersion}`;
-    } else if (
-      (await this.#avdConfig.currentConfigHash(
-        join(row.folder, `${row.avdName}.avd`),
-        row.imageIdentity,
-        row.kind,
-        row.emulatorVersion,
-      )) !== row.configHash
-    ) {
+    } else if (!(await this.#graphicsAreCurrent(row))) {
       reason = "android.emulator launch settings changed";
     }
     return reason?.slice(0, STALE_REASON_MAX_LENGTH);
+  }
+
+  /** why: ADR 0120 §3: a seed is made again when its graphics differ from the wanted ones, a baseline only when no graphics fit its hash. */
+  async #graphicsAreCurrent(row: SourceRow): Promise<boolean> {
+    const graphics = await this.#graphicsOf(row);
+    return (
+      graphics !== undefined &&
+      (row.kind === "baseline" || sameGraphics(graphics, this.#avdConfig.wantedGraphics))
+    );
+  }
+
+  async #graphicsOf(row: SourceRow): Promise<Graphics | undefined> {
+    return await this.#avdConfig.graphicsOf(
+      join(row.folder, `${row.avdName}.avd`),
+      row.imageIdentity,
+      row.kind,
+      row.emulatorVersion,
+      row.configHash,
+    );
   }
 
   async #removeSeed(row: SourceRow): Promise<void> {
@@ -351,6 +369,7 @@ export class Seeds {
         );
         const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
         await this.#avdConfig.applyCores(avdFolder);
+        await this.#avdConfig.recordGraphics(avdFolder);
         await this.#snapshotSource(sourceId, {
           avdHome: folder,
           avdName: SEED_AVD_NAME,
@@ -364,6 +383,7 @@ export class Seeds {
           kind.imageIdentity,
           "baseline",
           emulatorVersion,
+          this.#avdConfig.wantedGraphics,
         );
         const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
         this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -544,13 +564,16 @@ export class Seeds {
           "copy an Android seed for a settle",
         ),
       );
-      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options);
       const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
+      const graphics = (await this.#graphicsOf(quick)) ?? this.#avdConfig.wantedGraphics;
+      await this.#avdConfig.recordGraphics(avdFolder, graphics);
+      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options);
       const configHash = await this.#avdConfig.currentConfigHash(
         avdFolder,
         quick.imageIdentity,
         "seed",
         quick.emulatorVersion,
+        graphics,
       );
       const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
       await this.#deviceTable.withLock(`seed:${quick.specKey}`, async () => {
@@ -770,8 +793,10 @@ export class Seeds {
       const fresh = await this.#freshSeed(spec, signal);
       const copied = await this.#turns.copy(fresh.seed.sourceId, async () => {
         signal?.throwIfAborted();
-        if (this.#sources.findRow(fresh.seed.sourceId)?.state !== "ready") return false;
+        const row = this.#sources.findRow(fresh.seed.sourceId);
+        if (row?.state !== "ready") return false;
         await this.#copySeed(fresh.seed, avdHome);
+        await this.#carryGraphics(row, avdHome);
         this.#sources.addLease(fresh.seed.sourceId);
         return true;
       });
@@ -926,6 +951,7 @@ export class Seeds {
       `copying Android source ${sourceId} to ${basename(avdHome)} failed`,
       "copy an Android baseline",
     );
+    await this.#carryGraphics(row, avdHome);
     const driverData: AndroidDriverData = {
       avdHome,
       avdName: SEED_AVD_NAME,
@@ -1018,6 +1044,7 @@ export class Seeds {
         await this.#avdConfig.applyLibraryProfile(avdFolder, profile, image);
       }
       await this.#avdConfig.applyCores(avdFolder);
+      await this.#avdConfig.recordGraphics(avdFolder);
       await this.#bootSeedTwice(
         sourceId,
         {
@@ -1037,6 +1064,7 @@ export class Seeds {
         imageIdentity,
         "seed",
         emulatorVersion,
+        this.#avdConfig.wantedGraphics,
       );
       const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
       this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -1213,6 +1241,14 @@ export class Seeds {
       throw new DriverCrashError(
         `Android seed ${sourceId}: boot snapshot ${BOOT_SNAPSHOT} was not saved`,
       );
+    }
+  }
+
+  /** why: a source made before the record has none for its copy to carry, and the copy boots under what its source has, not what is wanted now. */
+  async #carryGraphics(row: SourceRow, avdHome: string): Promise<void> {
+    const graphics = await this.#graphicsOf(row);
+    if (graphics !== undefined) {
+      await this.#avdConfig.recordGraphics(join(avdHome, `${SEED_AVD_NAME}.avd`), graphics);
     }
   }
 

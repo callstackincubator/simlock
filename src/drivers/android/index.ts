@@ -58,7 +58,6 @@ import {
 } from "./emulator.js";
 import {
   type AndroidDriverConfig,
-  type AndroidEmulatorLaunchOptions,
   DEFAULT_ADB_SERVER_PORT,
   defaultAndroidDeviceRoot,
 } from "./definition.js";
@@ -250,7 +249,10 @@ export class AndroidDriver implements Driver {
       adbTools: this.#adbTools,
       filesystem: options.filesystem,
       idGenerator: idGeneratorFor(options),
-      seedLaunchInputs: seedLaunchInputs(options.config?.emulator),
+      graphics: {
+        headless: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).headless,
+        gpu: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).gpu,
+      },
       cores: options.config?.emulator?.cores,
       seedOnlyInputs: seedOnlyInputs(),
     });
@@ -1007,23 +1009,6 @@ function idGeneratorFor(options: AndroidDriverOptions): IdGenerator {
 
 function bootTimeoutFor(options: AndroidDriverOptions): number {
   return options.config?.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS;
-}
-
-/**
- * why: The launch settings a seed's boot snapshot depends on: the window and the GPU mode change the
- * emulator's graphics state, so a snapshot taken under one does not load cleanly under the
- * other; the core count is part of the snapshot's hardware. Audio and the boot animation do not,
- * and stay out. Nothing is added while all are at their defaults.
- */
-function seedLaunchInputs(
-  launch: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
-): string[] {
-  const graphics =
-    launch.headless === DEFAULT_EMULATOR_LAUNCH.headless &&
-    launch.gpu === DEFAULT_EMULATOR_LAUNCH.gpu
-      ? []
-      : [`headless=${String(launch.headless)}`, `gpu=${launch.gpu}`];
-  return launch.cores === undefined ? graphics : [...graphics, `cores=${launch.cores}`];
 }
 
 /**

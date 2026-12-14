@@ -186,7 +186,7 @@ Each key is a device class: `phone`, `tablet`, `watch`, `tv`, `vision`, `auto` o
 simlock config set android.emulator.headless true
 ```
 
-This suits a machine nobody watches. It applies the next time each emulator boots.
+This suits a machine nobody watches. It reaches emulators made after the change, not one that exists. The first lease of each kind of emulator takes longer once, while Simlock makes the seed again under the new setting. A baseline stays usable and keeps the window setting it was saved under until you save it again. `android.emulator.gpu` works the same way.
 
 ### Give Android emulators fewer cores
 
