@@ -855,6 +855,42 @@ describe("AndroidDriver console ports across a restart", () => {
       runStates: { [first.deviceId]: "running", [second.deviceId]: "running" },
     });
   });
+
+  it("gives up waiting for a serial that stays offline after 5 s, lists the device as transitioning, and waits for it only once (#2357)", async () => {
+    const filesystem = await androidFilesystem();
+    const host = new EmulatorHost(filesystem);
+    const before = await createDriver(filesystem, host.runner(), { ids: ["one", "seed"] });
+    const spec = await before.resolveSpec({ model: "Pixel 5", platform: "android" });
+    const only = await before.makeReady(await before.provision(spec));
+
+    const clock = new FakeClock();
+    const inner = host.runner();
+    const runner: ProcessRunner = {
+      ...inner,
+      run: async (command, args, options) =>
+        command === binaries.adb && args[0] === "devices"
+          ? ok("List of devices attached\nemulator-5586\toffline\n")
+          : inner.run(command, args, options),
+    };
+    const after = await createDriver(filesystem, runner, {
+      clock,
+      tcpProbe: new FakeTcpProbe([adbServerPort, 5586, 5587]),
+    });
+
+    const startedAt = clock.now();
+    const first = after.listManaged();
+    await advanceUntil(clock, first, { stepMs: 100, withinMs: 10_000 });
+    const waitedMs = clock.now() - startedAt;
+    const second = after.listManaged();
+    await advanceUntil(clock, second, { stepMs: 100, withinMs: 10_000 });
+
+    expect({
+      firstRunState: (await first).devices.find(({ deviceId }) => deviceId === only.deviceId)
+        ?.runState,
+      secondWaitedMs: clock.now() - startedAt - waitedMs,
+      waitedMs,
+    }).toEqual({ firstRunState: "transitioning", secondWaitedMs: 0, waitedMs: 5_000 });
+  });
 });
 
 describe("AndroidDriver console port reservations", () => {
