@@ -82,6 +82,13 @@
       "src/shared/validation"
     ],
     "src/driver-api/io/input": ["src/contract/grammar"],
+    "src/drivers/android/input": [
+      "src/driver-api",
+      "src/driver-api/io/screen",
+      "src/drivers/android",
+      "src/drivers/android/screen",
+      "src/shared/error-message"
+    ],
     "src/drivers/android/screen": [
       "src/driver-api",
       "src/driver-api/io/screen",

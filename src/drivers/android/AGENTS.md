@@ -1,6 +1,6 @@
 # Android driver
 
-Does: emulators in an owned AVD home behind Simlock's own adb server, and phones on the default adb server.
+Does: emulators in an owned AVD home and [Redroid](redroid/AGENTS.md) containers behind Simlock's own adb server, and phones on the default adb server.
 Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md).
 
 ## Rules
@@ -30,7 +30,6 @@ Seeds and copies (ADR 0061):
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time: `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
 - A `making` row of an earlier process, or older than any make takes, is swept at the next listing or make of its kind, its emulator stopped by its path first.
-- `removeComponent` destroys the image's seeds after the uninstall; one that fails stays, listed stale.
 - The driver counts the user's own AVDs that name an image (`foreignDevices`), and core refuses the removal while there are any.
 
 Boot:
@@ -42,7 +41,6 @@ Boot:
 - `-feature -WiFiPacketStream` is on every launch (#1586): copies share their seed's Wi-Fi MAC, so netsim's one Wi-Fi network drops all but one. A seed made without it is stale.
 - Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer: after a snapshot load the boot properties pass first.
 - `android.emulator.cores` goes into `config.ini`, never `-cores`: a snapshot does not load under another count.
-- No slim: `resolveSpec` ignores `mode`.
 
 Physical phones:
 
