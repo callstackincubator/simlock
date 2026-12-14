@@ -1,7 +1,7 @@
 # Android driver
 
-Does: emulators in an owned AVD home behind Simlock's own adb server, Redroid containers on the operator's Docker engine behind the same server, and phones on the default adb server.
-Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md), [redroid](redroid/AGENTS.md).
+Does: emulators in an owned AVD home and [Redroid](redroid/AGENTS.md) containers behind Simlock's own adb server, and phones on the default adb server.
+Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [screen](screen/AGENTS.md), [input](input/AGENTS.md).
 
 ## Rules
 
@@ -13,14 +13,13 @@ Containment:
 - The user's AVD home and devices.xml are only read, except `destroyLegacy` of an AVD the registry names (safety rule 1).
 - A stored port is not trusted after a restart (#52): `destroy` then stops each attached emulator whose `emu avd path` names this AVD; a serial that cannot answer refuses the delete, another path is left alone.
 - `listManaged` never lists `<root>/sources/`: a seed is never a device.
-- A Redroid container is outside the AVD home: its proof is the `simlock.instance` label ([redroid](redroid/AGENTS.md)).
 
 Simlock's adb server:
 
 - It runs with the emulator scanner, USB and mDNS off (`ADB_EMU=0`, `ADB_USB=0`, `ADB_MDNS=0`). At start the driver announces every console port of its range, so surviving emulators reattach.
 - `drivers.android.adbServerPort` is never 5037.
 - The server is stopped by pid only, and only when that pid's command line shows `adb`, `-P <port>` and `nodaemon`; an unreadable one kills nothing. `ADB_REJECT_KILL_SERVER=1` refuses its `kill-server`.
-- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open or a Redroid serial (`127.0.0.1:<port>`, 5700 to 5799) as a `device`, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
+- `dispose` leaves the server and its record when `adb devices` lists an emulator whose console ports are open, for the next daemon to adopt: without it the emulator starts an adb `fork-server` on the port, which the next start refuses as `occupied`.
 - A server that cannot start is `AdbServerUnavailableError`: Android is skipped (`driver.adb-server-rejected`). No `adb` is `SdkMissingError`: Android is absent.
 
 Seeds and copies (ADR 0061):
@@ -31,7 +30,6 @@ Seeds and copies (ADR 0061):
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time: `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
 - A `making` row of an earlier process, or older than any make takes, is swept at the next listing or make of its kind, its emulator stopped by its path first.
-- `removeComponent` destroys the image's seeds after the uninstall; one that fails stays, listed stale.
 - The driver counts the user's own AVDs that name an image (`foreignDevices`), and core refuses the removal while there are any.
 
 Boot:
@@ -43,7 +41,6 @@ Boot:
 - `-feature -WiFiPacketStream` is on every launch (#1586): copies share their seed's Wi-Fi MAC, so netsim's one Wi-Fi network drops all but one. A seed made without it is stale.
 - Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer: after a snapshot load the boot properties pass first.
 - `android.emulator.cores` goes into `config.ini`, never `-cores`: a snapshot does not load under another count.
-- No slim: `resolveSpec` ignores `mode`.
 
 Physical phones:
 

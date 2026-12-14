@@ -20,7 +20,6 @@ Start and stop:
 - A worker with real drivers takes the worker lock (`ports/host/worker-lock.ts`) before `discoverDrivers`, makes sure it holds it after the socket claim, and releases it after the drivers are disposed and on a failed start; substituted drivers and gateways never take it.
 - On a worker, no request but `hello`, `status.get`, `daemon.stop` and `daemon.update` with `query` runs before converge ends. A gateway's dispatcher never parks.
 - `daemon.stop` is handled by the server, before the version and stopping gates. `daemon.update` skips only the version gate.
-- A listed Android backend that starts after the daemon began (its engine came up) is told to the bus as `driver.backend-started` and to `BackendStartSink`, which runs core's `resumeBackend` once core is connected and queues what came before.
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.
 - `DaemonAlreadyRunningError` skips `settle` and `dispose`: the live daemon may share the drivers' adb server. The entry then exits at once (`process.exit`), since a start that lost the claim keeps its drivers' children.
 - A bind failure of the HTTP listener fails the start and stops the daemon (`http-start-failed`).

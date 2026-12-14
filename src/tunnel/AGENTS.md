@@ -21,7 +21,7 @@ A session:
 - A caller's `OPEN` is trusted only when it names a forward tunnel of this socket, or the emulator port when `HELLO` named it.
 - A caller's connection exists from its `OPEN`: `pendingStream` holds its `DATA`, `END` and close in order until the device connect settles. A failed connect is `RESET`, not a refusal.
 - A connection reads from its device only while the caller's window allows, so a slow reader stops its own connection and no other. A device stream that fails resets its own connection.
-- An emulator port is named by what it serves (`adb`), never by number, and needs `ctx.deviceTcp.supportsEmulatorPort`: a Redroid device has none (its adb is its serial), so that kind is `TUNNEL_UNSUPPORTED` naming the Redroid device.
+- An emulator port is named by what it serves (`adb`), never by number, and needs `ctx.deviceTcp.supportsEmulatorPort`.
 
 Ends:
 
