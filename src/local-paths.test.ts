@@ -111,6 +111,16 @@ describe("local-paths.mjs", () => {
     ["slashes", "at //box/share/Jane Doe/repo/src/a.ts.", "at src/a.ts."],
     ["JSON's backslashes", '"\\\\\\\\box\\\\share\\\\Jane Doe\\\\repo\\\\a.ts"', '"a.ts"'],
     ["a file address", "file://box/share/Jane Doe/repo/a.ts", "a.ts"],
+    [
+      "a colon before it",
+      "cwd:\\\\box\\share\\plain\\a.ts x://box/share/plain/a.ts",
+      "cwd:a.ts x:a.ts",
+    ],
+    [
+      "the home's file address",
+      "file://box/homes/Jane Doe. file://box/homes/Jane Doe/a.log",
+      "~. a.log",
+    ],
     ["the home on it", "\\\\box\\homes\\Jane Doe \\\\box\\homes\\Jane Doe\\a.log", "~ a.log"],
     ["a web address, which stays", "https://box/share/plain/a.ts", "https://box/share/plain/a.ts"],
   ])("rewrites a checkout on a network share, written with %s", (_name, text, expected) => {
@@ -129,7 +139,10 @@ describe("local-paths.mjs", () => {
     const named =
       "C:\\Users\\jane\\a C:/Users/jane/b /c/Users/jane/c \\\\box\\Users\\jane\\d file:///Users/jane/e";
     expect(withoutLocalPaths(named, [], ["/Users/jane", "/tmp"])).toBe("a b c d e");
-    expect(withoutLocalPaths("pod-a:/srv/homes/kim/a.log", [], OWN)).toBe("pod-a:a.log");
+    const colons =
+      "pod-a:/srv/homes/kim/a.log src/main.c:/srv/homes/kim/a.log file:///srv/homes/kim";
+    expect(withoutLocalPaths(colons, [], OWN)).toBe("pod-a:a.log src/main.c:a.log ~");
+    expect(withoutLocalPaths("/d/kim d:\\kim /d/kim/a", [], ["D:\\kim", "/tmp"])).toBe("~ ~ a");
     const ci = "in /home/runner/work/a.ts, /home/runner.";
     expect(withoutLocalPaths(ci, PROJECTS, ["/home/runner", "/tmp"])).toBe("in a.ts, ~.");
     expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [], OWN)).toEqual({

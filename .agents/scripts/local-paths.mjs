@@ -81,10 +81,11 @@ export function localPaths(text) {
     .filter((p) => named(p.path));
 }
 
-// why: `/Users/jane` is part of `C:/Users/jane` and `/c/Users/jane` too, which are another's home.
-const NO_DRIVE = "(?<!(?<![A-Za-z0-9]|\\w-)[A-Za-z]:|/[A-Za-z])";
-// why: a share opens with two separators, which a web address holds after its colon.
-const SHARE = "(?:file:|(?<!:))[\\\\/]{2,}";
+// why: `/Users/jane` is part of `C:/Users/jane` and `/c/Users/jane` too, which are another's home;
+// the letter of `main.c:` or `pod-a:` is no drive.
+const NO_DRIVE = "(?<!(?<![\\w.-])[A-Za-z]:|/[A-Za-z])";
+// why: a share opens with two separators, as what follows `https:` does.
+const SHARE = "(?:\\\\{2,}|(?<!\\bhttps?:)/{2,})";
 
 // why: git prints one form of a folder; a report may write it with other slashes, without the
 // `/private` macOS puts before its temporary folders, or as Git Bash does (`/c/...`).
@@ -99,17 +100,15 @@ function folder(dir) {
   return [start, ...rest.map(escaped)].join(SEP);
 }
 
-function fileName(found, home) {
-  // why: the mark that ends a sentence is no part of the name, and a home folder's `~` is compared
-  // without it.
+// why: the mark that ends a sentence is no part of the name.
+function fileName(found) {
   const path = found.replace(END_MARK, "");
-  return `${shortened(path, home)}${found.slice(path.length)}`;
+  return `${shortened(path)}${found.slice(path.length)}`;
 }
 
-function shortened(path, home) {
+function shortened(path) {
   const end = /[\\/]$/.test(path) ? "/" : "";
-  const own = parts(home).join("/") === parts(path).join("/");
-  if (own || (HOME.test(path) && parts(path.replace(HOME, "")).length === 1)) return `~${end}`;
+  if (HOME.test(path) && parts(path.replace(HOME, "")).length === 1) return `~${end}`;
   const inside = WORKTREE.exec(path);
   if (inside !== null) return inside[1];
   const last = parts(path).at(-1);
@@ -126,16 +125,21 @@ function rewriter(projects, [home, temporary]) {
   const inProject =
     folders.length === 0
       ? null
-      : new RegExp(`(?:file://)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
-  const own = [home, temporary].map(folder).filter((f) => f !== null);
-  const known = new RegExp(
-    `(?:file://)?(?:${own.join("|") || "(?!)"})${END}(?:${SEP}${CHAR}*)?`,
-    "g",
-  );
+      : new RegExp(
+          `(?:file:(?://)?)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`,
+          "g",
+        );
+  const under = (dir) =>
+    new RegExp(`(?:file:(?://)?)?(?:${folder(dir) ?? "(?!)"})${END}(${SEP}${CHAR}*)?`, "g");
+  const inHome = (path, rest = "") =>
+    parts(rest.replace(END_MARK, "")).length === 0
+      ? `~${rest.replace(/^[\\/]+/, "/")}`
+      : fileName(path);
   return (text) =>
     (inProject === null ? text : text.replace(inProject, (_, slash) => (slash ? "" : ".")))
-      .replace(known, (path) => fileName(path, home))
-      .replace(new RegExp(PATH, "g"), (path) => (named(path) ? fileName(path, home) : path));
+      .replace(under(home), inHome)
+      .replace(under(temporary), fileName)
+      .replace(new RegExp(PATH, "g"), (path) => (named(path) ? fileName(path) : path));
 }
 
 function mapped(value, rewrite) {
