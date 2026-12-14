@@ -1,0 +1,132 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  BackendNotRunningError,
+  type BackendRejection,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
+import { FakeDriver } from "../../driver-api/testing.js";
+import { FakeClock } from "../../ports/clock/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../ports/process/testing.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
+import { BackendSupervisor, createAndroidPlatformDriver } from "./index.js";
+import { startRedroidBackend } from "./redroid/index.js";
+
+const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
+const LIST = {
+  command: "docker",
+  args: [
+    "ps",
+    "-a",
+    "--filter",
+    "label=simlock.instance=0123456789abcdef",
+    "--filter",
+    "label=simlock.backend=redroid",
+    "--format",
+    '{{.Names}} {{.State}} {{.Label "simlock.device"}} {{.Label "simlock.port"}}',
+  ],
+};
+const down = (match: typeof INFO | typeof LIST): ScriptedProcessExpectation => ({
+  match,
+  result: {
+    code: 1,
+    stderr: "failed to connect to the docker API at unix:///c.sock\n",
+    stdout: "",
+  },
+});
+const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
+const redroidSpec: VirtualSpec = {
+  backend: "redroid",
+  model: "Pixel 8",
+  osVersion: "34",
+  physical: false,
+  platform: "android",
+};
+
+describe("a running Redroid backend whose engine stops goes back to not running, and runs again when the engine answers", () => {
+  it("is down at the failed 30 s check or at a failed docker ps, leaves the running backends, says why once per reason, and is running again at the next answer", async () => {
+    const runner = new ScriptedProcessRunner([
+      linux,
+      down(INFO),
+      down(INFO),
+      linux,
+      down(LIST),
+      down(INFO),
+      linux,
+    ]);
+    const clock = new FakeClock();
+    const rejected: BackendRejection["payload"][] = [];
+    const onStarted = vi.fn<(backend: string) => void>();
+    const supervisor = new BackendSupervisor({
+      clock,
+      onRejected: (payload) => rejected.push(payload),
+      onStarted,
+      starters: [
+        {
+          id: "redroid",
+          imageTags: false,
+          start: async () =>
+            await startRedroidBackend({
+              adb: "/sdk/adb",
+              adbServerPort: 5038,
+              baseEnv: {},
+              bootTimeoutMs: 60_000,
+              clock,
+              docker: {},
+              idGenerator: { generate: () => "dev1" },
+              instanceId: "0123456789abcdef",
+              processRunner: runner,
+              tcpProbe: new FakeTcpProbe(),
+            }),
+        },
+      ],
+    });
+    const driver = createAndroidPlatformDriver({
+      backends: [],
+      phones: new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" }),
+      supervisor,
+    });
+    const running = (): readonly string[] => {
+      if (driver.backends === undefined) throw new Error("the platform driver lists no backends");
+      return driver.backends();
+    };
+    const tick = async (calls: number) =>
+      await advanceUntil(clock, () => runner.calls.length >= calls, {
+        stepMs: 30_000,
+        withinMs: 30_000,
+      });
+    await supervisor.start();
+    expect(running()).toEqual(["redroid"]);
+
+    await tick(2);
+    expect(running()).toEqual([]);
+    await expect(driver.provision(redroidSpec)).rejects.toThrow(BackendNotRunningError);
+    expect(rejected.map((payload) => payload.reason)).toEqual(["engine-unreachable"]);
+
+    await tick(3);
+    expect(rejected).toHaveLength(1);
+
+    await tick(4);
+    expect(running()).toEqual(["redroid"]);
+    expect(onStarted).toHaveBeenCalledTimes(1);
+
+    const reality = await driver.listManaged();
+    expect(running()).toEqual([]);
+    expect(reality.unreadableBackends).toEqual(["redroid"]);
+    expect(rejected.map((payload) => payload.reason)).toEqual([
+      "engine-unreachable",
+      "engine-unreachable",
+    ]);
+
+    await tick(6);
+    await tick(7);
+    expect(running()).toEqual(["redroid"]);
+    expect(onStarted).toHaveBeenCalledTimes(2);
+    expect(rejected).toHaveLength(2);
+    supervisor.stop();
+  });
+});
