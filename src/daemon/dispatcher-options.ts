@@ -61,7 +61,7 @@ export interface DispatcherOptions {
   /** why: `warm.forget`'s one way into the warm pool's learned record; optional so tests that never forget need no pool. */
   readonly warmKinds?: WarmKindForgetter;
   /** why: the baselines' one way in; optional so tests that never save need none. */
-  readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
+  readonly baselines?: Pick<BaselineService, "current" | "list" | "remove" | "save">;
   /** why: `seed.make`'s one way in: the settler and the lease's resolution; optional so tests that never make a seed need none. */
   readonly seeds?: SeedMaking;
   readonly enrollment?: {

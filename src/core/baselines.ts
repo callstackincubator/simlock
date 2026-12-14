@@ -51,6 +51,8 @@ function savedPayload(entry: BaselineEntry) {
 
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */
 export interface CurrentBaseline {
+  /** why: the backend that saved the baseline's source, which a lease from it runs on; absent on iOS. */
+  readonly backend?: string;
   readonly imageTag?: string;
   readonly mode: "slim" | "full";
   readonly model: string;
@@ -212,6 +214,7 @@ export class BaselineService {
       platform: String(row.platform) as Platform,
       sourceId: String(row.source_id),
       version: Number(row.version),
+      ...(row.backend === null ? {} : { backend: String(row.backend) }),
       ...(row.image_tag === null ? {} : { imageTag: String(row.image_tag) }),
       ...(row.stale_reason === null ? {} : { staleReason: String(row.stale_reason) }),
     };

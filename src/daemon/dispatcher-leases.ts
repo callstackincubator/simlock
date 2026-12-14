@@ -1,7 +1,7 @@
 import { readsEveryLease, requestedDevice } from "../contract/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { UnknownLeaseError } from "../core/errors/index.js";
-import { RuntimeMissingError, type DeviceRequest } from "../driver-api/index.js";
+import { RuntimeMissingError, type DeviceRequest, type Platform } from "../driver-api/index.js";
 import { capacityReasonOf } from "../leasing/index.js";
 import { NoCapacityError } from "../leasing/errors/index.js";
 import { DispatchError, principalAsRequester } from "../dispatch/index.js";
@@ -59,6 +59,7 @@ export class LeaseHandlers {
       // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
       let deviceTags: readonly string[] = [];
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
+        requireBaselineBackend(this.options, input);
         if (input.physical === true) {
           deviceTags = await unservedNames(this.options, input.requires, []);
         } else {
@@ -193,4 +194,26 @@ export class LeaseHandlers {
   readonly leaseList: Handler<"lease.list"> = (_input, session) => ({
     leases: leasesFor(this.options, session),
   });
+}
+
+/** why: ADR 0102 §4: a baseline's copy runs on the backend that saved it, so a `requires` naming another running backend cannot be served. */
+function requireBaselineBackend(
+  options: DispatcherOptions,
+  input: {
+    readonly baseline?: string | undefined;
+    readonly platform: Platform;
+    readonly requires?: readonly string[] | undefined;
+  },
+): void {
+  if (input.baseline === undefined || input.requires === undefined) return;
+  const backend = options.baselines?.current(input.baseline)?.backend;
+  if (backend === undefined) return;
+  const running = options.catalog.backends(input.platform);
+  const others = input.requires.filter((name) => name !== backend && running.includes(name));
+  if (others.length === 0) return;
+  throw new DispatchError(
+    "CAPABILITY_MISSING",
+    `Baseline ${input.baseline} was saved on ${backend}; it cannot serve ${others.join(", ")}`,
+    { capabilities: others },
+  );
 }

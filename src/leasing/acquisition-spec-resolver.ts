@@ -555,7 +555,7 @@ export class AcquisitionSpecResolver {
 export function baselineSpec(current: CurrentBaseline): VirtualSpec {
   return {
     baseline: { name: current.name, version: current.version },
-    ...(current.platform === "android" ? { backend: AVD_BACKEND } : {}),
+    ...(current.platform === "android" ? { backend: current.backend ?? AVD_BACKEND } : {}),
     model: current.model,
     osVersion: current.osVersion,
     physical: false,

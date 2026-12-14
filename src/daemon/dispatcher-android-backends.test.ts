@@ -136,23 +136,46 @@ describe("Dispatcher: android backends", () => {
   });
 
   it("leases a baseline from the backend that saved it, and refuses a requires naming another backend", async () => {
-    const { dispatcher } = await buildDispatcher({ extraDrivers: [android(["avd", "fake"])] });
-    const saved = await dispatcher.dispatch(
-      "lease.request",
-      { ...LEASE, requesterId: "saver", requires: ["fake"] },
-      session(),
-    );
-    await dispatcher.dispatch("baseline.save", { leaseId: saved.lease.id, name: "app" }, admin);
-    const fromBaseline = (requires?: readonly string[]) =>
+    const clock = new FakeClock(1_000);
+    const { dispatcher } = await buildDispatcher({
+      clock,
+      extraDrivers: [android(["avd", "fake"])],
+    });
+    // why: a save and a copy wait on timers the fake clock only runs when it is stepped.
+    const settle = async <Result>(pending: Promise<Result>): Promise<Result> => {
+      let done = false;
+      void pending.then(
+        () => (done = true),
+        () => (done = true),
+      );
+      while (!done) {
+        clock.advance(1_000);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      return pending;
+    };
+    const saved = await settle(
       dispatcher.dispatch(
         "lease.request",
-        {
-          baseline: "app",
-          platform: "android",
-          requesterId: `r-${String(requires)}`,
-          ...(requires === undefined ? {} : { requires: [...requires] }),
-        },
+        { ...LEASE, requesterId: "saver", requires: ["fake"] },
         session(),
+      ),
+    );
+    await settle(
+      dispatcher.dispatch("baseline.save", { leaseId: saved.lease.id, name: "app" }, admin),
+    );
+    const fromBaseline = (requires?: readonly string[]) =>
+      settle(
+        dispatcher.dispatch(
+          "lease.request",
+          {
+            baseline: "app",
+            platform: "android",
+            requesterId: `r-${String(requires)}`,
+            ...(requires === undefined ? {} : { requires: [...requires] }),
+          },
+          session(),
+        ),
       );
 
     expect((await fromBaseline()).device.spec.backend, "no requires").toBe("fake");

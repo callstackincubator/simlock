@@ -70,7 +70,7 @@ export interface DaemonServerEngineOptions {
   readonly enrollment?: DispatcherOptions["enrollment"];
   readonly nuke?: Nuke;
   readonly warmKinds?: WarmKindForgetter;
-  readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
+  readonly baselines?: Pick<BaselineService, "current" | "list" | "remove" | "save">;
   readonly seeds?: DispatcherOptions["seeds"];
   readonly passthrough?: PassthroughResolver;
   readonly inputs?: DispatcherOptions["inputs"];
