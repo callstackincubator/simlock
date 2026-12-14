@@ -8,7 +8,7 @@ export interface AndroidBackendFactory {
   /** why: whether a lease request may name an image tag on this backend. */
   readonly imageTags?: boolean;
   start(phones: AndroidDriver): Promise<AndroidBackend>;
-  /** why: how the backend loads when only its cleanup verbs are wanted (ADR 0102 §5); a backend that leaves it out loads as it starts. */
+  /** why: how the backend loads when only its cleanup verbs are wanted (ADR 0102 §4); a backend that leaves it out loads as it starts. */
   startDrained?(phones: AndroidDriver): Promise<AndroidBackend>;
 }
 

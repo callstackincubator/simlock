@@ -107,7 +107,7 @@ export interface DriverDiscoveryContext {
   readonly androidConfig?: AndroidDriverConfig;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
-  /** why: ADR 0102 §5: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
+  /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
   readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
   /** why: how each backend id starts; production lists only `avd`, and a test names a backend of its own. */
   readonly androidBackendFactories?: readonly AndroidBackendFactory[];
@@ -502,7 +502,7 @@ async function startAndroidBackends(
   return { rejections, running };
 }
 
-/** why: ADR 0102 §5: a backend the records name and the list no longer does is loaded for cleanup only, and says nothing when it cannot be loaded: its devices are unreadable until it can. */
+/** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only, and says nothing when it cannot be loaded: its devices are unreadable until it can. */
 async function loadDrainedBackends(
   phones: AndroidDriver,
   options: DriverDiscoveryContext,

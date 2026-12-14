@@ -261,13 +261,13 @@ export class WarmPool {
     }
   }
 
-  /** why: ADR 0102 §4: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
+  /** why: ADR 0102 §5: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
   #onFirstBackend(spec: VirtualSpec): boolean {
     const [first] = this.options.catalog.backends(spec.platform);
     return first === undefined || spec.backend === undefined || spec.backend === first;
   }
 
-  /** why: ADR 0102 §4: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
+  /** why: ADR 0102 §5: a plain learned kind is stored with no backend, because it is learned only from a grant on the platform's first running backend, so it is warmed there: on whichever backend is first now. */
   #onFirstRunning(spec: VirtualSpec): VirtualSpec {
     if (spec.platform !== "android" || spec.baseline !== undefined) return spec;
     const running = this.options.catalog.backends(spec.platform);

@@ -104,7 +104,7 @@ export class AcquisitionSpecResolver {
     return this.#walk(driver, request, candidates, options, onProgress, requireServed);
   }
 
-  /** why: ADR 0102 §4: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting, and answers its own error when downloads are off; with no such failure, the first candidate's error answers. */
+  /** why: ADR 0102 §5: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting, and answers its own error when downloads are off; with no such failure, the first candidate's error answers. */
   async #walk(
     driver: Driver,
     request: DeviceRequest,
@@ -141,7 +141,7 @@ export class AcquisitionSpecResolver {
     );
   }
 
-  /** why: ADR 0102 §4: the backends a plain request may be made on, in the operator's order, narrowed to the one `requires` names; a platform with one way to make devices has none to choose. */
+  /** why: ADR 0102 §5: the backends a plain request may be made on, in the operator's order, narrowed to the one `requires` names; a platform with one way to make devices has none to choose. */
   #candidates(request: DeviceRequest, options: LeaseRequestOptions): readonly string[] {
     if (request.backend !== undefined) return [request.backend];
     const running = this.options.catalog.backends(request.platform);

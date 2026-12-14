@@ -976,7 +976,7 @@ export function backendRamFigures(
   );
 }
 
-/** why: ADR 0102 §5 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+/** why: ADR 0102 §4 and §3: a seed or a saved baseline on disk counts as a record that names its backend (`avd` for a seed and for a baseline that names none), so `avd` loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
 export function recordedSourceBackends(
   database: Pick<SqliteDatabase, "prepare">,
 ): readonly string[] {
@@ -1003,7 +1003,7 @@ export function recordedSourceBackends(
   return [...backends];
 }
 
-/** why: ADR 0102 §5: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
+/** why: ADR 0102 §4: the Android backends the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
 export function recordedAndroidBackends(devices: readonly VirtualDevice[]): readonly string[] {
   return [
     ...new Set(

@@ -202,7 +202,7 @@ export class LeaseHandlers {
   });
 }
 
-/** why: ADR 0102 §4: one device is made on one backend, so a `requires` naming two running backends carries neither. */
+/** why: ADR 0102 §5: one device is made on one backend, so a `requires` naming two running backends carries neither. */
 function requireOneBackend(
   options: DispatcherOptions,
   input: { readonly platform: Platform; readonly requires?: readonly string[] | undefined },
@@ -217,7 +217,7 @@ function requireOneBackend(
   );
 }
 
-/** why: ADR 0102 §4: a baseline's copy runs on the backend that saved it, so a `requires` naming another running backend cannot be served, and a baseline of a backend that is not running is refused at once, as a `requires` of it is, never queued for an engine that may not return. */
+/** why: ADR 0102 §5: a baseline's copy runs on the backend that saved it, so a `requires` naming another running backend cannot be served, and a baseline of a backend that is not running is refused at once, as a `requires` of it is, never queued for an engine that may not return. */
 function requireBaselineBackend(
   options: DispatcherOptions,
   input: {

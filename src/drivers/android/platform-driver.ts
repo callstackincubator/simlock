@@ -122,7 +122,7 @@ class AndroidPlatformDriver implements Driver {
     return this.#entries.map((entry) => entry.id);
   }
 
-  /** why: ADR 0102 §5: the ids loaded for cleanup only, whether or not their engine answered. */
+  /** why: ADR 0102 §4: the ids loaded for cleanup only, whether or not their engine answered. */
   drainedBackends(): readonly string[] {
     return [...this.#drained.map((entry) => entry.id), ...this.#drainedNotRunning];
   }

@@ -267,7 +267,7 @@ export class DriverCatalog {
     return this.#drivers.get(platform)?.backends !== undefined;
   }
 
-  /** why: ADR 0102 §4: whether a lease request may name an image tag on a running backend of the platform. */
+  /** why: ADR 0102 §5: whether a lease request may name an image tag on a running backend of the platform. */
   backendTakesImageTags(platform: Platform, backend: string): boolean {
     return this.#drivers.get(platform)?.backendTakesImageTags?.(backend) ?? true;
   }

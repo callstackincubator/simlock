@@ -37,7 +37,7 @@ export interface AndroidPlatformDriverOptions {
   readonly backends: readonly AndroidBackendEntry[];
   /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
   readonly notRunning?: readonly string[];
-  /** why: ADR 0102 §5: backends taken off the list while records name them, loaded for cleanup only: they make no devices, and serve the verbs of the devices they made, to the end of the leases (shutdown, destroy, channels, passthrough, lease environment), and the sources when it is `avd`. */
+  /** why: ADR 0102 §4: backends taken off the list while records name them, loaded for cleanup only: they make no devices, and serve the verbs of the devices they made, to the end of the leases (shutdown, destroy, channels, passthrough, lease environment), and the sources when it is `avd`. */
   readonly drained?: readonly AndroidBackendEntry[];
   /** why: drained ids whose backend could not be loaded: their devices are unreadable, never gone. */
   readonly drainedNotRunning?: readonly string[];
