@@ -122,10 +122,10 @@ describe("fitPlatformCatalog", () => {
     const fitted = fitPlatformCatalog({
       ...entry([]),
       tagOnlyRuntimes: {
-        ...manyModels,
         ["x".repeat(257)]: ["36"],
         "Long Level": ["x".repeat(257), "36"],
         "Many Levels": Array.from({ length: 1025 }, (_, index) => `${index}`),
+        ...manyModels,
       },
     });
 

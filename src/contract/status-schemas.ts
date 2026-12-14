@@ -364,9 +364,11 @@ export function fitPlatformCatalog<
     >;
     readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
     readonly classDefaults?: Readonly<Partial<Record<DeviceClass, string>>>;
+    readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
   },
 >(entry: Entry): Entry {
-  const { classDefaults, customModels, modelClasses, modelDetails, ...rest } = entry;
+  const { classDefaults, customModels, modelClasses, modelDetails, tagOnlyRuntimes, ...rest } =
+    entry;
   const fitting = (customModels ?? [])
     .filter((model) => model.length <= CATALOG_NAME_MAX)
     .slice(0, CATALOG_CUSTOM_MODELS_MAX);
@@ -384,6 +386,21 @@ export function fitPlatformCatalog<
       : {
           classDefaults: Object.fromEntries(
             Object.entries(classDefaults).filter(([, model]) => model.length <= CATALOG_NAME_MAX),
+          ),
+        }),
+    ...(tagOnlyRuntimes === undefined
+      ? {}
+      : {
+          tagOnlyRuntimes: Object.fromEntries(
+            Object.entries(tagOnlyRuntimes)
+              .filter(([model]) => model.length <= CATALOG_NAME_MAX)
+              .slice(0, CATALOG_ALIASED_MODELS_MAX)
+              .map(([model, levels]) => [
+                model,
+                levels
+                  .filter((level) => level.length <= CATALOG_NAME_MAX)
+                  .slice(0, CATALOG_IMAGES_MAX),
+              ]),
           ),
         }),
     ...(fitting.length === 0 ? {} : { customModels: fitting }),
