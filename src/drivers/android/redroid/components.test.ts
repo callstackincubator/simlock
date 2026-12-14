@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { ComponentInstallProgress } from "../../../driver-api/index.js";
+import { EventBus } from "../../../bus/index.js";
+import { ComponentInstaller, DriverCatalog } from "../../../core/index.js";
+import { ComponentInstallTimeoutError } from "../../../core/errors/index.js";
+import { SerializedDecision } from "../../../core/domain/index.js";
+import { DiskSpaceGuard, type ComponentInstallProgress } from "../../../driver-api/index.js";
+import { FakeDriver } from "../../../driver-api/testing.js";
+import { MemoryFilesystem } from "../../../ports/filesystem/index.js";
 import { FakeClock } from "../../../ports/clock/index.js";
+import { createAndroidPlatformDriver } from "../index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
@@ -120,16 +127,24 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
     expect(present.calls.some((call) => call.args[0] === "pull")).toBe(false);
 
     const stopping = new AbortController();
-    const hung = backendOver(
-      new ScriptedProcessRunner([inspect(TAGS[2]!, false), pull({ hangs: true })]),
-    ).components!.installComponent("redroid-34", {
+    const hungRunner = new ScriptedProcessRunner([inspect(TAGS[2]!, false), pull({ hangs: true })]);
+    const hung = backendOver(hungRunner).components!.installComponent("redroid-34", {
       onProgress: () => undefined,
       signal: stopping.signal,
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    const settled = hung.catch((error: unknown) => error);
+    for (
+      let turn = 0;
+      turn < 100 && !hungRunner.calls.some((call) => call.args[0] === "pull");
+      turn += 1
+    ) {
+      await Promise.resolve();
+    }
+    expect(hungRunner.calls.some((call) => call.args[0] === "pull")).toBe(true);
     stopping.abort();
-    await expect(hung).rejects.toThrow(`docker pull ${IMAGE} was ended before it finished`);
+    expect(await settled).toMatchObject({
+      message: `docker pull ${IMAGE} was ended before it finished`,
+    });
 
     const notFound =
       'Error response from daemon: failed to resolve reference "docker.io/redroid/redroid:14.0.0_64only-240527": docker.io/redroid/redroid:14.0.0_64only-240527: not found';
@@ -144,5 +159,89 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow(`docker pull ${IMAGE} failed: ${notFound}`);
+  });
+
+  describe("through the component installer", () => {
+    const timeoutMs = 60_000;
+    async function settle(): Promise<void> {
+      for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+    }
+    function installerOver(runner: ScriptedProcessRunner) {
+      const clock = new FakeClock(1_000);
+      const bus = new EventBus(clock);
+      const installed: unknown[] = [];
+      bus.subscribe("component.installed", (envelope) => installed.push(envelope.payload));
+      const recorded: unknown[] = [];
+      const driver = createAndroidPlatformDriver({
+        backends: [{ backend: backendOver(runner), id: "redroid" }],
+        phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+      });
+      const installer = new ComponentInstaller({
+        clock,
+        decisions: new SerializedDecision(),
+        diskSpace: new DiskSpaceGuard(),
+        drivers: new DriverCatalog([driver]),
+        eventBus: bus,
+        filesystem: new MemoryFilesystem(),
+        registry: {
+          deleteComponent: () => Promise.resolve(),
+          recordComponent: (record: unknown) => {
+            recorded.push(record);
+            return Promise.resolve();
+          },
+          snapshot: { components: [], devices: [], leases: [], virtualDevices: [] },
+        },
+        timeoutMs,
+      });
+      return { clock, installed, installer, recorded };
+    }
+    const request = { component: "redroid-34", platform: "android" } as const;
+
+    it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {
+      const joined = new ScriptedProcessRunner([
+        inspect(TAGS[2]!, false),
+        inspect(TAGS[2]!, false),
+        pull({ stdoutLines: ["Status: Downloaded"] }),
+        inspect(TAGS[2]!, true),
+      ]);
+      const first = installerOver(joined);
+      const both = await Promise.all([
+        first.installer.install(request),
+        first.installer.install(request),
+      ]);
+
+      expect(both.map((answer) => answer.version)).toEqual(["redroid-34", "redroid-34"]);
+      expect(joined.calls.filter((call) => call.args[0] === "pull")).toHaveLength(1);
+      expect(first.recorded).toEqual([
+        {
+          installedAt: 1_000,
+          platform: "android",
+          receipt: { imageId: "sha256:0a61" },
+          version: "redroid-34",
+        },
+      ]);
+      expect(first.installed).toEqual([
+        expect.objectContaining({
+          alreadyPresent: false,
+          componentId: "redroid-34",
+          platform: "android",
+          version: "redroid-34",
+        }),
+      ]);
+
+      const slow = installerOver(
+        new ScriptedProcessRunner([
+          inspect(TAGS[2]!, false),
+          inspect(TAGS[2]!, false),
+          pull({ hangs: true }),
+        ]),
+      );
+      const late = slow.installer.install(request).catch((error: unknown) => error);
+      await settle();
+      slow.clock.advance(timeoutMs);
+      await settle();
+      expect(await late).toBeInstanceOf(ComponentInstallTimeoutError);
+      expect(slow.recorded).toEqual([]);
+    });
   });
 });
