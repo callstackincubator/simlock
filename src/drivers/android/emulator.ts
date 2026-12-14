@@ -81,6 +81,8 @@ export class Emulator {
   readonly #options: EmulatorOptions;
   readonly #flags: readonly string[];
   readonly #registrar: AdbRegistrar;
+  /** why: a refused delete leaves its pids here by AVD folder, so the retry, which finds no serial in adb, waits for them too. */
+  readonly #refused = new Map<string, readonly number[]>();
   #acceptsCrashReportMode: Promise<readonly string[]> | undefined;
   #version: { readonly answer: Promise<string>; readonly binary: string } | undefined;
 
@@ -186,13 +188,17 @@ export class Emulator {
   async #waitForEmulatorsToExit(
     data: AndroidDriverData,
     serials: string[],
-    watched: readonly number[],
+    recorded: readonly number[],
   ): Promise<void> {
+    const folder = this.#options.adbTools.avdFolder(data);
+    const watched = [...new Set([...(this.#refused.get(folder) ?? []), ...recorded])];
+    this.#refused.set(folder, watched);
     const startedAt = this.#options.clock.now();
     let remaining = serials;
     while (true) {
       remaining = remaining.length > 0 ? await this.#stillAttached(remaining) : [];
       if (remaining.length === 0 && !(await anyRunning(this.#options.processTable, watched))) {
+        this.#refused.delete(folder);
         return;
       }
       if (this.#options.clock.now() - startedAt >= EMULATOR_EXIT_TIMEOUT_MS) {
