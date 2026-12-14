@@ -403,6 +403,7 @@ export class AndroidDriver implements Driver {
       onDiagnostic: options.onDiagnostic,
       ownership: this.#ownership,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       bootTimeoutMs: this.#bootTimeoutMs,
       tcpProbe: options.tcpProbe,
     });

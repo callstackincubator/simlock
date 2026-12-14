@@ -31,6 +31,7 @@ import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
+import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
 import { AndroidSourceTable, type SourceRow } from "./source-data.js";
@@ -462,13 +463,7 @@ export class Seeds {
         `Android device cannot be saved: the process table could not be read: ${errorMessage(error)}`,
       );
     });
-    return processes
-      .filter(
-        (entry) =>
-          /qemu-system/.test(entry.command) &&
-          new RegExp(`-port ${String(data.port)}(?!\\d)`).test(entry.command),
-      )
-      .map((entry) => entry.pid);
+    return emulatorPidsOnPort(processes, data.port);
   }
 
   /** why: with a process handle the exit is seen on it; without one `adb devices` is polled every second until the serial is gone and, when pids were recorded, until none of them is in the process table (a failed read counts as running). */
@@ -496,11 +491,7 @@ export class Seeds {
   }
 
   async #anyRunning(watched: readonly number[] | undefined): Promise<boolean> {
-    if (watched === undefined || watched.length === 0 || this.#processTable === undefined) {
-      return false;
-    }
-    const processes = await this.#processTable.list().catch(() => undefined);
-    return processes === undefined || processes.some((entry) => watched.includes(entry.pid));
+    return anyRunning(this.#processTable, watched);
   }
 
   /**
