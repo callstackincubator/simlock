@@ -26,6 +26,7 @@ import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 
 export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
 export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
+export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
 import { redroidComponentOf } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
