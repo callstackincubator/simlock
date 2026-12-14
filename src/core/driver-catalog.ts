@@ -262,6 +262,11 @@ export class DriverCatalog {
     return this.#drivers.get(platform)?.backends?.() ?? [];
   }
 
+  /** why: whether the platform's driver chooses among backends at all; one that does and runs none cannot make a virtual device (`NO_DRIVER`). */
+  hasBackends(platform: Platform): boolean {
+    return this.#drivers.get(platform)?.backends !== undefined;
+  }
+
   /** why: ADR 0102 §4: whether a lease request may name an image tag on a running backend of the platform. */
   backendTakesImageTags(platform: Platform, backend: string): boolean {
     return this.#drivers.get(platform)?.backendTakesImageTags?.(backend) ?? true;

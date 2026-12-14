@@ -7,7 +7,6 @@ import {
 } from "../device-root/index.js";
 import {
   type LegacyDevice,
-  AVD_BACKEND,
   type DriverAdvisory,
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -814,11 +813,6 @@ export class AndroidDriver implements Driver {
   // fallow-ignore-next-line unused-class-member -- read by the avd backend factory through the phone part it starts from.
   get sdkComplete(): boolean {
     return this.#sdk.partial !== true;
-  }
-
-  /** why: the emulator is the one backend there is today. */
-  backends(): readonly string[] {
-    return [AVD_BACKEND];
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {

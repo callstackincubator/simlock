@@ -24,6 +24,7 @@ import {
 import {
   BaselineMismatchError,
   BaselineStaleError,
+  NoDriverError,
   UnknownBaselineError,
 } from "../core/errors/index.js";
 import { type CurrentBaseline } from "../core/index.js";
@@ -143,6 +144,9 @@ export class AcquisitionSpecResolver {
   #candidates(request: DeviceRequest, options: LeaseRequestOptions): readonly string[] {
     if (request.backend !== undefined) return [request.backend];
     const running = this.options.catalog.backends(request.platform);
+    if (running.length === 0 && this.options.catalog.hasBackends(request.platform)) {
+      throw new NoDriverError(request.platform);
+    }
     const named = running.filter((id) => options.requires?.includes(id) === true);
     const narrowed = named.length === 0 ? running : named;
     if (request.imageTag === undefined) return narrowed;

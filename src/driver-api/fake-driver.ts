@@ -213,6 +213,7 @@ export class FakeDriver implements Driver {
   readonly #mode: DeviceMode | undefined;
   readonly #slimmableOsVersions: ReadonlySet<string>;
   readonly #backend: string | undefined;
+  readonly #hasBackends: boolean;
   readonly #backendFakes: ReadonlyMap<string, FakeDriver>;
   readonly #drainedBackends: readonly string[];
   readonly #takesImageTags: boolean;
@@ -268,6 +269,7 @@ export class FakeDriver implements Driver {
     this.#estimateMs = options.estimateMs;
     this.#mode = options.mode;
     this.#backend = options.backend;
+    this.#hasBackends = options.backend !== undefined || options.backends !== undefined;
     this.#drainedBackends = options.drainedBackends ?? [];
     this.#takesImageTags = options.imageTags !== false;
     this.#backendFakes = backendFakesOf(options);
@@ -802,8 +804,13 @@ export class FakeDriver implements Driver {
     return readPhysical(device, id);
   }
 
-  /** why: the one backend this fake was given, as a driver of several would answer; none when it has none. */
-  backends(): readonly string[] {
+  /** why: a fake given backends (even none) answers as a driver of several would; one given none has no backends at all, like iOS. */
+  get backends(): Driver["backends"] {
+    if (!this.#hasBackends) return undefined;
+    return () => this.#backendIds();
+  }
+
+  #backendIds(): readonly string[] {
     if (this.#backendFakes.size > 0) return [...this.#backendFakes.keys()];
     return this.#backend === undefined ? [] : [this.#backend];
   }
@@ -820,7 +827,7 @@ export class FakeDriver implements Driver {
   /** why: a fake of several backends sends a request to the one it names, else to the first, as a platform driver does. */
   #backendFor(id: string | undefined): FakeDriver | undefined {
     if (this.#backendFakes.size === 0) return undefined;
-    return this.#backendFakes.get(id ?? this.backends()[0]!);
+    return this.#backendFakes.get(id ?? this.#backendIds()[0]!);
   }
 
   async listCatalog(options?: {

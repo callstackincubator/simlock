@@ -168,6 +168,7 @@ export function createTestEngine(options: TestEngineOptions): TestEngine {
       return core.capacityReader.ramBudget;
     },
     backends: (platform) => core.catalog.backends(platform),
+    hasBackends: (platform) => core.catalog.hasBackends(platform),
     backendTakesImageTags: (platform, backend) =>
       core.catalog.backendTakesImageTags(platform, backend),
     listCatalog: (platform, options) => core.catalog.listCatalog(platform, options),

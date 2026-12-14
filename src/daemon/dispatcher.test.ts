@@ -335,6 +335,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const base = await buildDispatcher({ clock });
     const slowCatalog: CatalogReader = {
       backends: () => [],
+      hasBackends: () => false,
       backendTakesImageTags: () => true,
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
@@ -452,6 +453,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const { dispatcher } = await buildDispatcher({
       catalog: {
         backends: () => [],
+        hasBackends: () => false,
         backendTakesImageTags: () => true,
         listCatalog: async () => {
           calls += 1;
@@ -980,6 +982,7 @@ describe("Dispatcher: #parseOutput", () => {
   it("fails closed with an opaque Internal error when a handler's output violates its contract schema, instead of leaking the malformed payload", async () => {
     const badCatalog: CatalogReader = {
       backends: () => [],
+      hasBackends: () => false,
       backendTakesImageTags: () => true,
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };
