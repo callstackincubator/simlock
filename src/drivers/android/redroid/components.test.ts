@@ -262,12 +262,22 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n",
       stdout: "",
     };
-    /** why: the engine answers and refuses the delete: it is no engine that is down. */
-    const IN_USE = {
+    /** why: the engine answers and refuses the delete: it is no engine that is down. Docker answers every in-use refusal as a conflict; the texts are moby v28.0.0's, the older image store's (daemon/images/image_delete.go) and the containerd store's (daemon/containerd/image_delete.go), with a conflict wording no list of ours has. */
+    const conflict = (text: string) => ({
       code: 1,
-      stderr: "Error response from daemon: conflict: image is being used by stopped container\n",
+      stderr: `Error response from daemon: conflict: ${text}\n`,
       stdout: "",
-    };
+    });
+    const IN_USE_OLDER_STORE = conflict(
+      'unable to remove repository reference "redroid/redroid:14.0.0-latest" (must force) - container 4f1c2a9b8d77 is using its referenced image 0a1b2c3d4e5f',
+    );
+    const IN_USE_CONTAINERD_STORE = conflict(
+      "unable to delete 0a1b2c3d4e5f (must be forced) - container 4f1c2a9b8d77 is using its referenced image 0a1b2c3d4e5f",
+    );
+    const IN_USE_RUNNING_CONTAINER = conflict(
+      "unable to delete 0a1b2c3d4e5f (must be forced) - image is being used by running container 4f1c2a9b8d77",
+    );
+    const CONFLICT_NEW_WORDING = conflict("a refusal worded some other way");
     /** why: the real stderr of `docker --context nope-ctx ...` for a context that does not exist. */
     const NO_CONTEXT = {
       code: 1,
@@ -475,14 +485,30 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         failure: BackendNotRunningError,
         message: DOWN_MESSAGE,
       },
-      {
-        name: "image in use, refused by a running engine at the delete: the engine's words, the backend keeps serving, the record kept",
-        engine: "unreadable",
-        script: atDelete(IN_USE),
+      ...(
+        [
+          ["older image store", IN_USE_OLDER_STORE, "unable to remove repository reference"],
+          ["containerd image store", IN_USE_CONTAINERD_STORE, "is using its referenced image"],
+          [
+            "running container",
+            IN_USE_RUNNING_CONTAINER,
+            "image is being used by running container",
+          ],
+          [
+            "conflict wording no list knows",
+            CONFLICT_NEW_WORDING,
+            "a refusal worded some other way",
+          ],
+        ] as const
+      ).map(([store, result, words]) => ({
+        name: `image in use (${store}), refused by a running engine at the delete: Docker's words, the backend keeps serving, the record kept`,
+        engine: "unreadable" as const,
+        script: atDelete(result),
         failure: DriverCrashError,
-        message: "failed: Error response from daemon: conflict: image is being used",
+        message: "failed: Error response from daemon: conflict: ",
+        also: words,
         down: false,
-      },
+      })),
       {
         name: "image gone between the listing and the delete: the removal ends as removed",
         engine: "running",

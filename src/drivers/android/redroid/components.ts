@@ -16,9 +16,8 @@ import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./image
 
 const COMPONENT_PREFIX = "redroid-";
 
-/** why: what `docker image rm` says when a container or a child image still uses the image: "conflict: unable to delete <id> (must be forced) - image is being used by stopped container ...". */
-const IMAGE_IN_USE =
-  /conflict: unable to delete|image is being used|image has dependent child images/i;
+/** why: Docker answers every refusal of a delete for an image in use as a conflict, on both image stores (moby v28.0.0: "conflict: unable to remove repository reference ... (must force) - container <id> is using its referenced image <id>", "conflict: unable to delete <id> (must be forced) - image is being used by running container <id>"), so the conflict itself is the answer about the image, not one wording of it. */
+const IMAGE_IN_USE = /^Error response from daemon: conflict: /m;
 
 /** why: I12: a Redroid image is the component `redroid-<API level>`, so the platform driver sends every such id, and no other, to this backend. */
 export function isRedroidComponent(component: string): boolean {

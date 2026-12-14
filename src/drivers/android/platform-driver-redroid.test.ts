@@ -516,12 +516,17 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
         ...inspections({ "34": HELD }),
         {
           match: { command: "docker", args: ["image", "rm", IMAGE_34] },
-          result: { code: 1, stderr: "image is being used\n", stdout: "" },
+          result: {
+            code: 1,
+            stderr:
+              "Error response from daemon: conflict: unable to delete 0a1b2c3d4e5f (must be forced) - image is being used by stopped container 4f1c2a9b8d77\n",
+            stdout: "",
+          },
         },
       ]),
     );
     await expect(refused.removeComponent(receipt, options())).rejects.toThrow(
-      `docker image rm ${IMAGE_34} failed: image is being used`,
+      `docker image rm ${IMAGE_34} failed: Error response from daemon: conflict: unable to delete`,
     );
   });
 });
