@@ -116,6 +116,31 @@ describe("Dispatcher: android backends", () => {
     }
   });
 
+  it("refuses a plain virtual lease NO_DRIVER when the driver runs no backend, and serves one from a driver that has no backends at all", async () => {
+    const none = await buildDispatcher({ extraDrivers: [android([])] });
+    const refusal = await none.dispatcher
+      .dispatch("lease.request", { ...LEASE, requesterId: "a" }, session())
+      .catch((error: unknown) => error);
+    expect(classifyError(refusal)).toBe("NO_DRIVER");
+
+    const plain = await buildDispatcher({
+      extraDrivers: [
+        new FakeDriver({
+          availableOsVersions: ["34"],
+          clock: new FakeClock(0),
+          knownModels: ["Pixel 7"],
+          platform: "android",
+        }),
+      ],
+    });
+    const grant = await plain.dispatcher.dispatch(
+      "lease.request",
+      { ...LEASE, requesterId: "a" },
+      session(),
+    );
+    expect(grant.device.spec.platform).toBe("android");
+  });
+
   it("catalog.get lists the running backends' ids in the platform's virtualTags after the configured tags, each once", async () => {
     const rows = [
       { backends: ["avd"], configured: [], expected: ["avd"] },
