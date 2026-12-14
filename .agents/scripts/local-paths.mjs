@@ -21,35 +21,26 @@ import { homedir, tmpdir } from "node:os";
 const CHAR = "[^\\s\"'`<>|()\\[\\]{},;]";
 const NAME = "[^\\s\"'`<>|()\\[\\]{},;\\\\/]+";
 const SEP = "[\\\\/]+";
-// why: a folder's name may hold spaces, and a cut at the first would leave the rest of it, a
-// person's surname say; but prose follows a path the same way. So a space goes on only before
-// words that end at a separator, never after a file's extension or a full stop, and the words are
-// capitalised unless the separator is a backslash, which prose has no use for.
-const SPACE = "(?<![.:]|\\.\\w{1,5}) ";
-const CAPITALISED = `[A-ZÀ-ÖØ-Þ]${CHAR.replace(",;", ",;\\\\/")}*`;
-const WORDS = `${SPACE}(?=(?:${CAPITALISED} ){0,2}${CAPITALISED}[\\\\/])`;
-const WINDOWS_WORDS = `${SPACE}(?=(?:${NAME} ){0,2}${NAME}\\\\)`;
-// why: no macOS or Linux user name holds a space, so what follows one is prose.
-const AFTER_USER = "(?<!/(?:Users|home)/+[^\\s/]{1,64})";
-// why: `<dir>/tmp` is a folder inside `<dir>`, unless the word is a tag that closes again.
-const NOT_IN = "(?<!<(?!(\\w+)[^<>\\n]*>.*</\\1>)[^<>\\n]{0,40}>)";
-const POSIX = [
-  "(?:/(?:mnt/)?[a-z])?/(?:Users|home)/+",
-  `${NOT_IN}(?:/private)?/(?:var/)?tmp/+`,
-  "(?:/private)?/var/folders/+",
-  "/(?:root|Volumes)/+",
-  `${NOT_IN}/[c-z]/+(?=${NAME}/)`,
-].join("|");
-const WINDOWS = [
-  `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:Users${SEP})?`,
+// why: a space ends a path, or the prose after it would go too. Only a Windows user's name and a
+// volume's may hold some, where a cut would leave a surname: up to two more words before the next
+// separator are theirs, even where they were prose.
+const WORD = "[^\\s\"'`<>|()\\[\\]{},;:\\\\/]+";
+const SPACED = `(?:${WORD}(?: ${WORD}){1,2}(?=[\\\\/]))?`;
+const ROOTS = [
+  `/(?:mnt/)?[a-z]/+Users/+${SPACED}`,
+  "/(?:Users|home|root)/+",
+  "(?:/private)?/(?:tmp|var/tmp|var/folders)/+",
+  `/Volumes/+${SPACED}`,
+  `/[c-z]/+(?=${NAME}/)`,
+  `(?:\\\\{2,4}\\?\\\\{1,2})?[A-Za-z]:${SEP}(?:Users${SEP}${SPACED})?`,
   "\\\\\\\\[\\w$.-]{2,}\\\\[\\w$.-]{2,}\\\\",
 ].join("|");
 // why: after one of these characters the slash goes on with a relative path or an address, but a
 // compiler flag (`-I/...`) ends before its path.
 const START = "(?:(?<![A-Za-z0-9.~/\\\\$}%-])|(?<=(?<![\\w-])-[A-Za-z]))";
-const PATH = `${START}(?:file:/{2,3})?(?:(?:${POSIX})(?:${CHAR}|${AFTER_USER}${WORDS})*|(?:${WINDOWS})(?:${CHAR}|${WINDOWS_WORDS}|${WORDS})*)`;
-// why: what precedes the part of a path that says whose it is.
-const ROOT = new RegExp(`^(?:file:/+)?(?:${POSIX}|${WINDOWS})`);
+const PATH = `${START}(?:file:/{2,3})?(?:${ROOTS})${CHAR}*`;
+// why: what is left after it says whose path this is, or that it is a placeholder.
+const ROOT = new RegExp(`^(?:file:/+)?(?:${ROOTS.replaceAll(SPACED, "")})`);
 
 const HOME =
   /^(?:file:\/+|\\+\?\\+)?(?:\/(?:mnt\/)?[a-z](?=\/)|[a-z]:)?[\\/]+(?:users|home)[\\/]+/i;
@@ -119,10 +110,7 @@ function rewriter(projects) {
       ? null
       : new RegExp(`(?:file://)?(?:${folders.join("|")})${REMOVED}${END}(${SEP}(?=${CHAR}))?`, "g");
   const own = [homedir(), tmpdir()].map(folder).filter((f) => f !== null);
-  const known = new RegExp(
-    `(?:file://)?(?:${own.join("|") || "(?!)"})${END}(?:${SEP}(?:${CHAR}|${WORDS})*)?`,
-    "g",
-  );
+  const known = new RegExp(`(?:file://)?(?:${own.join("|") || "(?!)"})${END}${CHAR}*`, "g");
   return (text) =>
     (inProject === null ? text : text.replace(inProject, (_, slash) => (slash ? "" : ".")))
       .replace(known, fileName)

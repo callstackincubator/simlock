@@ -31,7 +31,19 @@ describe("local-paths.mjs", () => {
     ["under a temporary folder", "`/private/tmp/a-501/x/f.json`", "`f.json`"],
     ["a file address", "file:///Users/jane/a.png", "a.png"],
     ["a Windows home with a space", "C:\\Users\\Jane Doe\\x\\a.log", "a.log"],
-    ["a volume and folders with spaces", "/Volumes/Jane Doe/My Files/x.log", "x.log"],
+    ["a volume with a space", "/Volumes/Jane Doe/a/x.log", "x.log"],
+    ["Git Bash's home with a space", "/c/Users/Jane Doe/x/a.log", "a.log"],
+    ["a Windows home with an initial", "C:\\Users\\J. Doe\\a.log", "a.log"],
+    [
+      "after a path that stays",
+      "C:\\Windows\\System32 C:\\Users\\jane\\x.log",
+      "C:\\Windows\\System32 x.log",
+    ],
+    [
+      "without an extension",
+      "/tmp/a/Makefile R1/R2, C:\\x\\Makefile and src\\b.ts",
+      "Makefile R1/R2, Makefile and src\\b.ts",
+    ],
     ["a home folder before a relative path", "/Users/jane makes src/a.ts", "~ makes src/a.ts"],
     [
       "before capitalised prose",
@@ -44,9 +56,13 @@ describe("local-paths.mjs", () => {
       "b.log R1/R2, ~ R1/R2",
     ],
     ["a Windows home with an accent", "C:\\Users\\Jane Müller\\x\\a.log", "a.log"],
-    ["a Windows home in lower case", "C:\\Users\\jane van doe\\a b\\a.log", "a.log"],
+    ["a Windows home in lower case", "C:\\Users\\jane van doe\\a\\a.log", "a.log"],
     ["a Windows file before prose", "C:\\x\\a.log and src\\b.ts", "a.log and src\\b.ts"],
-    ["after any tag", "<sub>/tmp/a/x</sub> <details>/Users/jane/y", "<sub>x</sub> <details>y"],
+    [
+      "after any tag",
+      "<sub>/tmp/a/x</sub> <details>/Users/jane/y<br>/private/tmp/a/z",
+      "<sub>x</sub> <details>y<br>z",
+    ],
     ["after an HTML tag", "<code>/Users/jane/x</code>", "<code>x</code>"],
     ["after a flag's letter", "-I/Users/jane/a.h", "-Ia.h"],
     ["a long Windows path", "\\\\?\\C:\\Users\\jane\\a.log", "a.log"],
@@ -64,7 +80,7 @@ describe("local-paths.mjs", () => {
   it("leaves what names no machine's folder, and rewrites every text in an object", () => {
     const kept = [
       "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
-      "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... <dir>/tmp/x /data/local/tmp/x",
+      "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... /data/local/tmp/x",
       "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs /c/Windows/System32/x",
       "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x '/d/g' s/d/e/g",
     ];
