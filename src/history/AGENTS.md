@@ -17,6 +17,7 @@ Start and stop:
 
 - The factory subscribes to the bus and touches no file. Until `start()` has opened the file, `replay` answers the ring.
 - Catch-up writes the ring's events in `seq` order, not time order (`INSERT OR IGNORE` by `id`). After a set-aside only the events seen since the factory ran are written.
+- `opened()` resolves once `start()` has opened the file and set it writing, before the ring catch-up, the start prune and any rebuild, or when the start ends without opening it. It never rejects.
 - A stored projection version above the code's, or a migration that throws, makes `start()` reject; nothing is dropped and the daemon stops (`history-refused`).
 - A `start()` still awaiting when `stop()` runs closes what it opened and returns.
 
