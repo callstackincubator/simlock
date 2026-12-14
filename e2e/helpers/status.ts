@@ -32,14 +32,20 @@ export async function waitForDeviceState(
   state: string,
   options: { readonly timeout?: number } = {},
 ): Promise<void> {
+  let devices: DeviceRecord[] = [];
   await waitFor(
-    async () =>
-      (await listDevices(env)).some(
+    async () => {
+      devices = await listDevices(env);
+      return devices.some(
         (device) => device.driverDeviceId === driverDeviceId && device.state === state,
-      ),
+      );
+    },
     {
       timeout: options.timeout ?? 30_000,
-      label: `device ${driverDeviceId} reaches state ${state}`,
+      label: () =>
+        `device ${driverDeviceId} reaches state ${state}, last saw [${devices
+          .map((device) => `${device.driverDeviceId} ${device.state}`)
+          .join(", ")}]`,
     },
   );
 }
@@ -55,7 +61,13 @@ export async function waitForLeaseCount(
       leases = await listLeases(env);
       return leases.length === count;
     },
-    { timeout: options.timeout ?? 30_000, label: `lease count reaches ${count}` },
+    {
+      timeout: options.timeout ?? 30_000,
+      label: () =>
+        `lease count reaches ${count}, last saw [${leases
+          .map((lease) => `${lease.id} of ${lease.requesterId}`)
+          .join(", ")}]`,
+    },
   );
   return leases;
 }
