@@ -46,6 +46,8 @@ export interface DispatcherOptions {
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
   readonly catalog: CatalogReader;
+  /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
+  readonly backendIds?: readonly string[];
   readonly clock: Clock;
   readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
   readonly config: Config;

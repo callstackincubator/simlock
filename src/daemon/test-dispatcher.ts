@@ -217,6 +217,8 @@ export async function buildDispatcher(
     readonly androidDefaultImageTag?: string;
     /** why: the `<platform>.virtualTags` `catalog.get` reports (ADR 0092 §2). */
     readonly virtualTags?: Readonly<Partial<Record<"ios" | "android", readonly string[]>>>;
+    /** why: the ids of every backend the registry defines, as the daemon passes them. */
+    readonly backendIds?: readonly string[];
     /** why: a platform a test turns `<platform>.virtualDevices` off for (ADR 0084). */
     readonly virtualDevices?: Readonly<Partial<Record<"ios" | "android", boolean>>>;
     /** why: the two boot deadlines `config.get` reports. */
@@ -411,6 +413,7 @@ export async function buildDispatcher(
     ...(overrides.withoutBaselines === true ? {} : { baselines: engine.core.baselines }),
     deviceModes: engine,
     catalog: overrides.catalog ?? engine,
+    ...(overrides.backendIds === undefined ? {} : { backendIds: overrides.backendIds }),
     clock,
     components: wiring.components,
     config,

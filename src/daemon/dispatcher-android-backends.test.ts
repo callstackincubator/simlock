@@ -158,6 +158,54 @@ describe("Dispatcher: android backends", () => {
     });
   });
 
+  it("a configured tag equal to a backend id names that backend: it is listed while the backend runs, and left out and refused CAPABILITY_MISSING while it does not, and any other tag stays an ordinary tag", async () => {
+    const known = ["avd", "fake", "redroid"];
+    const rows = [
+      {
+        running: ["fake"],
+        configured: ["fake"],
+        tags: ["fake"],
+        requires: "fake",
+        backend: "fake",
+      },
+      { running: ["avd"], configured: ["redroid"], tags: ["avd"], requires: "redroid" },
+      {
+        running: ["avd"],
+        configured: ["emulator"],
+        tags: ["emulator", "avd"],
+        requires: "emulator",
+      },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({
+        backendIds: known,
+        extraDrivers: [android(row.running)],
+        virtualTags: { android: [...row.configured] },
+      });
+      const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+      expect(
+        platforms.find((entry) => entry.platform === "android")?.virtualTags,
+        JSON.stringify(row),
+      ).toEqual([...row.tags]);
+
+      const lease = dispatcher.dispatch(
+        "lease.request",
+        { ...LEASE, requesterId: "a", requires: [row.requires] },
+        session(),
+      );
+      if ("backend" in row || row.requires === "emulator") {
+        expect((await lease).device.spec.backend, JSON.stringify(row)).toBe(
+          "backend" in row ? row.backend : "avd",
+        );
+      } else {
+        await expect(lease, JSON.stringify(row)).rejects.toMatchObject({
+          code: "CAPABILITY_MISSING",
+        });
+      }
+    }
+  });
+
   it("catalog.get lists the running backends' ids in the platform's virtualTags after the configured tags, each once", async () => {
     const rows = [
       { backends: ["avd"], configured: [], expected: ["avd"] },
