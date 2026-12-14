@@ -411,6 +411,14 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
       failure: "port is already allocated",
     },
     {
+      name: "docker inspect cannot read the container",
+      answer: (call: string): Partial<ProcessResult> =>
+        call.startsWith("docker inspect")
+          ? { code: 1, stderr: "Error: No such object: simlock-01234567-dev1" }
+          : { stdout: "" },
+      failure: "No such object: simlock-01234567-dev1",
+    },
+    {
       name: "a recovery boot never reaches 1: the container and its data stay, stopped",
       answer: (call: string): Partial<ProcessResult> =>
         call.startsWith("docker inspect") ? { stdout: "running 0 sha256:aa" } : { stdout: "" },

@@ -315,6 +315,24 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     throw error;
   }
 
+  /** why: B13: what a boot in progress learns from the engine alone: a container that exited, or one `docker inspect` cannot read, ends it with the reason. */
+  async function containerFailure(data: RedroidDriverData): Promise<string | undefined> {
+    const inspected = await docker.run(["inspect", "--format", INSPECT_FORMAT, data.container]);
+    if (inspected.code !== 0) return inspected.stderr.trim() || "docker inspect failed";
+    const [status, exitCode] = inspected.stdout.trim().split(" ");
+    return status === "exited" ? `container exited with code ${exitCode ?? ""}` : undefined;
+  }
+
+  /** why: I8: a refused `adb connect` exits 0 and prints `failed to connect`, so its text decides whether to read the property; X43: the properties pass before the package manager answers, so ready is `pm path android` answering too. */
+  async function answersAsBooted(data: RedroidDriverData): Promise<boolean> {
+    const connected = await adb(["connect", data.serial]);
+    if (connected.stdout.includes("failed to connect")) return false;
+    const ready = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
+    if (ready.stdout.trim() !== "1") return false;
+    const manager = await adb(["-s", data.serial, "shell", "pm", "path", "android"]);
+    return manager.code === 0 && manager.stdout.includes("package:");
+  }
+
   async function makeReady(
     device: VirtualDriverDevice,
     boot: Parameters<AndroidBackend["makeReady"]>[1],
@@ -332,32 +350,11 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     }
     const deadline = options.clock.now() + options.bootTimeoutMs;
     for (;;) {
-      const inspected = await docker.run(["inspect", "--format", INSPECT_FORMAT, data.container]);
-      if (inspected.code !== 0) {
-        return await failBoot(
-          data,
-          boot.purpose,
-          new BootTimeoutError(device.deviceId, inspected.stderr.trim()),
-        );
+      const broken = await containerFailure(data);
+      if (broken !== undefined) {
+        return await failBoot(data, boot.purpose, new BootTimeoutError(device.deviceId, broken));
       }
-      const [status, exitCode] = inspected.stdout.trim().split(" ");
-      if (status === "exited") {
-        return await failBoot(
-          data,
-          boot.purpose,
-          new BootTimeoutError(device.deviceId, `container exited with code ${exitCode ?? ""}`),
-        );
-      }
-      // why: I8: a refused `adb connect` exits 0 and prints `failed to connect`, so the text decides whether to read the property.
-      const connected = await adb(["connect", data.serial]);
-      if (!connected.stdout.includes("failed to connect")) {
-        const ready = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
-        if (ready.stdout.trim() === "1") {
-          // why: X43: after a boot the properties pass before the package manager answers, so ready is `pm path android` answering too.
-          const manager = await adb(["-s", data.serial, "shell", "pm", "path", "android"]);
-          if (manager.code === 0 && manager.stdout.includes("package:")) break;
-        }
-      }
+      if (await answersAsBooted(data)) break;
       if (options.clock.now() >= deadline) {
         return await failBoot(data, boot.purpose, new BootTimeoutError(device.deviceId));
       }
