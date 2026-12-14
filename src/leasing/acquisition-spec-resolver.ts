@@ -535,14 +535,24 @@ export class AcquisitionSpecResolver {
     readonly osVersion?: string;
     readonly imageTag?: string;
   }): Promise<VirtualSpec> {
+    const driver = this.options.drivers.get(request.platform);
     const { spec } = await this.resolveSpec(
-      this.options.drivers.get(request.platform),
-      { ...request, mode: "full" },
+      driver,
+      { ...request, ...this.#seedBackend(request.platform), mode: "full" },
       { allowDownload: false, ownerId: "seed", requesterId: "seed" },
       () => undefined,
       false,
     );
     return spec;
+  }
+
+  /** why: ADR 0102 §3: seeds stay with the `avd` backend, so a seed's spec names it and walks no backends; with it not running, no driver settles seeds on the platform. */
+  #seedBackend(platform: Platform): { readonly backend?: string } {
+    if (!this.options.catalog.hasBackends(platform)) return {};
+    if (!this.options.catalog.backends(platform).includes(AVD_BACKEND)) {
+      throw new Error(`no ${platform} driver settles seeds`);
+    }
+    return { backend: AVD_BACKEND };
   }
 
   async resolve(request: DeviceRequest): Promise<TargetResolution> {
