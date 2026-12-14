@@ -13,6 +13,14 @@ const MARK_WRITE_TIMEOUT_MS = 5_000;
 export const ERASABLE_MARK_READ_BYTES = 4096;
 export const ERASABLE_MARK_PATH = "/data/local/tmp/simlock-mark.json";
 const DURABLE_MARK_KEY = "simlock.mark";
+const HEADLESS_KEY = "simlock.headless";
+const GPU_KEY = "simlock.gpu";
+
+/** why: the window and GPU mode an emulator was started under: what a snapshot saved under them needs again. */
+export interface Graphics {
+  readonly headless: boolean;
+  readonly gpu: string;
+}
 
 export interface AvdConfigOptions {
   readonly adb: string;
@@ -20,6 +28,8 @@ export interface AvdConfigOptions {
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
   readonly seedLaunchInputs: readonly string[];
+  /** why: `android.emulator.headless` and `gpu`, which a source made now records. */
+  readonly graphics: Graphics;
   /** why: `android.emulator.cores`; unset leaves the profile's own count. */
   readonly cores: number | undefined;
   /** why: inputs only a seed's hash takes, so a saved baseline made before one stays usable (#1586). */
@@ -56,6 +66,12 @@ export class AvdConfig {
     } else if (await this.#options.filesystem.exists(bootPropPath)) {
       await this.#options.filesystem.rm(bootPropPath);
     }
+  }
+
+  /** why: a source records the graphics it was made under in its own `config.ini`, so every copy of it carries them (ADR 0120 §1). */
+  async recordGraphics(folder: string): Promise<void> {
+    const { headless, gpu } = this.#options.graphics;
+    await this.#mergeConfigIniLines(folder, { [HEADLESS_KEY]: String(headless), [GPU_KEY]: gpu });
   }
 
   async applyHardwareProperties(
@@ -191,6 +207,22 @@ export class AvdConfig {
     } catch {
       return undefined;
     }
+  }
+}
+
+/** why: read tolerantly, since the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = host`); a missing or unreadable record reads as none. */
+export async function readRecordedGraphics(
+  filesystem: Filesystem,
+  folder: string,
+): Promise<Graphics | undefined> {
+  try {
+    const contents = await filesystem.readFile(join(folder, "config.ini"));
+    const [headless] = iniValues(contents, /^simlock\.headless$/);
+    const [gpu] = iniValues(contents, /^simlock\.gpu$/);
+    if ((headless !== "true" && headless !== "false") || gpu === undefined) return undefined;
+    return { headless: headless === "true", gpu };
+  } catch {
+    return undefined;
   }
 }
 

@@ -72,6 +72,10 @@ export function createPart(
     filesystem,
     idGenerator,
     seedLaunchInputs: options.seedLaunchInputs ?? [],
+    graphics: {
+      headless: options.emulator?.headless ?? false,
+      gpu: options.emulator?.gpu ?? "auto",
+    },
     cores: options.emulator?.cores,
     seedOnlyInputs: options.seedOnlyInputs ?? [],
   });

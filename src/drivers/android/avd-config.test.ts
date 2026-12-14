@@ -42,6 +42,7 @@ describe("AvdConfig", () => {
         filesystem,
         idGenerator: { generate: () => "id" },
         seedLaunchInputs,
+        graphics: { headless: false, gpu: "auto" },
         cores: undefined,
         seedOnlyInputs: [],
       }).currentConfigHash(

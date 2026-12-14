@@ -239,6 +239,10 @@ export class AndroidDriver implements Driver {
       filesystem: options.filesystem,
       idGenerator: idGeneratorFor(options),
       seedLaunchInputs: seedLaunchInputs(options.config?.emulator),
+      graphics: {
+        headless: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).headless,
+        gpu: (options.config?.emulator ?? DEFAULT_EMULATOR_LAUNCH).gpu,
+      },
       cores: options.config?.emulator?.cores,
       seedOnlyInputs: seedOnlyInputs(),
     });

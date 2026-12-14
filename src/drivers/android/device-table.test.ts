@@ -53,6 +53,7 @@ function createTable(
       filesystem,
       idGenerator: { generate: () => "1" },
       seedLaunchInputs: [],
+      graphics: { headless: false, gpu: "auto" },
       cores: undefined,
       seedOnlyInputs: [],
     }),

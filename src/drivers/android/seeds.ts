@@ -1008,6 +1008,7 @@ export class Seeds {
         await this.#avdConfig.applyLibraryProfile(avdFolder, profile, image);
       }
       await this.#avdConfig.applyCores(avdFolder);
+      await this.#avdConfig.recordGraphics(avdFolder);
       await this.#bootSeedTwice(
         sourceId,
         {

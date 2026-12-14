@@ -287,6 +287,8 @@ describe("AndroidDriver", () => {
     await expect(harness.driver.makeReady(harness.device)).rejects.toBe(permissionError);
 
     failureFilesystem.armed = false;
-    await expect(harness.filesystem.readFile(configPath)).resolves.toBe("hw.ramSize=2048\n");
+    await expect(harness.filesystem.readFile(configPath)).resolves.toBe(
+      "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\n",
+    );
   });
 });

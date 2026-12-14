@@ -315,7 +315,9 @@ describe("AndroidDriver image fit", () => {
       });
       await expect(
         harness.filesystem.readFile(join(copyHome, "simlock.avd", "config.ini")),
-      ).resolves.toBe("hw.ramSize=2048\nsimlock.mark=three\n");
+      ).resolves.toBe(
+        "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\nsimlock.mark=three\n",
+      );
       await expect(harness.filesystem.readFile(join(copyHome, "simlock.ini"))).resolves.toBe(
         `avd.ini.encoding=UTF-8\npath=${join(copyHome, "simlock.avd")}\ntarget=android-34\n`,
       );
@@ -579,7 +581,7 @@ describe("AndroidDriver image fit", () => {
         });
         expect(poweredSaved).toEqual({
           imageTag: "google_apis",
-          sizeBytes: 121,
+          sizeBytes: 161,
           sourceId: "baseline_four",
         });
         await kept(powered);

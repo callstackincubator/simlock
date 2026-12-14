@@ -1444,7 +1444,7 @@ describe("Seeds", () => {
     });
 
     it("refuses a copy of the seed that does not fit in the device root's free space before copying, and copies one that fits exactly", async () => {
-      const seedBytes = 4_112;
+      const seedBytes = 4_152;
       const provisionWith = async (freeBytes: number, failFirstCopies = 0) => {
         const filesystem = new CopyRecordingFilesystem(freeBytes, failFirstCopies);
         const harness = await seedHarness([...makingTheSeed()], { filesystem });
@@ -1605,7 +1605,7 @@ describe("Seeds", () => {
           model: "Pixel 5",
           osVersion: "34",
           settled: false,
-          sizeBytes: 16,
+          sizeBytes: 56,
         },
         { id: "seed_orphan", kind: "seed", model: "unknown", orphan: true, osVersion: "unknown" },
       ]);
