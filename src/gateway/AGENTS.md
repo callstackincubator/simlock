@@ -25,6 +25,7 @@ Leases:
 - In the first minute after a start, a generated lease id the index lacks answers `WORKER_UNREACHABLE` until its worker reports.
 - The lease index is rebuilt from each view's leases. An entry goes only when consecutive snapshots lack it; it is kept across a disconnect and forgotten with the view.
 - A lease the worker answered released or `UNKNOWN_LEASE` is not added back by a later snapshot that still lists it. A worker's `UNKNOWN_LEASE` drops the entry.
+- The gateway counts, per worker, the virtual requests it sent for a boot and has not had answered (ADR 0121). `#countedAsBoot` raises it when the request is sent and lowers it the moment the wait on it ends, however it ends, before any branch of the attempt runs. A request for a warm device or a phone, and one to a worker with no live link, is never counted. It lives in memory and ranks only.
 - A refusal is remembered against the worker's `viewLoadKey`; the worker is asked again once its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`.
 - A worker's failure before its first progress push sends the request on to another worker or the queue. After one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.

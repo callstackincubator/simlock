@@ -16,6 +16,11 @@ Stages:
 - Workers are walked in id order, and the pick is the first one left.
 - A physical request skips every stage with `appliesToPhysical: false`. That leaves it one rank,
   `warm-hit`: with no pickable device nothing is picked, and the request waits.
+- `boots-under-way` (ADR 0121) ranks after `ram-budget`. A boot under way is a device a worker is
+  making or starting that is not ready: the worker's `capacity.global.reserved`, or this gateway's
+  own count of sent and unanswered requests (`unansweredBoots` on a `RoutingView`), whichever is
+  larger; a missing or negative figure is none. The dispatcher counts and puts the count on the
+  view; the stage only reads it, and the count also breaks a tie.
 - `explain` decides nothing: it gives, per view, the reason `select` would pass it over.
 
 Serviceability (`assess`):
