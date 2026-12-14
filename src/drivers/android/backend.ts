@@ -15,6 +15,12 @@ export type AndroidBackend = Pick<
   | "destroySource"
   | "settleSeed"
   | "ensureSeed"
+  | "saveSource"
+  | "leaseEnvironment"
+  | "passthrough"
+  | "screenCapture"
+  | "input"
+  | "deviceTcp"
 >;
 
 /** why: one running backend of the platform driver, in the operator's order. */

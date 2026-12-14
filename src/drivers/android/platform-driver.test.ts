@@ -74,12 +74,18 @@ function rig() {
 describe("the Android platform driver", () => {
   it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
     const { avd, driver, operations, other, phones, screens } = rig();
-    const lifecycle = ["provision", "makeReady", "shutdown", "destroy"] as const;
+    const lifecycle = ["resolveSpec", "provision", "makeReady", "shutdown", "destroy"] as const;
 
     for (const [id, own, estimate] of [
       ["avd", avd, 11],
       ["fake", other, 22],
     ] as const) {
+      await driver.resolveSpec({
+        backend: id,
+        model: "Pixel 8",
+        osVersion: "14",
+        platform: "android",
+      });
       const made = await driver.provision(spec(id));
       const device: VirtualDriverDevice = { ...made, backend: id, physical: false };
       await driver.makeReady(device, { mode: "full", purpose: "prepare" });
@@ -132,6 +138,9 @@ describe("the Android platform driver", () => {
     };
     await expect(driver.shutdown(stranded)).rejects.toBeInstanceOf(BackendNotRunningError);
     await expect(driver.destroy(stranded)).rejects.toMatchObject({ backend: "redroid" });
+    await expect(
+      driver.resolveSpec({ backend: "redroid", model: "Pixel 8", platform: "android" }),
+    ).rejects.toBeInstanceOf(BackendNotRunningError);
     await expect(driver.screenCapture!.open(stranded, SCREEN, signal)).rejects.toBeInstanceOf(
       BackendNotRunningError,
     );
