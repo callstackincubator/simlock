@@ -103,6 +103,13 @@ const doctorFindingSchema = z.discriminatedUnion("kind", [
     remedy: z.string(),
   }),
   z.object({
+    kind: z.literal("tag-names-absent-backend"),
+    key: z.string().max(64),
+    tag: capabilityNameSchema,
+    message: z.string().max(DRIVER_DETAIL_MAX),
+    remedy: z.string().max(DRIVER_DETAIL_MAX),
+  }),
+  z.object({
     kind: z.literal("module-unavailable"),
     module: capabilityNameSchema,
     message: z.string(),

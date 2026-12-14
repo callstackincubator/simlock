@@ -301,6 +301,13 @@ export async function composeWorker(
     ...recordedBackends,
   ]);
   const core = createCore({
+    backendTags: {
+      backendIds: backendDefinitions.map((definition) => definition.id),
+      lists: [
+        { key: "tags", tags: config.tags },
+        { key: "android.virtualTags", tags: config.android.virtualTags },
+      ],
+    },
     backendBytesPerDevice: backendRamFigures(
       backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
       config.android,

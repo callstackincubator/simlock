@@ -24,6 +24,7 @@ import {
 } from "./doctor-types.js";
 import { isDrift, registryDriftFindings } from "./doctor-drift.js";
 import {
+  absentBackendTagFindings,
   driverUnavailableFindings,
   expiredLeaseFindings,
   orphanFindings,
@@ -129,6 +130,7 @@ export class Doctor {
       ...(await this.#collectPrerequisites(prerequisites)),
       ...(await this.#serviceFindings()),
       ...(await this.#warmPoolFindings()),
+      ...this.#backendTagFindings(),
       ...(await this.#optionalModuleFindings()),
     ];
 
@@ -549,6 +551,13 @@ export class Doctor {
    * `prerequisite-missing`. A target short for RAM, the device limit or a failed boot is no
    * finding: those pass with time or with an operator's choice of machine. None with the pool off.
    */
+  #backendTagFindings(): DoctorFinding[] {
+    const { backendTags } = this.options;
+    if (backendTags === undefined) return [];
+    const android = this.options.drivers.find((driver) => driver.platform === "android");
+    return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
+  }
+
   async #warmPoolFindings(): Promise<DoctorFinding[]> {
     const { warmPool } = this.options;
     const { enabled, targets } = this.options.config.warmPool;
