@@ -87,10 +87,51 @@ export class AcquisitionSpecResolver {
     if (request.baseline !== undefined) {
       return this.#resolveBaseline(driver, request.baseline, request);
     }
-    const [first] = this.#candidates(request, options);
+    const candidates = this.#candidates(request, options);
+    if (candidates.length <= 1) {
+      const [only] = candidates;
+      const named = only === undefined ? request : { ...request, backend: only };
+      return this.#resolveOn(driver, named, options, onProgress, requireServed);
+    }
+    return this.#walk(driver, request, candidates, options, onProgress, requireServed);
+  }
+
+  /** why: ADR 0102 §4: each candidate resolves the whole request on its own catalog with downloads off, and the first success takes it; else the first failure a download could fix runs again with the lease's download setting; else the first candidate's error. */
+  async #walk(
+    driver: Driver,
+    request: DeviceRequest,
+    candidates: readonly string[],
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    requireServed: boolean,
+  ): Promise<ResolvedSpec> {
+    const offline = { ...options, allowDownload: false };
+    let firstError: unknown;
+    let installable: { readonly backend: string } | undefined;
+    for (const backend of candidates) {
+      try {
+        return await this.#resolveOn(
+          driver,
+          { ...request, backend },
+          offline,
+          onProgress,
+          requireServed,
+        );
+      } catch (error: unknown) {
+        firstError ??= error;
+        if (
+          error instanceof RuntimeMissingError &&
+          error.downloadable &&
+          error.component !== undefined
+        ) {
+          installable ??= { backend };
+        }
+      }
+    }
+    if (installable === undefined || options.allowDownload !== true) throw firstError;
     return this.#resolveOn(
       driver,
-      first === undefined ? request : { ...request, backend: first },
+      { ...request, backend: installable.backend },
       options,
       onProgress,
       requireServed,
