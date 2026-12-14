@@ -113,6 +113,23 @@ describe("review-ledger.mjs", () => {
     expect(run.stdout).toContain('Classes: {"testing 3":2}.');
   });
 
+  it("posts no local path a finding holds: each is cut to its file name", () => {
+    const finding = {
+      id: "R1",
+      role: "code",
+      class: "testing 3",
+      outcome: "fixed",
+      round: "1",
+      path: "/Users/jane/wt/a.ts:12",
+      evidence: "log C:\\Users\\jane\\lane.log",
+    };
+
+    const run = dryRun([finding]);
+
+    expect(run.stdout).toContain('"path":"a.ts:12","evidence":"log lane.log"');
+    expect(run.stdout).not.toContain("jane");
+  });
+
   it("posts the ledger of a PR that closes no issue, and refuses an issue that is no number", () => {
     const finding = {
       id: "R1",

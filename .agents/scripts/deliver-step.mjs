@@ -63,6 +63,16 @@
 // (`--base`, `--stacked`, or a PR based on a branch other than main) waits in its stack; sent
 // back from the stack's gate, it syncs and gates the stack's top PR.
 //
+// It writes no local path into the PR (delivery rule 12): what it reads from a report, a script or
+// the command line passes local-paths.mjs first, so a path inside a checkout is relative to it and
+// any other is its file name. The findings file a review reports lies outside the checkout and
+// later stages read it, so a copy is kept beside the pending file below, in
+// `deliver-step/<issue>-findings.json` of the git directory every worktree of this clone shares.
+// The State line holds that name, the prompts and the `review-ledger.mjs` line its full path, and
+// the copy is deleted once the PR merged. A State line that still holds a full path, as older
+// versions wrote it, is read the same way, and this run's write cleans it. A findings file that is
+// not on this machine is a `note:`, and no prompt names it.
+//
 // A report counts once per file: the same `--report` file again prints the same answer. The
 // delivery is the one the command names, never the one a report claims: a report of another
 // issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
@@ -83,12 +93,14 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { projectDirs, withoutLocalPaths } from "./local-paths.mjs";
 import { parsed } from "./transcripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -610,7 +622,7 @@ function fixRun(state, env, fixes, next) {
     "fix",
     [
       ...optional("previous", state.partial?.commit ?? state.commit),
-      ...optional("findings", state.findings),
+      ...optional("findings", env.findingsAt(state.findings)),
       ...list("fixes", fixes),
       ...list("resolution-ledger", state.ledger),
     ],
@@ -643,7 +655,7 @@ function reviewer(state, env, round, trigger) {
       ...(later ? optional("previous", state.commit) : []),
       ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
       ...missing(state, env),
-      ...(carries ? optional("findings", state.findings) : []),
+      ...(carries ? optional("findings", env.findingsAt(state.findings)) : []),
       ...(carries ? list("resolution-ledger", state.ledger) : []),
     ],
     summary: `review ${roundName(round)}`,
@@ -675,20 +687,21 @@ function gateLines(state, env) {
   return [`.agents/scripts/stack-sync.sh ${top}`, `.agents/scripts/merge-pr.sh ${top}`];
 }
 
-function ledgerLine(state) {
+function ledgerLine(state, env) {
+  const findings = env.findingsAt(state.findings) ?? "<file>";
   const rounds = state.rounds.map((r) => `--round ${r}`).join(" ");
   const skipped = state.adr
     ? " --skipped code,claims"
     : state.branch?.startsWith("refactor/")
       ? " --skipped spec"
       : "";
-  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${state.findings ?? "<file>"} ${rounds}${skipped}`;
+  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}`;
 }
 
 function finish(state, env, hold) {
   const commands = [
     "tick every Done when line in the PR body",
-    ledgerLine(state),
+    ledgerLine(state, env),
     `gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
@@ -952,6 +965,7 @@ function askedFixRun(state, env, fixes) {
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
 const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
+const isNew = (report, digest, before) => report !== null && digest !== before.last;
 const digestOf = (source) =>
   createHash("sha1")
     .update(source ?? `${Date.now()}:${Math.random()}`)
@@ -962,13 +976,48 @@ const planned = (state, env, restart) =>
   again(state, env, restart) ??
   (PLAN[state.done ?? "start"] ?? noPath)(state, env);
 
+// why: what a State line holds in place of a path: `deliver-step/` is the folder the copy lies in.
+const KEPT = /^deliver-step\/\d+-findings\.json$/;
+const keptName = (issue) => `deliver-step/${issue}-findings.json`;
+// why: stands for the file of the report at hand until the step says whether the state takes it; an
+// incomplete check no lens ran for leaves the earlier file in place.
+const REPORTED = "reported";
+
+// why: the reviewer's report names the file in backticks or with a word after it at times, and its
+// path may hold spaces (report-guard.mjs reads it the same way).
+function onDisk(reported) {
+  const first = /^[`'"]?([^\s`'"]+)/.exec(reported)?.[1] ?? "";
+  return [first, reported].find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
+}
+// why: a check that found nothing may say `n/a` or `not written`, which names no file.
+const namesFile = (reported) => /^\S*(?:\.\w+|[\\/]\S*[\\/]\S*)(?:\s|[`'"]|$)/.test(reported);
+
+// why: the copy is made when the Status is written (`write`), so a step that fails changes nothing;
+// until then `from` is the file it will hold.
+function adopted(holder, name) {
+  const reported = holder?.findings ?? null;
+  if (reported === null || KEPT.test(reported)) return { holder, from: null, lost: null };
+  const from = onDisk(reported);
+  return {
+    holder: { ...holder, findings: from === null ? null : name },
+    from,
+    lost: from === null && namesFile(reported) ? reported : null,
+  };
+}
+
+// why: Git Bash, which runs the printed commands on Windows, takes a backslash as an escape.
+function keptFile(store, name) {
+  const path = join(store, basename(name));
+  return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
 // why: a report is the same one again only when it comes from the same file (an agent's output
 // file, a gate run's output file): two runs that print the same text are two reports.
 export function step(before, input) {
   const { report, source, lenses = null, decisions = [], fixes = [], restart = false, env } = input;
   const start = restart ? restarted(before) : before;
   const digest = report === null ? null : digestOf(source);
-  const fresh = report !== null && digest !== before.last;
+  const fresh = isNew(report, digest, before);
   const state = fresh
     ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
     : { ...start, decisions: [...start.decisions, ...decisions] };
@@ -1085,33 +1134,73 @@ function notesFor(env, pr) {
   ];
 }
 
+// why: the findings file through one step: `state` and `report` with a name in place of a path, `at`
+// the path a prompt gives for a name, and `settled` what the planned state leaves to copy or to miss.
+function findingsOf(stored, report, store) {
+  const kept = keptName(stored.issue);
+  const path = keptFile(store, kept);
+  const old = adopted(stored, kept);
+  const now = adopted(report, REPORTED);
+  const there = old.from !== null || existsSync(path);
+  return {
+    state: old.holder,
+    report: now.holder,
+    at: (name) => (name === REPORTED || (name !== null && there) ? path : null),
+    settled(state) {
+      if (state.findings === REPORTED)
+        return {
+          state: { ...state, findings: kept },
+          copy: { from: now.from, to: path },
+          lost: null,
+        };
+      const holds = state.findings !== null;
+      const copy = holds && old.from !== null ? { from: old.from, to: path } : null;
+      const missing = holds && !there ? state.findings : null;
+      return { state, copy, lost: now.lost ?? old.lost ?? missing };
+    },
+  };
+}
+
 // why: everything between the reading and the writing: the Status text, the report file's text
 // and the two scripts' output in, the answer's lines and the new Status text out.
 export function answerTo(input) {
-  const { report, lenses } = reportOf(input.raw ?? null);
-  const before = stateFrom(input, report);
-  owned(before, report);
-  const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
-  readable(report?.pr ?? before.pr, env.shas);
-  const asked = {
-    decisions: input.decisions ?? [],
-    fixes: input.fixes ?? [],
-    restart: input.restart ?? false,
-  };
-  const { state, answer } = step(stacking(before, env), {
-    report,
-    source: input.source ?? null,
+  const { report: reported, lenses } = reportOf(input.raw ?? null);
+  const stored = stateFrom(input, reported);
+  owned(stored, reported);
+  const { source = null, decisions = [], fixes = [], restart = false } = input;
+  const fresh = isNew(reported, digestOf(source), stored);
+  const findings = findingsOf(stored, fresh ? reported : null, input.store);
+  const clean = (value) => withoutLocalPaths(value, input.projects ?? projectDirs());
+  const triage = parseTriage(clean(input.triage ?? ""));
+  const env = { shas: parseShas(input.shas ?? ""), triage, findingsAt: findings.at };
+  readable(reported?.pr ?? stored.pr, env.shas);
+  const { state: after, answer } = step(stacking(clean(findings.state), env), {
+    report: clean(findings.report),
+    source,
     lenses,
-    ...asked,
+    decisions: clean(decisions),
+    fixes: clean(fixes),
+    restart,
     env,
   });
+  const { state, copy, lost } = findings.settled(after);
+  const merged = answer.type === "done";
   return {
     pr: state.pr,
     issue: state.issue,
-    lines: [...notesFor(env, state.pr), ...render(answer)],
+    lines: [...lostNote(merged ? null : lost), ...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
+    copy,
+    merged,
   };
 }
+
+const lostNote = (lost) =>
+  lost === null
+    ? []
+    : [
+        `note: no findings file at ${lost}; where a command says <file>, write one from the Ledger lines (REVIEW.md, "Measurement")`,
+      ];
 
 function readable(pr, shas) {
   if (pr !== null && [shas.base, shas.head].includes("unknown"))
@@ -1168,9 +1257,9 @@ const fromFile = (name) => {
 // why: before an issue has a PR its state has no Status to live in; this checkout keeps it.
 function pendingFile(issue) {
   const dir = option("--state-dir");
-  if (dir !== null) return join(dir, `${issue}.md`);
+  if (dir !== null) return resolve(dir, `${issue}.md`);
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
-  return join(common.trim(), "deliver-step", `${issue}.md`);
+  return resolve(common.trim(), "deliver-step", `${issue}.md`);
 }
 
 // why: a section that is not there is a PR no step has run on; any other failure is no answer.
@@ -1234,6 +1323,7 @@ function rerunJobs(triage) {
 // before; a park keeps it, so a restart still knows the delivery's flags.
 function write(out) {
   const pending = pendingFile(out.issue);
+  keepFindings(out);
   if (out.pr === null) {
     mkdirSync(dirname(pending), { recursive: true });
     return writeFileSync(pending, `${out.status}\n`);
@@ -1242,6 +1332,17 @@ function write(out) {
   if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
   else writeStatus(out.pr, out.status);
   rmSync(pending, { force: true });
+  if (out.merged) rmSync(findingsFile(out.issue), { force: true });
+}
+
+const findingsFile = (issue) => pendingFile(issue).replace(/\.md$/, "-findings.json");
+
+// why: read whole before it is written, since a later report may name the copy itself.
+function keepFindings({ copy }) {
+  if (copy === null) return;
+  const text = readFileSync(copy.from);
+  mkdirSync(dirname(copy.to), { recursive: true });
+  writeFileSync(copy.to, text);
 }
 
 function writeStatus(pr, text) {
@@ -1272,7 +1373,8 @@ function main() {
   let out;
   try {
     inputs = read(argv[0], raw);
-    out = answerTo({ n: argv[0], raw, source, ...inputs, ...asked });
+    const store = dirname(pendingFile(argv[0]));
+    out = answerTo({ n: argv[0], raw, source, store, ...inputs, ...asked });
   } catch (error) {
     fail(
       `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,

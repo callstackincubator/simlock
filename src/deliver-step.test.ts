@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +15,16 @@ const BASE = "b".repeat(40);
 const sha = (n: number) => String(n).repeat(40);
 const SHAS = (head: string, mergeable = "true", baseRef = "main", stack = "") =>
   `base ${BASE}\nmerge-base ${BASE}\nhead ${head}\nbase-ref ${baseRef}\nmergeable ${mergeable}\ndraft true\nci pending for ${head}\n${stack}`;
+
+const PATHS = mkdtempSync(join(tmpdir(), "deliver-step-findings-"));
+// why: the file a reviewer's report names, and the two copies the script keeps of such a file: the
+// folder's own name is what it stores, the path is what it prints.
+const REPORTED = join(PATHS, "findings.json");
+const STORE = join(PATHS, "deliver-step");
+const KEPT = join(STORE, "7-findings.json").replaceAll("\\", "/");
+mkdirSync(STORE);
+for (const file of [REPORTED, join(STORE, "7-findings.json"), join(STORE, "5-findings.json")])
+  writeFileSync(file, '{"findings":[]}');
 
 interface Given {
   readonly report?: string;
@@ -79,6 +89,8 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
       status,
       raw: raw ?? null,
       source: `/out/${files}.output`,
+      store: STORE,
+      projects: [],
       shas: given.shas ?? SHAS(head, mergeable, baseRef, stack),
       triage,
       ...asked,
@@ -106,6 +118,7 @@ interface Review {
   readonly rerun?: string;
   readonly assessment?: string;
   readonly needs?: string;
+  readonly findings?: string;
 }
 const review = (round: string, commit: string, r: Review = {}) =>
   [
@@ -117,7 +130,7 @@ const review = (round: string, commit: string, r: Review = {}) =>
     `Spec needs: ${r.needs ?? "none"}`,
     `Rerun: ${r.rerun ?? "none"}`,
     "Why: the fix needs a check",
-    "Findings file: /tmp/review-9/findings.json",
+    `Findings file: ${r.findings ?? REPORTED}`,
   ].join("\n");
 const R1_FIX = "R1 code: src/x.ts:12 the lease is freed twice [testing 2] behavior";
 const hardware = (result: string, rest = "Lines: 3 pass\nEvidence: none") =>
@@ -169,6 +182,7 @@ function command(branch = "task/7", pr = "9", opened = false) {
     },
     status: () => read(join(dir, "status.md")) ?? "",
     pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
+    kept: join(dir, "pending", "7-findings.json"),
   };
 }
 
@@ -250,7 +264,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         `merge-base: ${BASE}`,
         `head: ${sha(1)}`,
         `previous: ${sha(1)}`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "fixes:",
         `  ${R1_FIX}`,
         "resolution-ledger:",
@@ -271,7 +285,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         `merge-base: ${BASE}`,
         `head: ${sha(2)}`,
         `previous: ${sha(1)}`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "resolution-ledger:",
         "  R1 code, probe fails, open",
       ].join("\n"),
@@ -427,7 +441,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         .split("\n")
         .slice(2),
     ).toEqual([
-      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --skipped code,claims`,
+      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${KEPT.replace("/7-", "/5-")} --round 1:${sha(1)} --skipped code,claims`,
       "3. gh pr ready 8",
       "4. the PR waits in its feature's stack: no gate",
     ]);
@@ -483,7 +497,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.answer({ report: review("1", sha(1)), triage })).toContain(
       "mode: fix\n" +
         `base-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
-        "findings: /tmp/review-9/findings.json\nfixes:\n  ci: src/a.test.ts > frees (CI run 5)",
+        `findings: ${KEPT}\nfixes:\n  ci: src/a.test.ts > frees (CI run 5)`,
     );
   });
 
@@ -693,7 +707,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     (round) => {
       const carried = [
         `missing: incomplete — the claims lens left src/a.ts unread`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "resolution-ledger:",
         "  R1 code, probe fails, open",
       ];
@@ -833,7 +847,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       const fix = d.answer({ restart: true, fixes: [R1_FIX], head: sha(2) });
 
       expect(fix).toContain(`previous: ${sha(2)}`);
-      expect(fix).toContain("findings: /tmp/review-9/findings.json");
+      expect(fix).toContain(`findings: ${KEPT}`);
       expect(fix).toContain("resolution-ledger:\n  R1 code, probe fails, open");
       const check = d.answer({ report: FIX, head: sha(3) });
       expect(check).toContain(`\nround: ${round}\n`);
@@ -871,7 +885,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       [
         "finish:",
         "1. tick every Done when line in the PR body",
-        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
+        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings ${KEPT} --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
         "3. gh pr ready 9",
         "4. .agents/scripts/merge-pr.sh 9",
       ].join("\n"),
@@ -943,7 +957,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.answer({ report: hardware("fail", evidence) })).toContain(
       `mode: hardware-fix\nbase-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
         "fixes:\n  boots once: expected 1 to be 2\n" +
-        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+        "  load: e2e/slow-a.test.ts, 4 min, log l.log, load 2.1 on 12 cores before the run",
     );
     expect(d.answer({ report: fixed, head: sha(2) })).toContain(
       'lines: 3\nattempt: 2\nknown:\n  e2e/slow-b.test.ts "x" at bbb #12',
@@ -1044,7 +1058,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       expect(out).toContain("mode: hardware-fix");
       expect(out.split("fixes:\n")[1]?.split("\n")).toEqual([
         ...sent.map((l) => `  ${l}`),
-        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+        "  load: e2e/slow-a.test.ts, 4 min, log l.log, load 2.1 on 12 cores before the run",
       ]);
       expect(laneOf(c)).toMatchObject({ runs: 1, fails: 1, ok: false });
     },
@@ -1260,6 +1274,100 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
     expect(c.pending(7)).toBeNull();
     expect(c.status()).toContain('"stacked":true');
+  });
+
+  it("as a command, writes no local path into the Status: one inside the checkout is relative to it, any other is cut to its file name", () => {
+    const c = command();
+    const checkout = join(SCRIPTS, "..", "..");
+    const log = join(homedir(), "logs", "lane.log");
+    const fix = `R1 code: ${join(checkout, "src", "x.ts")}:12 leaks, see ${log}`;
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
+    c.run("7", "--report", c.file("r1.txt", review("1", sha(1), { fix, rerun: "fix-check" })));
+
+    const status = c.status().split("\n");
+    expect(status.slice(0, 4)).toEqual([
+      "Implement: audit done  Review: round 1 at 1111111, 1 fixes open  Hardware: lines 3 not run  Gate: not run",
+      "Next: implement fix, then fix-check",
+      "Fix:",
+      `- R1 code: ${join("src", "x.ts")}:12 leaks, see lane.log`,
+    ]);
+    expect(c.status()).toContain('"findings":"deliver-step/7-findings.json"');
+
+    c.run("7", "--report", c.file("fix.txt", FIX));
+    c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
+    const lane = hardware(
+      "fail",
+      `Lines: 3 fail\nEvidence: unsorted boots: no C:\\Users\\jane\\AppData\\out.png`,
+    ).replace("/tmp/l.log", log);
+    c.run("7", "--report", c.file("hw.txt", lane));
+    expect(readState(c.status()).hw).toMatchObject({
+      ran: "e2e/slow-a.test.ts, 4 min, log lane.log, load 2.1 on 12 cores before the run",
+      evidence: ["unsorted boots: no out.png"],
+    });
+
+    const refused = `not merged: CI not green, log ${log}`;
+    c.run("7", "--decision", `keep ${log}`, "--report", c.file("gate.txt", refused));
+    c.run("7", "--report", c.file("gate2.txt", refused.replace("CI not green", "held")));
+    expect(c.status()).toContain("\nNext: parked: not merged: held, log lane.log\n");
+    expect(c.status()).not.toContain(homedir());
+  });
+
+  it("as a command, keeps a copy of the reported findings file and names it in the prompts after the report's own is gone, until the PR merges", () => {
+    const c = command();
+    const reported = c.file("findings.json", '{"findings":[{"id":"R1"}]}');
+    const fixed = { fix: R1_FIX, rerun: "fix-check", findings: `\`${reported}\`` };
+    const prompted = `findings: ${c.kept.replaceAll("\\", "/")}`;
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", AUDIT));
+
+    expect(c.run("7", "--report", c.file("r1.txt", review("1", sha(1), fixed))).stdout).toContain(
+      prompted,
+    );
+    rmSync(reported);
+    expect(c.run("7").stdout).toContain(prompted);
+    expect(readFileSync(c.kept, "utf8")).toBe('{"findings":[{"id":"R1"}]}');
+    expect(c.run("7", "--report", c.file("fix.txt", FIX)).stdout).toContain(prompted);
+    const cut = review("fix-check", sha(1), {
+      assessment: "incomplete — no lens",
+      findings: REPORTED,
+    });
+    c.run("7", "--report", c.file("cut.txt", transcript(cut, 0)));
+    expect(readFileSync(c.kept, "utf8")).toBe('{"findings":[{"id":"R1"}]}');
+    const later = review("fix-check", sha(1), { findings: c.kept });
+    expect(c.run("7", "--report", c.file("fc.txt", later)).stdout).toContain(
+      `--findings ${c.kept.replaceAll("\\", "/")} --round 1:`,
+    );
+    expect(existsSync(c.kept)).toBe(true);
+
+    expect(c.run("7", "--report", c.file("gate.txt", "merged #9")).stdout).toBe("done: merged #9");
+    expect(existsSync(c.kept)).toBe(false);
+  });
+
+  it("as a command, reads a Status written with absolute paths, keeps its findings file, and writes the line back with none", () => {
+    const c = command();
+    const reported = c.file("findings-old.json", '{"findings":[]}');
+    const old = (findings: string) => {
+      const state = { v: 1, issue: 7, branch: "task/7", pr: 9, done: "review", mode: "audit" };
+      const review = { audited: true, round: "1", commit: sha(1), rerun: "fix-check", findings };
+      c.seedStatus(
+        `Next: x\nFix:\n- R1 code: /Users/jane/wt/a.ts:3 leaks\nLedger:\n- R1, log /tmp/a/b.log\nState: ${JSON.stringify({ ...state, ...review })}\n`,
+      );
+    };
+
+    old(reported);
+    expect(c.run("7").stdout).toContain(`findings: ${c.kept.replaceAll("\\", "/")}\nfixes:\n`);
+    expect(c.status()).toContain(
+      "\nFix:\n- R1 code: a.ts:3 leaks\nLedger:\n- R1, log b.log\nState: ",
+    );
+    expect(readState(c.status()).findings).toBe("deliver-step/7-findings.json");
+
+    rmSync(c.kept);
+    old(join(PATHS, "gone", "findings.json"));
+    const gone = c.run("7");
+    expect(gone.stdout).toMatch(/^note: no findings file at .*gone/);
+    expect(gone.stdout).not.toContain("\nfindings: ");
+    expect(readState(c.status()).findings).toBeNull();
   });
 
   it("as a command, refuses another issue's report on a delivery with no state yet, and writes nothing", () => {

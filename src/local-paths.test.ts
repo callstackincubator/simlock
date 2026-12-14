@@ -1,0 +1,58 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// @ts-expect-error why: a plain script with no types
+import { withoutLocalPaths } from "../.agents/scripts/local-paths.mjs";
+
+// why: the rewriter is pure and has many path forms; the scripts' own tests prove that each of them
+// uses it.
+describe("local-paths.mjs", () => {
+  const PROJECTS = [
+    "/Users/jane/simlock",
+    "/Users/jane/simlock/.claude/worktrees/bug-7",
+    "/private/tmp/wt/one",
+    "D:/dev/simlock",
+  ];
+
+  it.each([
+    ["in the checkout", "at /Users/jane/simlock/src/a.ts:12.", "at src/a.ts:12."],
+    ["in a worktree inside it", "/Users/jane/simlock/.claude/worktrees/bug-7/src/a.ts", "src/a.ts"],
+    ["in a removed worktree", "/Users/jane/simlock/.claude/worktrees/bug-8/src/a.ts", "src/a.ts"],
+    ["in a removed review worktree", "/var/folders/a/b/T/wt-0123abcde.Ab12Cd/src/a.ts", "src/a.ts"],
+    ["in a worktree, without /private", "(/tmp/wt/one/src/a.ts)", "(src/a.ts)"],
+    ["the checkout itself", "cd /Users/jane/simlock && x", "cd . && x"],
+    ["in a Windows checkout, either slash", "D:\\dev\\simlock\\src\\a.ts", "src\\a.ts"],
+    ["in a Windows checkout, from Git Bash", "/d/dev/simlock/src/a.ts", "src/a.ts"],
+    ["beside the checkout", "/Users/jane/simlock-2/src/a.ts", "a.ts"],
+    ["under a home folder", "log:/home/jane/x/lane.log, then", "log:lane.log, then"],
+    ["a home folder itself", "in /Users/jane/ or /home/jane", "in ~/ or ~"],
+    ["under a temporary folder", "`/private/tmp/a-501/x/f.json`", "`f.json`"],
+    ["a file address", "file:///Users/jane/a.png", "a.png"],
+    ["a Windows home with a space", "C:\\Users\\Jane Doe\\x\\a.log", "a.log"],
+    ["a Windows path inside JSON", '"C:\\\\Users\\\\jane\\\\a.log"', '"a.log"'],
+    ["a Windows home itself", "C:\\Users\\jane", "~"],
+    ["Git Bash's form", "/c/Users/jane/a.log", "a.log"],
+    ["a network share", "\\\\box\\share\\jane\\a.log", "a.log"],
+    ["a folder named after a path", "/tmp/claude-501/-Users-jane-simlock", "<folder>"],
+    ["this machine's home, after a flag", `-I${join(homedir(), "lib", "a.h")}`, "-Ia.h"],
+  ])("rewrites a path %s", (_name, text, expected) => {
+    expect(withoutLocalPaths(text, PROJECTS)).toBe(expected);
+  });
+
+  it("leaves what names no machine's folder, and rewrites every text in an object", () => {
+    const kept = [
+      "src/tmp/a.ts ./tmp/a ~/.simlock/config.json /v1/leases/home/x https://a.b/Users/jane/x",
+      "/Users/<user>/x /home/{name}/x /Users/…/x C:\\... <dir>/tmp/x /data/local/tmp/x",
+      "/usr/bin/xcrun /dev/null C:\\Windows\\System32 C:\\Program Files\\nodejs",
+      "/home/runner/work/a.ts /\\d+\\s/ a:b R1: x",
+    ];
+    for (const text of kept) expect(withoutLocalPaths(text, PROJECTS)).toBe(text);
+    expect(withoutLocalPaths({ a: ["/tmp/a/b"], n: 1, o: { z: null } }, [])).toEqual({
+      a: ["b"],
+      n: 1,
+      o: { z: null },
+    });
+  });
+});
