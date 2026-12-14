@@ -1,5 +1,7 @@
 import type { Clock } from "../../ports/clock/index.js";
+import { BootTimeoutError } from "../../driver-api/index.js";
 import type { Graphics } from "./avd-config.js";
+import { EmulatorExitedError } from "./emulator-failures.js";
 import type { AndroidHostGpuTable, HostGpuRow } from "./source-data.js";
 
 /** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
@@ -21,7 +23,7 @@ const TRANSLATOR_PREFIX = "Android Emulator OpenGL ES Translator (";
 const ADAPTER_WATCH_LIMIT_MS = 30_000;
 
 /** why: I3: what a make says after the boot of a seed under the host GPU exits or runs out of time, since the emulator's own error rarely names the GPU. */
-export const HOST_GPU_HINT = "If the host GPU is the cause, set android.emulator.gpu to auto.";
+const HOST_GPU_HINT = "If the host GPU is the cause, set android.emulator.gpu to auto.";
 
 /** why: ADR 0120 §5: the watch never outlasts the boot's own time limit. */
 export function adapterWatchLimit(bootTimeoutMs: number): number {
@@ -114,7 +116,6 @@ export class HostGpu {
     return this.#options.configured.headless;
   }
 
-  /** why: I3: only a worker on `host-if-usable` names `android.emulator.gpu` in the error of a seed boot; an operator's own `host` gets none. */
   get ifUsable(): boolean {
     return this.#options.configured.gpu.trim() === HOST_IF_USABLE;
   }
@@ -143,6 +144,14 @@ export class HostGpu {
       configured.headless,
     );
     return answer?.usable === false ? answer : undefined;
+  }
+
+  /** why: I3: a seed boot under the host GPU of a worker on `host-if-usable` that exits or runs out of time says, after its own error, which setting turns the GPU off; the error keeps its type and cause, so a caller that tests for either still does. An operator's own `host` gets no such sentence. */
+  nameSetting(error: unknown, graphics: Graphics): void {
+    if (!this.ifUsable || graphics.gpu !== "host") return;
+    if (error instanceof BootTimeoutError || error instanceof EmulatorExitedError) {
+      error.message = `${error.message}\n${HOST_GPU_HINT}`;
+    }
   }
 
   /** why: what an AVD with no record starts under: the wanted graphics, with no answer yet the configured window and `auto`. */

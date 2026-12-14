@@ -38,8 +38,7 @@ import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
-import { EmulatorExitedError } from "./emulator-failures.js";
-import { HOST_GPU_HINT, HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
+import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
@@ -100,13 +99,6 @@ function savedKindOf(config: string):
     osVersion,
     packageName: systemImagePackage(osVersion, imageTag, abi),
   };
-}
-
-/** why: I3: a seed boot under the host GPU that exits or runs out of time says, after its own error, which setting turns the GPU off; the error keeps its type and cause, so a caller that tests for either still does. */
-function nameHostGpuSetting(error: unknown): void {
-  if (error instanceof BootTimeoutError || error instanceof EmulatorExitedError) {
-    error.message = `${error.message}\n${HOST_GPU_HINT}`;
-  }
 }
 
 /** why: ADR 0120 §5: what a make does around its first boot: `trial` has the boot watched for the adapter its log names, `ready` runs once that boot is ready. */
@@ -1018,9 +1010,9 @@ export class Seeds {
   /**
    * why: A seed is the source every Android device of one kind is copied from: made once, booted
    * twice (the second boot starts from a disk that was powered off cleanly), saved as one boot
-   * snapshot, and never booted again (ADR 0061 §1). A first boot that is the host GPU trial and
-   * fails makes the seed again under `auto`, which boots twice more (ADR 0120 §5). Its row is written `making` before any
-   * folder exists, so a crash leaves a row that names the folder to clean.
+   * snapshot, and never booted again (ADR 0061 §1). A host GPU trial that refuses makes the seed
+   * again under `auto` (ADR 0120 §5). Its row is written `making` before any folder exists, so a
+   * crash leaves a row that names the folder to clean.
    */
   async #makeSeed(request: SeedMakeRequest): Promise<SeedRecord> {
     const wanted = await this.#hostGpu.wanted();
@@ -1127,17 +1119,13 @@ export class Seeds {
       return { configHash, folder, sourceId };
     } catch (error: unknown) {
       if (await this.#removeAfterFailure(folder)) this.#sources.remove(sourceId);
-      throw this.#failureOf(error, signal, graphics);
+      // why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short.
+      if (signal.aborted) throw signal.reason;
+      this.#hostGpu.nameSetting(error, graphics);
+      throw error;
     } finally {
       this.#making.delete(sourceId);
     }
-  }
-
-  /** why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short; any other failure under a worker's `host-if-usable` that boots under the host GPU names the setting that turns it off (I3). */
-  #failureOf(error: unknown, signal: AbortSignal, graphics: Graphics): unknown {
-    if (signal.aborted) return signal.reason;
-    if (graphics.gpu === "host" && this.#hostGpu.ifUsable) nameHostGpuSetting(error);
-    return error;
   }
 
   /** why: a command that runs before the make's own cleanup ends with the signal's reason when the signal aborted while it ran, as every later step of the make does. */
