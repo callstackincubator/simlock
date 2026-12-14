@@ -1,12 +1,16 @@
 import { BackendRejectedError } from "../../../driver-api/index.js";
-import type { ProcessResult, ProcessRunner } from "../../../ports/process/index.js";
+import {
+  ProcessSpawnError,
+  type ProcessResult,
+  type ProcessRunner,
+} from "../../../ports/process/index.js";
 
 /** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe. */
 const ENGINE_DOWN =
   /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?/i;
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
-type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "start" | "stop";
+type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "run" | "start" | "stop";
 
 const DOCKER_TIMEOUT_MS: Readonly<Record<DockerVerb, number>> = {
   create: 30_000,
@@ -15,6 +19,8 @@ const DOCKER_TIMEOUT_MS: Readonly<Record<DockerVerb, number>> = {
   inspect: 30_000,
   ps: 30_000,
   rm: 30_000,
+  // why: I13: the binder check pulls `alpine:3.20` before it runs, so it is bounded at 120 s, the pull included.
+  run: 120_000,
   start: 30_000,
   stop: 15_000,
 };
@@ -114,4 +120,31 @@ export function parseContainerRows(stdout: string): readonly ContainerRow[] {
       port: Number(port),
       state,
     }));
+}
+
+/** why: ADR 0102 §7: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
+export async function verifyEngine(docker: Docker): Promise<void> {
+  let info;
+  try {
+    info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
+  } catch (error: unknown) {
+    if (error instanceof ProcessSpawnError) {
+      throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
+    }
+    throw error;
+  }
+  const firstLine = info.stderr.trim().split("\n")[0] ?? "";
+  if (info.code !== 0) {
+    throw new BackendRejectedError(
+      firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
+      firstLine,
+    );
+  }
+  const osType = info.stdout.trim().split(" ")[0] ?? "";
+  if (osType !== "linux") {
+    throw new BackendRejectedError(
+      "engine-not-linux",
+      `the Docker engine runs ${osType}, not Linux`,
+    );
+  }
 }

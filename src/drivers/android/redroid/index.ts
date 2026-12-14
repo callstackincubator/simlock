@@ -15,13 +15,13 @@ import {
 } from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
-import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
+import type { ProcessRunner } from "../../../ports/process/index.js";
 import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import type { RedroidDriverData } from "./device-data.js";
 import { createRedroidComponents } from "./components.js";
-import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
+import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 
 export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
@@ -121,33 +121,6 @@ export const REDROID_SAVE_REFUSAL =
 
 function unbuilt(verb: string): never {
   throw new Error(`The Redroid backend does not answer ${verb} yet`);
-}
-
-/** why: ADR 0102 §7: the backend runs only while the engine answers as Linux; each way it does not is a reason the operator can act on. */
-async function verifyEngine(docker: Docker): Promise<void> {
-  let info;
-  try {
-    info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
-  } catch (error: unknown) {
-    if (error instanceof ProcessSpawnError) {
-      throw new BackendRejectedError("docker-missing", "docker was not found on the PATH");
-    }
-    throw error;
-  }
-  const firstLine = info.stderr.trim().split("\n")[0] ?? "";
-  if (info.code !== 0) {
-    throw new BackendRejectedError(
-      firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
-      firstLine,
-    );
-  }
-  const osType = info.stdout.trim().split(" ")[0] ?? "";
-  if (osType !== "linux") {
-    throw new BackendRejectedError(
-      "engine-not-linux",
-      `the Docker engine runs ${osType}, not Linux`,
-    );
-  }
 }
 
 export async function startRedroidBackend(options: RedroidBackendOptions): Promise<AndroidBackend> {

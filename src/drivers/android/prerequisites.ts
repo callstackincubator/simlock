@@ -1,6 +1,7 @@
 import type { MissingPrerequisite, PrerequisiteCheck } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
+import { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./redroid/index.js";
 import { adbPath, emulatorHelpLists, emulatorPath, locateSdk, sdkToolBin } from "./sdk-paths.js";
 
 const SDKMANAGER_TIMEOUT_MS = 30_000;
@@ -22,11 +23,16 @@ interface AndroidPrerequisitesOptions {
   /** why: the SDK's file names depend on the host (`adb.exe` on Windows); injected so either can be tested anywhere. */
   readonly platform?: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
+  /** why: I13: given only when the worker lists `redroid`; its findings join the platform's one check, so a platform that is not running says "restart" once. */
+  readonly redroid?: RedroidPrerequisitesOptions;
 }
 
 export function androidPrerequisites(options: AndroidPrerequisitesOptions): PrerequisiteCheck {
   return {
-    check: () => missingAndroidPrerequisites(options),
+    check: async () => [
+      ...(await missingAndroidPrerequisites(options)),
+      ...(options.redroid === undefined ? [] : await missingRedroidPrerequisites(options.redroid)),
+    ],
     platform: "android",
   };
 }
