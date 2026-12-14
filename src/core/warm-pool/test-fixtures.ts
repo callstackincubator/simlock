@@ -322,7 +322,11 @@ export function harness(
         };
       },
     },
-    catalog: { listCatalog: options.catalog ?? (async () => []), virtualDevices: () => true },
+    catalog: {
+      backends: () => [],
+      listCatalog: options.catalog ?? (async () => []),
+      virtualDevices: () => true,
+    },
     claims: {
       claim: (id) => claims.claim(id),
       isClaimed: (id) => claims.isClaimed(id),

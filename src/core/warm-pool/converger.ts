@@ -80,7 +80,7 @@ export interface WarmPoolOptions {
   readonly hasDriver: (platform: Platform) => boolean;
   readonly idle: { readonly shutdownAfterMs: number };
   /** why: the pool reads the catalog of a platform with a learned kind, to forget a kind whose model or runtime is gone. */
-  readonly catalog: Pick<DriverCatalog, "listCatalog" | "virtualDevices">;
+  readonly catalog: Pick<DriverCatalog, "backends" | "listCatalog" | "virtualDevices">;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "shutdown">;
   readonly logger?: Logger;
   /** why: ADR 0068 §3: the pool starts nothing at `warming-paused` and sheds one idle device per reading. */
@@ -229,6 +229,7 @@ export class WarmPool {
         );
         if (device === undefined) return;
         this.#holdRefill();
+        if (!this.#onFirstBackend(device.spec)) return;
         this.#recording("learn a lease", () =>
           this.#learned.learn(
             device.spec,
@@ -246,6 +247,13 @@ export class WarmPool {
         ),
       );
     }
+  }
+
+  /** why: ADR 0102 §4: a plain lease and a pool target resolve on the platform's first running backend, so a kind made on another one (by `requires`) is no demand the pool can fill. */
+  #onFirstBackend(spec: VirtualSpec): boolean {
+    return (
+      spec.backend === undefined || spec.backend === this.options.catalog.backends(spec.platform)[0]
+    );
   }
 
   /** why: a grant of a simulator or emulator starts the wait before the pool refills; the timer's pass is the one that fills, as no other event need come. */

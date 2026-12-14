@@ -41,7 +41,7 @@ The plan (`evaluate`), in this order: pool off → over budget → the queue →
 
 Learned kinds:
 
-- A kind is learned on `lease.granted`, never for a physical device and never with the pool off. A plain kind is learned on its first lease.
+- A kind is learned on `lease.granted`, never for a physical device and never with the pool off, and on a platform of several backends only for a grant on its first running one (ADR 0102 §4). A plain kind is learned on its first lease.
 - A baseline kind is one row per baseline name, learned once its grants in the window reach `warmPool.baselineLearnAfter`. The mark is stored and never worked out again. Until then the row counts but is not planned, not in `figures()` or `targeted()`, and not matched by `forgetKinds`. Each pass warms it as the baseline's newest version.
 - `start()` closes the lease rows whose lease the registry no longer holds.
 - The catalog check forgets a kind whose model, OS, image tag, iOS mode (`ios.modes`) or driver is gone, or whose baseline is removed or stale. `LEARNED_FAILURES_LIMIT` (`converger.ts`) failed boots in a row forget it too.
