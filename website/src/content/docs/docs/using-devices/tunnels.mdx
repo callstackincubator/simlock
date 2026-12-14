@@ -57,7 +57,7 @@ While a tunnel is open, its port on the worker can be reached by others on that 
 
 A simulator has no network of its own: an app in it listens on the worker's loopback and reaches the worker's ports.
 
-- `reverse 8081` makes the worker itself listen on port 8081, on `127.0.0.1` and `::1`. So two leases on one worker cannot reverse the same port, and a port anything on the worker already listens on is refused with `TUNNEL_PORT_IN_USE`.
+- `reverse 8081` makes the worker itself listen on port 8081, on `127.0.0.1` and `::1`. So two leases on one worker cannot reverse the same port, and a port anything on the worker already listens on is refused with `TUNNEL_PORT_IN_USE`. On a worker that sandboxes its simulators, `reverse` works only for the ports in `ios.sandbox.reversePorts`; any other port is refused with `TUNNEL_PORT_NOT_ALLOWED`, and the port opens to your own simulator only.
 - `forward 9100` reaches port 9100 only when a process of your own lease's simulator listens there. A port another simulator's app, the worker's own tools or nothing listens on is closed, and `simlock tunnel` prints the reason on stderr.
 
 ## Drive a remote emulator with your own adb
@@ -98,6 +98,7 @@ A simulator has no network of its own: an app in it listens on the worker's loop
 | --- | --- | --- | --- |
 | `TUNNEL_UNAVAILABLE` | 1 | Tunnels are off on the worker or gateway. | Ask the operator to turn on `capabilities.tunnel.enabled`. |
 | `TUNNEL_PORT_IN_USE` | 1 | Something already uses that device port: another tunnel, your own `adb reverse` rule, or, on an iOS simulator, any process on the worker. | Pick another port, or remove the rule. |
+| `TUNNEL_PORT_NOT_ALLOWED` | 1 | The worker sandboxes its iOS simulators and does not open that port. | Use a port the worker lists, or ask its operator to add yours to `ios.sandbox.reversePorts`. |
 | `TUNNEL_CALLER_PORT_IN_USE` | 1 | The port on your machine is taken. | Pick another caller port, such as `forward 9100:9200`. |
 | `TUNNEL_BAD_PORT` | 1 | A device port below 1024. | Use 1024 or higher. |
 | `TUNNEL_LIMIT` | 1 | The lease already has 8 tunnels. | Close one. |

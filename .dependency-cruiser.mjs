@@ -23,23 +23,22 @@ const components = findComponents("src")
   .filter((dir) => dir !== "src")
   .flatMap((dir) => [dir, `dist${dir.slice("src".length)}`]);
 
-// why: the console imports the contract's `isNewerVersion` as a value; the index also exports the
-// zod schemas, which would put zod's `eval` in the bundle and break its Content-Security-Policy.
-// Maintainer-authorized 2026-10-22 (#825 Decisions, "Console import of the newer rule"): this one file only.
-// `inbox.ts` is the same case (ADR 0044 §3, #915): the rules the daemon and the console share, with no runtime import.
-const entryFiles = (component) =>
-  component === "src/contract"
-    ? "index|testing|definition|version-order|inbox"
-    : "index|testing|definition";
+const entryFiles = "index|testing|definition";
 
+// why: a child component's own index and testing file are as open to a file outside its parent as the parent's entries are, so a family index (`contract/operations`) is entered directly (ADR 0018 §3); nothing else of the child or the parent is.
 const pastIndex = components.map((component) => ({
   name: "past-index",
-  comment: `${component} is entered through its index`,
+  comment: `${component} is entered through its index, or through a child component's index`,
   severity: "error",
   from: { pathNot: `^${escape(component)}/` },
   to: {
     path: `^${escape(component)}/`,
-    pathNot: `^${escape(component)}/(${entryFiles(component)})\\.(ts|js)$`,
+    pathNot: [
+      `^${escape(component)}/(${entryFiles})\\.(ts|js)$`,
+      ...components
+        .filter((child) => child.startsWith(`${component}/`))
+        .map((child) => `^${escape(child)}/(index|testing)\\.(ts|js)$`),
+    ],
   },
 }));
 
@@ -63,8 +62,10 @@ export default {
       to: {
         couldNotResolve: true,
         path: "(^|/)dist/",
-        // why: a component index sits one directory under dist/, and a ports family's two; one regex for both is refused as unsafe.
-        pathNot: ["(^|/)dist/[^/]+/index\\.js$", "(^|/)dist/ports/[^/]+/index\\.js$"],
+        // why: one pathNot per built component, at any depth; one nested regex for all of them is refused as unsafe.
+        pathNot: components
+          .filter((component) => component.startsWith("dist/"))
+          .map((component) => `(^|/)${escape(component)}/index\\.js$`),
       },
     },
     {
@@ -129,6 +130,12 @@ export default {
       "platform behaviour reaches the core and leasing only through the Driver interface",
       "^src/(core|leasing)/",
       { path: "^src/drivers/" },
+    ),
+    direction(
+      "driver-api-not-core",
+      "the driver contract and its live-channel wire sit below core, leasing and the drivers: they import none of them",
+      "^src/driver-api/",
+      { path: "^src/(core|leasing|drivers)/" },
     ),
     {
       name: "no-fs-or-process",
@@ -218,9 +225,9 @@ export default {
     ),
     direction(
       "gateway-only-dispatch",
-      "the gateway imports only the daemon's dispatch contract",
+      "the gateway imports nothing from the daemon",
       "^src/gateway/",
-      { path: "^src/daemon/", pathNot: "^src/daemon/dispatch\\.ts$" },
+      { path: "^src/daemon/" },
     ),
     direction(
       "only-main-knows-gateway",
@@ -231,11 +238,11 @@ export default {
     {
       name: "definition-is-light",
       comment:
-        "a module's or a driver's definition.ts imports its own module only for types or by dynamic import, so reading a registry loads no module or driver code",
+        "a module's or a driver's definition.ts imports its own module only for types, not even by dynamic import, so reading a registry loads no module or driver code, and a test that reads one reaches none of it",
       severity: "error",
       from: { path: "^src/((?:drivers/)?[^/]+)/definition\\.ts$" },
       to: {
-        dependencyTypesNot: ["type-only", "dynamic-import"],
+        dependencyTypesNot: ["type-only"],
         path: "^src/$1/",
         pathNot: "^src/$1/definition\\.ts$",
       },
@@ -250,10 +257,10 @@ export default {
     {
       name: "modules-imports-little",
       comment:
-        "src/modules imports only ports, contract, core and shared, plus the bus for its types",
+        "src/modules imports only ports, contract, core, driver-api and shared, plus the bus for its types",
       severity: "error",
       from: { path: "^src/modules/", pathNot: linkTestFile },
-      to: { path: "^src/", pathNot: "^src/(modules|ports|contract|core|bus|shared)/" },
+      to: { path: "^src/", pathNot: "^src/(modules|ports|contract|core|driver-api|bus|shared)/" },
     },
     {
       name: "modules-imports-bus-types-only",

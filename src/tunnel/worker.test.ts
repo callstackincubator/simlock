@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { DeviceTcpError } from "../core/index.js";
-import { FakeDeviceTcp } from "../core/testing.js";
+import { DeviceTcpError } from "../driver-api/io/tcp/index.js";
+import { FakeDeviceTcp } from "../driver-api/io/tcp/testing.js";
 import type { WorkerModule } from "../modules/index.js";
 import type { FakeClock } from "../ports/clock/index.js";
 import { MemoryLeaseSocket } from "../ports/link/index.js";

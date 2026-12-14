@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
-import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/net/index.js";
+import { FakeTcpProbe, FakeTcpStreamConnector } from "../../ports/tcp/index.js";
 import type {
   ProcessHandle,
   ProcessResult,

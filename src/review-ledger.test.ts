@@ -23,7 +23,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 // why: a clone whose origin holds PR 7's head, and the dry run of the script there.
-function dryRun(findings: object[]) {
+function dryRun(findings: object[], issue: string[] = ["--issue", "5"]) {
   const root = mkdtempSync(join(tmpdir(), "review-ledger-"));
   const origin = join(root, "origin.git");
   const work = join(root, "work");
@@ -40,7 +40,7 @@ function dryRun(findings: object[]) {
   writeFileSync(file, JSON.stringify({ findings }));
   return spawnSync(
     process.execPath,
-    [SCRIPT, "7", "--issue", "5", "--findings", file, "--round", `1:${head}`, "--dry-run"],
+    [SCRIPT, "7", ...issue, "--findings", file, "--round", `1:${head}`, "--dry-run"],
     {
       cwd: work,
       encoding: "utf8",
@@ -111,5 +111,26 @@ describe("review-ledger.mjs", () => {
       ["testing 3", "wiring untested"],
     ]);
     expect(run.stdout).toContain('Classes: {"testing 3":2}.');
+  });
+
+  it("posts the ledger of a PR that closes no issue, and refuses an issue that is no number", () => {
+    const finding = {
+      id: "R1",
+      role: "code",
+      class: "testing 3",
+      outcome: "fixed",
+      round: "1",
+      path: "src/a.ts:12",
+    };
+
+    const direct = dryRun([finding], []);
+    const named = dryRun([finding], ["--issue", "none"]);
+
+    expect(direct.stderr).not.toContain("usage:");
+    expect(direct.stdout).toContain("## Review ledger");
+    expect(direct.stdout).toContain("Code review: 1 blocking, 1 fixed, 0 notes.");
+    expect(named.status).toBe(2);
+    expect(named.stderr).toContain("usage: review-ledger.mjs <pr> [--issue <n>]");
+    expect(named.stdout).toBe("");
   });
 });

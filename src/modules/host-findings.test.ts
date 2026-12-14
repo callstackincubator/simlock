@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loadConfig } from "../core/index.js";
+import { loadConfig } from "../core/config/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { NoopLogger, type Logger } from "../ports/logging/index.js";

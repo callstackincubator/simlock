@@ -22,10 +22,10 @@ import {
   type DaemonLauncher,
   type LaunchedDaemon,
 } from "../ports/service/index.js";
-import type { WebSocketClientConnector } from "../ports/net/index.js";
+import type { WebSocketClientConnector } from "../ports/websocket/index.js";
 import { IpcError, type IpcConnector } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface ConnectToRunningDaemonOptions {
   readonly ipc: IpcConnector;

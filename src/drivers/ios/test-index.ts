@@ -1,12 +1,11 @@
 import { onTestFinished } from "vitest";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
+import { type ProcessHandle, type ProcessResult } from "../../ports/process/index.js";
 import {
-  type ProcessHandle,
-  type ProcessResult,
   type ScriptedProcessExpectation,
   ScriptedProcessRunner,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
@@ -519,5 +518,26 @@ export class LaunchctlRunner extends ScriptedProcessRunner {
     return new ScriptedProcessRunner([
       { match: { args: [...args], command }, result: this.launchctl() },
     ]).spawn(command, args, options);
+  }
+}
+
+/** why: answers every command from its argv instead of from a script in order, so a command the driver runs once too often shows in `calls` and not as an unexpected call. */
+export class AnsweringRunner extends ScriptedProcessRunner {
+  constructor(private readonly stdoutOf: (args: readonly string[]) => string) {
+    super([]);
+  }
+
+  override spawn(
+    command: string,
+    args: readonly string[],
+    options: Parameters<ScriptedProcessRunner["spawn"]>[2] = {},
+  ): ProcessHandle {
+    this.calls.push({ args: [...args], command, options });
+    const result = { code: 0, stderr: "", stdout: this.stdoutOf(args) };
+    return new ScriptedProcessRunner([{ match: { args: [...args], command }, result }]).spawn(
+      command,
+      args,
+      options,
+    );
   }
 }

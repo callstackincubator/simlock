@@ -1,14 +1,14 @@
 import { vi } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
-import { FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../../ports/logging/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
+import { type ProcessResult } from "../../ports/process/index.js";
 import {
   ScriptedProcessRunner,
-  type ProcessResult,
   type ScriptedProcessExpectation,
-} from "../../ports/process/index.js";
+} from "../../ports/process/testing.js";
 import { FakeAgentDeviceHealth } from "../testing.js";
 import {
   AgentDeviceSupervisor,
@@ -84,6 +84,7 @@ export interface Options {
   readonly filesystem?: MemoryFilesystem;
   readonly home?: string;
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly layout?: (filesystem: MemoryFilesystem) => Promise<void>;
   readonly leaseMaxTtlMs?: number;
   readonly listening?: boolean;
@@ -103,10 +104,14 @@ export function stemOf(role: AgentDeviceRole | undefined): string {
 
 function supervisorRole(options: Options): {
   readonly ios?: AgentDeviceIosSigning;
+  readonly iosRunnerIdleStopMs?: number;
   readonly role: AgentDeviceRole;
 } {
   return {
     ...(options.ios === undefined ? {} : { ios: options.ios }),
+    ...(options.iosRunnerIdleStopMs === undefined
+      ? {}
+      : { iosRunnerIdleStopMs: options.iosRunnerIdleStopMs }),
     role: options.role ?? "simulators",
   };
 }

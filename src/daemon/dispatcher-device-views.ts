@@ -1,20 +1,18 @@
-import {
-  isStalledTransition,
-  transitionEnteredAt,
-  type DeviceRecord,
-  type LatestPresence,
-  type PhysicalClass,
-} from "../core/index.js";
+import { readsEveryLease } from "../contract/index.js";
+import { isStalledTransition } from "../core/index.js";
+import { transitionEnteredAt } from "../core/domain/index.js";
+import { type LatestPresence } from "../core/presence/index.js";
+import { type DeviceRecord, type PhysicalClass } from "../driver-api/index.js";
 import type { LeaseUseState } from "../leasing/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { DispatcherOptions } from "./dispatcher-options.js";
 
-// why: an agent token must not learn other principals' leases or requester ids; admin sees all.
+// why: an agent token must not learn other principals' leases or requester ids; viewer and admin see all.
 export function leasesFor(options: DispatcherOptions, session: DispatchSession) {
   return options.registry.snapshot.leases
     .filter(
       (lease) =>
-        (session.role === "admin" || lease.ownerId === session.principal) &&
+        (readsEveryLease(session.role) || lease.ownerId === session.principal) &&
         (session.scope === undefined || lease.id === session.scope.leaseId),
     )
     .map((lease) => withUse(options, lease));
@@ -37,7 +35,7 @@ export function waitingFor(options: DispatcherOptions, session: DispatchSession)
     .waitingRequests()
     .filter(
       (request) =>
-        session.role === "admin" ||
+        readsEveryLease(session.role) ||
         options.queue.pendingRequestOwner(request.requesterId, request.spec.platform) ===
           session.principal,
     );

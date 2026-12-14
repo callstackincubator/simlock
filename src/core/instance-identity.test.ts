@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import type { IdGenerator } from "../ports/ids/index.js";
-import { InstanceIdentityError, loadInstanceId } from "./index.js";
+import { InstanceIdentityError } from "./errors/index.js";
+import { loadInstanceId } from "./index.js";
 
 const path = "/home/agent/.simlock/instance.json";
 

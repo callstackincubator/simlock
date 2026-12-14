@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { SimlockAdminClient, StatusGetOutput } from "../simlock-client/client.js";
 import { type WorkerView } from "../admin/index.js";
 import { runCli } from "./index.js";

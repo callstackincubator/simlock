@@ -129,7 +129,7 @@ Run it with a TypeScript runner, for example `npx tsx lease-and-launch.mts`.
 **Check:** the app opens on the simulator, and `simlock status` shows no lease for `build-bot-1` once the program ends.
 
 - `requestLease` takes the same choices as `simlock lease`, under the names `platform`, `model` or `class`, `osVersion`, `mode`, `imageTag`, `baseline`, `physical`, `ttlMs`, `timeoutMs`, `noWait`, `allowDownload`, `leaseId` and `metadata`. What each choice means: [Lease a specific model or OS](/simlock/docs/using-devices/lease-a-specific-device).
-- `exec` runs `simctl` or `adb` (or `devicectl` on a physical iPhone or iPad). You may leave the device out; Simlock adds the lease's device, and refuses a command that names another one with `PASSTHROUGH_REFUSED`. Use absolute paths: the command runs in the daemon's process, not in your program's working folder.
+- `exec` runs `simctl` or `adb` (or `devicectl` on a physical iPhone or iPad). You may leave the device out; Simlock adds the lease's device, and refuses a command that names another one with `PASSTHROUGH_REFUSED`. Use absolute paths: the command runs in the daemon's process, not in your program's working folder. Chunks are strings by default; pass `output: "bytes"` to get each chunk as a `Uint8Array` of the bytes the command wrote, for binary output such as `adb exec-out screencap -p`.
 - `close()` closes the connection. It does not release your leases.
 
 ## Stop waiting

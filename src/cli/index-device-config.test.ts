@@ -4,7 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import { IpcError, MemoryIpcTransport } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { LeaseGrant, StatusGetOutput } from "../simlock-client/client.js";
 import { runCli } from "./index.js";
 import { fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";

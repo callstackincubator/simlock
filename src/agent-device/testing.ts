@@ -1,5 +1,5 @@
 import type { OptionalModuleDefinition } from "../modules/index.js";
-import { agentDeviceModule } from "./definition.js";
+import { agentDeviceModule } from "./module.js";
 import { createWorkerWith } from "./worker.js";
 import type { AgentDeviceHealthProbe } from "./host/health.js";
 import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./host/upstream.js";
@@ -183,8 +183,16 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   readonly #lostSessions = new Set<string>();
   // why: agent-device's `close` names the session it shut in its reply; a `close <app>` with no session closes the app only and names none.
   readonly #openSessions = new Set<string>();
+  // why: agent-device 0.21.46 keeps a session, and the device claim it holds, after its registry lost the session's lease, until a release that removes the lease or a close of the session ends it; only a test that asks for it gets that model.
+  readonly #sessionClaims = new Map<
+    string,
+    { readonly leaseId: string; readonly address: string }
+  >();
+  #claimDevicesForSessions = false;
   readonly abortedCommands: string[] = [];
   readonly abortedReleases: string[] = [];
+  // why: the lease ids of scripted `hang` allocates whose caller gave up, so a test sees when a silent settle was cut.
+  readonly abortedAllocates: string[] = [];
   // why: the ids of releases whose request was hung up on before the fake answered, so a test can wait until the hang-up has reached the daemon side.
   readonly hungUpReleases: string[] = [];
   readonly refused: string[] = [];
@@ -319,6 +327,20 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     this.#allocateScript.push(...steps);
   }
 
+  claimDevicesForSessions(): void {
+    this.#claimDevicesForSessions = true;
+  }
+
+  // why: agent-device's registry can lose a lease while its session keeps the device claim; a release then answers `released: false` and leaves the session as it is.
+  forgetLeaseKeepingSessions(leaseId: string): void {
+    this.leases.delete(leaseId);
+  }
+
+  // why: the `<tenant>:<session>` addresses of the sessions that still claim a device.
+  sessionClaims(): readonly string[] {
+    return [...this.#sessionClaims.keys()];
+  }
+
   // why: a call naming no lease runs in the session its tenant opened, which agent-device finds by the tenant; only a test that asks for it gets that.
   // fallow-ignore-next-line unused-class-member -- called by the handover tests.
   findSessionsByTenant(): void {
@@ -445,6 +467,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     for (const leaseId of this.leases.keys()) this.#lostSessions.add(leaseId);
     this.#sessionLeases.clear();
     this.#openSessions.clear();
+    this.#sessionClaims.clear();
     this.leases.clear();
     // why: agent-device keeps the ids it issued in memory, so a restarted daemon forgets them.
     this.#issued.clear();
@@ -556,7 +579,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     params: Record<string, unknown>,
     tenant: string | undefined,
   ): Promise<Response> {
-    const step = await this.#allocateTurn(request);
+    const step = await this.#allocateTurn(request, String(params["leaseId"]));
     const scripted = this.#scriptedAllocateAnswer(id);
     if (scripted !== undefined) return scripted;
     const leaseId = String(params["leaseId"]);
@@ -632,12 +655,16 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   }
 
   // why: a scripted `hang` answers nothing until the caller gives up, and a held allocate waits for its gate.
-  async #allocateTurn(request: Request): Promise<Exclude<AllocateStep, "hang"> | undefined> {
+  async #allocateTurn(
+    request: Request,
+    leaseId: string,
+  ): Promise<Exclude<AllocateStep, "hang"> | undefined> {
     // why: a real fetch refuses a request whose signal is already aborted, so such an allocate is recorded and makes nothing.
     request.signal.throwIfAborted();
     const step = this.#allocateScript.shift();
     if (step === "hang") {
       await this.#untilAborted(request);
+      this.abortedAllocates.push(leaseId);
       throw new Error("aborted");
     }
     if (this.#allocateGate !== undefined) await this.#allocateGate.promise;
@@ -722,7 +749,8 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
   #claimed(address: string): boolean {
     return (
       [...this.leases.values()].some((lease) => lease.address === address) ||
-      [...this.#running].some((command) => command.address === address)
+      [...this.#running].some((command) => command.address === address) ||
+      [...this.#sessionClaims.values()].some((claim) => claim.address === address)
     );
   }
 
@@ -771,6 +799,9 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
       });
     }
     this.leases.delete(lease.leaseId);
+    for (const [key, claim] of this.#sessionClaims) {
+      if (claim.leaseId === leaseId) this.#sessionClaims.delete(key);
+    }
     const running = [...this.#running].filter((command) => command.leaseId === leaseId);
     if (running.length > 0 && this.#releaseWaitsForCommands) {
       const aborted = untilAborted(request.signal).then(() => {
@@ -834,6 +865,7 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     if (command === "open" && typeof leaseId === "string" && this.leases.has(leaseId)) {
       this.#sessionLeases.add(leaseId);
     }
+    this.#claimForSession(command, params, leaseId, tenant);
     const closed = this.#closeReply(command, params, leaseId);
     const endedLeases = this.#endOnClose(command, params, leaseId);
     const failure = this.#failCommand;
@@ -875,6 +907,26 @@ export class FakeAgentDevice implements AgentDeviceUpstream {
     }
     if (closed !== undefined) return envelope(id, { command, data: closed, ok: true });
     return envelope(id, { command, ok: true });
+  }
+
+  // why: a command on a held lease claims its device for the session it names, and a close of that session, held lease or not, ends the session and its claim.
+  #claimForSession(
+    command: string,
+    params: Record<string, unknown>,
+    leaseId: unknown,
+    tenant: string | undefined,
+  ): void {
+    const session = params["session"];
+    if (!this.#claimDevicesForSessions || typeof session !== "string") return;
+    const key = `${tenant ?? ""}:${session}`;
+    if (closesLease(command, params)) {
+      this.#sessionClaims.delete(key);
+      return;
+    }
+    const address = typeof leaseId === "string" ? this.leases.get(leaseId)?.address : undefined;
+    if (typeof leaseId === "string" && address !== undefined) {
+      this.#sessionClaims.set(key, { address, leaseId });
+    }
   }
 
   // why: a command on a lease makes its session if none is open, and a close shuts it; a batch's close step answers inside `results`.
@@ -952,6 +1004,7 @@ export function agentDeviceModuleWith(fakes: {
   readonly upstream?: AgentDeviceUpstream;
   readonly phoneUpstream?: AgentDeviceUpstream;
   readonly health?: AgentDeviceHealthProbe;
+  readonly runnerPrebuild?: { run(): Promise<void>; stop(): Promise<void> };
 }): OptionalModuleDefinition<unknown> {
   return {
     ...agentDeviceModule,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DispatchError } from "../daemon/dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import { readHistoryEvents } from "../history/testing.js";
 import {
   runningDaemons,

@@ -272,6 +272,79 @@ describe("GatewayRelay on a byte channel", () => {
     expect(pulls).toBeLessThan(200);
   });
 
+  it("tells a channel's stop from a failure by the reason the host's uplink session reads from the error, on the upload, the two-way write and the two-way close", async () => {
+    // why: each error's own `reason` says the opposite of what the session reads from it, so reading the error itself gives the wrong answer.
+    class ChannelEnd extends Error {
+      constructor(
+        readonly reason: "stopped" | "other",
+        readonly sessionReads: "stopped" | undefined,
+      ) {
+        super(`channel ended: ${String(sessionReads)}`);
+      }
+    }
+    const uplinkSession = {
+      channelErrorReason: (error: unknown) =>
+        error instanceof ChannelEnd ? error.sessionReads : undefined,
+    };
+    const stop = new ChannelEnd("other", "stopped");
+    const failure = () => new ChannelEnd("stopped", undefined);
+
+    const upload = async (end: ChannelEnd) => {
+      const { connection, relay } = await setup({ uplinkSession });
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await sleep(5);
+          controller.enqueue(new Uint8Array(KIB));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      // why: a failure rejects the relay while the test still waits for the abort, so its outcome is taken at once.
+      const settled = outcome(relay.relay(WORKER_ID, call(body)));
+      const request = await sentFrame(connection, "relay.request");
+      const channel = await openedChannel(connection);
+      await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
+
+      channel.failWritableWith(end);
+      // why: a stopped direction leaves the exchange running until the worker answers; a failure ends it at once.
+      if (end.sessionReads === "stopped") {
+        connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
+        connection.reply(request.id, {});
+      } else await vi.waitFor(() => expect(channel.aborted).toBe(true));
+      return { cancelled: () => cancelled, outcome: await settled };
+    };
+    const stoppedUpload = await upload(stop);
+    expect(stoppedUpload.outcome).toMatchObject({ state: "fulfilled" });
+    await vi.waitFor(() => expect(stoppedUpload.cancelled()).toBe(true));
+    expect((await upload(failure())).outcome).toMatchObject({
+      message: "channel ended: undefined",
+      state: "rejected",
+    });
+
+    const twoWay = async (end: ChannelEnd, how: "write" | "close") => {
+      const open = await openTwoWay(undefined, uplinkSession);
+      open.channel.failWritableWith(end);
+      const sent = how === "write" ? open.writer.write(new Uint8Array(KIB)) : open.writer.close();
+      await sent.catch(() => undefined);
+      // why: a failed relay has already cancelled the channel, so only a stopped direction still receives the worker's bytes.
+      if (end.sessionReads === "stopped") open.channel.feed(new Uint8Array(KIB));
+      return { sent: await outcome(sent), read: await outcome(open.reader.read()) };
+    };
+    for (const how of ["write", "close"] as const) {
+      const stopped = await twoWay(stop, how);
+      expect(stopped.read).toMatchObject({ state: "fulfilled" });
+      expect(stopped.read).toHaveProperty("value.done", false);
+      const failed = await twoWay(failure(), how);
+      // why: a close that the session does not read as a stop rejects with the writable's own TypeError, not the stored error.
+      const message =
+        how === "write" ? "channel ended: undefined" : "Invalid state: WritableStream is closed";
+      expect(failed.sent).toMatchObject({ message, state: "rejected" });
+      expect(failed.read).toMatchObject({ message, state: "rejected" });
+    }
+  });
+
   it("counts the wait for a channel against the deadline, sends no relay.request while it waits, and fails WORKER_UNREACHABLE with the deadline message", async () => {
     const { connection, relay } = await setup({ deadlineMs: 100, holdOpen: true });
 

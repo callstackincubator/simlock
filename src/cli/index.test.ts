@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import type { DoctorReport, LeaseGrant, SimlockAdminClient } from "../simlock-client/client.js";
 import type { ToolOutcome } from "../instructions/index.js";
 import { runCli, type CliEnvironment } from "./index.js";

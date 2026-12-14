@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import type { StateDatabase } from "../state/index.js";
-import { fakeDeviceDataTable, loadTestRegistry, openTestState } from "./testing.js";
-import { type DeviceDataTable, type Platform, Registry, RegistryLoadError } from "./index.js";
+import { fakeDeviceDataTable } from "../driver-api/testing.js";
+import { loadTestRegistry, openTestState } from "./testing.js";
+import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
+import { Registry } from "./index.js";
+import { RegistryLoadError } from "./errors/index.js";
 import { spec, totalChanges } from "./test-registry.js";
 import { businessEvent } from "../test-support/events.js";
 

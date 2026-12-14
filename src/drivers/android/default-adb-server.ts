@@ -1,6 +1,6 @@
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 
 export const DEFAULT_ADB_PORT = 5037;
 

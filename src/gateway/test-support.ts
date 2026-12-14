@@ -34,7 +34,8 @@ import type {
 } from "../admin/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import { SimlockError } from "../admin/index.js";
-import { OPERATIONS, PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import type { BaselineEntry, platformCatalogSchema } from "../contract/index.js";
 
 type CatalogOutput = z.infer<(typeof OPERATIONS)["catalog.get"]["output"]>;
@@ -247,7 +248,10 @@ type ExecOutcome =
   | {
       readonly kind: "ok";
       readonly exitCode: number;
-      readonly output?: readonly { readonly stream: "stdout" | "stderr"; readonly chunk: string }[];
+      readonly output?: readonly {
+        readonly stream: "stdout" | "stderr";
+        readonly chunk: string | Uint8Array;
+      }[];
       readonly started?: boolean;
     }
   | { readonly kind: "error"; readonly error: unknown }
@@ -310,7 +314,7 @@ export class ScriptedWorkerClient {
    * settles) still leaves a test a way to invoke `onOutput` later by hand, simulating a worker
    * that keeps streaming output on a call the gateway has already given up awaiting.
    */
-  lastExecOptions: ExecOptions | undefined;
+  lastExecOptions: ExecOptions<string | Uint8Array> | undefined;
   /** why: every input a gateway forwarded to this worker, to see which fields reached it. */
   readonly execInputs: ExecInput[] = [];
   /**
@@ -449,7 +453,10 @@ export class ScriptedWorkerClient {
   }
 
   // fallow-ignore-next-line -- one scripted outcome per branch of a real exec (complexity), reached through the GatewayWorkerClient that asClient() casts this double to (unused-class-member).
-  async exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  async exec(
+    input: ExecInput,
+    options: ExecOptions<string | Uint8Array> = {},
+  ): Promise<ExecOutput> {
     this.calls.push(`device.exec:${input.requesterId ?? ""}`);
     this.#throwIfFailing();
     this.lastExecOptions = options;

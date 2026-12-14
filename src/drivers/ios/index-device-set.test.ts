@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import {
-  OWNED_ROOT_MARKER_FILE,
-  OwnedRootError,
-  PassthroughRefusedError,
-} from "../../core/index.js";
+import { OWNED_ROOT_MARKER_FILE, OwnedRootError } from "../device-root/index.js";
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeBytePipeLauncher } from "../../ports/supervision/index.js";
 import { IosSimctlDriver } from "./index.js";
@@ -62,19 +59,18 @@ describe("IosSimctlDriver device set", () => {
   }
 
   it.each([
-    ["unset", {}, deviceRoot, true, sourcesSetPath, false],
-    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath, false],
+    ["unset", {}, deviceRoot, true, sourcesSetPath],
+    ["simlock", { deviceSet: "simlock" }, deviceRoot, true, sourcesSetPath],
     [
       "default",
       { deviceSet: "default" },
       join(coreSimulatorRoot, "Devices"),
       false,
       unownedSourcesSet,
-      true,
     ],
   ] as const)(
-    "the driver given deviceSet %s selects simctl scope and whether a ready device needs reboot before grant",
-    async (_case, config, devicesDir, scoped, sourcesSet, rebootBeforeGrant) => {
+    "the driver given deviceSet %s selects simctl scope and asks for no reboot before a grant",
+    async (_case, config, devicesDir, scoped, sourcesSet) => {
       const steps: Step[] = [
         { args: ["list", "-j", "devicetypes", "runtimes"], scoped: true, stdout: listFixture },
         {
@@ -97,7 +93,6 @@ describe("IosSimctlDriver device set", () => {
           scoped: true,
           stdout: `${driverData.udid}\n`,
         },
-        { args: ["rename", driverData.udid, driverData.name], scoped: true },
         { args: ["boot", driverData.udid], scoped: true },
         { args: ["bootstatus", driverData.udid, "-b"], scoped: true },
         { args: ["listapps", driverData.udid], scoped: true },
@@ -159,7 +154,7 @@ describe("IosSimctlDriver device set", () => {
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
-      expect(driver.rebootReadyBeforeGrant).toBe(rebootBeforeGrant);
+      expect(Object.keys(driver).filter((key) => key.startsWith("reboot"))).toEqual([]);
       const device = { address: driverData.udid, deviceId: driverData.udid, driverData };
 
       await expect(
@@ -246,7 +241,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
-          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${second}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
+          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${second}). Run \`simlock nuke --delete-devices --platform ios\`: it deletes them while iOS is refused, with drivers.ios.deviceSet and ios.simulator.headless as they are, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
           path: ownRoot,
           reason: "device-set-changed",
         },
@@ -260,7 +255,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.writeFileAtomic(join(ownRoot, OWNED_ROOT_MARKER_FILE), "{}");
         },
         {
-          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${third}). Set drivers.ios.deviceSet back to simlock, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
+          message: `Refusing the ios device set: Simlock's own set at ${ownRoot} still holds 2 simulator(s) (${first}, ${third}). Run \`simlock nuke --delete-devices --platform ios\`: it deletes them while iOS is refused, with drivers.ios.deviceSet and ios.simulator.headless as they are, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot} delete <udid>\`, or, for a seed in the sources set, \`xcrun simctl --set ${join(ownRoot, "sources")} delete <udid>\`.`,
           path: ownRoot,
           reason: "device-set-changed",
         },

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { createConnectionPair } from "../ports/link/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";

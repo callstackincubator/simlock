@@ -4,20 +4,24 @@ import type { IdGenerator } from "../ports/ids/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import {
   type ComponentInstaller,
-  type Config,
   type Core,
   type CorePorts,
-  type DeviceMode,
-  type DeviceRequest,
-  type DeviceSpec,
+  type ModelPreferences,
+  type StartupRead,
+} from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import {
   type LeaseGrant,
   type LeaseRecord,
   type LeaseRequestFailure,
-  type ModelPreferences,
+} from "../core/domain/index.js";
+import {
+  type DeviceMode,
+  type DeviceSpec,
   type Platform,
-  type StartupRead,
   type VirtualSpec,
-} from "../core/index.js";
+  type DeviceRequest,
+} from "../driver-api/index.js";
 import { AcquisitionPlanner } from "./acquisition-planner.js";
 import { LeaseAcquisitionCoordinator } from "./lease-acquisition-coordinator.js";
 import { LeaseExpiryScheduler } from "./lease-expiry-scheduler.js";
@@ -38,7 +42,7 @@ import { emitLeaseRefusal } from "./lease-refusal.js";
 import { LeaseStartup } from "./lease-startup.js";
 import { PhysicalDeviceWatcher } from "./physical-device-watcher.js";
 import { type LeaseRequestOptions, WaitQueue } from "./wait-queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type LeasingConfig = Pick<Config, "health" | "lease"> & {
   readonly warmPool: Pick<Config["warmPool"], "enabled">;

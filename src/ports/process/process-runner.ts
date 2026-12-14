@@ -14,8 +14,6 @@ export type {
 } from "./process-runner-types.js";
 export { InputStreamFailedError, ProcessSpawnError } from "./process-runner-types.js";
 export { ExecOutputDeliveryStalledError, NodeProcessRunner } from "./node-process-runner.js";
-export type { ScriptedProcessExpectation } from "./scripted-process-runner.js";
-export { ScriptedProcessRunner } from "./scripted-process-runner.js";
 
 /**
  * why: The single number a shell reports for a finished process: its own exit code, or

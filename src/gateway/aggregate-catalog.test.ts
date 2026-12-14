@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { aggregateCatalog } from "./aggregate.js";
 import type { WorkerView } from "./worker-registry.js";
 import { view } from "./test-aggregate.js";

@@ -4,14 +4,13 @@ import {
   BootTimeoutError,
   DiskSpaceGuard,
   DriverCrashError,
-  IdleWatch,
   type DriverDevice,
   type DriverSettleResult,
   type DriverSource,
-  type SignalReading,
   type VirtualDriverDevice,
   type VirtualSpec,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { IdleWatch, type SignalReading } from "../idle-watch.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -36,7 +35,7 @@ import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { SeedTurns } from "./seed-turns.js";
 import { AndroidSourceTable, type SourceRow } from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: Saving the boot snapshot writes the whole guest RAM and disk to the host, far slower than
 // the console's other commands; past this the emulator's console is taken as hung (#1138).
@@ -112,6 +111,7 @@ export interface SeedsOptions {
   readonly ownership: Ownership;
   readonly platform?: NodeJS.Platform | undefined;
   readonly processRunner: ProcessRunner;
+  readonly processTable?: ProcessTable | undefined;
   readonly systemImages: SystemImages;
 }
 
@@ -135,6 +135,7 @@ export class Seeds {
   readonly #ownership: Ownership;
   readonly #idlePollMs: number;
   readonly #processRunner: ProcessRunner;
+  readonly #processTable: ProcessTable | undefined;
   readonly #sources: AndroidSourceTable;
   readonly #turns = new SeedTurns();
   readonly #systemImages: SystemImages;
@@ -167,6 +168,7 @@ export class Seeds {
     this.#ownership = options.ownership;
     this.#idlePollMs = options.platform === "win32" ? IDLE_POLL_WINDOWS_MS : IDLE_POLL_MS;
     this.#processRunner = options.processRunner;
+    this.#processTable = options.processTable;
     this.#sources = new AndroidSourceTable(options.database);
     this.#systemImages = options.systemImages;
   }
@@ -178,7 +180,7 @@ export class Seeds {
     if (rows.length === 0) return orphans;
     const [images, emulatorVersion] = await Promise.all([
       this.#systemImages.installedImages(),
-      this.#adbTools.emulatorVersion(),
+      this.#emulator.version(),
     ]);
     const listed: DriverSource[] = [];
     for (const row of rows) {
@@ -313,7 +315,7 @@ export class Seeds {
       const kind = await this.#kindOfDevice(data, state, device.deviceId);
       const sourceId = `baseline_${this.#idGenerator.generate()}`;
       const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
-      const emulatorVersion = await this.#adbTools.emulatorVersion();
+      const emulatorVersion = await this.#emulator.version();
       this.#sources.insertMaking({
         avdName: SEED_AVD_NAME,
         createdAt: this.#clock.now(),
@@ -394,7 +396,8 @@ export class Seeds {
   /**
    * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
-   * (#52); an emulator that stays up past the limit is killed by its path and the save goes on.
+   * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
+   * gone. One with no process handle that is still running after that is refused (#2358).
    */
   async #powerOffForSave(
     data: AndroidDriverData,
@@ -406,6 +409,7 @@ export class Seeds {
         `Android device ${deviceId} cannot be saved: ${data.serial} is not its emulator`,
       );
     }
+    const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
     for (const command of ["sync", "reboot -p"]) {
       await this.#adbTools.runOrThrow(
         this.#adb,
@@ -415,7 +419,7 @@ export class Seeds {
         },
       );
     }
-    if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS))) {
+    if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
       if (!(await this.#ownership.serialIsOwn(data))) {
         throw new DriverCrashError(
           `Android device ${deviceId} did not power off and ${data.serial} is no longer its emulator`,
@@ -425,7 +429,13 @@ export class Seeds {
         env: this.#adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
       });
-      if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS))) {
+      if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
+        // why: a pid read from a command line is never killed, so a device found after a restart is refused, not copied while its emulator runs.
+        if (state.handle === undefined) {
+          throw new DriverCrashError(
+            `Android device ${deviceId} cannot be saved: its emulator is still running after ${data.serial} was told to stop`,
+          );
+        }
         await this.#killAndAwait(state.handle);
       }
     }
@@ -434,11 +444,29 @@ export class Seeds {
     state.port = undefined;
   }
 
-  /** why: with a process handle the exit is seen on it; a device found after a restart has none, so `adb devices` is polled every second until its serial is gone. */
+  /** why: a device found after a restart has no process handle, and adb drops its serial when the guest goes, before the emulator exits; its `qemu-system` pids are the proof the disk is free (#2358). A table that is not given leaves adb alone. */
+  async #emulatorPids(data: AndroidDriverData): Promise<readonly number[] | undefined> {
+    if (this.#processTable === undefined) return undefined;
+    const processes = await this.#processTable.list().catch((error: unknown) => {
+      throw new DriverCrashError(
+        `Android device cannot be saved: the process table could not be read: ${errorMessage(error)}`,
+      );
+    });
+    return processes
+      .filter(
+        (entry) =>
+          /qemu-system/.test(entry.command) &&
+          new RegExp(`-port ${String(data.port)}(?!\\d)`).test(entry.command),
+      )
+      .map((entry) => entry.pid);
+  }
+
+  /** why: with a process handle the exit is seen on it; without one `adb devices` is polled every second until the serial is gone and, when pids were recorded, until none of them is in the process table (a failed read counts as running). */
   async #exitedWithin(
     data: AndroidDriverData,
     state: DeviceState,
     timeoutMs: number,
+    watched?: readonly number[],
   ): Promise<boolean> {
     if (state.handle !== undefined) return this.#emulator.waitForExit(state.handle, timeoutMs);
     const startedAt = this.#clock.now();
@@ -446,12 +474,23 @@ export class Seeds {
       const attached = await this.#adbTools.runOrThrow(this.#adb, ["devices"], {
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
-      if (!attached.stdout.split(/\r?\n/).some((line) => line.startsWith(`${data.serial}\t`))) {
+      if (
+        !attached.stdout.split(/\r?\n/).some((line) => line.startsWith(`${data.serial}\t`)) &&
+        !(await this.#anyRunning(watched))
+      ) {
         return true;
       }
       if (this.#clock.now() - startedAt >= timeoutMs) return false;
       await this.#adbTools.delay(SAVE_EXIT_POLL_INTERVAL_MS);
     }
+  }
+
+  async #anyRunning(watched: readonly number[] | undefined): Promise<boolean> {
+    if (watched === undefined || watched.length === 0 || this.#processTable === undefined) {
+      return false;
+    }
+    const processes = await this.#processTable.list().catch(() => undefined);
+    return processes === undefined || processes.some((entry) => watched.includes(entry.pid));
   }
 
   /**
@@ -777,7 +816,7 @@ export class Seeds {
       const reason = await this.#staleReasonOf(
         ready,
         await this.#systemImages.installedImages(),
-        await this.#adbTools.emulatorVersion(),
+        await this.#emulator.version(),
       );
       if (reason === undefined) return ready;
       await this.#removeSeed(ready);
@@ -871,7 +910,7 @@ export class Seeds {
     const reason = await this.#staleReasonOf(
       row,
       await this.#systemImages.installedImages(),
-      await this.#adbTools.emulatorVersion(),
+      await this.#emulator.version(),
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     const deviceId = `simlock_${this.#idGenerator.generate()}`;
@@ -940,9 +979,7 @@ export class Seeds {
         : await this.#endingWithReason(signal, () => this.#catalog.defaultAvdmanagerDeviceId());
     // why: a device list that succeeded as the signal aborted must not start the next command.
     signal.throwIfAborted();
-    const emulatorVersion = await this.#endingWithReason(signal, () =>
-      this.#adbTools.emulatorVersion(),
-    );
+    const emulatorVersion = await this.#endingWithReason(signal, () => this.#emulator.version());
     this.#sources.insertMaking({
       avdName: SEED_AVD_NAME,
       createdAt: this.#clock.now(),
@@ -1097,7 +1134,7 @@ export class Seeds {
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
         sourceId,
-        `the ${boot} did not finish within ${this.#bootTimeoutMs} ms`,
+        `the ${boot} ${error.reason ?? `did not finish within ${this.#bootTimeoutMs} ms`}`,
       );
     }
   }

@@ -1,4 +1,4 @@
-import type { ScreenFeed, ScreenMeta } from "../core/index.js";
+import type { ScreenFeed, ScreenMeta } from "../driver-api/io/screen/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { MetaFrameScanner } from "./framing.js";
 

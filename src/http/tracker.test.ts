@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { tokenIdentity } from "../auth/testing.js";
-import { type VirtualDevice } from "../core/index.js";
+import { type VirtualDevice } from "../driver-api/index.js";
 import {
   NoCapacityError,
   RequesterAlreadyLeasedError,
   RequestCancelledError,
-} from "../leasing/index.js";
+} from "../leasing/errors/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDispatcher, makeGrant, waitForDispatch } from "./test-fakes.js";
 import { isTerminalStage, LeaseRequestTracker, type TrackedRequestView } from "./tracker.js";
@@ -34,6 +34,7 @@ async function createTracked(
     readonly ttlMs?: number;
     readonly mode?: "slim" | "full";
     readonly except?: readonly string[];
+    readonly needs?: readonly string[];
     readonly imageTag?: string;
     readonly baseline?: string;
     readonly physical?: boolean;
@@ -321,6 +322,7 @@ describe("LeaseRequestTracker.submit with an optional request field", () => {
   it.each([
     ["mode", { mode: "slim" }],
     ["except", { except: ["store", "other"] }],
+    ["needs", { needs: ["push", "contacts"] }],
     ["imageTag", { imageTag: "google_apis_playstore" }],
     ["baseline", { baseline: "checkout" }],
     ["physical", { physical: true }],
@@ -356,17 +358,21 @@ describe("LeaseRequestTracker granted lease payload", () => {
     },
   );
 
-  it("reports the granted device's except list beside its mode", async () => {
+  it("reports the granted device's except list and needs beside its mode", async () => {
     const { dispatcher, tracker } = buildTracker();
     const { view, callIndex } = await createTracked(tracker, dispatcher);
     dispatcher.calls[callIndex]?.resolve(
-      makeGrant({ device: { except: ["store", "other"], mode: "slim" } }),
+      makeGrant({ device: { except: ["store", "other"], mode: "slim", needs: ["push"] } }),
     );
     await Promise.resolve();
     await Promise.resolve();
     const state = tracker.get(view.id)?.state;
     if (state?.stage !== "granted") throw new Error("expected granted");
-    expect(state.lease).toMatchObject({ except: ["store", "other"], mode: "slim" });
+    expect(state.lease).toMatchObject({
+      except: ["store", "other"],
+      mode: "slim",
+      needs: ["push"],
+    });
   });
 
   it("leaves mode off the lease for a granted physical device, which has none", async () => {

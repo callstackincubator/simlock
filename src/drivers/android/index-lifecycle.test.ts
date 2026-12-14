@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { join } from "node:path";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { FakeClock } from "../../ports/clock/index.js";
-import { FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import {
@@ -725,6 +726,187 @@ describe("AndroidDriver console ports across a restart", () => {
       provisioned: host.avdAnswering(readyProvisioned.address),
       stopped: host.avdAnswering(readyStopped.address),
     }).toEqual({ provisioned: "simlock_two", stopped: "simlock_one" });
+  });
+
+  it("confirms a ready emulator it holds no process for by announcing it to adb again, within 20 s, and starts no emulator, whether adb then lists it or never does (#2112)", async () => {
+    for (const { adbListsAfterAnnouncement } of [
+      { adbListsAfterAnnouncement: true },
+      { adbListsAfterAnnouncement: false },
+    ]) {
+      const filesystem = await androidFilesystem();
+      const host = new EmulatorHost(filesystem);
+      const before = await createDriver(filesystem, host.runner(), { ids: ["one"] });
+      const spec = await before.resolveSpec({ model: "Pixel 5", platform: "android" });
+      const running = await before.makeReady(await before.provision(spec));
+      const adbPort = consolePortOf(running.address) + 1;
+
+      const tcpProbe = new FakeTcpProbe([adbServerPort]);
+      const clock = new FakeClock();
+      const inner = host.runner();
+      const started: string[] = [];
+      const probeLimits: { command: string; timeoutMs: number | undefined }[] = [];
+      // why: what adb answers for an emulator whose transport it dropped: no such device, until the emulator is announced to it again.
+      const announced = () =>
+        adbListsAfterAnnouncement &&
+        tcpProbe.sends.some((send) => send.payload.endsWith(`host:emulator:${String(adbPort)}`));
+      const runner: ProcessRunner = {
+        ...inner,
+        run: async (command, args, options) => {
+          if (command === binaries.adb && args[0] === "-s" && args[2] === "shell") {
+            probeLimits.push({ command: args.slice(3).join(" "), timeoutMs: options?.timeoutMs });
+          }
+          return command === binaries.adb && args[0] === "-s" && !announced()
+            ? { code: 1, stderr: `adb: device '${args[1] ?? ""}' not found`, stdout: "" }
+            : inner.run(command, args, options);
+        },
+        spawn: (command, args, options) => {
+          if (command === binaries.emulator) started.push(args.join(" "));
+          return inner.spawn(command, args, options);
+        },
+      };
+      const after = await createDriver(filesystem, runner, { clock, tcpProbe });
+
+      const confirmed = after.makeReady(running, { purpose: "confirm" });
+      const outcome = adbListsAfterAnnouncement
+        ? expect(confirmed).resolves.toMatchObject({ address: running.address })
+        : expect(confirmed).rejects.toMatchObject({ name: "BootTimeoutError" });
+      await advanceUntil(
+        clock,
+        confirmed.catch(() => undefined),
+        {
+          stepMs: 1_000,
+          withinMs: 20_000,
+        },
+      );
+      await outcome;
+
+      expect({
+        started,
+        announcedAgain: tcpProbe.sends.some((send) =>
+          send.payload.endsWith(`host:emulator:${String(adbPort)}`),
+        ),
+      }).toEqual({ started: [], announcedAgain: true });
+      const settling = probeLimits.filter(({ command }) =>
+        ["getprop init.svc.bootanim", "pm path android"].includes(command),
+      );
+      expect(settling.length > 0).toBe(adbListsAfterAnnouncement);
+      for (const { timeoutMs } of probeLimits) expect(timeoutMs).toBeLessThanOrEqual(20_000);
+    }
+  });
+
+  it("lists every emulator it announced at its start as running, when adb shows one serial offline for 500 ms and another for 1 s after the announcement (#2357)", async () => {
+    const filesystem = await androidFilesystem();
+    const host = new EmulatorHost(filesystem);
+    const before = await createDriver(filesystem, host.runner(), { ids: ["one", "seed", "two"] });
+    const spec = await before.resolveSpec({ model: "Pixel 5", platform: "android" });
+    const first = await before.makeReady(await before.provision(spec));
+    const second = await before.makeReady(await before.provision(spec));
+
+    const clock = new FakeClock();
+    const offlineMs = new Map([
+      [first.address, 500],
+      [second.address, 1_000],
+    ]);
+    const announcedAt = new Map<string, number>();
+    // why: adb registers an announced emulator as offline and answers the announcement at once; the serial turns to `device` when its handshake ends.
+    class HandshakingServer extends FakeTcpProbe {
+      override async send(port: number, payload: string, timeoutMs?: number): Promise<string> {
+        const serial = `emulator-${String(Number(payload.split(":").at(-1)) - 1)}`;
+        if (!announcedAt.has(serial)) announcedAt.set(serial, clock.now());
+        return super.send(port, payload, timeoutMs);
+      }
+    }
+    const stateOf = (serial: string): "absent" | "device" | "offline" => {
+      const at = announcedAt.get(serial);
+      if (at === undefined) return "absent";
+      return clock.now() - at < (offlineMs.get(serial) ?? 0) ? "offline" : "device";
+    };
+    const inner = host.runner();
+    const runner: ProcessRunner = {
+      ...inner,
+      run: async (command, args, options) => {
+        if (command === binaries.adb && args[0] === "devices") {
+          const lines = [...offlineMs.keys()]
+            .filter((serial) => stateOf(serial) !== "absent")
+            .map((serial) => `${serial}\t${stateOf(serial)}\n`);
+          return ok(`List of devices attached\n${lines.join("")}`);
+        }
+        return command === binaries.adb && args[0] === "-s" && stateOf(args[1] ?? "") !== "device"
+          ? { code: 1, stderr: "error: device offline", stdout: "" }
+          : inner.run(command, args, options);
+      },
+    };
+
+    const listed = createDriver(filesystem, runner, {
+      clock,
+      tcpProbe: new HandshakingServer([adbServerPort, 5586, 5587, 5588, 5589]),
+    }).then((after) => after.listManaged());
+    const startedAt = clock.now();
+    await advanceUntil(clock, listed, { stepMs: 100, withinMs: 10_000 });
+    const waitedMs = clock.now() - startedAt;
+
+    const { devices, processes } = await listed;
+    expect({
+      // why: the wait ends when the last serial turns to `device` (1 s), not at its 5 s limit.
+      waitedMs,
+      attached: processes.map(({ address, deviceId }) => ({ address, deviceId })),
+      runStates: Object.fromEntries(devices.map(({ deviceId, runState }) => [deviceId, runState])),
+    }).toEqual({
+      waitedMs: 1_000,
+      attached: [
+        { address: "emulator-5586", deviceId: first.deviceId },
+        { address: "emulator-5588", deviceId: second.deviceId },
+      ],
+      runStates: { [first.deviceId]: "running", [second.deviceId]: "running" },
+    });
+  });
+
+  it("reads adb every 100 ms for a serial that stays offline, gives up after 5 s, lists the device as transitioning, and waits for it only once (#2357)", async () => {
+    const filesystem = await androidFilesystem();
+    const host = new EmulatorHost(filesystem);
+    const before = await createDriver(filesystem, host.runner(), { ids: ["one", "seed"] });
+    const spec = await before.resolveSpec({ model: "Pixel 5", platform: "android" });
+    const only = await before.makeReady(await before.provision(spec));
+
+    const clock = new FakeClock();
+    const inner = host.runner();
+    const readsAt: number[] = [];
+    const runner: ProcessRunner = {
+      ...inner,
+      run: async (command, args, options) => {
+        if (command === binaries.adb && args[0] === "devices") {
+          readsAt.push(clock.now());
+          return ok("List of devices attached\nemulator-5586\toffline\n");
+        }
+        return inner.run(command, args, options);
+      },
+    };
+    const after = await createDriver(filesystem, runner, {
+      clock,
+      tcpProbe: new FakeTcpProbe([adbServerPort, 5586, 5587]),
+    });
+
+    const startedAt = clock.now();
+    readsAt.length = 0;
+    const first = after.listManaged();
+    await advanceUntil(clock, first, { stepMs: 10, withinMs: 10_000 });
+    const waitedMs = clock.now() - startedAt;
+    const firstReadsAt = [...readsAt];
+    const second = after.listManaged();
+    await advanceUntil(clock, second, { stepMs: 10, withinMs: 10_000 });
+
+    expect({
+      firstReadGaps: firstReadsAt.slice(1).map((at, index) => at - (firstReadsAt[index] ?? 0)),
+      firstRunState: (await first).devices.find(({ deviceId }) => deviceId === only.deviceId)
+        ?.runState,
+      secondWaitedMs: clock.now() - startedAt - waitedMs,
+      waitedMs,
+    }).toEqual({
+      firstReadGaps: Array.from({ length: 50 }, () => 100),
+      firstRunState: "transitioning",
+      secondWaitedMs: 0,
+      waitedMs: 5_000,
+    });
   });
 });
 

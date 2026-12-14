@@ -1,4 +1,4 @@
-import type { Platform } from "../domain.js";
+import type { Platform } from "../../driver-api/index.js";
 
 export const CHECK_INTERVAL_MS = 5 * 60_000;
 /** why: ADR 0107 §1: a lease's boot or a deleted device leaves the host busy for a short while; this long after the last one the worker counts as quiet. */

@@ -1,12 +1,12 @@
 import { dirname } from "node:path";
 
-import type { AdbServerRejectionReason } from "../../core/index.js";
+import type { AdbServerRejectionReason } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor } from "../../ports/supervision/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
-import { errorMessage } from "../../shared/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const START_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 5_000;

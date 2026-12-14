@@ -36,18 +36,15 @@
 import type { HandoverOperations, LiveLeases, TokenOperations } from "../auth/index.js";
 import type { z } from "zod";
 
-import { createUsageReader, redactConfig, type UsageReader } from "../core/index.js";
+import { createUsageReader, type UsageReader } from "../core/usage/index.js";
+import { redactConfig } from "../core/config/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
-import {
-  consoleUrlField,
-  inboxItems,
-  isSimlockError,
-  EVENTS_PAGE_DEFAULT,
-  OPERATIONS,
-  requestedDevice,
-  type OperationName,
-  withoutQuarantineMessages,
-} from "../contract/index.js";
+import { consoleUrlField } from "../contract/grammar/index.js";
+import { inboxItems } from "../contract/inbox/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
+import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
+import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
+import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,
   identityGet,
@@ -57,7 +54,7 @@ import {
   usageAnswer,
   type DispatchSession,
   type ErasedHandler,
-} from "../daemon/dispatch.js";
+} from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
@@ -401,7 +398,7 @@ export class GatewayDispatcher {
       leaseIndex: this.options.leaseIndex,
     });
     const answer = { ...status, daemon: { ...status.daemon, ...consoleUrl }, history };
-    if (session.role === "admin") return answer;
+    if (readsEveryLease(session.role)) return answer;
     const { principal } = session;
     return withoutQuarantineMessages({
       ...answer,
@@ -625,8 +622,9 @@ export class GatewayDispatcher {
    * which is what `GET /v1/leases` is for.
    */
   #leaseList: Handler<"lease.list"> = (_input, session) => {
-    const leases =
-      session.role === "admin" ? this.#fleetLeases() : this.#ownedFleetLeases(session.principal);
+    const leases = readsEveryLease(session.role)
+      ? this.#fleetLeases()
+      : this.#ownedFleetLeases(session.principal);
     // why: a handover identity's list holds its one lease (ADR 0098 §2).
     const scope = session.scope;
     return {
@@ -645,16 +643,16 @@ export class GatewayDispatcher {
     };
   }
 
-  // why: finds the record `lease.list` would hold for this session without building the list -- a gateway-issued lease through the index (its owner, or an admin), a worker's own local lease for an admin only, by a raw id the index does not rename.
+  // why: finds the record `lease.list` would hold for this session without building the list -- a gateway-issued lease through the index (its owner, a viewer, or an admin), a worker's own local lease for a viewer or admin only, by a raw id the index does not rename.
   #leaseGet: Handler<"lease.get"> = (input, session) => {
-    const isAdmin = session.role === "admin";
+    const seesAll = readsEveryLease(session.role);
     const entry = this.options.leaseIndex.resolve(input.leaseId);
     const lease =
       entry === undefined
-        ? isAdmin
+        ? seesAll
           ? this.#localLease(input.leaseId)
           : undefined
-        : isAdmin || entry.ownerId === session.principal
+        : seesAll || entry.ownerId === session.principal
           ? this.#issuedLease(entry)
           : undefined;
     if (lease === undefined) {
@@ -780,8 +778,8 @@ export class GatewayDispatcher {
       // relays an image tag unread.
       requestedDevice(input),
       {
-        // why: `input.allowDownload` stays accepted and is not passed on: only installed runtimes
-        // count through a gateway (ADR 0009 §3).
+        // why: the gateway reads `allowDownload` for its own download policy (ADR 0115) and never forwards it: every dispatch to a worker says `false` (ADR 0009 §3).
+        ...(input.allowDownload === undefined ? {} : { allowDownload: input.allowDownload }),
         // why: ADR 0074 §1: the admission command reads the request as the caller sent it, without what is not the device's ask.
         admissionRequest: withoutCallerIdentity(input),
         ...(input.metadata === undefined ? {} : { admissionMetadata: input.metadata }),
@@ -902,6 +900,7 @@ export class GatewayDispatcher {
         args: input.args,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.stdinFile === undefined ? {} : { stdinFile: input.stdinFile }),
+        ...(input.output === undefined ? {} : { output: input.output }),
       },
       session,
     );

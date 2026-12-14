@@ -6,9 +6,14 @@ import type {
   LegacyDevice,
   ObservedDevice,
   ObservedMark,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
-import { AVDMANAGER_TIMEOUT_MS, SEED_AVD_NAME, type AdbTools } from "./adb-tools.js";
+import {
+  AVDMANAGER_TIMEOUT_MS,
+  SEED_AVD_NAME,
+  type AdbSerialScan,
+  type AdbTools,
+} from "./adb-tools.js";
 import {
   ERASABLE_MARK_PATH,
   ERASABLE_MARK_READ_BYTES,
@@ -26,6 +31,10 @@ interface DeviceEntry {
   /** why: the AVD's own folder, which is what an emulator's `emu avd path` answers. */
   readonly folder: string;
 }
+
+/** why: how often, and for how long, the first listing after a reattach reads `adb devices` again while a serial is still offline (#2357); adb answers an announced port at once and finishes its handshake later. */
+const REATTACH_SETTLE_POLL_MS = 100;
+const REATTACH_SETTLE_LIMIT_MS = 5_000;
 
 export interface DeviceTableOptions {
   readonly adbTools: AdbTools;
@@ -49,6 +58,7 @@ export class DeviceTable {
   readonly #locks = new Map<string, Promise<void>>();
   readonly #options: DeviceTableOptions;
   readonly #ownership: Ownership;
+  #settlePending = false;
 
   constructor(options: DeviceTableOptions) {
     this.#adbTools = options.adbTools;
@@ -172,11 +182,29 @@ export class DeviceTable {
 
     // why: `register` swallows its own failures, so one unreachable port cannot end the sweep.
     await Promise.all(ports.map((consolePort) => this.#options.register(consolePort)));
+    this.#settlePending = true;
+  }
+
+  /** why: the first read after a reattach can catch an announced emulator in adb's handshake, where it would read as lost; it waits, to a limit, until no serial is transitional. */
+  async #scanSerialsAfterReattach(): Promise<AdbSerialScan> {
+    let scan = await this.#adbTools.scanSerials();
+    if (!this.#settlePending) return scan;
+    this.#settlePending = false;
+    const startedAt = this.#adbTools.now();
+    while (
+      scan.unattributableTransitionalSerial &&
+      this.#adbTools.now() - startedAt < REATTACH_SETTLE_LIMIT_MS
+    ) {
+      await this.#adbTools.delay(REATTACH_SETTLE_POLL_MS);
+      scan = await this.#adbTools.scanSerials();
+    }
+    return scan;
   }
 
   async listManaged(): Promise<DriverReality> {
     const entries = await this.#listDeviceEntries();
-    const { settledSerials, unattributableTransitionalSerial } = await this.#adbTools.scanSerials();
+    const { settledSerials, unattributableTransitionalSerial } =
+      await this.#scanSerialsAfterReattach();
     const { processes, runningByDeviceId, erasableMarkByDeviceId, unreadableSerial } =
       await this.#resolveRunningAvds(settledSerials, entries);
     const unattributable = unattributableTransitionalSerial || unreadableSerial;

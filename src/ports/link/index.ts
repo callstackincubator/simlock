@@ -17,7 +17,7 @@ export type { SessionConnection, SessionOutcome } from "./session-socket.js";
 /**
  * why: ADR 0005 §33's uplink port and its in-memory adapter. The WebSocket adapters are
  * deliberately *not* re-exported here: they live in `../ws-uplink/index.js`, which imports `ws`
- * statically, and only the daemon entrypoint needs them. `net/websocket-client.ts` (re-exported)
+ * statically, and only the daemon entrypoint needs them. `websocket/websocket-client.ts`
  * loads `ws` with `import()` on its first `connect`, so only `simlock tunnel` loads it in the
  * CLI; the MCP server never does.
  */

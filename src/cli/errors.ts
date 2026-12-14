@@ -3,7 +3,7 @@
 // already loaded the module that raises it, so the `../contract/index.js` lookup is a cache hit
 // whenever it matters.
 import { UsageError } from "./usage-error.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export { UsageError, withHelpHint } from "./usage-error.js";
 
@@ -45,7 +45,7 @@ async function cliErrorCode(error: unknown): Promise<string> {
   if (await isServiceFailed(error)) return "SERVICE_FAILED";
   if (await isSetupError(error, "SetupRefusedError")) return "SETUP_REFUSED";
   if (await isSetupError(error, "SetupMcpFailedError")) return "SETUP_MCP_FAILED";
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   if (isSimlockError(error)) return error.code;
   return "INTERNAL";
 }
@@ -54,18 +54,18 @@ export async function errorExitCode(error: unknown): Promise<number> {
   if (error instanceof UsageError) return 2;
   if (await isSocketPathTooLong(error)) return 2;
   if (await isSetupError(error, "SetupRefusedError")) return 2;
-  const { ERROR_TABLE, isSimlockError } = await import("../contract/index.js");
+  const { ERROR_TABLE, isSimlockError } = await import("../contract/errors/index.js");
   if (isSimlockError(error)) return ERROR_TABLE[error.code].cliExitCode;
   return 1;
 }
 
 export async function asDaemonRefusal(error: unknown): Promise<unknown> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   return isSimlockError(error) && error.kind !== "transport" ? error : undefined;
 }
 
 export async function asUsageIfRefused(error: unknown): Promise<unknown> {
-  const { isSimlockError } = await import("../contract/index.js");
+  const { isSimlockError } = await import("../contract/errors/index.js");
   if (
     isSimlockError(error) &&
     (error.code === "PASSTHROUGH_REFUSED" || error.code === "UNKNOWN_PASSTHROUGH_TOOL")

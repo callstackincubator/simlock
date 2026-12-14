@@ -6,8 +6,8 @@ import {
   RuntimeMissingError,
   UnsupportedRequestOptionError,
   type VirtualSpec,
-} from "../core/index.js";
-import { FakeDriver } from "../core/testing.js";
+} from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { type LeaseRequestOptions } from "./wait-queue.js";
 import {
   gibibyte,

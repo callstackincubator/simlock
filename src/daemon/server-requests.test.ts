@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { PassthroughRefusedError } from "../core/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { PassthroughRefusedError } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   createClient,

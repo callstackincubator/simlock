@@ -1,4 +1,4 @@
-import type { VirtualDevice, VirtualSpec } from "../domain.js";
+import type { VirtualDevice, VirtualSpec } from "../../driver-api/index.js";
 import type { PlannedCapacityDevice, RegisteredCapacityDevice } from "./strategy.js";
 
 /**

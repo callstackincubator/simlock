@@ -11,7 +11,7 @@ import { NodeIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { DaemonEndpointHost } from "./connection-host.js";
-import type { ContractDispatcher } from "./dispatch.js";
+import type { ContractDispatcher } from "../dispatch/index.js";
 import { DaemonServer } from "./server.js";
 import {
   createClient,

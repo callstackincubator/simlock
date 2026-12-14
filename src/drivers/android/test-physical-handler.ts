@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
-import { OWNED_ROOT_MARKER_FILE } from "../../core/index.js";
+import { OWNED_ROOT_MARKER_FILE } from "../device-root/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../../ports/supervision/index.js";
-import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/net/index.js";
+import { FakeTcpListenerFactory, FakeTcpProbe } from "../../ports/tcp/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type {
   ProcessHandle,

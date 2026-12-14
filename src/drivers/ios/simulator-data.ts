@@ -1,4 +1,4 @@
-import { type DriverDevice, DriverCrashError } from "../../core/index.js";
+import { type DriverDevice, DriverCrashError } from "../../driver-api/index.js";
 import { isRecord } from "./simctl-parse.js";
 
 export interface IosDriverData {

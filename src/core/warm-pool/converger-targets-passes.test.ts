@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { TargetResolution } from "../domain.js";
+import type { TargetResolution } from "../domain/index.js";
 import { openMemoryState } from "../testing.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
 import { device, harness, iosListing, minute, now, openLearnedState } from "./test-fixtures.js";

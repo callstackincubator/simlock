@@ -7,7 +7,7 @@ import { frontReply, refusal } from "../shared/replies.js";
 import { AttachedLeases, type AttachTarget } from "./attached-lease.js";
 import { recordingFetch, ReleaseScopeRecord } from "./lease-end.js";
 import type { AgentDeviceUpstream, AgentDeviceUpstreamState } from "./upstream.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 type ProxyModule = typeof import("@agent-device/proxy");
 type DaemonProxy = ReturnType<ProxyModule["createDaemonProxy"]>;

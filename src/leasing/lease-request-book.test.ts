@@ -4,17 +4,14 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "../core/testing.js";
 import type { StateDatabase } from "../state/index.js";
-import {
-  IdempotencyConflictError,
-  InMemoryLeaseRequestStore,
-  LeaseRequestBook,
-} from "./lease-request-book.js";
+import { InMemoryLeaseRequestStore, LeaseRequestBook } from "./lease-request-book.js";
+import { IdempotencyConflictError } from "./errors/index.js";
 import {
   type LeaseRequestLimits,
   type LeaseRequestStore,
   SerializedDecision,
-} from "../core/index.js";
-import { RequestCancelledError } from "./wait-queue.js";
+} from "../core/domain/index.js";
+import { RequestCancelledError } from "./errors/index.js";
 
 const request = {
   model: "iPhone 16",

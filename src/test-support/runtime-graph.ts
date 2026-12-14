@@ -446,8 +446,36 @@ function closure(graph: RuntimeGraph, start: string): Set<string> {
   return reached;
 }
 
-/** why: ADR 0106 §3, the mean over every code file of the share of test files that load it, as a
- * percentage rounded to one decimal. */
+export type IndexLoads = { component: string; importers: number; loads: string[] };
+
+/** why: where a loaded file counts in ADR 0111 §2: its component, else its top-level directory
+ * under `src/` (`src/daemon` has no index), else nowhere. */
+const unitOf = (path: string, components: ReadonlySet<string>): string | undefined =>
+  componentOf(path, components) ?? moduleOf(path);
+
+/** why: ADR 0111 §2, for every component, how many other components import its index at run time
+ * and which other components that index loads, its own nested components left out. */
+export function indexLoads(graph: RuntimeGraph): IndexLoads[] {
+  const components = componentDirs(graph);
+  const importers = importersOf(graph, components);
+  return [...components].sort().map((component) => {
+    const loads = new Set<string>();
+    for (const path of closure(graph, `${component}/index.ts`)) {
+      if (graph.files.get(path)?.kind !== "code") continue;
+      const unit = unitOf(path, components);
+      if (unit !== undefined && unit !== component && !unit.startsWith(`${component}/`))
+        loads.add(unit);
+    }
+    return {
+      component,
+      importers: importers.get(component)?.size ?? 0,
+      loads: [...loads].sort(),
+    };
+  });
+}
+
+/** why: ADR 0106 §3 as ADR 0111 §1 narrows it, the mean over every code file of the share of test
+ * files that load it, as a percentage rounded to two decimals. */
 export function reachPercent(graph: RuntimeGraph): number {
   const files = [...graph.files.values()];
   const tests = files.filter(({ kind }) => kind === "test");
@@ -459,5 +487,5 @@ export function reachPercent(graph: RuntimeGraph): number {
   }
   const shares = code.map(({ path }) => (reaching.get(path) ?? 0) / tests.length);
   const mean = (shares.reduce((sum, share) => sum + share, 0) / code.length) * 100;
-  return Math.round(mean * 10) / 10;
+  return Math.round(mean * 100) / 100;
 }

@@ -1,4 +1,4 @@
-import type { LeaseRecord } from "../core/index.js";
+import type { LeaseRecord } from "../core/domain/index.js";
 import {
   channelSocket,
   unknownLease,

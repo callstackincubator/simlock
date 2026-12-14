@@ -37,11 +37,11 @@ Tokens and the uplink:
 
 Socket:
 
-- At `hello`, no credential is `agent`. A credential that is neither an operator token nor the admin secret is `AdminAuthenticationFailedError`, never a quiet `agent`.
+- At `hello`, no credential is `agent`. A `viewer` token resolves to `viewer`, an `operator` token or the admin secret resolves to `admin`, and any other credential is `AdminAuthenticationFailedError`, never a quiet `agent`.
 - The admin secret's hash lives in memory from construction; the plaintext is written to `admin.token` only by `persist`, which the daemon calls after the socket claim.
 
 ## Adding a strategy
 
 1. A directory under `strategies/`, and one line in `strategies/index.ts`: its place in the list is its priority.
 2. A fixture in `strategies/conformance.test.ts`.
-3. If it owns a config key under `http`: the mirror in the contract's `configSchema`. `src/core/config.ts` validates and defaults the key from the definition.
+3. If it owns a config key under `http`: its section (key, schema, defaults) in `config/`, listed in `authStrategyConfigs` and named by the definition's `config`, mirrored in the contract's `configSchema`. Core's config reads only `config/`, so loading config loads no strategy.

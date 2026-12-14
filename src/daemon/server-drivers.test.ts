@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { FakeDriver } from "../core/testing.js";
-import { type DriverRejection, RuntimeMissingError } from "../core/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { type DriverRejection, RuntimeMissingError } from "../driver-api/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   createClient,

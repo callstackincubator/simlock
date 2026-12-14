@@ -64,7 +64,7 @@ export function refusalMessage(outcome: Exclude<SignInOutcome, { kind: "signed-i
     case "expired-token":
       return outcome.message;
     case "not-operator":
-      return "That token is real, but the console needs an operator token.";
+      return "That token is real, but the console needs an operator or viewer token.";
     case "starting":
       return "The daemon is starting. Try again in a moment.";
     case "unreachable":

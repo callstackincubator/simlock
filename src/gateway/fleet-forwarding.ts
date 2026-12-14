@@ -6,14 +6,14 @@ import type {
   RotateOutput,
   SimlockAdminClient,
 } from "../admin/index.js";
-import { isSimlockError, type AnySimlockError } from "../contract/index.js";
-import { DispatchError, type DispatchSession } from "../daemon/dispatch.js";
+import { isSimlockError, type AnySimlockError } from "../contract/errors/index.js";
+import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { isUplinkLost, liveClient, type FleetViews, type WorkerDirectory } from "./fleet-ports.js";
 import type { FleetLeaseEntry, FleetLeaseIndex } from "./lease-index.js";
 import type { FleetLeaseRecord } from "./queue.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface FleetExecInput {
   readonly leaseId: string;
@@ -21,6 +21,7 @@ export interface FleetExecInput {
   readonly args: readonly string[];
   readonly stdin?: string;
   readonly stdinFile?: string;
+  readonly output?: "text" | "bytes";
 }
 
 export interface FleetRotateInput {
@@ -184,6 +185,7 @@ export class FleetForwarding {
             args: [...input.args],
             ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
             ...(input.stdinFile === undefined ? {} : { stdinFile: input.stdinFile }),
+            ...(input.output === undefined ? {} : { output: input.output }),
             requesterId: namespacedRequesterId,
           },
           {

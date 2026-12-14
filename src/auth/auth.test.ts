@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { OPERATIONS } from "../contract/index.js";
+import { OPERATIONS } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -8,6 +8,7 @@ import { NoopLogger } from "../ports/logging/index.js";
 import type { TokenSecrets } from "../ports/ids/index.js";
 import { AdminAuthenticationFailedError, AuthError, createAuth, type TokenRole } from "./index.js";
 import { tokensOwner } from "./token-store.js";
+import { authStrategyConfigs } from "./config/index.js";
 import { authStrategies } from "./strategies/index.js";
 import type { AuthConfig, AuthStrategyDefinition, StrategyAnswer } from "./strategy.js";
 import { createAuthWith, openMemoryStateDatabase, proxyAuthConfig } from "./testing.js";
@@ -160,6 +161,26 @@ describe("a token with an expiry", () => {
       "expiresAt",
     );
   });
+
+  it("refuses a newly created viewer token at its expiry over HTTP and at hello", async () => {
+    const { auth, clock } = await expiringAuth();
+    const { record, secret } = await auth.tokens.create("viewer", "watch", 60_000);
+    const request = headers(`Bearer ${secret}`);
+
+    clock.advance(59_999);
+    await expect(auth.authenticateRequest(request)).resolves.toMatchObject({
+      expiresAt: 61_000,
+      principal: record.id,
+      role: "viewer",
+    });
+    await expect(auth.resolveHelloRole({ credential: secret })).resolves.toBe("viewer");
+
+    clock.advance(1);
+    await expect(auth.authenticateRequest(request)).rejects.toMatchObject({ status: 401 });
+    await expect(auth.resolveHelloRole({ credential: secret })).rejects.toBeInstanceOf(
+      AdminAuthenticationFailedError,
+    );
+  });
 });
 
 describe("authenticateRequest over several strategies", () => {
@@ -284,6 +305,7 @@ describe("the registry", () => {
       "proxy",
     ]);
     expect(owning.map(({ key }) => key)).toContain("proxyAuth");
+    expect(owning).toEqual(authStrategyConfigs);
     for (const { key, schema, defaults } of owning) {
       const mirrored = contractHttp[key];
       expect(mirrored, key).toBeDefined();
@@ -407,5 +429,21 @@ describe("authenticateUplink", () => {
       outcome: "accept",
       tokenId: record.id,
     });
+  });
+
+  it("identifies a viewer token on HTTP with role viewer and resolves it to viewer at hello", async () => {
+    const auth = createAuth(await options());
+    const { record, secret } = await auth.tokens.create("viewer", "observer");
+
+    await expect(
+      auth.authenticateRequest(new Headers({ authorization: `Bearer ${secret}` })),
+    ).resolves.toEqual({
+      ambient: false,
+      name: "observer",
+      principal: record.id,
+      role: "viewer",
+      via: "token",
+    });
+    await expect(auth.resolveHelloRole({ credential: secret })).resolves.toBe("viewer");
   });
 });

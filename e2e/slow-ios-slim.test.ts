@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, type TestContext } from "vitest";
 
-import { SLIM_CATEGORIES, labelsFor } from "../src/drivers/ios/index.js";
+import { SLIM_CATEGORIES, SLIM_FEATURES, labelsFor } from "../src/drivers/ios/index.js";
 import { waitFor, withDaemon } from "./helpers/index.js";
 import type { TestEnv } from "./helpers/env.js";
 import {
@@ -19,6 +19,8 @@ interface LeaseGrant {
   readonly mode: "slim" | "full";
   /** why: the categories the grant says the lease kept running; absent for a lease with no `--except`. */
   readonly except?: readonly string[];
+  /** why: the features the grant says the lease needed running; absent for a lease with no `--needs`. */
+  readonly needs?: readonly string[];
   readonly deviceSet: string;
 }
 
@@ -139,7 +141,12 @@ async function leaseDetached(
   );
   expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
   const grant = lease.json as {
-    device: { driverDeviceId: string; except?: readonly string[]; mode: "slim" | "full" };
+    device: {
+      driverDeviceId: string;
+      except?: readonly string[];
+      mode: "slim" | "full";
+      needs?: readonly string[];
+    };
     environment: Record<string, string>;
     lease: { id: string };
   };
@@ -150,6 +157,7 @@ async function leaseDetached(
     ...(grant.device.except === undefined ? {} : { except: grant.device.except }),
     lease: grant.lease.id,
     mode: grant.device.mode,
+    ...(grant.device.needs === undefined ? {} : { needs: grant.device.needs }),
     udid: grant.device.driverDeviceId,
   };
 }
@@ -346,6 +354,43 @@ describe.skipIf(process.platform !== "darwin")(
         expect(
           kept.filter((label) => disabled.has(label)),
           "a label of an excepted category is still disabled",
+        ).toEqual([]);
+        await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
+      },
+    );
+
+    it(
+      "a lease of --mode slim --needs push on the newest iOS 26.x finds the push labels enabled",
+      { timeout: 900_000 },
+      async (context) => {
+        const env = await withRealDaemon();
+        const { model, os } = await catalogModelWithOs(env, context, "the newest iOS 26.x", (v) =>
+          v.find((version) => version.startsWith("26.")),
+        );
+
+        const grant = await leaseDetached(env, model, os, "slim-needs", [
+          "--mode",
+          "slim",
+          "--needs",
+          "push",
+        ]);
+
+        await expectSlim(env, grant.mode, "a --mode slim lease with --needs must be slim");
+        expect(grant.needs).toEqual(["push"]);
+        const disabled = await printDisabled(grant);
+        const pushLabels = SLIM_FEATURES.filter((feature) => feature.name === "push").flatMap(
+          (feature) => feature.labels,
+        );
+        expect(pushLabels.length, "push names at least one launchd label").toBeGreaterThan(0);
+        expect(
+          pushLabels.filter((label) => disabled.has(label)),
+          "a label of the needed push feature is still disabled",
+        ).toEqual([]);
+        const others = labelsFor(SLIM_CATEGORIES).filter((label) => !pushLabels.includes(label));
+        expect(others.length, "slim turns off labels besides push").toBeGreaterThan(0);
+        expect(
+          others.filter((label) => !disabled.has(label)),
+          "a label outside the needed push feature is not disabled",
         ).toEqual([]);
         await env.cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 });
       },

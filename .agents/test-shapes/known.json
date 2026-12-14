@@ -57,7 +57,7 @@
     "src/agent-device/host/lease-end.test.ts": 3,
     "src/cli/index-device-config.test.ts": 1,
     "src/cli/lazy-parent-watch.test.ts": 1,
-    "src/core/fake-driver.test.ts": 1,
+    "src/driver-api/fake-driver.test.ts": 1,
     "src/daemon/gateway-modules.test.ts": 2,
     "src/daemon/input-lease.e2e.test.ts": 2,
     "src/daemon/lease-files.test.ts": 1,

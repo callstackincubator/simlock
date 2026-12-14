@@ -1,6 +1,10 @@
 // why: ADR 0037 §3. One action list per kind of item, read by every surface that offers it; the
 // wording of each dialog and toast is fixed here, so no surface words it differently.
-import { describeRequestedDevice, platformName, workerOfLease } from "../../../src/contract/inbox";
+import {
+  describeRequestedDevice,
+  platformName,
+  workerOfLease,
+} from "../../../src/contract/inbox/index";
 import type { EnrolledPhone, PhonePlatform } from "./attached";
 import type { InboxItem } from "./inbox";
 import { workerNameOfLease } from "./leases";

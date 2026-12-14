@@ -7,7 +7,7 @@ import { NodeFilesystem } from "../../ports/filesystem/index.js";
 import { NodeSqliteOpener } from "../../ports/storage/index.js";
 import { NoopLogger } from "../../ports/logging/index.js";
 import { openStateDatabase } from "../../state/index.js";
-import type { VirtualSpec } from "../domain.js";
+import type { VirtualSpec } from "../../driver-api/index.js";
 import { openMemoryState } from "../testing.js";
 import { LearnedKinds, warmPoolOwner } from "./learned.js";
 

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   type RuntimeGraph,
   indexFigures,
+  indexLoads,
   moduleFigures,
   readRuntimeGraph,
   reachPercent,
@@ -17,6 +18,7 @@ type Known = {
   reachPercent: number;
   wideIndexes: Record<string, number>;
   busyModules: Record<string, number>;
+  indexLoads: Record<string, string[]>;
 };
 
 const MAX_NAMES = 25;
@@ -79,22 +81,62 @@ const busyFindings = (graph: RuntimeGraph): Finding[] =>
       `${module} imports ${imports.length} modules at run time and is listed at ${listed}; it may not grow. Remove an import, or ${GROWTH}.`,
   }));
 
-const REACH_SLACK_TENTHS = 5;
+const REACH_SLACK_HUNDREDTHS = 20;
 
 const reachFailures = (graph: RuntimeGraph, recorded: number): string[] => {
   const figure = reachPercent(graph);
-  const moved = Math.round(figure * 10) - Math.round(recorded * 10);
-  if (moved > REACH_SLACK_TENTHS) {
+  const moved = Math.round(figure * 100) - Math.round(recorded * 100);
+  if (moved > REACH_SLACK_HUNDREDTHS) {
     return [
-      `a change to one code file reruns ${figure.toFixed(1)}% of the test files on average; ${recorded.toFixed(1)}% is recorded and it may rise by at most 0.5. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0106 §3).`,
+      `a change to one code file reruns ${figure.toFixed(2)}% of the test files on average; ${recorded.toFixed(2)}% is recorded and it may rise by at most 0.2. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0111 §1).`,
     ];
   }
-  if (moved < -REACH_SLACK_TENTHS) {
+  if (moved < -REACH_SLACK_HUNDREDTHS) {
     return [
-      `a change to one code file reruns ${figure.toFixed(1)}% of the test files on average, more than 0.5 under the recorded ${recorded.toFixed(1)}%: set reachPercent in .structure-known.json to ${figure.toFixed(1)}.`,
+      `a change to one code file reruns ${figure.toFixed(2)}% of the test files on average, more than 0.2 under the recorded ${recorded.toFixed(2)}%: set reachPercent in .structure-known.json to ${figure.toFixed(2)}.`,
     ];
   }
   return [];
+};
+
+/** why: ADR 0111 §2, a shared component is one more than one other component imports. */
+const MIN_SHARED_IMPORTERS = 2;
+
+/** why: ADR 0111 §2, a shared index loads only the components listed for it; a listed one it no
+ * longer loads, and the entry of a component no longer shared, leave the list. */
+const loadFailures = (graph: RuntimeGraph, listed: Record<string, string[]>): string[] => {
+  const figures = indexLoads(graph);
+  const shared = new Set(
+    figures
+      .filter(({ importers }) => importers >= MIN_SHARED_IMPORTERS)
+      .map(({ component }) => component),
+  );
+  const found = figures
+    .filter(({ component }) => shared.has(component))
+    .flatMap(({ component, importers, loads }) => {
+      const known = listed[component] ?? [];
+      const added = loads.filter((unit) => !known.includes(unit));
+      const gone = known.filter((unit) => !loads.includes(unit));
+      return [
+        ...(added.length === 0
+          ? []
+          : [
+              `${component}/index.ts, which ${importers} components import, now loads ${added.join(", ")} at run time, which indexLoads does not list for it. Cut the import that brings it in, or add it to ${component}'s list in .structure-known.json in this change (ADR 0111 §2).`,
+            ]),
+        ...(gone.length === 0
+          ? []
+          : [
+              `${component}/index.ts no longer loads ${gone.join(", ")}: remove it from ${component}'s list in indexLoads in .structure-known.json.`,
+            ]),
+      ];
+    });
+  const unneeded = Object.keys(listed)
+    .filter((component) => !shared.has(component))
+    .map(
+      (component) =>
+        `${component} is listed in indexLoads in .structure-known.json and is no longer imported by more than one component, or gone: remove it.`,
+    );
+  return [...found, ...unneeded];
 };
 
 const structureFailures = (graph: RuntimeGraph, known: Known): string[] => [
@@ -102,9 +144,15 @@ const structureFailures = (graph: RuntimeGraph, known: Known): string[] => [
   ...reachFailures(graph, known.reachPercent),
   ...listedFailures(wideFindings(graph), known.wideIndexes),
   ...listedFailures(busyFindings(graph), known.busyModules),
+  ...loadFailures(graph, known.indexLoads),
 ];
 
-const NOTHING_LISTED: Known = { reachPercent: 0, wideIndexes: {}, busyModules: {} };
+const NOTHING_LISTED: Known = {
+  reachPercent: 0,
+  wideIndexes: {},
+  busyModules: {},
+  indexLoads: {},
+};
 
 // why: these tests are about a limit, not about the reach figure, so they record the figure the
 // graph has and leave it unmoved.
@@ -383,6 +431,143 @@ describe("structure check: a busy module", () => {
   });
 });
 
+type LoadsSpec = {
+  importers: number;
+  /** why: the import line `src/lib/index.ts` holds, relative to `src/lib/`. */
+  libImports: string;
+  extra?: Record<string, string>;
+};
+
+// why: a component `src/lib` that `importers` other components import, whose index holds
+// `libImports`, beside a component `src/feat` it may load.
+const loadsSources = (spec: LoadsSpec): Record<string, string> => {
+  const sources: Record<string, string> = {
+    "src/lib/index.ts": `${spec.libImports}\nexport const v1 = 1;\n`,
+    "src/feat/index.ts": "export const f = 1;\nexport interface F {}\n",
+    ...spec.extra,
+  };
+  for (let index = 1; index <= spec.importers; index += 1) {
+    sources[`src/user${index}/index.ts`] =
+      `import { v1 } from "../lib/index.js";\nexport const u = v1;\n`;
+  }
+  return sources;
+};
+
+const FEAT = `import { f } from "../feat/index.js";\nf;`;
+
+const loadsLine = (units: string): string =>
+  `src/lib/index.ts, which 2 components import, now loads ${units} at run time, which indexLoads does not list for it. Cut the import that brings it in, or add it to src/lib's list in .structure-known.json in this change (ADR 0111 §2).`;
+
+describe("structure check: what a shared index loads", () => {
+  it("fails a push that makes an index more than one component imports load a component not listed for it, or leaves a listed one it no longer loads", () => {
+    const listing = (...units: string[]): Known => ({
+      ...NOTHING_LISTED,
+      indexLoads: { "src/lib": units },
+    });
+    const noLongerShared =
+      "src/lib is listed in indexLoads in .structure-known.json and is no longer imported by more than one component, or gone: remove it.";
+    const cases: [string, LoadsSpec, Known, string[]][] = [
+      [
+        "2 importers, loads feat, listed",
+        { importers: 2, libImports: FEAT },
+        listing("src/feat"),
+        [],
+      ],
+      [
+        "2 importers, loads feat, not listed",
+        { importers: 2, libImports: FEAT },
+        NOTHING_LISTED,
+        [loadsLine("src/feat")],
+      ],
+      [
+        "2 importers, loads feat and a directory with no index, listed neither",
+        {
+          importers: 2,
+          libImports: `${FEAT}\nimport { d } from "../host/wire.js";\nd;`,
+          extra: { "src/host/wire.ts": "export const d = 1;\n" },
+        },
+        NOTHING_LISTED,
+        [loadsLine("src/feat, src/host")],
+      ],
+      [
+        "2 importers, loads feat through a component of its own",
+        {
+          importers: 2,
+          libImports: `import { m } from "../mid/index.js";\nm;`,
+          extra: {
+            "src/mid/index.ts": `import { f } from "../feat/index.js";\nexport const m = f;\n`,
+          },
+        },
+        listing("src/mid"),
+        [loadsLine("src/feat")],
+      ],
+      [
+        "2 importers, loads feat for a type only",
+        {
+          importers: 2,
+          libImports: `import type { F } from "../feat/index.js";\nexport type G = F;`,
+        },
+        NOTHING_LISTED,
+        [],
+      ],
+      [
+        "2 importers, loads a component nested in it",
+        {
+          importers: 2,
+          libImports: `import { n } from "./inner/index.js";\nn;`,
+          extra: { "src/lib/inner/index.ts": "export const n = 1;\n" },
+        },
+        NOTHING_LISTED,
+        [],
+      ],
+      [
+        "2 importers, loads a file of a directory with no index",
+        {
+          importers: 2,
+          libImports: `import { d } from "../host/wire.js";\nd;`,
+          extra: { "src/host/wire.ts": "export const d = 1;\n" },
+        },
+        NOTHING_LISTED,
+        [loadsLine("src/host")],
+      ],
+      [
+        "1 importer, loads feat, not listed",
+        { importers: 1, libImports: FEAT },
+        NOTHING_LISTED,
+        [],
+      ],
+      [
+        "1 importer and a test file, loads feat, not listed",
+        {
+          importers: 1,
+          libImports: FEAT,
+          extra: { "src/checks/a.test.ts": `import { v1 } from "../lib/index.js";\nv1;\n` },
+        },
+        NOTHING_LISTED,
+        [],
+      ],
+      [
+        "2 importers, loads nothing, listed feat",
+        { importers: 2, libImports: "" },
+        listing("src/feat"),
+        [
+          "src/lib/index.ts no longer loads src/feat: remove it from src/lib's list in indexLoads in .structure-known.json.",
+        ],
+      ],
+      [
+        "1 importer, loads feat, listed",
+        { importers: 1, libImports: FEAT },
+        listing("src/feat"),
+        [noLongerShared],
+      ],
+    ];
+    for (const [label, spec, known, expected] of cases) {
+      const graph = graphOf(loadsSources(spec));
+      expect(structureFailures(graph, recordingReach(graph, known)), label).toEqual(expected);
+    }
+  });
+});
+
 const isUnitTest = (path: string): boolean =>
   path.endsWith(".test.ts") && !path.endsWith(".timing.test.ts");
 
@@ -397,7 +582,7 @@ const reachSources = (reaching: number): Record<string, string> => {
 };
 
 describe("structure check: the share of tests a change reruns", () => {
-  it("fails a push that moves the reach figure more than half a point from the recorded one, or leaves a file the reader cannot read", () => {
+  it("fails a push that moves the reach figure more than a fifth of a point from the recorded one, or leaves a file the reader cannot read", () => {
     const handSources: Record<string, string> = {
       "src/lib/c1.ts": "export const c1 = 1;\n",
       "src/lib/c2.ts": `import { c1 } from "./c1.js";\nexport const c2 = c1;\n`,
@@ -421,25 +606,31 @@ describe("structure check: the share of tests a change reruns", () => {
     const hand = readRuntimeGraph(Object.keys(handSources), (file) => handSources[file] ?? "", {
       isTestFile: isUnitTest,
     });
-    expect(reachPercent(hand)).toBe(43.8);
+    expect(reachPercent(hand)).toBe(43.75);
 
-    const reachLine = (shown: string, direction: "rise" | "fall"): string =>
+    const reachLine = (shown: string, recorded: string, direction: "rise" | "fall"): string =>
       direction === "rise"
-        ? `a change to one code file reruns ${shown}% of the test files on average; 22.4% is recorded and it may rise by at most 0.5. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0106 §3).`
-        : `a change to one code file reruns ${shown}% of the test files on average, more than 0.5 under the recorded 22.4%: set reachPercent in .structure-known.json to ${shown}.`;
-    const cases: [number, string[]][] = [
-      [229, []],
-      [230, [reachLine("23.0", "rise")]],
-      [219, []],
-      [218, [reachLine("21.8", "fall")]],
+        ? `a change to one code file reruns ${shown}% of the test files on average; ${recorded}% is recorded and it may rise by at most 0.2. Lower it, or raise reachPercent in .structure-known.json in this change (ADR 0111 §1).`
+        : `a change to one code file reruns ${shown}% of the test files on average, more than 0.2 under the recorded ${recorded}%: set reachPercent in .structure-known.json to ${shown}.`;
+    const cases: [number, number, string[]][] = [
+      [226, 22.4, []],
+      [227, 22.4, [reachLine("22.70", "22.40", "rise")]],
+      [222, 22.4, []],
+      [221, 22.4, [reachLine("22.10", "22.40", "fall")]],
+      // why: the slack is counted in hundredths, so a move of 0.21 fails where 0.20 passes.
+      [226, 22.39, [reachLine("22.60", "22.39", "rise")]],
+      [226, 22.8, []],
+      [226, 22.81, [reachLine("22.60", "22.81", "fall")]],
     ];
-    for (const [reaching, expected] of cases) {
+    for (const [reaching, recorded, expected] of cases) {
       const sources = reachSources(reaching);
       const graph = readRuntimeGraph(Object.keys(sources), (file) => sources[file] ?? "", {
         isTestFile: isUnitTest,
       });
-      const known = { ...NOTHING_LISTED, reachPercent: 22.4 };
-      expect(structureFailures(graph, known), `${reaching / 10} against 22.4`).toEqual(expected);
+      const known = { ...NOTHING_LISTED, reachPercent: recorded };
+      expect(structureFailures(graph, known), `${reaching / 10} against ${recorded}`).toEqual(
+        expected,
+      );
     }
 
     const none = graphOf({ "src/lib/c.ts": "export const c = 1;\n" });
@@ -512,6 +703,28 @@ const trackedCode = (): string[] =>
     .filter((path) => /\.tsx?$/.test(path) && !path.endsWith(".d.ts"));
 
 describe("the repository's structure", () => {
+  it("lets a driver load the driver model from driver-api and not from core", async () => {
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    const driverCode = [...graph.files.values()].filter(
+      ({ path, kind }) => path.startsWith("src/drivers/") && kind === "code",
+    );
+    const fromCore = driverCode.flatMap(({ path, edges }) =>
+      edges
+        .filter(({ to }) => to.startsWith("src/core/"))
+        .flatMap(({ names }) => names)
+        .map((name) => `${path} takes ${name} from core`),
+    );
+    const usesDriverApi = driverCode.some(({ edges }) =>
+      edges.some(({ to }) => to === "src/driver-api/index.ts"),
+    );
+
+    expect(usesDriverApi).toBe(true);
+    expect(fromCore).toEqual([]);
+  });
+
   it("passes with .structure-known.json as committed, which lists exactly the components and modules over their limits", async () => {
     const known = JSON.parse(
       readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
@@ -521,5 +734,52 @@ describe("the repository's structure", () => {
       isTestFile: await loadTestFilePredicate(),
     });
     expect(structureFailures(graph, known)).toEqual([]);
+  });
+});
+
+describe("the contract's families", () => {
+  it("keeps the contract index at 87 names or fewer, and lets the console enter its families through their indexes", () => {
+    const known = JSON.parse(
+      readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
+    ) as Known;
+    const cruiser = readFileSync(join(REPO_ROOT, ".dependency-cruiser.mjs"), "utf8");
+
+    expect(known.wideIndexes["src/contract"]).toBeLessThanOrEqual(87);
+    expect(cruiser).not.toMatch(/version-order|inbox/);
+  });
+});
+
+describe("core's children", () => {
+  it("keeps the core index at 25 runtime names or fewer, with no child a wide index, and lets the classifier enter core and leasing errors through their errors children", async () => {
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    const figures = new Map(indexFigures(graph).map((figure) => [figure.component, figure]));
+    const children = ["domain", "config", "errors", "presence"].map((name) => `src/core/${name}`);
+    const classifierEdges = graph.files.get("src/daemon/error-code.ts")?.edges ?? [];
+    const enteredThrough = (module: string): string[] =>
+      classifierEdges
+        .filter(({ to }) => to.startsWith(`src/${module}/`))
+        .map(({ to }) => to)
+        .sort();
+
+    expect(figures.get("src/core")?.names).toBeLessThanOrEqual(25);
+    expect(
+      children.filter((child) => !figures.has(child)),
+      "children that exist",
+    ).toEqual([]);
+    expect(figures.has("src/leasing/errors"), "leasing's errors child exists").toBe(true);
+    expect(
+      [...figures.values()]
+        .filter(
+          ({ component }) =>
+            component.startsWith("src/core/") || component === "src/leasing/errors",
+        )
+        .filter(({ names }) => names > 25)
+        .map(({ component }) => component),
+    ).toEqual([]);
+    expect(enteredThrough("core")).toEqual(["src/core/errors/index.ts"]);
+    expect(enteredThrough("leasing")).toEqual(["src/leasing/errors/index.ts"]);
   });
 });

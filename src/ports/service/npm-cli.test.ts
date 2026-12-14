@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NodeFilesystem } from "../filesystem/index.js";
 import { NodeNpmCli } from "./index.js";
-import { NodeProcessRunner, type ProcessRunner, ScriptedProcessRunner } from "../process/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 const STUB_NPM = `
 const [command, ...rest] = process.argv.slice(2);

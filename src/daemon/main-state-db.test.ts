@@ -6,12 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { registryOwner } from "../core/index.js";
-import {
-  FakeDriver,
-  fakeDeviceDataTable,
-  fakeDeviceDataTables,
-  loadTestRegistry,
-} from "../core/testing.js";
+import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
+import { fakeDeviceDataTables, loadTestRegistry } from "../core/testing.js";
 import { openStateDatabase } from "../state/index.js";
 import { androidDeviceDataTable } from "../drivers/android/index.js";
 import { iosDeviceDataTable } from "../drivers/ios/index.js";

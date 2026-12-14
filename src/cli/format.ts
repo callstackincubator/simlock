@@ -1,6 +1,6 @@
 // why: only command modules import this -- the router never does, so `--help` and a usage
 // error never load the human renderers.
-import { isNewerVersion } from "../contract/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
 import type {
   BaselineRemoveOutput,
   BaselineSaveOutput,

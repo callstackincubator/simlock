@@ -9,13 +9,8 @@ import type {
   CatalogReader,
   CleanupReaper,
   ComponentInstaller,
-  Config,
-  PhysicalDevice,
-  Platform,
   Doctor,
-  Driver,
   HostFacts,
-  LatestPresence,
   Nuke,
   PassthroughResolver,
   PhysicalEnrollment,
@@ -24,19 +19,18 @@ import type {
   WarmKindForgetter,
   WarmPoolReader,
 } from "../core/index.js";
+import type { Config } from "../core/config/index.js";
+import type { LatestPresence } from "../core/presence/index.js";
+import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
 import type { LeaseFiles } from "../lease-files/index.js";
 import type { ModuleInputs } from "../modules/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import type {
-  OPERATIONS,
-  OperationName,
-  StatusLoad,
-  StatusMemoryPressure,
-} from "../contract/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { StatusLoad, StatusMemoryPressure } from "../contract/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import type { SeedMaking } from "./dispatcher-seed.js";
 import type { Settings } from "./settings.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";

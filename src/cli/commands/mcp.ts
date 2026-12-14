@@ -23,7 +23,11 @@ async function run(
     environment.runMcpStdio ?? (await (environment.loadMcpStdio ?? loadDefaultMcpStdio)());
   const remote =
     environment.remote === undefined ? undefined : await checkedFarm(environment.remote);
-  await runMcpStdio({ daemonFlag, ...(remote === undefined ? {} : { remote }) });
+  await runMcpStdio({
+    daemonFlag,
+    requesterId: environment.mcpRequesterId,
+    ...(remote === undefined ? {} : { remote }),
+  });
   return 0;
 }
 

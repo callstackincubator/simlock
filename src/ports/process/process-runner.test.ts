@@ -9,8 +9,8 @@ import {
   ExecOutputDeliveryStalledError,
   NodeProcessRunner,
   ProcessSpawnError,
-  ScriptedProcessRunner,
 } from "./index.js";
+import { ScriptedProcessRunner } from "./testing.js";
 
 function isAlive(pid: number): boolean {
   try {

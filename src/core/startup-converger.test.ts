@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { VirtualDevice, VirtualState, LeaseRecord, Platform } from "./domain.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import type { ObservedDevice, VirtualDevice, VirtualState, Platform } from "../driver-api/index.js";
+import type { LeaseRecord } from "./domain/index.js";
+import { SerializedDecision } from "./domain/index.js";
 import { StartupConverger } from "./startup-converger.js";
 import { StartupRead } from "./startup-read.js";
 
@@ -28,6 +29,7 @@ function createHarness(
   devices: VirtualDevice[],
   leases: LeaseRecord[] = [],
   darkPlatforms: ReadonlySet<Platform> = new Set(),
+  observed: readonly ObservedDevice[] = [],
 ) {
   const order: string[] = [];
   const claimed = new Set<string>();
@@ -53,6 +55,12 @@ function createHarness(
       updateState(target.id, "deleted");
     }),
   };
+  const unsandboxedDeletion = {
+    deleteUnsandboxed: vi.fn(async (target: VirtualDevice) => {
+      order.push(`delete-unsandboxed:${target.id}`);
+      updateState(target.id, "deleted");
+    }),
+  };
   const converger = new StartupConverger({
     claims: { isClaimed: (deviceId) => claimed.has(deviceId) },
     decisions: new SerializedDecision(),
@@ -65,6 +73,7 @@ function createHarness(
       },
     },
     spentDeviceDeletion,
+    unsandboxedDeletion,
   });
 
   function updateState(deviceId: string, state: VirtualState): void {
@@ -77,7 +86,7 @@ function createHarness(
     new Map(
       (["ios", "android"] as const)
         .filter((platform) => !darkPlatforms.has(platform))
-        .map((platform) => [platform, { devices: [], processes: [] }] as const),
+        .map((platform) => [platform, { devices: observed, processes: [] }] as const),
     ),
   );
 
@@ -93,6 +102,7 @@ function createHarness(
     recovery,
     restored,
     spentDeviceDeletion,
+    unsandboxedDeletion,
   };
 }
 
@@ -110,6 +120,46 @@ describe("StartupConverger", () => {
     ]);
     expect(harness.recovery.recoverInterruptedReclaim).not.toHaveBeenCalled();
     expect(harness.spentDeviceDeletion.deleteSpent).not.toHaveBeenCalled();
+  });
+
+  it("deletes an unleased ready device its startup listing marked unsandboxed, and no other: sandboxed, unmarked, leased, claimed and shutdown ones stay", async () => {
+    const mark = (id: string, sandboxed?: boolean): ObservedDevice => ({
+      address: `driver-${id}`,
+      deviceId: `driver-${id}`,
+      driverData: {},
+      runState: "running",
+      ...(sandboxed === undefined ? {} : { sandboxed }),
+    });
+    const bare = device("bare", "ios", "ready", 1);
+    const leased = device("leased", "ios", "leased", 2);
+    const claimedBare = device("claimed", "ios", "ready", 3);
+    const harness = createHarness(
+      [
+        bare,
+        device("sandboxed", "ios", "ready", 4),
+        device("unmarked", "ios", "ready", 5),
+        leased,
+        claimedBare,
+        device("stopped", "ios", "shutdown", 6),
+      ],
+      [{ deviceId: leased.id } as LeaseRecord],
+      new Set(),
+      [
+        mark("bare", false),
+        mark("sandboxed", true),
+        mark("unmarked"),
+        mark("leased", false),
+        mark("claimed", false),
+      ],
+    );
+    harness.claimed.add(claimedBare.id);
+
+    await harness.converger.converge(harness.read);
+
+    expect(
+      harness.unsandboxedDeletion.deleteUnsandboxed.mock.calls.map(([target]) => target.id),
+    ).toEqual(["bare"]);
+    expect(harness.devices.find((target) => target.id === "bare")?.state).toBe("deleted");
   });
 
   it("leaves every leased device leased at startup", async () => {

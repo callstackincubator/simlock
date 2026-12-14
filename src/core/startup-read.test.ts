@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
-import type { Driver, DriverReality, ObservedDevice } from "./driver.js";
-import type { Platform } from "./domain.js";
+import type { Driver, DriverReality, ObservedDevice, Platform } from "../driver-api/index.js";
 import { readStartup, STARTUP_READ_LIMIT_MS } from "./startup-read.js";
 
 function observed(deviceId: string): ObservedDevice {

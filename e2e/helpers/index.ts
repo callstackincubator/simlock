@@ -1,6 +1,7 @@
 export { setGatewayPort, withDaemon, withSharedDaemon } from "./env.js";
 export {
   assertPinnedAgentDevice,
+  assertRunnerPrebuilt,
   cleanupAgents,
   handOverLease,
   makeAgent,

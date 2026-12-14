@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { driverConfig, loadConfig } from "../../core/index.js";
+import { driverConfig, loadConfig } from "../../core/config/index.js";
 import { FakeSystemStats } from "../../ports/stats/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { iosDriverConfig } from "./definition.js";
@@ -25,7 +25,7 @@ async function load(file: unknown, overrides?: unknown) {
 
 const accepted = {
   full: { bootTimeoutMs: 400_000 },
-  simulator: { audio: false, createTimeoutMs: 90_000, headless: false },
+  simulator: { audio: false, createTimeoutMs: 90_000, headless: false, maxConcurrentBoots: 2 },
   slim: { bootTimeoutMs: 900_000, categories: ["logging", "diagnostics"] },
 };
 
@@ -40,12 +40,17 @@ describe("the iOS driver's keys of the ios config section", () => {
       audio: true,
       createTimeoutMs: 30_000,
       headless: true,
+      maxConcurrentBoots: 1,
     });
     expect(defaulted.warn).not.toHaveBeenCalled();
     expect(set.section.full).toEqual(accepted.full);
     expect(set.section.slim).toEqual(accepted.slim);
     expect(set.section.simulator).toEqual(accepted.simulator);
     expect(set.warn).not.toHaveBeenCalled();
+    for (const maxConcurrentBoots of [1, 2, 100]) {
+      const kept = await load({ ios: { simulator: { maxConcurrentBoots } } });
+      expect(kept.section.simulator.maxConcurrentBoots).toBe(maxConcurrentBoots);
+    }
   });
 
   it.each([
@@ -58,12 +63,46 @@ describe("the iOS driver's keys of the ios config section", () => {
     ["ios.simulator.audio", { simulator: { audio: "no" } }],
     ["ios.simulator.headless", { simulator: { headless: "no" } }],
     ["ios.simulator.createTimeoutMs", { simulator: { createTimeoutMs: 0 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: 0 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: -1 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: 1.5 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: "2" } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: 0 } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: -1 } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: "300000" } }],
   ])("refuse a bad %s, naming the key: %j", async (key, ios) => {
     await expect(load({ ios: accepted })).resolves.toBeDefined();
 
+    await expect(load({ ios })).rejects.toThrow(`Invalid config value for "${key}"`);
+  });
+
+  it("load ios.sandbox with the sandbox off and the dev-server ports by default, and take what a config file sets, keeping a repeated port once", async () => {
+    const defaulted = await load({});
+    const set = await load({
+      ios: { sandbox: { enabled: true, reversePorts: [8081, 3000, 8081, 65535, 1] } },
+    });
+
+    expect(defaulted.section.sandbox).toEqual({
+      enabled: false,
+      reversePorts: [3000, 4200, 5173, 8080, 8081, 8097, 19000, 19001, 19002, 19006],
+    });
+    expect(set.section.sandbox).toEqual({ enabled: true, reversePorts: [8081, 3000, 65535, 1] });
+  });
+
+  it.each([
+    ["ios.sandbox.enabled", { sandbox: { enabled: "yes" } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [0] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [70000] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [65536] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: [80.5] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: ["8081"] } }],
+    ["ios.sandbox.reversePorts", { sandbox: { reversePorts: 8081 } }],
+    [
+      "ios.sandbox.reversePorts",
+      { sandbox: { reversePorts: Array.from({ length: 101 }, (_, index) => index + 1) } },
+    ],
+  ])("refuse a bad %s, naming the key: %j", async (key, ios) => {
     await expect(load({ ios })).rejects.toThrow(`Invalid config value for "${key}"`);
   });
 
@@ -76,7 +115,12 @@ describe("the iOS driver's keys of the ios config section", () => {
 
     expect(warn).toHaveBeenCalledWith(`Unknown config key: "${key}"`);
     expect(section.slim).toEqual({ bootTimeoutMs: 600_000 });
-    expect(section.simulator).toEqual({ audio: true, createTimeoutMs: 30_000, headless: true });
+    expect(section.simulator).toEqual({
+      audio: true,
+      createTimeoutMs: 30_000,
+      headless: true,
+      maxConcurrentBoots: 1,
+    });
   });
 });
 

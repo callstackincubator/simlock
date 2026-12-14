@@ -13,6 +13,12 @@ steps below name each reader and the test that holds the pair. Rules cited
 are in `docs/internal/agent-rules/documentation.md` unless another file is
 named.
 
+Agent kit work is direct (`docs/internal/agent-rules/delivery.md` rule
+19): no issue and no spec session. Say the plan in the session first,
+one line per PR in the order they merge, each PR changing one thing in
+the pipeline so step 5 can measure it. The `make-change` skill holds the
+branch, the PR body and the ending of each.
+
 ## 1. Put it in the strongest place
 
 Before writing prose, ask whether a check could hold it (rule 10). In

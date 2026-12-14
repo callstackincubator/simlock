@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type EventEnvelope } from "../bus/index.js";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { catalogFixture, hostFixture, leaseFixture } from "./test-support.js";

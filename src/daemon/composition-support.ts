@@ -18,7 +18,7 @@ import { socketHeld } from "../updater/index.js";
 import { type UpdateCoordinatorOptions } from "./update-coordinator.js";
 import type { Settings } from "./settings.js";
 import { type VersionCheck } from "./version-check.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export interface UpdateOptionsParts {
   readonly clock: Clock;

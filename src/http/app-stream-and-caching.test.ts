@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { streamModule } from "../stream/index.js";
+import { streamDescriptor as streamModule } from "../stream/definition.js";
 import { createStreamMount } from "../stream/testing.js";
 import { agentAuth, buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
 import { eventPayload } from "../test-support/events.js";

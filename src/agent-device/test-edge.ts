@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import { FakeDriver } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   scope,
   adminSession,

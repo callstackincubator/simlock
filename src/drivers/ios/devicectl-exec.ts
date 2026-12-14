@@ -1,4 +1,4 @@
-import { type PassthroughCommand, PassthroughRefusedError } from "../../core/index.js";
+import { type PassthroughCommand, PassthroughRefusedError } from "../../driver-api/index.js";
 import { otherDeviceRefusal } from "../other-device-refusal.js";
 
 const TOOL = "devicectl";

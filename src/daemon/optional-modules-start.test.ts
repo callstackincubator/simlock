@@ -5,7 +5,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
 import type { OptionalModuleDefinition, WorkerHooks } from "../modules/index.js";
 import { fakeModule, type FakeModule } from "../modules/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -15,7 +16,7 @@ import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
-import { settleWithin } from "./test-relay-support.js";
+import { settleWithin, sleep } from "./test-relay-support.js";
 import {
   admin,
   agent,
@@ -28,7 +29,6 @@ import {
   servers,
   start,
 } from "./test-optional-modules.js";
-import { sleep } from "./test-relay-support.js";
 
 afterEach(async () => {
   await Promise.all(daemons.splice(0).map((daemon) => daemon.stop("test").catch(() => undefined)));

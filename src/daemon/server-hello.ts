@@ -1,20 +1,20 @@
 import type { z } from "zod";
 
 import type { SessionRoleResolver } from "../auth/index.js";
+import { describeSchemaIssues } from "../contract/errors/index.js";
+import { type Role } from "../contract/index.js";
 import {
-  describeSchemaIssues,
   helloReplySchema,
   helloRequestSchema,
   negotiateProtocolVersion,
   normalizeProtocolVersion,
   type ProtocolRange,
-  type Role,
-} from "../contract/index.js";
+} from "../contract/protocol/index.js";
 import type { RequestFrame } from "../daemon-protocol/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { classifyError } from "./error-code.js";
 import { type Connection, parseOutput, respondError, writeFrame } from "./server-connection.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 interface HandshakeOptions {
   readonly defaultRequesterId: string;

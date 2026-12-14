@@ -1,17 +1,14 @@
 import type { z } from "zod";
 
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
-import {
-  type grantedDeviceSchema,
-  type ProtocolRange,
-  workerViewSchema,
-} from "../contract/index.js";
-import { DispatchError } from "../daemon/dispatch.js";
+import { type grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import { type ProtocolRange } from "../contract/protocol/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import type { DrainStore } from "./drain-store.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export type WorkerView = z.infer<typeof workerViewSchema>;
 
@@ -395,7 +392,7 @@ export class WorkerRegistry {
    * already accepted. That mismatch becomes visible the moment this worker's `config.get`
    * answer lands in its view (`WorkerLink#rebuildView`), which is exactly where it is reported
    * here -- as a log line, not a bus event: an operator configuration warning is not a business
-   * fact about the fleet (`docs/internal/agent-rules/events.md`), the same reasoning `core/config.ts`
+   * fact about the fleet (`docs/internal/agent-rules/events.md`), the same reasoning `core/config/config.ts`
    * already applies to a worker-only key left in a gateway's config.
    *
    * Warned on the transition into the mismatched state (or a change while inside it), never on

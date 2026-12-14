@@ -23,6 +23,9 @@ const execFileAsync = promisify(execFile);
 
 const FRAME_BOUND = 120_000;
 
+/** why: a warm lease with a label shows the label as its simulator's name (#2079). */
+const WARM_LABEL = "clipboard-warm-label";
+
 async function frontmostApp(): Promise<string> {
   const { stdout } = await execFileAsync("osascript", [
     "-l",
@@ -93,6 +96,7 @@ describe.skipIf(process.platform !== "darwin")(
               "iPhone 16",
               "--agent-id",
               `clipboard-${path}`,
+              ...(path === "warm" ? ["--label", WARM_LABEL] : []),
               "--detach",
             ],
             { timeout: DEVICE_READY_MS },
@@ -103,7 +107,25 @@ describe.skipIf(process.platform !== "darwin")(
             lease: { id: string };
           };
           udid = grant.device.driverDeviceId;
-          if (path === "warm") expect(grant.device.id).toBe(warmId);
+          if (path === "warm") {
+            expect(grant.device.id).toBe(warmId);
+            const granted = await env.expectEvents(["lease.granted"], { since: "1h" });
+            expect(
+              granted.find(
+                (entry) => (entry.payload as { leaseId?: string }).leaseId === grant.lease.id,
+              )?.payload,
+              "a warm simulator is granted with no restart",
+            ).toMatchObject({ source: "warm" });
+            const listed = JSON.parse(
+              (await execFileAsync("xcrun", ["simctl", "list", "devices", "-j"])).stdout,
+            ) as { devices: Record<string, { name: string; udid: string }[]> };
+            expect(
+              Object.values(listed.devices)
+                .flat()
+                .find((device) => device.udid === udid)?.name,
+              "the label is the simulator's name",
+            ).toBe(WARM_LABEL);
+          }
           await assertDeviceHubReadable();
           // why: a warm pool refills after the grant, and the refill's boot selects its own simulator.
           await waitFor(

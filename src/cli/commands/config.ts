@@ -9,8 +9,9 @@ import {
   writeResult,
 } from "../args.js";
 import type { CommandContext } from "../tree.js";
-import { isSimlockError } from "../../contract/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { isSimlockError } from "../../contract/errors/index.js";
+import { ConfigError } from "../../shared/validation/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 const SECRET_FLAG = { "show-secrets": { type: "boolean" } } as const;
 
@@ -57,7 +58,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (value === null) {
       throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
     }
-    const { applyConfigChange, checkChangeKeys, ConfigError } = await import("../../core/index.js");
+    const { applyConfigChange, checkChangeKeys } = await import("../../core/config/index.js");
     try {
       checkChangeKeys([key]);
     } catch (error: unknown) {
@@ -120,7 +121,7 @@ async function setThroughDaemon(
   try {
     return await callRunningDaemon(context, LOST_MESSAGE, async (client) => {
       const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
-      const { isLiveChange } = await import("../../core/index.js");
+      const { isLiveChange } = await import("../../core/config/index.js");
       return { live: isLiveChange([key], rows), removed };
     });
   } catch (error: unknown) {

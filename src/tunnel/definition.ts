@@ -1,9 +1,9 @@
-import { objectValidator } from "../core/index.js";
-import type { OptionalModuleDefinition } from "../modules/index.js";
+import { objectValidator } from "../shared/validation/index.js";
+import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export type TunnelModuleConfig = Record<string, never>;
 
-export const tunnelModule: OptionalModuleDefinition<TunnelModuleConfig> = {
+export const tunnelDescriptor: OptionalModuleDescriptor<TunnelModuleConfig> = {
   config: {
     defaults: {},
     gatewayKeys: [],
@@ -35,7 +35,5 @@ export const tunnelModule: OptionalModuleDefinition<TunnelModuleConfig> = {
       },
     ],
   },
-  loadGateway: () => import("./gateway.js"),
-  loadWorker: () => import("./worker.js"),
   name: "tunnel",
 };

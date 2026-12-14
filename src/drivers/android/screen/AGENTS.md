@@ -1,6 +1,6 @@
 # Android screen capture
 
-Does: an Android emulator's or a leased physical phone's screen as core's screen frames, through the vendored scrcpy server and our own client.
+Does: an Android emulator's or a leased physical phone's screen as `driver-api/io`'s screen frames, through the vendored scrcpy server and our own client.
 Flows: [Android driver](../AGENTS.md), [input](../input/AGENTS.md), [stream](../../../stream/AGENTS.md).
 
 ## Rules

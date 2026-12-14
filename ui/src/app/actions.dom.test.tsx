@@ -262,6 +262,125 @@ describe("the console acts", () => {
     expect(screen.getByRole("link", { name: "silent-agent" })).toBeVisible();
   });
 
+  it("drops an operator's Retry on switching to a viewer, even if it is clicked during the switch", async () => {
+    const { routes } = leaseRoutes(["refused-agent"], () => ({
+      body: { error: { code: "UNKNOWN_LEASE", message: "No lease lse_1 is held." } },
+      status: 404,
+    }));
+    const view = renderConsole({
+      path: "/leases",
+      routes: {
+        ...routes,
+        "/v1/identity": ({ bearer }) => ({
+          body: { name: bearer, role: bearer === "tok_viewer" ? "viewer" : "admin" },
+        }),
+      },
+    });
+    const pane = await openLease(view, "refused-agent");
+    await view.user.click(within(pane).getByRole("button", { name: "Release" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Release refused-agent's lease?",
+    });
+    await view.user.click(within(dialog).getByRole("button", { name: "Release lease" }));
+    const retry = await within(
+      await screen.findByRole("region", { name: "Notifications" }),
+    ).findByRole("button", { name: "Retry" });
+    act(() => {
+      view.session.signIn("tok_viewer");
+      fireEvent.click(retry);
+    });
+
+    expect(await screen.findByText("Read-only")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(view.callsTo("DELETE", "/v1/leases/lse_1").map((call) => call.bearer)).toEqual([
+      "tok_operator",
+    ]);
+  });
+
+  it("restores operator controls when the first identity read fails and the connection recovers", async () => {
+    const { routes } = leaseRoutes(["agent-a"]);
+    let identityReads = 0;
+    const view = renderConsole({
+      path: "/leases",
+      routes: {
+        ...routes,
+        "/v1/healthz": { body: { ok: true } },
+        "/v1/identity": () => {
+          identityReads += 1;
+          if (identityReads === 1) throw new TypeError("Failed to fetch");
+          return { body: { name: "operator", role: "admin" } };
+        },
+      },
+    });
+
+    const pane = await openLease(view, "agent-a");
+    expect(within(pane).getByRole("button", { name: "Release" })).toBeVisible();
+    expect(view.callsTo("GET", "/v1/identity")).toHaveLength(2);
+  });
+
+  it("retries an identity refusal that arrives after the stream has already recovered", async () => {
+    const { routes } = leaseRoutes(["agent-a"]);
+    let answerIdentity!: (answer: Answer) => void;
+    const firstIdentity = new Promise<Answer>((resolve) => {
+      answerIdentity = resolve;
+    });
+    let identityReads = 0;
+    const view = renderConsole({
+      path: "/leases",
+      routes: {
+        ...routes,
+        "/v1/healthz": { body: { ok: true } },
+        "/v1/identity": () => {
+          identityReads += 1;
+          if (identityReads === 1) return firstIdentity;
+          return { body: { name: "operator", role: "admin" } };
+        },
+      },
+    });
+
+    expect(await screen.findByRole("link", { name: "agent-a" })).toBeVisible();
+    view.events.drop();
+    expect(await screen.findByText("Reconnecting")).toBeVisible();
+    expect(await screen.findByText("Connected", {}, { timeout: 2_000 })).toBeVisible();
+    expect(view.callsTo("GET", "/v1/identity")).toHaveLength(1);
+
+    await act(async () => {
+      answerIdentity({
+        body: { error: { code: "UNAVAILABLE", message: "Try again." } },
+        status: 503,
+      });
+    });
+    const pane = await openLease(view, "agent-a");
+    expect(within(pane).getByRole("button", { name: "Release" })).toBeVisible();
+    expect(view.callsTo("GET", "/v1/identity")).toHaveLength(2);
+  });
+
+  it("restores operator controls after identity temporarily refuses while the stream stays open", async () => {
+    const { routes } = leaseRoutes(["agent-a"]);
+    let refused = 0;
+    const view = renderConsole({
+      path: "/leases",
+      routes: {
+        ...routes,
+        "/v1/identity": () => {
+          if (refused < 4) {
+            refused += 1;
+            return {
+              body: { error: { code: "UNAVAILABLE", message: "Try again." } },
+              status: 503,
+            };
+          }
+          return { body: { name: "operator", role: "admin" } };
+        },
+      },
+    });
+
+    await view.user.click(await screen.findByRole("link", { name: "agent-a" }));
+    const pane = within(await screen.findByRole("region", { name: "Lease" }));
+    expect(await pane.findByRole("button", { name: "Release" }, { timeout: 4_000 })).toBeVisible();
+    expect(view.callsTo("GET", "/v1/healthz")).toHaveLength(0);
+  });
+
   it("a write the daemon answers with 401 shows no error toast and signs the operator out", async () => {
     const { routes } = leaseRoutes(["expired-agent"], () => ({
       body: { error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } },
@@ -330,6 +449,55 @@ describe("the console acts", () => {
     expect(await screen.findByRole("link", { name: /mac-studio-01/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: WORKER_ACTION })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+  });
+
+  it("a read-only viewer sees Read-only in the sidebar and no mutating actions on Leases, Queue, Fleet, Inbox or Search", async () => {
+    const { routes } = leaseRoutes(["agent-a"]);
+    const waiting = request({ id: "req_1", requesterId: "agent-b", spec: waiterSpec() });
+    const drained = workerItem(
+      "drained",
+      "Needs a look",
+      worker({ drained: true, id: "wrk_1", label: "mac-studio-01" }),
+    );
+    const view = renderConsole({
+      mode: "gateway",
+      path: "/leases",
+      role: "viewer",
+      routes: {
+        ...routes,
+        "/v1/inbox": { body: { items: [drained] } },
+        "/v1/lease-requests": { body: { requests: [waiting] } },
+        "/v1/workers": {
+          body: { workers: [worker({ drained: true, id: "wrk_1", label: "mac-studio-01" })] },
+        },
+      },
+    });
+    expect(await screen.findByText("Read-only")).toBeVisible();
+
+    await view.user.click(await screen.findByRole("link", { name: "agent-a" }));
+    const pane = await screen.findByRole("region", { name: "Lease" });
+    expect(await within(pane).findByRole("button", { name: "Copy id" })).toBeVisible();
+    expect(within(pane).queryByRole("button", { name: "Release" })).not.toBeInTheDocument();
+
+    await view.user.click(screen.getByRole("link", { name: /^Queue/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Queue" })).toBeVisible();
+    expect(await screen.findByText("agent-b")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+
+    await view.user.click(screen.getByRole("link", { name: /^Fleet/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Fleet" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: /mac-studio-01/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: WORKER_ACTION })).not.toBeInTheDocument();
+
+    await view.user.click(screen.getByRole("link", { name: /^Inbox/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: WORKER_ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+
+    await view.user.keyboard("{Control>}k{/Control}");
+    const search = await screen.findByRole("combobox");
+    await view.user.type(search, "undrain");
+    expect(screen.queryByText(/Undrain —/)).not.toBeInTheDocument();
   });
 });
 

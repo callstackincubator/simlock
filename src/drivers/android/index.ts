@@ -3,11 +3,11 @@ import { join } from "node:path";
 import {
   ensureOwnedRoot,
   type EnsureOwnedRootOptions,
-  type LegacyDevice,
   OwnedRootError,
-  type DeviceSpec,
+} from "../device-root/index.js";
+import {
+  type LegacyDevice,
   type DriverAdvisory,
-  type VirtualSpec,
   type ComponentInstallProgress,
   type ComponentInstallResult,
   type ComponentReceipt,
@@ -33,10 +33,12 @@ import {
   type PassthroughContext,
   type ReclaimResult,
   removeListedComponent,
-  type DeviceInputFactory,
-  type ScreenCapture,
-  ScreenUnavailableError,
-} from "../../core/index.js";
+  type DeviceSpec,
+  type VirtualSpec,
+} from "../../driver-api/index.js";
+import { type AppFiles } from "../../driver-api/io/app-files/index.js";
+import { type DeviceInputFactory } from "../../driver-api/io/input/index.js";
+import { type ScreenCapture, ScreenUnavailableError } from "../../driver-api/io/screen/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -44,7 +46,8 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
-import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/net/index.js";
+import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
+import { createAndroidAppFiles } from "./app-files.js";
 import { createAndroidDeviceTcp, type AndroidDeviceTcp } from "./device-tcp.js";
 import {
   COLD_BOOT_ESTIMATE_MS,
@@ -101,6 +104,8 @@ export {
 } from "./passthrough-rules.js";
 
 const DEFAULT_BOOT_TIMEOUT_MS = 300_000;
+// why: how long a lease waits for a ready emulator to answer adb before its grant (#2112); an emulator that dropped off adb is announced again and answers in seconds, so the boot timeout would only stall the request.
+const CONFIRM_TIMEOUT_MS = 20_000;
 // why: the reclaim estimates below price the two strategies `virtualReclaimStrategy` still names; the Android driver
 // reclaims no virtual device (a released one is deleted), so they were measured on an M3 Pro against Pixel 8 / API 35
 // when it did: 2.4-5.1s for the snapshot strategy.
@@ -172,6 +177,9 @@ type AndroidTargetFor = (
 
 export class AndroidDriver implements Driver {
   readonly platform = "android" as const;
+  /** why: Simlock's adb server never re-attaches a transport it dropped (`ADB_EMU=0`), so a ready emulator is confirmed before it is granted (#2112). */
+  // fallow-ignore-next-line unused-class-member -- read through the `Driver` interface by leasing's planner input.
+  readonly confirmReadyBeforeGrant = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
   readonly #adbServerPort: number;
@@ -203,6 +211,7 @@ export class AndroidDriver implements Driver {
   settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly input: DeviceInputFactory | undefined;
   readonly deviceTcp: AndroidDeviceTcp | undefined;
+  readonly appFiles: AppFiles;
 
   private constructor(
     options: AndroidDriverOptions,
@@ -251,10 +260,17 @@ export class AndroidDriver implements Driver {
       adbTools: this.#adbTools,
       physical: {
         passthrough: (device, args, context) => this.#physical.passthrough(device, args, context),
-        runAdb: (device, args, timeoutMs) => this.#physical.runAdb(device, args, timeoutMs),
+        runAdb: (device, args, timeoutMs, signal) =>
+          this.#physical.runAdb(device, args, timeoutMs, signal),
       },
       platform: this.platform,
       processRunner: options.processRunner,
+    });
+    this.appFiles = createAndroidAppFiles({
+      filesystem: options.filesystem,
+      runAdb: (device, args, timeoutMs, signal) =>
+        this.#passthroughRules.runAdbOn(device, args, timeoutMs, signal),
+      warn: (message, detail) => options.logger?.warn(message, detail),
     });
     this.#emulator = this.#emulatorFor(options, sdk, deviceRoot, adbServerPort);
     this.#rootOptions = rootOptions;
@@ -333,6 +349,7 @@ export class AndroidDriver implements Driver {
       ownership: this.#ownership,
       platform: options.platform ?? process.platform,
       processRunner: options.processRunner,
+      processTable: options.processTable,
       systemImages: this.#systemImages,
     });
   }
@@ -636,14 +653,22 @@ export class AndroidDriver implements Driver {
    */
   async makeReady(
     device: DriverDevice,
-    options?: { readonly purpose: "prepare" | "recover" },
+    options?: { readonly purpose: "prepare" | "recover" | "confirm" },
   ): Promise<DriverDevice> {
     const data = this.#adbTools.dataFor(device);
     return this.#deviceTable.withLock(this.#adbTools.avdFolder(data), async () => {
       const state = this.#deviceTable.get(data);
-      if (state.handle !== undefined) {
+      const confirming = options?.purpose === "confirm";
+      // why: a ready emulator the driver holds no process for (after a daemon restart) is only probed and announced again, never started a second time.
+      if (state.handle !== undefined || confirming) {
         const running = this.#consolePorts.onReservedPort(data, state);
-        await this.#emulator.waitForReadiness(running, this.#clock.now());
+        await this.#emulator.waitForReadiness(
+          running,
+          this.#clock.now(),
+          undefined,
+          undefined,
+          confirming ? CONFIRM_TIMEOUT_MS : undefined,
+        );
         // why: The device was already running (or booting) under this driver instance, so its mark
         // can't have gone stale. Re-mark anyway: this is the
         // single readiness transition that lets a caller re-lease an already-ready device

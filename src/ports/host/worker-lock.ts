@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 
 import type { Filesystem } from "../filesystem/index.js";
 import type { ProcessSupervisor } from "../supervision/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 export interface WorkerLockOwner {
   readonly pid: number;

@@ -23,7 +23,7 @@ export type { Identity } from "./identity.js";
 export type { TokenOperations, TokenRole } from "./tokens.js";
 export type { LiveLease, LiveLeases } from "./live-leases.js";
 export type { HandoverOperations, HandoverRecord } from "./handover-store.js";
-export { authStrategies, handoversOwner, tokensOwner };
+export { handoversOwner, tokensOwner };
 export { AdminAuthenticationFailedError, resolveAgentRole } from "./hello.js";
 export type { SessionRoleResolver } from "./hello.js";
 
@@ -116,7 +116,10 @@ export function createAuthFrom(
     resolveHelloRole: async (hello) => {
       if (hello.credential === undefined) return "agent";
       const record = await store.verify(hello.credential);
-      if (record?.role === "operator" && !isExpired(record, options.clock.now())) return "admin";
+      if (record !== undefined && !isExpired(record, options.clock.now())) {
+        if (record.role === "operator") return "admin";
+        if (record.role === "viewer") return "viewer";
+      }
       if (adminSecret.verify(hello.credential)) return "admin";
       throw new AdminAuthenticationFailedError();
     },

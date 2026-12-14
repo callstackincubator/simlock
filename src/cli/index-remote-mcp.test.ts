@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { runMcpStdio } from "../mcp/main.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { WebSocketRefusedError } from "../ports/net/index.js";
+import { WebSocketRefusedError } from "../ports/websocket/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, outputCapture, realCliEnvironmentPorts, settle } from "./test-index.js";
 import { FakeFarm, NO_REPLY, type FarmAnswer } from "./test-remote.js";
@@ -77,7 +77,7 @@ async function serveRemoteMcp(
         ...options,
         clock,
         createTransport: () => serverTransport,
-        env: { SIMLOCK_AGENT_ID: "agent-a" },
+        requesterId: "agent-a",
         signals: new EventEmitter(),
         stdin,
         webSocket: farm,

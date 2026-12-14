@@ -2,7 +2,7 @@ import { setTimerAt, type Clock } from "../ports/clock/index.js";
 import type { CapturedStream } from "./feed.js";
 import type { StreamCaller } from "./caller.js";
 import { noSuchStream, StreamRefusalError } from "./refusal.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 // why: a stream is asked for by the device it films; `workerId` is absent on the relay door, where the
 // gateway has already chosen the worker.

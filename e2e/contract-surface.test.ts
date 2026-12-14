@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { OPERATIONS, type OperationName } from "../src/contract/index.js";
+import { OPERATIONS, type OperationName } from "../src/contract/operations/index.js";
 import { NodeIpcTransport } from "../src/ports/link/index.js";
 import { SimlockWire, WireCallError } from "../src/simlock-client/wire.js";
 import { withDaemon, withHttpDaemon } from "./helpers/index.js";

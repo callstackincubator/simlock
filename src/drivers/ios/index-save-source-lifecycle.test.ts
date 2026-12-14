@@ -1,7 +1,9 @@
+import { join } from "node:path";
+
 import { afterEach, expect, describe, it } from "vitest";
-import { BootTimeoutError, DriverCrashError } from "../../core/index.js";
+import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { IosSimctlDriver } from "./index.js";
@@ -32,6 +34,7 @@ import {
   listDevicesInvocation,
   listFixture,
   listInvocation,
+  logsRoot,
   plantSeedClone,
   prepareFull,
   scopedRunners,
@@ -598,28 +601,49 @@ describe("IosSimctlDriver", () => {
   });
 
   it.each([
-    { name: "removal succeeds", method: "destroy" as const, failing: undefined, deleteCode: 0 },
+    {
+      name: "removal succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
+    },
     {
       name: "rm throws, which is logged and does not fail the destroy",
       method: "destroy" as const,
       failing: "rm" as const,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
     {
-      name: "simctl delete fails, so the folder is kept and the error thrown",
+      name: "simctl delete fails, so both folders are kept and the error thrown",
       method: "destroy" as const,
       failing: undefined,
       deleteCode: 1,
+      deleteStderr: "no",
+      resolves: false,
     },
     {
-      name: "destroyLegacy removes it too",
+      name: "simctl delete answers Invalid device for a simulator already gone, so the destroy succeeds",
+      method: "destroy" as const,
+      failing: undefined,
+      deleteCode: 148,
+      deleteStderr: `Invalid device: ${driverData.udid}\n`,
+      resolves: true,
+    },
+    {
+      name: "destroyLegacy removes them too",
       method: "destroyLegacy" as const,
       failing: undefined,
       deleteCode: 0,
+      deleteStderr: "",
+      resolves: true,
     },
   ])(
-    "removes the overrides folder of a destroyed simulator after simctl delete: $name",
-    async ({ method, failing, deleteCode }) => {
+    "removes the overrides folder and the CoreSimulator log folder of a destroyed simulator after simctl delete: $name",
+    async ({ method, failing, deleteCode, deleteStderr, resolves }) => {
       const udid = method === "destroy" ? driverData.udid : legacyUdid;
       const args = (verb: string) =>
         method === "destroy" ? simctlArgs(verb, udid) : ["simctl", verb, udid];
@@ -627,13 +651,16 @@ describe("IosSimctlDriver", () => {
         { match: { args: args("shutdown"), command: "xcrun" } },
         {
           match: { args: args("delete"), command: "xcrun" },
-          result: { code: deleteCode, stderr: "no", stdout: "" },
+          result: { code: deleteCode, stderr: deleteStderr, stdout: "" },
         },
       ]);
       const filesystem = new FaultyFilesystem();
       await filesystem.mkdirp(overridesFolder(udid));
       await filesystem.writeFileAtomic(overridesPath(udid), "x");
       await filesystem.mkdirp(overridesFolder("other-udid"));
+      await filesystem.mkdirp(join(logsRoot, udid));
+      await filesystem.writeFileAtomic(join(logsRoot, udid, "system.log"), "x");
+      await filesystem.mkdirp(join(logsRoot, "other-udid"));
       filesystem.failing = failing;
       const logger = new RecordingLogger();
       scopedRunners.push(runner);
@@ -646,6 +673,7 @@ describe("IosSimctlDriver", () => {
         instanceId,
         launchdOverridesRoot: overridesRoot,
         logger,
+        logsRoot,
         processRunner: runner,
         simlockHome: "/home/.simlock",
       });
@@ -653,18 +681,23 @@ describe("IosSimctlDriver", () => {
 
       const destroyed = driver[method](device);
 
-      if (deleteCode === 0) {
+      if (resolves) {
         await expect(destroyed).resolves.toBeUndefined();
       } else {
         await expect(destroyed).rejects.toBeInstanceOf(DriverCrashError);
       }
-      const removed = deleteCode === 0 && failing === undefined;
+      const removed = resolves && failing === undefined;
       expect(await filesystem.exists(overridesFolder(udid))).toBe(!removed);
       expect(await filesystem.exists(overridesFolder("other-udid"))).toBe(true);
-      expect(logger.warnings).toEqual(
+      expect(await filesystem.exists(join(logsRoot, udid)), "its log folder exists").toBe(!removed);
+      expect(await filesystem.exists(join(logsRoot, "other-udid"))).toBe(true);
+      expect([...logger.warnings].sort()).toEqual(
         failing === undefined
           ? []
-          : [`could not remove the launchd overrides folder of ${udid}: disk full`],
+          : [
+              `could not delete log folder ${join(logsRoot, udid)}: disk full`,
+              `could not remove the launchd overrides folder of ${udid}: disk full`,
+            ],
       );
     },
   );

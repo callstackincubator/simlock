@@ -7,7 +7,7 @@ import type {
   MemoryCounters,
 } from "../ports/host/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 interface HostLoadCpu {
   readonly busyPercent: number;

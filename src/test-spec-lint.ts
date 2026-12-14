@@ -89,14 +89,14 @@ Behaviours: B1, B2. Stored state: S1. Existing code: X1.
 
 | #  | Fact | Source |
 | -- | ---- | ------ |
-| F1 | \`loadConfig\` reads the file. | \`src/core/config.ts:1-2\`, \`:3\` |
+| F1 | \`loadConfig\` reads the file. | \`src/core/config/config.ts:1-2\`, \`:3\` |
 | F2 | The package has a name. | \`package.json:2\`; \`node_modules/zod/package.json:9999\` |
 
 ### Modules touched
 
 Searches: \`loadConfig\` (2 hits).
 
-- \`src/core/config.ts\`, from \`core/config.ts:1\`.
+- \`src/core/config/config.ts\`, from \`core/config/config.ts:1\`.
 
 ### Rules in play
 
@@ -173,13 +173,13 @@ none
 
 | Id | What and where | Created, changed, deleted by | Listed or swept by | A restart mid-step leaves | Schema step | Task | Used by |
 | -- | --- | --- | --- | --- | --- | --- | --- |
-| S1 | Table \`profiles\`, read in \`src/core/config.ts:1\` | created at start | doctor | nothing | \`registry +1\` | ${tasks[0]} | ${tasks[1]} |
+| S1 | Table \`profiles\`, read in \`src/core/config/config.ts:1\` | created at start | doctor | nothing | \`registry +1\` | ${tasks[0]} | ${tasks[1]} |
 
 ## Interfaces
 
 | Id | What | Shape and bounds | Errors and limits | Where | Task | Used by |
 | -- | --- | --- | --- | --- | --- | --- |
-| I1 | \`profile.get\` | \`name\`: 1 to 64 characters; bumps the protocol by one | \`UNKNOWN_PROFILE\`: \`no profile named "<name>"\` | \`src/core/config.ts\` | ${tasks[1]} | — |
+| I1 | \`profile.get\` | \`name\`: 1 to 64 characters; bumps the protocol by one | \`UNKNOWN_PROFILE\`: \`no profile named "<name>"\` | \`src/core/config/config.ts\` | ${tasks[1]} | — |
 
 ## Existing code
 
@@ -189,7 +189,7 @@ Searches: \`loadConfig\` (2 hits).
 
 | Id | Code (path:line) | Today | With this feature | Handled by |
 | -- | --- | --- | --- | --- |
-| X1 | \`src/core/config.ts:1-2\` | reads the file | also reads profiles | S1 |
+| X1 | \`src/core/config/config.ts:1-2\` | reads the file | also reads profiles | S1 |
 
 ## Tasks
 

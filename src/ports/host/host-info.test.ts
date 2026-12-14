@@ -3,7 +3,7 @@ import { arch, release, type } from "node:os";
 import { describe, expect, it } from "vitest";
 
 import { NodeHostInfo } from "./index.js";
-import { ScriptedProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 const SW_VERS_OUTPUT = "ProductName:\t\tmacOS\nProductVersion:\t\t15.5\nBuildVersion:\t\t24F74\n";
 

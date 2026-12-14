@@ -1,6 +1,6 @@
 import { basename, join } from "node:path";
 
-import { DriverCrashError, type DriverDevice } from "../../core/index.js";
+import { DriverCrashError, type DriverDevice } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { ProcessResult, ProcessRunner } from "../../ports/process/index.js";
 import { type AndroidDriverData, isAndroidDriverData } from "./data.js";
@@ -138,6 +138,10 @@ export class AdbTools {
       throw new Error(`Android device ${device.deviceId} names a folder outside the root`);
     }
     return device.driverData;
+  }
+
+  now(): number {
+    return this.#options.clock.now();
   }
 
   /** why: a `signal` that aborts during the wait ends it at once, so a caller that checks it next stops without sitting out the rest of the interval; one already aborted when the call starts waits the whole interval. */

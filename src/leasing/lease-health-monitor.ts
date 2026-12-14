@@ -1,17 +1,16 @@
 import type { EventBus } from "../bus/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseRecord, type SerializedDecision } from "../core/domain/index.js";
+import { type DriverCatalog } from "../core/index.js";
 import {
-  type Config,
   type DeviceRecord,
-  type LeaseRecord,
   type Platform,
-  type DriverCatalog,
+  type VirtualDevice,
   type ObservedDevice,
   type ObservedMark,
-  type SerializedDecision,
-  type VirtualDevice,
-} from "../core/index.js";
+} from "../driver-api/index.js";
 
 export interface HealthMonitorRegistry {
   readonly snapshot: {
@@ -43,7 +42,7 @@ export interface LeaseHealthMonitorOptions {
   readonly releaser: DeviceLostReleaser;
 }
 
-type GiveUpReason = "attempts-exhausted" | "device-missing" | "provenance-drift";
+type GiveUpReason = "attempts-exhausted" | "device-missing" | "provenance-drift" | "unsandboxed";
 
 interface CrashCounters {
   missing: number;
@@ -247,6 +246,11 @@ export class LeaseHealthMonitor {
   ): Promise<boolean> {
     counters.missing = 0;
     counters.stopped = 0;
+    if (observed.sandboxed === false) {
+      // why: ADR 0103 §3: a booted simulator without its sandbox is never recovered, because a boot would not make the app inside it safe; the lease is lost and the device destroyed.
+      await this.#giveUp(device, lease, "unsandboxed", device.recoveryAttempts ?? 0, undefined);
+      return false;
+    }
     if (device.recoveringSince !== undefined || device.recoveryAttempts !== undefined) {
       await this.options.decisions.run(() => this.options.registry.clearRecovery(device.id));
     }

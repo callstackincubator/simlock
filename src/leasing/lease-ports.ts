@@ -1,10 +1,5 @@
-import type {
-  DeviceRequest,
-  DeviceSpec,
-  LeaseGrant,
-  LeaseRecord,
-  Platform,
-} from "../core/index.js";
+import type { DeviceRequest, DeviceSpec, Platform } from "../driver-api/index.js";
+import type { LeaseGrant, LeaseRecord } from "../core/domain/index.js";
 import type { WaitingRequest } from "./lease-request-book.js";
 import type { LeaseReleaseReason } from "./lease-release-coordinator.js";
 import type { LeaseRequestOptions } from "./wait-queue.js";

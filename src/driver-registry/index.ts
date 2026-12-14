@@ -1,4 +1,4 @@
-import type { Config, DriverConfigEntry } from "../core/index.js";
+import type { Config, DriverConfigEntry } from "../core/config/index.js";
 import { androidDriverConfig } from "../drivers/android/definition.js";
 import { iosDriverConfig } from "../drivers/ios/definition.js";
 

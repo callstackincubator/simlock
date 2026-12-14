@@ -79,10 +79,10 @@ export interface ProcessResult {
  * Bolting a "don't buffer" flag onto `spawn` would have left `ProcessResult`'s `stdout`/`stderr`
  * silently empty for that mode; a separate return type says so in the type system instead.
  *
- * Chunks are whatever the child wrote, decoded UTF-8, unsplit: no line assembly, so a caller
- * that wants lines does that itself.
+ * Chunks are whatever the child wrote, unsplit: decoded UTF-8 by default and raw bytes with
+ * `output: "bytes"` (ADR 0108). No line assembly, so a caller that wants lines does that itself.
  */
-export interface ProcessStreamOptions {
+interface ProcessStreamBaseOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly input?: string;
@@ -91,6 +91,11 @@ export interface ProcessStreamOptions {
    * Given together with `input`, `inputStream` is ignored.
    */
   readonly inputStream?: ReadableStream<Uint8Array>;
+}
+
+/** why: the default, and what every caller got before bytes mode: the pipes are decoded as UTF-8, which joins a character split across two reads. */
+interface TextProcessStreamOptions extends ProcessStreamBaseOptions {
+  readonly output?: "text";
   /**
    * why: Called with each chunk as it arrives. **May return a promise**, and if it does, this
    * runner stops reading that stream until it resolves -- which is how backpressure reaches
@@ -102,6 +107,14 @@ export interface ProcessStreamOptions {
    */
   readonly onChunk: (stream: "stdout" | "stderr", chunk: string) => void | Promise<void>;
 }
+
+/** why: ADR 0108: the pipes get no encoding, so `onChunk` receives the child's bytes as one read of the pipe gave them. Backpressure, exit and kill behave as in text mode. */
+interface BytesProcessStreamOptions extends ProcessStreamBaseOptions {
+  readonly output: "bytes";
+  readonly onChunk: (stream: "stdout" | "stderr", chunk: Uint8Array) => void | Promise<void>;
+}
+
+export type ProcessStreamOptions = TextProcessStreamOptions | BytesProcessStreamOptions;
 
 export interface StreamingProcessResult {
   readonly code: number | null;

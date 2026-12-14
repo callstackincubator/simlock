@@ -1,5 +1,5 @@
 import { capacityReasonSchema } from "../contract/index.js";
-import type { DispatchError } from "../daemon/dispatch.js";
+import type { DispatchError } from "../dispatch/index.js";
 import type { FleetViews } from "./fleet-ports.js";
 import type { FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingPolicy, WorkerExplanation } from "./routing.js";

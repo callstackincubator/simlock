@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { ScriptedProcessRunner } from "../../ports/process/index.js";
-import type { ProcessRunner, ScriptedProcessExpectation } from "../../ports/process/index.js";
+import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import type { ProcessRunner } from "../../ports/process/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 
 import { binaries, androidFilesystem, createPart } from "./test-catalog.js";
 import {

@@ -80,7 +80,8 @@ export class FakeSimlockClient implements SimlockClient {
   runDoctorImpl: (input: DoctorRunInput) => Promise<DoctorReport> = notStubbed("runDoctor");
   resolvePassthroughImpl: (input: DriverPassthroughInput) => Promise<PassthroughCommand> =
     notStubbed("resolvePassthrough");
-  execImpl: (input: ExecInput, options: ExecOptions) => Promise<ExecOutput> = notStubbed("exec");
+  execImpl: (input: ExecInput, options: ExecOptions<string | Uint8Array>) => Promise<ExecOutput> =
+    notStubbed("exec");
   rotateImpl: (leaseId: string, orientation: RotateOutput["orientation"]) => Promise<RotateOutput> =
     notStubbed("rotate");
 
@@ -160,7 +161,7 @@ export class FakeSimlockClient implements SimlockClient {
     return this.#dead ? this.#deadConnection() : this.resolvePassthroughImpl(input);
   }
 
-  exec(input: ExecInput, options: ExecOptions = {}): Promise<ExecOutput> {
+  exec(input: ExecInput, options: ExecOptions<string | Uint8Array> = {}): Promise<ExecOutput> {
     this.calls.push({ input, method: "exec" });
     return this.#dead ? this.#deadConnection() : this.execImpl(input, options);
   }

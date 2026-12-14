@@ -1,4 +1,4 @@
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { ADB_FAIL, adbHostRequest } from "./adb-host-protocol.js";
 
 const SERVICE_PREFIX = "host:emulator:";

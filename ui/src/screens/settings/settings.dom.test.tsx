@@ -158,6 +158,42 @@ describe("a Settings choice, seen on the page it changes", () => {
 });
 
 describe("the Daemon card", () => {
+  it("shows viewers redacted running configuration without loading saved settings or offering edits or a restart", async () => {
+    const view = renderConsole({
+      path: "/settings",
+      role: "viewer",
+      routes: {
+        "/v1/config": {
+          body: { gateway: { token: "[redacted]" }, idle: { shutdownAfterMs: 1234 } },
+        },
+      },
+    });
+
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByText("idle.shutdownAfterMs")).toBeVisible();
+    expect(table.getByText("1234")).toBeVisible();
+    expect(table.getByText("[redacted]")).toBeVisible();
+    expect(
+      table.queryByRole("button", { name: "Copy the command to set gateway.token" }),
+    ).toBeNull();
+    expect(table.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull();
+    expect(view.callsTo("GET", "/v1/settings")).toHaveLength(0);
+  });
+
+  it("refreshes the viewer's running configuration after a config.changed event", async () => {
+    let shutdownAfterMs = 1234;
+    const view = renderConsole({
+      path: "/settings",
+      role: "viewer",
+      routes: { "/v1/config": () => ({ body: { idle: { shutdownAfterMs } } }) },
+    });
+    expect(await screen.findByText("1234")).toBeVisible();
+    shutdownAfterMs = 4321;
+    view.events.push("config.changed", event("config.changed", {}));
+    expect(await screen.findByText("4321")).toBeVisible();
+  });
+
   it.each([
     [403, "FORBIDDEN", "Your token cannot read this daemon's settings."],
     [404, "NOT_FOUND", "This daemon is too old to report its settings."],

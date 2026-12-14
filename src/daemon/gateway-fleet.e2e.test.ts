@@ -31,26 +31,31 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { startOnFreePort } from "../test-support/loopback-port.js";
-import type { ProtocolRange } from "../contract/index.js";
-import type { AlertDestination, PassthroughCommand } from "../core/index.js";
-import { FakeDriver, fakeDeviceDataTables } from "../core/testing.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
-import type { IpcConnector, IpcListenerFactory } from "../ports/link/index.js";
-import type { NpmCli } from "../ports/service/index.js";
-import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
+import type { ProtocolRange } from "../contract/protocol/index.js";
+import type { AlertDestination } from "../core/config/index.js";
+import type { PassthroughCommand } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import {
+  type IpcConnector,
+  type IpcListenerFactory,
+  NodeIpcTransport,
+} from "../ports/link/index.js";
+import {
+  type NpmCli,
   FakeNpmCli,
   FakeUpdaterLauncher,
   resolveDaemonSocketPath,
 } from "../ports/service/index.js";
-import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
-import { NodeIpcTransport } from "../ports/link/index.js";
+import { FakeDirectoryAccessReader, FakeHostInfo } from "../ports/host/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import { NodeProcessRunner, ScriptedProcessRunner } from "../ports/process/index.js";
+import { NodeProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { SystemClock } from "../ports/clock/index.js";
-import { FakeWebhookPoster } from "../ports/net/testing.js";
+import { FakeWebhookPoster } from "../ports/http/testing.js";
 import { connectSimlockAdmin } from "../admin/index.js";
-import type { DispatchSession } from "./dispatch.js";
+import type { DispatchSession } from "../dispatch/index.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { noRegistry } from "./test-main.js";
 import type { DaemonServer } from "./server.js";
@@ -140,6 +145,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
   async function startGateway(
     alerts: {
       admission?: readonly string[];
+      downloads?: { readonly policy: "never" | "workers" };
       destinations?: readonly AlertDestination[];
       poster?: FakeWebhookPoster;
     } = {},
@@ -152,7 +158,9 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
         hostLoadProbe: null,
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
-          ...(alerts.destinations === undefined && alerts.admission === undefined
+          ...(alerts.destinations === undefined &&
+          alerts.admission === undefined &&
+          alerts.downloads === undefined
             ? {}
             : {
                 gateway: {
@@ -162,6 +170,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
                   ...(alerts.admission === undefined
                     ? {}
                     : { admission: { command: alerts.admission } }),
+                  ...(alerts.downloads === undefined ? {} : { downloads: alerts.downloads }),
                 },
               }),
         },
@@ -406,6 +415,42 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     expect(runner.calls).toHaveLength(1);
   });
 
+  it("a gateway refuses a lease that asks to download a runtime, naming the policy, unless gateway.downloads is workers", async () => {
+    const request = {
+      allowDownload: true,
+      model: "Pixel-A",
+      osVersion: "99",
+      platform: "android",
+    } as const;
+    const refusedByPolicy = {
+      code: "RUNTIME_MISSING",
+      details: { reason: "gateway-policy" },
+      message: expect.stringContaining("this gateway does not let lease requests start installs"),
+    };
+    const outcomes = [];
+    for (const downloads of [undefined, { policy: "workers" } as const]) {
+      const gateway = await startGateway(downloads === undefined ? {} : { downloads });
+      const { secret: token } = await gateway.dispatch(
+        "token.create",
+        { role: "worker", label: "worker-a" },
+        adminSession(),
+      );
+      await startWorker({ label: "worker-a", model: "Pixel-A", token, stdout: "" });
+      await vi.waitFor(async () => {
+        const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+        expect(workerServes(workers, "Pixel-A")).toBe(true);
+      });
+      outcomes.push(
+        await gateway
+          .dispatch("lease.request", { ...request, noWait: true }, agentSession())
+          .catch((caught: unknown) => caught),
+      );
+    }
+
+    expect(outcomes[0]).toMatchObject(refusedByPolicy);
+    expect(outcomes[1]).toMatchObject({ code: "RUNTIME_MISSING", details: { reason: "no-wait" } });
+  });
+
   it("emits queue.changed once when the gateway has started, with depth 0, and no capacity.changed of its own", async () => {
     const gateway = await startGateway();
 
@@ -469,7 +514,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     expect(grant.lease.worker?.label).toBe("worker-b");
     expect(grant.lease.id.startsWith(`${grant.lease.worker?.id}.`)).toBe(true);
 
-    const chunks: string[] = [];
+    const chunks: (string | Uint8Array)[] = [];
     const result = await gateway.dispatch(
       "device.exec",
       { args: [], leaseId: grant.lease.id, tool: "adb" },

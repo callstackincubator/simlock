@@ -35,7 +35,7 @@ Seeds and copies (ADR 0061):
 
 Boot:
 
-- A copy boots from `simlock_boot`. When the snapshot does not load, the emulator cold-boots the same disk itself: not an error, only the logged diagnostic `snapshot-cold-boot`.
+- A copy boots from `simlock_boot`. A snapshot that does not load cold-boots the same disk: only the diagnostic `snapshot-cold-boot`, when `emulator.log` lacks `Successfully loaded snapshot '`.
 - Never `-wipe-data`, except once for a device made before copies. Always `-no-snapshot-save`. A recovery boot never wipes and never loads a snapshot.
 - `-grpc` always goes with `-port` (else no gRPC endpoint and no `avd/running` file), so a console port claims three ports: itself, the adb port above it and the gRPC port (`GRPC_PORT_OFFSET`).
 - `-crash-report-mode never` (a stale dump opens a boot-blocking dialog) is passed only when `emulator -help` lists it: 36.1.9 exits on it (#1297). It deletes the dumps in the database the emulator reads, so `ANDROID_EMU_CRASH_REPORTING_DATABASE` names a file in the root.

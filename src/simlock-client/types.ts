@@ -4,8 +4,9 @@
  */
 import type { z } from "zod";
 
-import type { OPERATIONS, OperationName, PUSH_SCHEMAS } from "../contract/index.js";
-import type { leaseProgressSchema } from "../contract/schemas.js";
+import type { leaseProgressSchema } from "../contract/index.js";
+import type { PUSH_SCHEMAS } from "../contract/relay/index.js";
+import type { OPERATIONS, OperationName } from "../contract/operations/index.js";
 
 type OpInput<Name extends OperationName> = z.infer<(typeof OPERATIONS)[Name]["input"]>;
 type OpOutput<Name extends OperationName> = z.infer<(typeof OPERATIONS)[Name]["output"]>;
@@ -130,9 +131,9 @@ export type SeedProgressUpdate = Omit<z.infer<(typeof PUSH_SCHEMAS)["seed-progre
  * the wire is deliberately absent here: it is the wire's own correlation key, already consumed
  * by the time a chunk reaches the `onOutput` of the call it belongs to.
  */
-export interface DeviceOutputChunk {
+export interface DeviceOutputChunk<Chunk extends string | Uint8Array = string> {
   readonly stream: "stdout" | "stderr";
-  readonly chunk: string;
+  readonly chunk: Chunk;
 }
 
 export interface LeaseLostPush {
@@ -162,8 +163,8 @@ export interface DeviceRecoveredPush {
 /** ADR 0005 §19a: `onOutput` is to `exec` what `onProgress` is to `requestLease` -- the live
  * half of one call, delivered while it is still in flight. A caller that omits it still gets
  * the exit code; the output is simply not observed. */
-export interface ExecOptions {
-  readonly onOutput?: (chunk: DeviceOutputChunk) => void;
+export interface ExecOptions<Chunk extends string | Uint8Array = string> {
+  readonly onOutput?: (chunk: DeviceOutputChunk<Chunk>) => void;
   /** why: ADR 0005 §19a: the command's process now exists on the machine that owns the device --
    * fired once, after every failure that can happen before a process exists and before any
    * output. A transport chooses its response shape on this, which is why a gateway forwarding

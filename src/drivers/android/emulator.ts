@@ -3,13 +3,13 @@ import { join } from "node:path";
 import {
   BootTimeoutError,
   DriverCrashError,
-  type DeviceSpec,
   type DriverDevice,
-} from "../../core/index.js";
+  type DeviceSpec,
+} from "../../driver-api/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
 import { AdbRegistrar } from "./adb-registrar.js";
 import { deviceIdOf, type AdbTools } from "./adb-tools.js";
 import { GRPC_PORT_OFFSET } from "./console-ports.js";
@@ -24,6 +24,10 @@ import { emulatorHelpLists } from "./sdk-paths.js";
 // threshold from this number, so a low estimate flags healthy boots on a slower machine.
 export const COLD_BOOT_ESTIMATE_MS = 70_000;
 const PORT_POLL_INTERVAL_MS = 2_000;
+// why: a snapshot boot is ready 2.0 to 2.3 s after the start, so a probe every 2 s often waits a whole extra interval (#2287).
+const EARLY_POLL_INTERVAL_MS = 100;
+// why: kept under REGISTRATION_RETRY_AFTER_MS so a 100 ms probe never also re-announces the emulator.
+const EARLY_POLL_WINDOW_MS = 5_000;
 // why: how long an emulator that was asked to stop may take to exit, whatever the boot deadline is.
 const EMULATOR_EXIT_TIMEOUT_MS = 180_000;
 // why: how long the process Node holds for an emulator may outlive the emulator once adb stopped listing it (see `shutdown`); the `emulator -kill` helpers sleep 20 s.
@@ -74,6 +78,7 @@ export class Emulator {
   readonly #flags: readonly string[];
   readonly #registrar: AdbRegistrar;
   #acceptsCrashReportMode: Promise<readonly string[]> | undefined;
+  #version: { readonly answer: Promise<string>; readonly binary: string } | undefined;
 
   constructor(options: EmulatorOptions) {
     this.#options = options;
@@ -82,6 +87,23 @@ export class Emulator {
       serverPort: options.adbServerPort,
       tcp: options.tcpProbe,
     });
+  }
+
+  /**
+   * why: `emulator -version` starts the binary, and its answer changes only when the launcher file does, so it is kept per the launcher's identity, size and modification time, taken before the run so a replacement during it is seen at the next call. A run that fails is not kept.
+   */
+  async version(): Promise<string> {
+    const { adbTools, emulator, filesystem } = this.#options;
+    const { identity, modifiedAtMs, size } = await filesystem.stat(emulator);
+    const binary = `${identity}:${size}:${modifiedAtMs}`;
+    if (this.#version?.binary !== binary) {
+      const kept = { answer: adbTools.emulatorVersion(), binary };
+      this.#version = kept;
+      kept.answer.catch(() => {
+        if (this.#version === kept) this.#version = undefined;
+      });
+    }
+    return this.#version.answer;
   }
 
   /**
@@ -187,13 +209,25 @@ export class Emulator {
     }
   }
 
+  /** why: an unreadable log counts as loaded, since a diagnostic about a snapshot must never fail a boot that succeeded. */
+  async #snapshotLoaded(logPath: string): Promise<boolean> {
+    try {
+      return (await this.#options.filesystem.readFile(logPath)).includes(
+        "Successfully loaded snapshot '",
+      );
+    } catch {
+      return true;
+    }
+  }
+
   async waitForReadiness(
     data: AndroidDriverData,
     startedAt: number,
     abandoned: () => boolean = () => false,
     signal?: AbortSignal,
+    limitMs: number = this.#options.bootTimeoutMs,
   ): Promise<void> {
-    const { adbTools, clock, bootTimeoutMs } = this.#options;
+    const { adbTools, clock } = this.#options;
     while (!abandoned()) {
       signal?.throwIfAborted();
       const completed = await this.#bootProbe(
@@ -201,6 +235,7 @@ export class Emulator {
         startedAt,
         ["getprop", "sys.boot_completed"],
         signal,
+        limitMs,
       );
       if (completed.code !== 0) {
         // why: A serial that will not answer is a serial the server has no transport for, which
@@ -211,17 +246,26 @@ export class Emulator {
           await this.register(data.port);
         }
         await adbTools.delay(
-          Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+          Math.min(
+            bootPollIntervalMs(clock.now() - startedAt, PORT_POLL_INTERVAL_MS),
+            limitMs - (clock.now() - startedAt),
+          ),
           signal,
         );
         continue;
       }
       if (completed.stdout.trim() === "1") {
-        if (await this.#bootSettled(data, startedAt, signal)) return;
+        if (await this.#bootSettled(data, startedAt, signal, limitMs)) return;
       }
 
       await adbTools.delay(
-        Math.min(PORT_POLL_INTERVAL_MS, bootTimeoutMs - (clock.now() - startedAt)),
+        Math.min(
+          bootPollIntervalMs(
+            clock.now() - startedAt,
+            Math.min(PORT_POLL_INTERVAL_MS, (clock.now() - startedAt) / 10),
+          ),
+          limitMs - (clock.now() - startedAt),
+        ),
         signal,
       );
     }
@@ -235,9 +279,10 @@ export class Emulator {
     data: AndroidDriverData,
     startedAt: number,
     signal: AbortSignal | undefined,
+    limitMs: number,
   ): Promise<boolean> {
     const command = ["getprop", "init.svc.bootanim"];
-    const bootAnimation = await this.#bootProbe(data, startedAt, command, signal);
+    const bootAnimation = await this.#bootProbe(data, startedAt, command, signal, limitMs);
     if (bootAnimation.code !== 0) {
       throw new DriverCrashError(
         `${this.#options.adb} -s ${data.serial} shell ${command.join(" ")} failed: ${bootAnimation.stderr || bootAnimation.stdout}`,
@@ -247,7 +292,13 @@ export class Emulator {
     if (stopped !== "" && stopped !== "stopped") return false;
     await this.#options.ownership.confirmAvdAnswers(data);
     signal?.throwIfAborted();
-    const answer = await this.#bootProbe(data, startedAt, ["pm", "path", "android"], signal);
+    const answer = await this.#bootProbe(
+      data,
+      startedAt,
+      ["pm", "path", "android"],
+      signal,
+      limitMs,
+    );
     return answer.code === 0 && answer.stdout.includes("package:");
   }
 
@@ -261,9 +312,10 @@ export class Emulator {
     startedAt: number,
     command: readonly string[],
     signal?: AbortSignal,
+    limitMs: number = this.#options.bootTimeoutMs,
   ): Promise<ProcessResult> {
-    const { adb, adbTools, bootTimeoutMs, clock, processRunner } = this.#options;
-    const left = bootTimeoutMs - (clock.now() - startedAt);
+    const { adb, adbTools, clock, processRunner } = this.#options;
+    const left = limitMs - (clock.now() - startedAt);
     if (left <= 0) throw new BootTimeoutError(data.avdName);
     const answer = await processRunner.run(adb, ["-s", data.serial, "shell", ...command], {
       env: adbTools.env(),
@@ -273,6 +325,15 @@ export class Emulator {
     signal?.throwIfAborted();
     if (answer.endedBy === "timeout") throw new BootTimeoutError(data.avdName);
     return answer;
+  }
+
+  /** why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file. */
+  async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
+    if (!(error instanceof BootTimeoutError)) return error;
+    return new BootTimeoutError(
+      data.avdName,
+      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+    );
   }
 
   async start(
@@ -340,12 +401,13 @@ export class Emulator {
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
-      throw signal?.aborted === true ? signal.reason : error;
+      if (signal?.aborted === true) throw signal.reason;
+      throw await this.#withLogTail(error, data, logPath);
     }
     waiting = false;
 
     const readyAfterMs = this.#options.clock.now() - startedAt;
-    if (fromSnapshot && readyAfterMs > SNAPSHOT_BOOT_ESTIMATE_MS * 3) {
+    if (fromSnapshot && !(await this.#snapshotLoaded(logPath))) {
       this.#options.onDiagnostic?.({
         deviceId: deviceIdOf(data),
         kind: "snapshot-cold-boot",
@@ -444,6 +506,10 @@ export class Emulator {
       }
     }
   }
+}
+
+function bootPollIntervalMs(ageMs: number, afterWindowMs: number): number {
+  return ageMs < EARLY_POLL_WINDOW_MS ? EARLY_POLL_INTERVAL_MS : afterWindowMs;
 }
 
 function emulatorLaunchFlags(

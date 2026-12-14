@@ -3,13 +3,15 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { NodeSqliteOpener, type SqliteDatabase } from "../../ports/storage/index.js";
 import {
-  ScriptedProcessRunner,
   type ProcessHandle,
   type ProcessResult,
   type ProcessRunner,
   type ProcessRunOptions,
-  type ScriptedProcessExpectation,
 } from "../../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../../ports/process/testing.js";
 import { type LibraryDeviceProfile } from "./profiles/index.js";
 import { adbPath, emulatorPath, withWindowsExtension } from "./sdk-paths.js";
 import { androidSourceDataOwner } from "./source-data.js";

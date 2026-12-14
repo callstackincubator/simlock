@@ -1,9 +1,11 @@
 import { expect } from "vitest";
 import { EventBus } from "../bus/index.js";
-import { type Config, type DriverDevice, type LeaseGrant, type Registry } from "../core/index.js";
+import { type Config } from "../core/config/index.js";
+import { type LeaseGrant } from "../core/domain/index.js";
+import { type Registry } from "../core/index.js";
+import { type DriverDevice } from "../driver-api/index.js";
+import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
 import {
-  FakeDriver,
-  type FakeDriverOptions,
   loadTestRegistry,
   openTestState,
   testComponentWiring,

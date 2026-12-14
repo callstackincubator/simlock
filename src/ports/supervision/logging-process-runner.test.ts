@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { FakeClock } from "../clock/index.js";
 import { LoggingProcessRunner } from "./index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../logging/index.js";
-import { ScriptedProcessRunner, type ProcessRunner } from "../process/index.js";
+import { type ProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 function wrap(inner: ProcessRunner) {
   const clock = new FakeClock(1_000);

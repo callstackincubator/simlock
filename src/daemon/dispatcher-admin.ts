@@ -1,5 +1,5 @@
 import type { TokenOperations } from "../auth/index.js";
-import { DispatchError } from "./dispatch.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {

@@ -1,6 +1,6 @@
 # 0106. A widely imported index stays narrow, and the share of tests a change reruns may not rise
 
-- **Status:** Accepted
+- **Status:** Accepted; §3 and §5 narrowed by 0111
 - **Date:** 2026-12-06
 - **Issue:** [#2147](https://github.com/callstackincubator/simlock/issues/2147)
 - **Depends on:** [ADR 0018](0018-leasing-is-one-module-and-every-module-is-entered-through-its-index.md)
@@ -120,6 +120,10 @@ flowchart LR
     D[importer runs a process] --> P["ports/process/index.ts"]
   end
 ```
+
+`src/contract` is a directory of families too: `operations/`, `protocol/`
+and `catalog/` each have an index, and an importer takes only the family
+it needs (#2210). The contract index lists 153 runtime names instead of 216.
 
 ## Consequences
 

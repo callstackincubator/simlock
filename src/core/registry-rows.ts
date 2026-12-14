@@ -5,31 +5,28 @@ import {
   type DeviceClass,
   type DeviceMode,
   type DeviceRecord,
-  type LeaseGrant,
   type LeaseIdentity,
-  type LeaseRecord,
-  type LeaseRequestRecord,
-  type LeaseRequestState,
-  type LeaseTiming,
   type PhysicalClass,
   type PhysicalState,
   type Platform,
   type QuarantineCause,
   type VirtualDevice,
   type VirtualState,
-} from "./domain.js";
-import type { DeviceDataTable, DeviceRequest } from "./driver.js";
+  type DeviceDataTable,
+  type DeviceRequest,
+} from "../driver-api/index.js";
+import {
+  type LeaseGrant,
+  type LeaseRecord,
+  type LeaseRequestRecord,
+  type LeaseRequestState,
+  type LeaseTiming,
+} from "./domain/index.js";
 import type { ComponentRecord } from "./registry.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { RegistryLoadError } from "./errors/index.js";
 
 type Row = Record<string, unknown>;
-
-export class RegistryLoadError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RegistryLoadError";
-  }
-}
 
 const PLATFORMS: readonly Platform[] = ["ios", "android"];
 const VIRTUAL_STATES: readonly VirtualState[] = [
@@ -175,6 +172,7 @@ const DEVICE_COLUMNS = [
   "except_categories",
   "hardware_serial",
   "tags",
+  "needs",
 ] as const;
 
 const LEASE_COLUMNS = [
@@ -208,6 +206,7 @@ const REQUEST_COLUMNS = [
   "image_tag",
   "baseline",
   "except_categories",
+  "needs",
   "class",
   "physical",
   "created_at",
@@ -291,10 +290,15 @@ function deviceValues(device: DeviceRecord): SqliteValue[] {
     device.address ?? null,
     ...physicalColumns(device),
     ...baselineColumns(device),
-    device.except === undefined ? null : device.except.join(","),
+    commaList(device.except),
     device.physical ? (device.hardwareSerial ?? null) : null,
     device.physical ? tagsText(device.tags) : null,
+    device.physical ? null : commaList(device.needs),
   ];
+}
+
+function commaList(names: readonly string[] | undefined): string | null {
+  return names === undefined ? null : names.join(",");
 }
 
 const UPSERT_DEVICE = upsertSql("devices", DEVICE_COLUMNS, "id");
@@ -396,7 +400,8 @@ export function writeLeaseRequest(database: SqliteDatabase, record: LeaseRequest
       request.mode ?? null,
       request.imageTag ?? null,
       request.baseline ?? null,
-      request.except === undefined ? null : request.except.join(","),
+      commaList(request.except),
+      commaList(request.needs),
       request.class ?? null,
       flagValue(request.physical),
       record.createdAt,
@@ -555,6 +560,7 @@ function deviceFromRow(
     driverData: readDeviceData(database, deviceData, platform, id),
     ...present("leaseIdentity", reader.optOneOf("lease_identity", LEASE_IDENTITIES)),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     mode: reader.oneOf("mode", DEVICE_MODES),
     physical: false,
     spec: {
@@ -717,6 +723,7 @@ function requestFromRow(reader: RowReader): DeviceRequest {
     ...present("imageTag", reader.optText("image_tag")),
     ...present("baseline", reader.optText("baseline")),
     ...present("except", exceptOf(reader)),
+    ...present("needs", reader.optText("needs")?.split(",")),
     ...present("class", reader.optOneOf<DeviceClass>("class", DEVICE_CLASSES)),
     ...present("physical", reader.optFlag("physical")),
   };

@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComponentInstallOutput, InstallComponentOptions } from "../admin/index.js";
 import { SimlockError } from "../admin/index.js";
 import { EventBus } from "../bus/index.js";
-import { WORKER_RESULT_MESSAGE_MAX_LENGTH, type ComponentProgress } from "../contract/index.js";
+import { type ComponentProgress } from "../contract/relay/index.js";
+import { WORKER_RESULT_MESSAGE_MAX_LENGTH } from "../contract/operations/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryUplinkTransport } from "../ports/link/index.js";
 import { promiseState } from "../test-support/promise-state.js";
@@ -14,6 +15,7 @@ import {
 } from "./component-relay.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import { GatewayService } from "./service.js";
+import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { catalogFixture, protocolMismatchError, ScriptedWorkerClient } from "./test-support.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -23,6 +25,7 @@ function fleet() {
   const transport = new MemoryUplinkTransport();
   const pending: ScriptedWorkerClient[] = [];
   const service = new GatewayService({
+    uplinkSession: gatewayUplinkSession,
     authenticate: async () => "accept",
     clock,
     connect: async () => {

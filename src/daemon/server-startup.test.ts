@@ -14,6 +14,7 @@ import { NodeIpcTransport } from "../ports/link/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { DaemonEndpointHost, type ConnectionHost } from "./connection-host.js";
 import { GatewayRelay, type GatewayWorkerClient, type WorkerDirectory } from "../gateway/index.js";
+import { gatewayUplinkSession } from "./gateway-uplink-session.js";
 import { linkPair } from "../link/testing.js";
 import { connectSimlockClient } from "../simlock-client/client.js";
 import { SimlockWire } from "../simlock-client/wire.js";
@@ -438,7 +439,7 @@ describe("DaemonServer relays during startup", () => {
           ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
           : undefined,
     };
-    return new GatewayRelay({ directory });
+    return new GatewayRelay({ directory, uplinkSession: gatewayUplinkSession });
   }
 
   it("a relay sent while the worker is still starting holds its channel, and its 8 MiB upload, twice the 4 MiB window, only finishes once startup converges and arrives in full", async () => {

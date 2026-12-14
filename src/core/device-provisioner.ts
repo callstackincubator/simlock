@@ -1,15 +1,21 @@
 import type { Clock } from "../ports/clock/index.js";
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
-import { stableError } from "./stable-error.js";
+import { stableError } from "../shared/stable-error/index.js";
 import type { CapacityReservation } from "./capacity/index.js";
 import type { ComponentInstaller } from "./component-installer.js";
 import type { DeviceOperationClaim, DeviceOperationClaims } from "./device-operation-claims.js";
-import type { LeaseProgress, VirtualDevice, VirtualSpec } from "./domain.js";
-import { UnknownBaselineError, type CurrentBaseline } from "./baselines.js";
-import { BootTimeoutError, type DriverDevice } from "./driver.js";
+import type { LeaseProgress } from "./domain/index.js";
+import {
+  type VirtualDevice,
+  type VirtualSpec,
+  BootTimeoutError,
+  type DriverDevice,
+} from "../driver-api/index.js";
+import { type CurrentBaseline } from "./baselines.js";
+import { UnknownBaselineError } from "./errors/index.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle, type ReadyDeviceHandoff } from "./managed-device-lifecycle.js";
-import { SerializedDecision } from "./serialized-decision.js";
+import { SerializedDecision } from "./domain/index.js";
 
 export type ProvisionProgress = Extract<
   LeaseProgress,
@@ -52,6 +58,8 @@ export interface ProvisionDeviceOptions {
   readonly claim?: { readonly kind: "boot"; readonly owner?: string };
   /** why: the categories a slim lease keeps running, handed to the driver at the boot before the grant (ADR 0066 §2). */
   readonly except?: readonly string[];
+  /** why: the slim features a lease needs, handed to the driver at the boot before the grant (ADR 0105 §1). */
+  readonly needs?: readonly string[];
   /** why: the lease's label, handed to the driver at the boot before the grant so the device carries it from its first boot. */
   readonly label?: string;
   readonly onProgress?: (progress: ProvisionProgress) => void;
@@ -183,6 +191,7 @@ export class DeviceProvisioner {
         bootClaim,
         options.except,
         options.label,
+        options.needs,
       );
       if (ready === undefined)
         throw new Error(`Registered device could not be made ready: ${device.id}`);

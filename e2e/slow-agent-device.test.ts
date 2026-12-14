@@ -17,6 +17,7 @@ import {
 import { leaseCases, leaseReplyFacts } from "../src/agent-device/testing.js";
 import {
   assertPinnedAgentDevice,
+  assertRunnerPrebuilt,
   cleanupAgents,
   freeLoopbackPort,
   handOverLease,
@@ -156,6 +157,7 @@ afterAll(async () => {
 function defineSuite(target: Target): void {
   const platform = target.platform;
   let env: SharedTestEnv;
+  let pinnedEntry: string;
 
   const agent = (name: string): Promise<Agent> => makeAgent(env, name);
   // why: an open that fails answers within seconds, so it ends the test there instead of leaving the test to wait on a lease nobody holds.
@@ -178,6 +180,7 @@ function defineSuite(target: Target): void {
 
   beforeAll(async () => {
     const pinned = await assertPinnedAgentDevice(platform);
+    pinnedEntry = pinned;
     env = await withSharedDaemon({
       driver: "real",
       keepSeeds: true,
@@ -220,6 +223,14 @@ function defineSuite(target: Target): void {
     await waitForFree(env);
     // why: longer than the cleanup (up to 100 s), the release (60 s) and waitForFree's own DEVICE_READY_MS together, so a device that never turns ready fails on waitForFree's label, which names what it last saw, instead of on a bare hook timeout.
   }, DEVICE_READY_MS + 180_000);
+
+  it.runIf(platform === "ios")(
+    "within 10 min of the worker's start its log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and neither simulator set keeps the throwaway",
+    { timeout: 700_000 },
+    async () => {
+      await assertRunnerPrebuilt(env, pinnedEntry);
+    },
+  );
 
   it(
     "an agent opens a device, installs the Appduct fixture app as an upload, opens it by its bundle id, takes a snapshot that shows tab-status, clicks tab-status, saves a PNG screenshot and closes; within 240 s the device is free",

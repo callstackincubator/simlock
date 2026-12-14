@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeClock } from "../ports/clock/index.js";
-import type { DriverToolVersion } from "./driver.js";
+import type { DriverToolVersion } from "../driver-api/index.js";
 import { HOST_FACTS_MAX_AGE_MS, HostFactsReader } from "./host-facts.js";
 
 const SYSTEM = { arch: "arm64", os: "macOS", osVersion: "15.5" };

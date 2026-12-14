@@ -12,7 +12,7 @@
  * (see its doc comment) -- the seam changes here, not around it, when one of these shapes turns
  * out to be missing something the coordinator needs.
  */
-import type { AnySimlockError } from "../contract/index.js";
+import type { AnySimlockError } from "../contract/errors/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { WorkerView } from "./worker-registry.js";
 

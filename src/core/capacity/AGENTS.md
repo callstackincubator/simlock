@@ -17,7 +17,7 @@ Does: how many virtual devices may exist and run at once — limits, RAM budget,
 - `onBootActivity(listener)` is told, after every take and release, how many creations and boots are under way. The seed settler uses it for its quiet rule.
 - Release is idempotent. Every take and release calls the observer.
 - `CapacityObserver.changed()` runs after every registry commit and reservation change, and emits `capacity.changed` only when the payload differs from the last one. It is silent until `start()` in `core.converge`, which emits once.
-- Top-level `limits` and `ramBudget` are folded into `capacity.config` under `resource`, and ignored with a warning under `fixed` (`core/config-role-checks.ts`).
+- Top-level `limits` and `ramBudget` are folded into `capacity.config` under `resource`, and ignored with a warning under `fixed` (`core/config/config-role-checks.ts`).
 - Adding a strategy is a directory under `strategies/` and one line in its `index.ts`.
 
 ## Known gaps

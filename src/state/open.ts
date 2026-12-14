@@ -11,7 +11,7 @@ import {
   SqliteUnavailableError,
 } from "../ports/storage/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { errorMessage } from "../shared/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 export const STATE_DB_NAME = "state.db";
 

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { ObservedMark } from "../../core/index.js";
+import type { ObservedMark } from "../../driver-api/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";

@@ -11,8 +11,6 @@ export {
   type ProcessRunner,
   type ProcessRunOptions,
   type ProcessStreamOptions,
-  ScriptedProcessRunner,
-  type ScriptedProcessExpectation,
   type StreamingProcessHandle,
   type StreamingProcessResult,
 } from "./process-runner.js";

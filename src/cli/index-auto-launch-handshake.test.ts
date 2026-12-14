@@ -15,7 +15,7 @@ import {
 } from "../ports/link/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { PROTOCOL_VERSION_RANGE } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import { runCli } from "./index.js";
 import {

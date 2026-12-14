@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import {
-  ComponentInstallerClosedError,
-  type ComponentInstallerProgress,
-} from "./component-installer.js";
-import { ComponentInstallTimeoutError, DriverCrashError } from "./driver.js";
-import { FakeDriver } from "./fake-driver.js";
+import { type ComponentInstallerProgress } from "./component-installer.js";
+import { ComponentInstallerClosedError } from "./errors/index.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { ComponentInstallTimeoutError } from "./errors/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   gibibyte,
   timeoutMs,
@@ -388,5 +387,28 @@ describe("ComponentInstaller", () => {
     await expect(harness.installer.install(ios("29.0"))).rejects.toBeInstanceOf(
       ComponentInstallerClosedError,
     );
+  });
+
+  it("refuses a call whose model check was still running when the daemon stopped, installing nothing", async () => {
+    const harness = await createHarness({
+      drivers: (clock) => [
+        new FakeDriver({
+          availableOsVersions: ["26.5"],
+          clock,
+          knownModels: ["iPhone 17"],
+          latencyMs: { resolveSpec: 10 },
+          platform: "ios",
+        }),
+      ],
+    });
+    const call = track(harness.installer.install(ios("27.0", { model: "iPhone 17" })));
+    await flush();
+
+    await harness.installer.close();
+    harness.clock.advance(10);
+    await flush();
+
+    expect(call.error()).toBeInstanceOf(ComponentInstallerClosedError);
+    expect(installs(harness.ios)).toEqual([]);
   });
 });

@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { fakeWorkerContext } from "../modules/testing.js";
 import { NoopLogger, type Logger } from "../ports/logging/index.js";
-import { ScriptedProcessRunner, type ScriptedProcessExpectation } from "../ports/process/index.js";
+import {
+  ScriptedProcessRunner,
+  type ScriptedProcessExpectation,
+} from "../ports/process/testing.js";
 import { fseventsdModule } from "./index.js";
 
 const PGREP = { args: ["-x", "fseventsd"], command: "/usr/bin/pgrep" };

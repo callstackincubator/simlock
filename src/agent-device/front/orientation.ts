@@ -1,7 +1,5 @@
 import type { Identity } from "../../auth/index.js";
-import { isRotatableModel, parseOrientation } from "../../contract/index.js";
-import { buildHttpSession } from "../../http/dispatcher-session.js";
-import { mapError } from "../../http/errors.js";
+import { isRotatableModel, parseOrientation } from "../../contract/grammar/index.js";
 import {
   failure,
   frontReply,
@@ -13,7 +11,7 @@ import {
 import type { RpcRead } from "../shared/rpc.js";
 import { asRecord, commandName } from "../shared/selectors.js";
 import { simlockIdOf, type FrontContext } from "./context.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 // why: these say the lease is not one Simlock can rotate (or no longer knows), so agent-device answers as it does for any other lease.
 const FORWARDED_CODES: ReadonlySet<string> = new Set([
@@ -77,10 +75,10 @@ export async function answerOrientation(
     await context.dispatch(
       "device.rotate",
       { leaseId: simlockIdOf(context, leaseId), orientation: parsed.orientation },
-      buildHttpSession(identity),
+      context.sessionOf(identity),
     );
   } catch (error) {
-    const code = mapError(error).code;
+    const code = context.readError(error).code;
     if (FORWARDED_CODES.has(code)) return undefined;
     if (code === "WORKER_UNREACHABLE") {
       return markUnreachableAnswer(frontReply(workerUnreachable(), read));

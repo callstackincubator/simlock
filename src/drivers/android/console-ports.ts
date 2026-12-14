@@ -1,8 +1,7 @@
-import { DriverCrashError } from "../../core/index.js";
+import { DriverCrashError } from "../../driver-api/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { TcpProbe } from "../../ports/net/index.js";
-import { ADB_DEVICES_TIMEOUT_MS } from "./adb-tools.js";
-import { serialFor, type AdbTools } from "./adb-tools.js";
+import type { TcpProbe } from "../../ports/tcp/index.js";
+import { ADB_DEVICES_TIMEOUT_MS, serialFor, type AdbTools } from "./adb-tools.js";
 import type { AndroidDriverData, DeviceState } from "./data.js";
 
 // why: Console ports, even ones only, each paired with the odd adb port above it. The range

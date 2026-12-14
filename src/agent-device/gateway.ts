@@ -1,4 +1,3 @@
-import type { HttpDispatch } from "../http/dispatcher-session.js";
 import type { Identity } from "../auth/index.js";
 import type { FleetLease, GatewayContext, GatewayModule, WorkerView } from "../modules/index.js";
 import type { AgentDeviceModuleConfig } from "./definition.js";
@@ -153,7 +152,9 @@ export function createGateway(ctx: Context): GatewayModule {
     mount: (deps) => {
       const front = createAgentDeviceFront(parts, {
         clock: ctx.clock,
-        dispatch: deps.dispatch as HttpDispatch,
+        dispatch: deps.dispatch,
+        readError: deps.readError,
+        sessionOf: deps.sessionOf,
         logger: ctx.logger,
         maxRunMs: ctx.daemonConfig.lease.maxTtlMs,
         ...(ctx.config.leaseTtlCapMs === undefined

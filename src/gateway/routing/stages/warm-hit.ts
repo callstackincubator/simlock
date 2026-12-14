@@ -1,4 +1,4 @@
-import type { FittableSpec } from "../../../core/index.js";
+import type { FittableSpec } from "../../../core/domain/index.js";
 import type { WorkerView } from "../../worker-registry.js";
 import { deviceFit, physicalMatch, withBaseline } from "../request-match.js";
 import type { RankStage } from "../pipeline.js";

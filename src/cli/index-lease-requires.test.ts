@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SimlockError } from "../contract/index.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { runCli } from "./index.js";
 import { detachedGrant, fakeClient, outputCapture, realCliEnvironmentPorts } from "./test-index.js";
 import { FakeFarm } from "./test-remote.js";

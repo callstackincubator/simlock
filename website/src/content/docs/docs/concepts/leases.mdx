@@ -114,7 +114,7 @@ Renewing and releasing a lease is for its requester. A session with the admin ro
 ## Lease id and label
 
 - **Lease id.** Simlock makes one, or you choose it with `--lease-id`: 1 to 64 letters, digits, `-` and `_`, starting with a letter or digit. An id an active lease or waiting request has fails with `LEASE_ID_TAKEN`. An id whose lease ended in the last 24 hours (`lease.endedIdRetentionMs`) fails with `LEASE_ENDED`, so a late retry of a finished job never gets a new device. Through a gateway, a lease id Simlock makes starts with the worker's id; pass it back exactly as you got it.
-- **Label.** `--label` gives a lease a name people can read, such as `checkout-flow`: 1 to 64 characters, no control characters. It is for display only; nothing routes or limits by it. `simlock status` and the console show it. An iOS simulator booted for the lease takes the label as its name, so Xcode tools show it; a warm simulator granted without a boot keeps its own name. On Android and physical devices the label shows on the lease only.
+- **Label.** `--label` gives a lease a name people can read, such as `checkout-flow`: 1 to 64 characters, no control characters. It is for display only; nothing routes or limits by it. `simlock status` and the console show it. An iOS simulator booted for the lease takes the label as its name, so Xcode tools show it; a warm simulator is renamed to the label and granted without a boot. On Android and physical devices the label shows on the lease only.
 
 ## Use it
 

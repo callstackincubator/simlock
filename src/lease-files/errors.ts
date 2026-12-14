@@ -1,4 +1,4 @@
-import type { ErrorDetailsMap, SimlockErrorCode } from "../contract/index.js";
+import type { ErrorDetailsMap, SimlockErrorCode } from "../contract/errors/index.js";
 
 /** why: a refusal the lease-files routes answer with its code, the message and the code's declared details on the wire. */
 export class LeaseFilesError<Code extends SimlockErrorCode = SimlockErrorCode> extends Error {

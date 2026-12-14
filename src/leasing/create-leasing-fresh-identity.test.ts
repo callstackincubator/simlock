@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { DriverCrashError, type Registry } from "../core/index.js";
-import { testStateOf } from "../core/testing.js";
+import { DriverCrashError } from "../driver-api/index.js";
+import { type Registry } from "../core/index.js";
 import {
-  FakeDriver,
+  testStateOf,
   loadTestRegistry,
   openTestState,
   testComponentWiring,
 } from "../core/testing.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";

@@ -23,7 +23,6 @@ interface World {
   readonly assignees?: readonly string[];
   readonly comments?: readonly (string | { body: string; by: string })[];
   readonly repro?: boolean;
-  readonly pull?: { additions: number; deletions: number; changed_files: number };
   readonly files?: readonly string[];
   readonly prComments?: readonly string[];
   readonly permissions?: Readonly<Record<string, string>>;
@@ -67,7 +66,6 @@ if (method === "GET" && at === "issues/5/comments") out(page(world.comments.map(
 const who = /^collaborators\/(.+)\/permission$/.exec(at);
 if (method === "GET" && who !== null) world.permissions[who[1]] === undefined ? missing() : out({ permission: world.permissions[who[1]] });
 if (method === "GET" && at === "branches/bug/5-repro") world.repro ? out({ name: "bug/5-repro" }) : missing();
-if (method === "GET" && at === "pulls/9") out(world.pull);
 if (method === "GET" && at === "pulls/9/files") out(page(world.files.map((filename) => ({ filename }))));
 if (method === "GET" && at === "issues/9/comments") out(page(world.prComments.map((body) => ({ body }))));
 if ((method === "POST" && at === "issues/5/labels") || (method === "DELETE" && at === "issues/5/labels/bug:new")) {
@@ -92,12 +90,26 @@ const report = (facts: Record<string, string> = {}) =>
     "- b",
     "## Fast track",
     ...[
-      "Defect",
       "Fix tried",
-      "Nothing public added or broken",
+      "One component",
+      "Nothing public broken",
       "No ADR or rule changed",
       "One fix",
     ].map((name) => `- ${name}: ${facts[name] ?? "yes"}`),
+    "",
+    FOOTER,
+  ].join("\n");
+
+const brief = (facts: Record<string, string> = {}) =>
+  [
+    "## Spec brief",
+    "The lease timeout's default becomes ten minutes.",
+    "## Small change",
+    ...["Decided", "One PR", "Inside the decisions", "Nothing broken"].map(
+      (name) => `- ${name}: ${facts[name] ?? "yes"}`,
+    ),
+    "## Done when",
+    "- `simlock config show` prints the new default.",
     "",
     FOOTER,
   ].join("\n");
@@ -110,7 +122,6 @@ function fastTrack(world: World, ...args: string[]) {
     assignees: [],
     comments: [report()],
     repro: true,
-    pull: { additions: 60, deletions: 10, changed_files: 3 },
     files: ["src/leasing/a.ts", "src/leasing/a.test.ts"],
     prComments: [],
     permissions: { ann: "write", bob: "admin", eve: "read" },
@@ -176,7 +187,7 @@ describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
     const result = fastTrack({
       comments: [
         "It also happens on Android.",
-        report({ Defect: "no — a gap" }),
+        report({ "One component": "no — leasing and the daemon" }),
         { body: `Supersedes the report above.\n\n${report()}`, by: "bob" },
         `Opened #6 for the stale doc.\n\n${FOOTER}`,
       ],
@@ -196,6 +207,11 @@ describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
       "no Fast track section",
     ],
     [
+      "a report with the lines of the first fast track",
+      { comments: [report().replace("- One component: yes", "- Defect: yes")] },
+      "no Fast track section with the five lines",
+    ],
+    [
       "a report that says no once",
       { comments: [report({ "One fix": "no — agent-device could carry it" })] },
       "One fix: no — agent-device could carry it",
@@ -207,7 +223,7 @@ describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
     ],
     [
       "a report from an account that cannot write to the repo",
-      { comments: [report({ Defect: "no — a gap" }), { body: report(), by: "eve" }] },
+      { comments: [report({ "Fix tried": "no — too large" }), { body: report(), by: "eve" }] },
       "not from an account that can write to the repo",
     ],
     [
@@ -243,7 +259,7 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
 
   it("checks nothing on a bug the maintainer set ready", () => {
     const result = fastTrack(
-      { labels: ["bug:ready"], pull: { additions: 900, deletions: 0, changed_files: 30 } },
+      { labels: ["bug:ready"], files: ["src/leasing/a.ts", "src/daemon/b.ts"] },
       "--pr",
       "9",
     );
@@ -254,23 +270,21 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
 
   it.each([
     [
-      "over the line limit",
-      { pull: { additions: 200, deletions: 51, changed_files: 3 } },
-      "changes 251 lines, over 250",
+      "whose source spans two components",
+      { files: ["src/leasing/a.ts", "src/daemon/b.ts", "src/daemon/c.ts"] },
+      "changes source in 2 components (src/daemon, src/leasing), and a fast-tracked fix stays in one",
     ],
     [
-      "over the file limit",
-      { pull: { additions: 10, deletions: 0, changed_files: 9 } },
-      "changes 9 files, over 8",
-    ],
-    ["that touches the CLI tree", { files: ["src/cli/tree.ts"] }, "a surface file"],
-    ["that touches an HTTP source file", { files: ["src/http/app.ts"] }, "a surface file"],
-    [
-      "that touches the e2e provider entry",
-      { files: ["packages/e2e/src/index.ts"] },
-      "a surface file",
+      "that also changes a root file",
+      { files: ["src/leasing/a.ts", "package.json"] },
+      "changes source in 2 components (src/leasing, the root)",
     ],
     ["that bumps the protocol", { files: ["src/contract/protocol.ts"] }, "the protocol version"],
+    [
+      "that bumps the protocol from its own folder",
+      { files: ["src/contract/protocol/protocol.ts"] },
+      "the protocol version",
+    ],
     ["that changes an ADR", { files: ["docs/internal/adr/0005-x.md"] }, "an ADR"],
     [
       "with a decision taken in delivery",
@@ -350,7 +364,98 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
     expect(fastTrack({ labels: ["bug:ready"], merged }, "--pr", "9").status).toBe(0);
   });
 
-  it("does not hold a fix for an HTTP test file", () => {
-    expect(fastTrack({ ...tracked, files: ["src/http/app.test.ts"] }, "--pr", "9").status).toBe(0);
+  it.each([
+    ["of any size in one component", Array.from({ length: 30 }, (_, i) => `src/leasing/f${i}.ts`)],
+    ["that touches a surface file of its component", ["src/cli/tree.ts", "src/cli/run.ts"]],
+    [
+      "whose tests and docs are in other components",
+      [
+        "src/leasing/a.ts",
+        "src/daemon/b.test.ts",
+        "e2e/lease.test.ts",
+        "src/daemon/AGENTS.md",
+        "website/src/content/docs/docs/reference/config.mdx",
+      ],
+    ],
+    ["in a package", ["packages/e2e/src/index.ts", "packages/e2e/src/run.ts"]],
+  ])("passes a fast-tracked fix %s", (_, files) => {
+    expect(fastTrack({ ...tracked, files }, "--pr", "9").status).toBe(0);
+  });
+});
+
+// why: as above, each case spawns node and a fake gh several times, which a loaded suite run
+// stretches past the default.
+describe("fast-track.mjs on a request", { timeout: 30_000 }, () => {
+  const request = { labels: ["request:new"], comments: [brief()], repro: false };
+
+  it("labels fast-track a request:new issue whose brief says yes four times, and leaves its state label", () => {
+    const result = fastTrack(request);
+
+    expect(result).toEqual({
+      status: 0,
+      out: "fast-track: #5 is a small change\n",
+      calls: "POST labels[]=fast-track\n",
+    });
+    expect(fastTrack(request, "--dry-run")).toEqual({
+      status: 0,
+      out: "fast-track: #5 would be a small change\n",
+      calls: "",
+    });
+  });
+
+  it.each([
+    [
+      "a brief that says no once",
+      { comments: [brief({ Decided: "no — the request names no default" })] },
+      "Decided: no — the request names no default",
+    ],
+    [
+      "a brief that asks questions",
+      { comments: [`## Spec brief\n\n1. Which default?\n\n${FOOTER}`] },
+      "it has no Spec brief with a Small change section",
+    ],
+    [
+      "a brief with three lines",
+      { comments: [brief().replace("- One PR: yes\n", "")] },
+      "its brief has no Small change section with the four lines",
+    ],
+    [
+      "a brief from an account that cannot write to the repo",
+      { comments: [{ body: brief(), by: "eve" }] },
+      "its newest brief is not from an account that can write to the repo",
+    ],
+    [
+      "a person's reply after the brief",
+      { comments: [brief(), "Make it fifteen."] },
+      "a person commented after the brief",
+    ],
+    [
+      "a request an outsider wrote",
+      { reporter: "eve" },
+      "its author eve cannot write to the repo: the maintainer starts it, or adds fast-track",
+    ],
+    ["an assigned request", { assignees: ["ann"] }, "assigned to ann"],
+    [
+      "a request already on the fast track",
+      { labels: ["request:new", "fast-track"] },
+      "it already carries fast-track",
+    ],
+    ["a feature in spec", { labels: ["feature:spec"] }, "carries feature:spec, not bug:new"],
+  ] satisfies [string, World, string][])("holds %s and changes no label", (_, world, why) => {
+    const result = fastTrack({ ...request, ...world });
+
+    expect(result.status).toBe(1);
+    expect(result.out).toContain("fast-track: #5 held:");
+    expect(result.out).toContain(why);
+    expect(result.calls).toBe("");
+  });
+
+  it("holds the PR of a fast-tracked request as it holds a bug's", () => {
+    const tracked = { labels: ["request:new", "fast-track"] };
+
+    expect(fastTrack({ ...tracked, files: ["src/core/a.ts"] }, "--pr", "9").status).toBe(0);
+    const wide = fastTrack({ ...tracked, files: ["src/core/a.ts", "ui/src/b.tsx"] }, "--pr", "9");
+    expect(wide.status).toBe(1);
+    expect(wide.out).toContain("changes source in 2 components (src/core, ui)");
   });
 });

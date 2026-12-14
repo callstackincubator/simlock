@@ -6,10 +6,9 @@ import {
   type DriverSource,
   DriverCrashError,
   type VirtualDriverDevice,
-  IdleWatch,
-  type SignalReading,
-  ensureOwnedRoot,
-} from "../../core/index.js";
+} from "../../driver-api/index.js";
+import { IdleWatch, type SignalReading } from "../idle-watch.js";
+import { ensureOwnedRoot } from "../device-root/index.js";
 import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
@@ -18,9 +17,10 @@ import type { ProcessResult } from "../../ports/process/index.js";
 import type { ProcessTable } from "../../ports/supervision/index.js";
 
 import { SeedTurns } from "./seed-turns.js";
-import { COMMAND_TIMEOUT_MS, Simctl, unknownDevice } from "./simctl.js";
+import { Simctl } from "./simctl.js";
 import type { DeviceHubPreferences } from "./devicehub.js";
 import { DeviceMarks } from "./marks.js";
+import type { BootLine } from "./boot-line.js";
 import type { SlimBoot } from "./slim-boot.js";
 import type { SimulatorBoot } from "./simulator-boot.js";
 import type { ResolvedIosSpec } from "./catalog.js";
@@ -44,7 +44,7 @@ import { type SimctlCatalog } from "./simctl-parse.js";
 import { type IosDriverData, iosDriverData } from "./simulator-data.js";
 
 import type { SqliteDatabase, SqliteOpener } from "../../ports/storage/index.js";
-import { errorMessage } from "../../shared/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 
 /** why: ADR 0104 §3: the most clones of a copy's data tried before the fast copy is given up. */
 const FAST_COPY_ATTEMPTS = 3;
@@ -86,6 +86,7 @@ interface SavedSettle {
 
 interface SeedsOptions {
   readonly boot: SimulatorBoot;
+  readonly bootLine: BootLine;
   readonly clock: Clock;
   /** why: the `create` and the clone of its data wait as long as `simctl clone` does (`ios.simulator.createTimeoutMs`). */
   readonly createTimeoutMs: number;
@@ -110,6 +111,7 @@ interface SeedsOptions {
 /** why: the part of IosSimctlDriver (ADR 0063) that makes, keeps and deletes the seeds every provision copies (ADR 0061), and lists them as sources. */
 export class Seeds {
   readonly #boot: SimulatorBoot;
+  readonly #bootLine: BootLine;
   readonly #clock: Clock;
   readonly #createTimeoutMs: number;
   readonly #slimBoot: SlimBoot;
@@ -136,6 +138,7 @@ export class Seeds {
 
   constructor(options: SeedsOptions) {
     this.#boot = options.boot;
+    this.#bootLine = options.bootLine;
     this.#clock = options.clock;
     this.#createTimeoutMs = options.createTimeoutMs;
     this.#slimBoot = options.slimBoot;
@@ -225,7 +228,7 @@ export class Seeds {
       const sizeBytes = await this.#sizeOf(cloneUdid);
       this.#sources.markReady(sourceId, sizeBytes, record);
       // why: ADR 0076: the lease is destroyed next, and `simctl delete` leaves its log folder behind for the baseline's copies to inherit.
-      await this.#deleteLogFolder(data.udid);
+      await this.deleteLogFolder(data.udid);
       return { sourceId, ...(sizeBytes === undefined ? {} : { sizeBytes }) };
     } catch (error: unknown) {
       const clone = cloneUdid;
@@ -344,7 +347,9 @@ export class Seeds {
     });
     // why: ADR 0048: in Xcode's set a booted simulator keeps the clipboard sync it booted with, as a throwaway's does.
     if (!this.#ownsDeviceSet) await this.#deviceHub.disablePasteboardSync(copy);
-    await this.#boot.bootAndWait(copy, settleId, this.#fullBootTimeoutMs);
+    await this.#bootLine.take(copy, () =>
+      this.#boot.bootAndWait(copy, settleId, this.#fullBootTimeoutMs),
+    );
     const readyAt = this.#clock.now();
     const reason = await this.#waitUntilIdle(processTable, copy, readyAt, signal);
     const settledAfterMs = this.#clock.now() - readyAt;
@@ -672,7 +677,9 @@ export class Seeds {
 
   async #bootThrowaway(throwaway: string, sourceId: string): Promise<void> {
     try {
-      await this.#boot.bootAndWait(throwaway, sourceId, this.#fullBootTimeoutMs);
+      await this.#bootLine.take(throwaway, () =>
+        this.#boot.bootAndWait(throwaway, sourceId, this.#fullBootTimeoutMs),
+      );
     } catch (error: unknown) {
       // why: a seed that ran out of boot time is a boot timeout, as an Android seed's is.
       if (error instanceof BootTimeoutError) throw error;
@@ -879,8 +886,9 @@ export class Seeds {
   async #deleteSeedSimulator(udid: string): Promise<void> {
     await this.#simctl.bestEffortShutdown(udid, this.#sourcesSet);
     await this.#deleteIn(udid, this.#sourcesSet);
-    // why: the overrides folder lives outside the device set, so `simctl delete` leaves it; a failed delete throws before this and keeps it.
+    // why: the overrides and log folders live outside the device set, so `simctl delete` leaves them; a failed delete throws before this and keeps them.
     await this.#slimBoot.removeOverrides(udid);
+    await this.deleteLogFolder(udid);
   }
 
   /** why: ADR 0076 §1: the throwaway lives in the device set and is deleted only through the `making` row that names it (ADR 0001 §6), with its log folder, which `simctl delete` leaves behind. */
@@ -888,11 +896,13 @@ export class Seeds {
     if (shutdownFirst) await this.#simctl.bestEffortShutdown(udid);
     await this.#deleteIn(udid, undefined);
     if (!this.#ownsDeviceSet) await this.#deviceHub.removePasteboardPreference(udid);
-    await this.#deleteLogFolder(udid);
+    await this.deleteLogFolder(udid);
   }
 
-  async #deleteLogFolder(udid: string): Promise<void> {
-    if (this.#logsRoot === undefined) return;
+  /** why: `simctl delete` leaves the simulator's CoreSimulator log folder behind, so every deletion removes it; a failed removal is logged and never fails a delete that already succeeded. */
+  async deleteLogFolder(udid: string): Promise<void> {
+    // why: safety: the UDID is joined onto the logs root and deleted, so a value that is not a UDID (an empty one names the root itself, `../..` its grandparent) removes nothing.
+    if (this.#logsRoot === undefined || !UDID_PATTERN.test(udid)) return;
     const path = join(this.#logsRoot, udid);
     try {
       await this.#filesystem.rm(path);
@@ -902,11 +912,7 @@ export class Seeds {
   }
 
   async #deleteIn(udid: string, set: string | undefined): Promise<void> {
-    const args = ["delete", udid];
-    const outcome = await this.#simctl.invoke(args, COMMAND_TIMEOUT_MS, set);
-    // why: a seed deleted by hand is already gone, and its row must still be dropped.
-    if (outcome.kind === "finished" && unknownDevice(outcome.result)) return;
-    this.#simctl.checked(args, COMMAND_TIMEOUT_MS, outcome);
+    await this.#simctl.delete(udid, set);
   }
 
   async #ensureSourcesSet(): Promise<void> {

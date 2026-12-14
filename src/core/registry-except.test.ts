@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
-import type { VirtualSpec } from "./index.js";
+import type { VirtualSpec } from "../driver-api/index.js";
 import { businessEvent } from "../test-support/events.js";
 
 const spec: VirtualSpec = {

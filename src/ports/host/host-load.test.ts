@@ -13,7 +13,8 @@ import {
   type HostLoadCounters,
 } from "./index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../filesystem/index.js";
-import { NodeProcessRunner, ScriptedProcessRunner, type ProcessRunner } from "../process/index.js";
+import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
+import { ScriptedProcessRunner } from "../process/testing.js";
 
 vi.mock("node:os", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:os")>();

@@ -1,3 +1,5 @@
+import { delimiter } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import {
@@ -310,6 +312,34 @@ describe("AgentDeviceSupervisor spawning", () => {
   });
 
   it.each([
+    ["0", { iosRunnerIdleStopMs: 0 }, "0"],
+    [
+      "600000 over the operator's shell value",
+      { iosRunnerIdleStopMs: 600_000, shell: "5" },
+      "600000",
+    ],
+    ["unset, whatever the operator's shell holds", { shell: "5" }, undefined],
+  ] as const)(
+    "gives the simulator daemon AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS as the key's decimal value when set, and none when unset, whatever the operator's shell holds: key %s",
+    async (_case, input, expected) => {
+      const harness = await run({
+        baseEnvironment: {
+          ...("shell" in input ? { AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS: input.shell } : {}),
+          HOME: "/home/operator",
+          PATH: "/usr/local/bin:/usr/bin",
+        },
+        ...("iosRunnerIdleStopMs" in input
+          ? { iosRunnerIdleStopMs: input.iosRunnerIdleStopMs }
+          : {}),
+      });
+
+      const env = harness.runner.calls[1]?.options.env;
+      expect(env?.["HOME"]).toBe("/home/operator");
+      expect(env?.["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"]).toBe(expected);
+    },
+  );
+
+  it.each([
     [4 * 60 * 60_000, 24 * 60 * 60_000],
     [12 * 60 * 60_000, 24 * 60 * 60_000],
     [20 * 60 * 60_000, 40 * 60 * 60_000],
@@ -349,6 +379,18 @@ describe("AgentDeviceSupervisor spawning", () => {
     expect(xcodeSet.runner.calls[1]?.options.env).not.toHaveProperty(
       "AGENT_DEVICE_IOS_SIMULATOR_DEVICE_SET",
     );
+  });
+
+  it("puts the folder the drivers name as SIMLOCK_IOS_XCRUN_DIR in front of the simulator daemon's PATH, and leaves PATH alone without it", async () => {
+    const sandboxed = await run({
+      driverEnvironment: { SIMLOCK_IOS_XCRUN_DIR: "/home/.simlock/jail/bin" },
+    });
+    const plain = await run({ driverEnvironment: { SIMLOCK_IOS_DEVICE_SET: "/devices/ios" } });
+
+    expect(sandboxed.runner.calls[1]?.options.env?.["PATH"]).toBe(
+      ["/home/.simlock/jail/bin", "/usr/local/bin:/usr/bin"].join(delimiter),
+    );
+    expect(plain.runner.calls[1]?.options.env?.["PATH"]).toBe("/usr/local/bin:/usr/bin");
   });
 
   it("points the daemon at an empty private directory when the iOS driver is off", async () => {

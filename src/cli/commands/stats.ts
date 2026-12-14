@@ -1,8 +1,5 @@
-import {
-  USAGE_LEDGER_MAX_ENTRIES,
-  usageWindow,
-  type UsageWindowRefusal,
-} from "../../contract/index.js";
+import { USAGE_LEDGER_MAX_ENTRIES } from "../../contract/index.js";
+import { usageWindow, type UsageWindowRefusal } from "../../contract/grammar/index.js";
 import type { SimlockAdminClient } from "../../admin/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";

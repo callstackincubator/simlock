@@ -25,6 +25,7 @@ const HELD_LINE = /fast-track:[ \t]*(?:#\d+ held:[ \t]*)?(PR #\d+ [^\n]*)/;
 const EXIT_HOLDS = [
   [/^PR #\d+ changes \d+ lines, over \d+/, "lines over the limit"],
   [/^PR #\d+ changes \d+ files, over \d+/, "files over the limit"],
+  [/^PR #\d+ changes source in \d+ components/, "more than one component"],
   [/^PR #\d+ has a "Decision taken" comment/, "a Decision taken comment"],
   [/^PR #\d+ touches \S/, "a surface path"],
 ];

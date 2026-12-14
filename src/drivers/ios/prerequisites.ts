@@ -1,4 +1,4 @@
-import type { MissingPrerequisite, PrerequisiteCheck } from "../../core/index.js";
+import type { MissingPrerequisite, PrerequisiteCheck } from "../../driver-api/index.js";
 import {
   ProcessSpawnError,
   type ProcessResult,

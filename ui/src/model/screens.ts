@@ -1,4 +1,4 @@
-import { platformName } from "../../../src/contract/inbox";
+import { platformName } from "../../../src/contract/inbox/index";
 
 import { shortHolder } from "./holder";
 import { streamPath } from "./paths";

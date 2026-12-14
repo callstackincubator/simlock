@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DeviceTcpError } from "../../core/index.js";
+import { DeviceTcpError } from "../../driver-api/io/tcp/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import {
@@ -7,8 +7,8 @@ import {
   FakeTcpProbe,
   FakeTcpStreamConnector,
   type TcpStream,
-} from "../../ports/net/index.js";
-import type { ScriptedProcessExpectation } from "../../ports/process/index.js";
+} from "../../ports/tcp/index.js";
+import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import {
   androidFilesystem,
   binaries,

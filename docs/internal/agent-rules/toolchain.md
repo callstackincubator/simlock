@@ -170,16 +170,19 @@ the ending below. `check-upstream` only comments on `upstream` issues, and
 skips it too. `refactor` opens one `refactor:new` issue from a
 measured target and, when delivery rule 18's three conditions hold, sets
 it ready and runs `deliver` on it, whose gate ends it instead. Every other routine ends the same way; its skill adds
-only what it changes:
+only what it changes, and direct work (delivery rule 19) ends this way
+too, through the `make-change` skill:
 
 1. `reviewer` with the PR number, round 1, started as the `review` skill
    starts it. Fix each Fix line yourself, within the routine's kind of
    edit, then the check its `Rerun` names: `reviewer` with that round,
    `previous <Commit>` and the complete resolution ledger. `Rerun: none`
    with findings open: leave the PR in draft and report them.
-2. Add the `## Review` section as the `deliver` skill's step 4 shapes it,
-   `skipped` for each review the diff's kind left out, a fix-check passed
-   to `review-ledger.mjs` as `--round fix-check:review:<Commit>`.
+2. Write the `## Review` section with
+   `node .agents/scripts/review-ledger.mjs <M> --findings <the report's Findings file> --round 1:<Commit>`:
+   `--skipped <roles>` for each review the diff's kind left out, a
+   fix-check as `--round fix-check:review:<Commit>`. Its header lists the
+   other options.
 3. `gh pr ready <M>`, then `.agents/scripts/merge-pr.sh <M>`. Anything but
    a merge: leave the PR open and report.
 
@@ -232,6 +235,43 @@ hand on a machine with a simulator, where
 `node vendor/screen-capture/scripts/unframe.mjs <capture> out.264` turns the
 bytes it wrote into Annex-B and counts each tag, and `ffprobe out.264` says
 whether they decode.
+
+## The simulator jail
+
+The same script builds `src/drivers/ios/jail/` (Swift, ours, no upstream) into
+`dist/jail/`: `libsimlock-jail.dylib` for the iOS Simulator and `simlock-jail`
+for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
+`swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
+build, or lost a slice, is left out with a warning, and the profile ships only
+beside both. The release job fails when `dist/jail/` lacks one of the three or the
+tarball does. The iOS driver uses them on a worker with `ios.sandbox.enabled` (ADR 0103):
+it compiles a profile per simulator and boots with the jail's keys.
+
+All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
+the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
+new macOS, Xcode or iOS runtime needs a check by hand:
+
+1. `simlock-jail compile profile.sb <out> NAME=VALUE ...` with the values
+   `profile.sb` lists at its top, every path a real path.
+2. `simctl boot` (never `bootstatus -b`, which drops the environment) with
+   `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES` naming the library and
+   `SIMCTL_CHILD_SIMLOCK_JAIL_DIR` the folder that holds one folder per
+   simulator, named by its UDID: the compiled profile is that folder's
+   `profile`, and its `token` file holds the token the profile was given.
+3. `simlock-jail check` with the pid of that simulator's `launchd_sim` and of
+   its children exits 0, Settings opens, and an app installed from a folder
+   inside the simulator's own folder cannot list the worker's home.
+
+That was done on macOS 26.6 with Xcode 27.2 and the iOS 27.2 runtime, on Apple
+silicon, with an XCTest run and an agent-device session inside the jail. The
+x86_64 library slice has not run in a simulator. The unit lane covers only
+what the script does with the tools' results (`src/build-capture.test.ts`).
+
+What the jail changes for whoever boots under it: `simctl install`,
+`addmedia` and Xcode's test-runner install read their source inside the
+simulator, so it must be in a folder the profile allows; `simctl spawn` of a
+program of the Mac's is refused; a loopback port is reachable only when it
+was named at compile time.
 
 ## Slow lane
 
@@ -309,12 +349,12 @@ the tool's docs alone.
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,
-  the registry and its lock (`registry.ts`, `serialized-decision.ts`,
+  the registry and its lock (`registry.ts`, `domain/serialized-decision.ts`,
   `device-operation-claims.ts`), reclaim, quarantine and destruction
   (`reclaim-coordinator.ts`, `quarantine-coordinator.ts`, `reaper.ts`,
   `cleanup/`, `cleanup-executor.ts`, `nuke.ts`, `nuke-service.ts`,
-  `managed-device-lifecycle.ts`), ownership (`device-root.ts`,
-  `physical-enrollment.ts`) and startup (`startup-converger.ts`); and the
+  `managed-device-lifecycle.ts`), ownership (`physical-enrollment.ts`) and
+  startup (`startup-converger.ts`); `src/drivers/device-root/`; and the
   validators of wire input in `src/contract/` (safety rule 10).
 
 - **Published surfaces.** A change to a schema, a contract type or a
