@@ -302,16 +302,26 @@ export class LeaseHealthMonitor {
   }
 
   async #recover(device: VirtualDevice, lease: LeaseRecord): Promise<void> {
-    const attemptsSoFar = device.recoveryAttempts ?? 0;
-    if (attemptsSoFar >= this.options.config.health.maxRecoveryAttempts) {
-      await this.#giveUp(device, lease, "attempts-exhausted", attemptsSoFar, undefined);
+    // why: The attempt count is read from the registry inside the lock, never from the tick's snapshot, which a wait's `forgetRecoveryAttempt` may have outdated while the tick was listing.
+    const decided = await this.options.decisions.run(async () => {
+      const attemptsSoFar =
+        this.options.registry.snapshot.virtualDevices.find(
+          (candidate) => candidate.id === device.id,
+        )?.recoveryAttempts ?? 0;
+      if (attemptsSoFar >= this.options.config.health.maxRecoveryAttempts) {
+        return { attemptsSoFar, exhausted: true as const };
+      }
+      const recorded = await this.options.registry.markRecoveryAttempt(
+        device.id,
+        this.options.clock.now(),
+      );
+      return { attempt: recorded.recoveryAttempts ?? attemptsSoFar + 1, exhausted: false as const };
+    });
+    if (decided.exhausted) {
+      await this.#giveUp(device, lease, "attempts-exhausted", decided.attemptsSoFar, undefined);
       return;
     }
-
-    const recorded = await this.options.decisions.run(() =>
-      this.options.registry.markRecoveryAttempt(device.id, this.options.clock.now()),
-    );
-    const attempt = recorded.recoveryAttempts ?? attemptsSoFar + 1;
+    const attempt = decided.attempt;
 
     if (attempt === 1) {
       // why: A fact about the crash itself, not about each retry -- fired once per crash.
