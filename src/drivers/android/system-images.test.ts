@@ -382,6 +382,24 @@ describe("SystemImages", () => {
       await expect(part.findComponent("35")).resolves.toBeUndefined();
       expect(runner.calls).toEqual([]);
     });
+
+    it("finds no component for a level whose only images are automated test device images, and the other image beside them", async () => {
+      const levels = async (tags: string[]) => {
+        const filesystem = await androidFilesystem({
+          images: tags.map((tag): [string, string, string] => ["36", tag, "arm64-v8a"]),
+        });
+        return createPart(filesystem, new ScriptedProcessRunner([])).findComponent("36");
+      };
+
+      await expect(levels(["aosp_atd"])).resolves.toBeUndefined();
+      await expect(levels(["aosp_atd", "google_apis"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis;arm64-v8a" },
+        version: "36",
+      });
+      await expect(levels(["google_apis_playstore"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis_playstore;arm64-v8a" },
+      });
+    });
   });
 
   describe("listComponents()", () => {
