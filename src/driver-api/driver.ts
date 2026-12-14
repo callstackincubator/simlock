@@ -142,6 +142,11 @@ export interface ObservedDevice extends DriverDevice {
 export interface DriverReality {
   readonly devices: readonly ObservedDevice[];
   readonly processes: readonly DriverDevice[];
+  /**
+   * why: a backend of this platform whose devices could not be listed (its engine is down): a device
+   * whose spec names it is neither running nor missing, so core leaves it alone.
+   */
+  readonly unreadableBackends?: readonly string[];
 }
 
 export interface ReclaimResult {
