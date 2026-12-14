@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DriverCrashError } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
+import type { HostGpuCheckedDiagnostic } from "./host-gpu.js";
 import type { LaunchBehaviour } from "./test-emulator-host.js";
 import type { AndroidDriverDiagnostic, AndroidEmulatorLaunchOptions } from "./index.js";
 import {
@@ -71,7 +72,11 @@ async function hostGpuWorld(emulation: Emulation = {}) {
   const seedMakes = () =>
     runner.calls.filter((call) => call.command === binaries.avdmanager && call.args[0] === "create")
       .length;
-  const checks = () => diagnostics.filter(({ kind }) => kind === "host-gpu-checked");
+  const checks = () =>
+    diagnostics.filter(
+      (diagnostic): diagnostic is HostGpuCheckedDiagnostic =>
+        diagnostic.kind === "host-gpu-checked",
+    );
   return { checks, clock, driver, filesystem, host, launches, seedMakes, seedRows, specOf, start };
 }
 
@@ -289,5 +294,42 @@ describe("a seed make on host-if-usable that fails for a reason that is not the 
     await later.driver.provision(await later.specOf("34"));
     expect(later.launches().slice(2).map(gpuOf)).toEqual(["host", "host"]);
     expect(later.checks()).toHaveLength(1);
+  });
+});
+
+describe("a worker on host-if-usable whose answer was found under another emulator version or headless value", () => {
+  it("checks again at the next seed make, and keeps the answer for what it was found under", async () => {
+    const world = await hostGpuWorld();
+    world.host.launchBehaviour = () => ({ log: appleLog });
+    let driverNumber = 0;
+    /** why: a driver started with these settings, over the same files and database, makes the seed of the kind: the gpu modes of the boots it added, and the checks so far. */
+    const makeUnder = async (emulator: Emulation, version = "Android emulator version 36.1.9") => {
+      world.host.version = version;
+      const before = world.launches().length;
+      const driver = await world.start([`a${String(++driverNumber)}`, `b${String(driverNumber)}`], {
+        ...emulator,
+      });
+      await driver.provision(
+        await driver.resolveSpec({ model: "Pixel 5", osVersion: "34", platform: "android" }),
+      );
+      return { gpus: world.launches().slice(before).map(gpuOf), checks: world.checks().length };
+    };
+
+    expect(await makeUnder({})).toEqual({ checks: 1, gpus: ["host", "host"] });
+    expect(await makeUnder({}, "Android emulator version 36.5.11.0")).toEqual({
+      checks: 2,
+      gpus: ["host", "host"],
+    });
+    expect(await makeUnder({})).toEqual({ checks: 2, gpus: ["host", "host"] });
+    expect(await makeUnder({ headless: false })).toEqual({ checks: 3, gpus: ["host", "host"] });
+    expect(await makeUnder({})).toEqual({ checks: 3, gpus: ["host", "host"] });
+    expect(world.checks().map(({ emulatorVersion }) => emulatorVersion)).toEqual([
+      "Android emulator version 36.1.9",
+      "Android emulator version 36.5.11.0",
+      "Android emulator version 36.1.9",
+    ]);
+
+    expect(await makeUnder({ gpu: "auto" })).toEqual({ checks: 3, gpus: [undefined, undefined] });
+    expect(await makeUnder({ gpu: "host" })).toEqual({ checks: 3, gpus: ["host", "host"] });
   });
 });
