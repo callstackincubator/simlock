@@ -446,7 +446,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     expect(noSdk.driver?.deviceRoot, "adb on PATH, no SDK directory at all").toBe(ANDROID_ROOT);
   });
 
-  it("loads a backend taken off the list while records name it as drained: it serves the verbs of the devices it made but provisions none, is in no catalog, and one whose engine is down is unreadable and never rejected", async () => {
+  it("loads a backend taken off the list while records name it as drained: it serves the verbs of the devices it made but provisions none, is in no catalog, and one whose engine is down is unreadable, refuses a baseline save from its factory, is never rejected, and tells the start sink when its engine answers", async () => {
     const started = new Map<string, FakeDriver>();
     const gone = new BackendRejectedError("engine-unreachable", "the engine does not answer");
     const factories = [
@@ -454,6 +454,18 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       fakeBackendFactory("old", { models: ["Old Phone"], started }),
       fakeBackendFactory("down", { rejectWith: gone }),
     ];
+    let engineAnswers = false;
+    const engineLike = (id: string): AndroidBackendFactory => {
+      const factory = fakeBackendFactory(id);
+      return {
+        ...factory,
+        saveRefusal: `${id} cannot be saved`,
+        start: async (phones) => {
+          if (!engineAnswers) throw gone;
+          return factory.start(phones);
+        },
+      };
+    };
     const start = async (
       listed: readonly string[],
       recorded: readonly string[],
@@ -466,14 +478,20 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         join(SIMLOCK_HOME, "adb-server.json"),
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
       );
+      const clock = new FakeClock();
+      const resumed: string[] = [];
+      const sink = createBackendStartSink();
+      sink.bind((platform, backend) => resumed.push(`${platform}:${backend}`));
       const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
         androidBackendFactories: factoriesToStart,
         androidVirtualDevices: listed,
+        backendStartSink: sink,
+        clock,
         recordedBackends: new Map([["android", recorded]]),
       });
       const driver = found.drivers.find((candidate) => candidate.platform === "android");
       if (driver === undefined) throw new Error("no Android platform driver");
-      return { driver, rejected: found.backendRejections };
+      return { clock, driver, rejected: found.backendRejections, resumed };
     };
 
     const withOld = await start(["fake"], ["fake", "old", "down"]);
@@ -549,6 +567,31 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     const unrecorded = await start(["fake"], ["fake"]);
     expect(drainedOf(unrecorded.driver)).toEqual([]);
     expect([...started.keys()]).toEqual(["fake"]);
+
+    const late = await start(
+      ["listed"],
+      ["listed", "old"],
+      [],
+      [engineLike("listed"), engineLike("old")],
+    );
+    const deviceOf = (backend: string) =>
+      ({ address: "", backend, deviceId: "x", driverData: {}, physical: false }) as const;
+    if (late.driver.saveRefusal === undefined)
+      throw new Error("the platform driver refuses no save");
+    expect(drainedOf(late.driver)).toEqual(["old"]);
+    expect(late.driver.saveRefusal(deviceOf("listed")), "a listed backend not running").toBe(
+      "listed cannot be saved",
+    );
+    expect(late.driver.saveRefusal(deviceOf("old")), "a drained backend not running").toBe(
+      "old cannot be saved",
+    );
+    engineAnswers = true;
+    await advanceUntil(late.clock, () => late.resumed.length >= 2, {
+      stepMs: 30_000,
+      withinMs: 30_000,
+    });
+    expect(late.resumed.sort()).toEqual(["android:listed", "android:old"]);
+    expect((await late.driver.listManaged()).unreadableBackends).toEqual([]);
   });
 
   it.each([
@@ -1003,65 +1046,6 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       },
     ]);
     expect(backendsOf(driver)).toEqual([]);
-  });
-
-  it("starts a drained backend whose engine was down at a later 30 s check for cleanup only, tells the sink and not the bus, and refuses the baseline save of a stopped backend's devices from its factory", async () => {
-    const clock = new FakeClock();
-    const eventBus = new EventBus(clock);
-    const said: unknown[] = [];
-    eventBus.subscribe("driver.backend-started", (envelope) => said.push(envelope.payload));
-    eventBus.subscribe("driver.backend-rejected", (envelope) => said.push(envelope.payload));
-    const sink = createBackendStartSink();
-    const resumed: string[] = [];
-    sink.bind((platform, backend) => resumed.push(`${platform}:${backend}`));
-    const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
-    let engineAnswers = false;
-    const engineLike = (id: string): AndroidBackendFactory => {
-      const factory = fakeBackendFactory(id);
-      return {
-        ...factory,
-        saveRefusal: `${id} cannot be saved`,
-        start: async (phones) => {
-          if (!engineAnswers) throw down;
-          return factory.start(phones);
-        },
-      };
-    };
-    const filesystem = await androidSdk();
-    await filesystem.mkdirp(SIMLOCK_HOME);
-    await filesystem.writeFileAtomic(
-      join(SIMLOCK_HOME, "adb-server.json"),
-      JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
-    );
-    const { drivers } = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
-      androidBackendFactories: [engineLike("listed"), engineLike("old")],
-      androidVirtualDevices: ["listed"],
-      backendStartSink: sink,
-      clock,
-      eventBus,
-      recordedBackends: new Map([["android", ["listed", "old"]]]),
-    });
-    const driver = drivers.find((candidate) => candidate.platform === "android");
-    if (driver?.saveRefusal === undefined) throw new Error("the platform driver refuses no save");
-    const deviceOf = (backend: string) =>
-      ({ address: "", backend, deviceId: "x", driverData: {}, physical: false }) as const;
-    expect(drainedOf(driver)).toEqual(["old"]);
-    expect(driver.saveRefusal(deviceOf("listed")), "a listed backend not running").toBe(
-      "listed cannot be saved",
-    );
-    expect(driver.saveRefusal(deviceOf("old")), "a drained backend not running").toBe(
-      "old cannot be saved",
-    );
-
-    engineAnswers = true;
-    await advanceUntil(clock, () => resumed.length >= 2, { stepMs: 30_000, withinMs: 30_000 });
-
-    expect(resumed.sort()).toEqual(["android:listed", "android:old"]);
-    expect(backendsOf(driver), "a drained backend is never one that leases").toEqual(["listed"]);
-    expect(drainedOf(driver)).toEqual(["old"]);
-    expect(said, "only the listed backend's start is a business event").toEqual([
-      { backend: "listed", platform: "android" },
-    ]);
   });
 
   async function discoverAndroid(

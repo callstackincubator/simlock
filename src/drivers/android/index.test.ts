@@ -615,7 +615,7 @@ describe("AndroidDriver redroidBackendOptions", () => {
       docker: { host: "tcp://10.0.0.5:2375" },
       limits: {},
     },
-  ])("$name", async ({ docker, limits, redroid }) => {
+  ])("$name, and the one tunnel holder every start shares", async ({ docker, limits, redroid }) => {
     const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]), {
       redroid,
     });
@@ -624,5 +624,7 @@ describe("AndroidDriver redroidBackendOptions", () => {
 
     expect(options.docker).toStrictEqual(docker);
     expect(options.limits).toStrictEqual({ cpus: limits.cpus, memoryMiB: limits.memoryMiB });
+    expect(options.tunnels).toBeDefined();
+    expect(driver.redroidBackendOptions().tunnels).toBe(options.tunnels);
   });
 });

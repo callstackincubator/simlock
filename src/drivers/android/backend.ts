@@ -40,12 +40,10 @@ export interface AndroidPlatformDriverOptions {
   /** why: serves every phone verb, and the platform-wide ones (root, components, seeds, tools). */
   readonly phones: Driver;
   readonly backends: readonly AndroidBackendEntry[];
-  /** why: the backends that start and stop with their engine (ADR 0102 §7): the ids that run, and the drained ones that are loaded, are read from it at every call, beside `backends` and `drained`. */
+  /** why: the backends that start and stop with their engine (ADR 0102 §7): the ids that run, and the drained ones that are loaded, are read from it at every call, beside `backends`. */
   readonly supervisor?: BackendSupervisor;
   /** why: ids the operator listed that are not running (retrying, or their engine stopped): their devices are unreadable, never gone. */
   readonly notRunning?: readonly string[];
-  /** why: ADR 0102 §4: backends taken off the list while records name them, loaded for cleanup only: they make no devices, and serve the verbs of the devices they made, to the end of the leases (shutdown, destroy, channels, passthrough, lease environment), and the sources when it is `avd`. */
-  readonly drained?: readonly AndroidBackendEntry[];
-  /** why: drained ids no backend is registered under: their devices are unreadable, never gone. A drained backend that is registered and not running is the supervisor's. */
+  /** why: drained ids no backend is registered under: their devices are unreadable, never gone. A drained backend that is registered is the supervisor's, running or not. */
   readonly drainedNotRunning?: readonly string[];
 }

@@ -12,7 +12,7 @@ export interface BackendStarter {
   readonly imageTags: boolean;
   /** why: I10: what `baseline save` answers for a device of this backend whether or not it runs; a backend whose devices can be saved leaves it out. */
   readonly saveRefusal?: string;
-  /** why: ADR 0102 §4: a backend taken off the list while records name it: loaded for cleanup only, never an entry, never said to be rejected, and its start tells `onDrainedStarted`. */
+  /** why: ADR 0102 §4: a backend taken off the list while records name it: loaded for cleanup only, never an entry, never said to be rejected, and a start at a later 30 s check tells `onDrainedStarted`. */
   readonly drained?: boolean;
   start(): Promise<AndroidBackend>;
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
+import { advanceUntil } from "../../test-support/advance-until.js";
 import {
   BackendNotRunningError,
+  BackendRejectedError,
   type DriverReality,
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
@@ -13,7 +15,7 @@ type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
 import { FakeInputFactory } from "../../driver-api/io/input/testing.js";
 import { FakeDeviceTcp } from "../../driver-api/io/tcp/testing.js";
 import type { ScreenCapture } from "../../driver-api/io/screen/index.js";
-import { createAndroidPlatformDriver } from "./index.js";
+import { BackendSupervisor, createAndroidPlatformDriver } from "./index.js";
 
 const SCREEN = { bitrateKbps: 1000, fps: 30, maxDimension: 1080 };
 
@@ -28,7 +30,7 @@ function reality(deviceId: string): DriverReality {
   };
 }
 
-function rig() {
+async function rig() {
   const clock = new FakeClock();
   const screens: string[] = [];
   const channels = (name: string): Partial<FakeDriverOptions> => ({
@@ -61,15 +63,20 @@ function rig() {
   const avd = fake(11, "avd");
   const other = fake(22, "fake");
   const old = fake(44, "old");
+  const supervisor = new BackendSupervisor({
+    clock,
+    starters: [{ drained: true, id: "old", imageTags: false, start: async () => old }],
+  });
+  await supervisor.start();
   const driver = createAndroidPlatformDriver({
     backends: [
       { backend: avd, id: "avd", imageTags: true },
       { backend: other, id: "fake" },
     ],
-    drained: [{ backend: old, id: "old" }],
     drainedNotRunning: ["down"],
     notRunning: ["redroid"],
     phones,
+    supervisor,
   });
   const operations = (driverCalls: FakeDriver) => driverCalls.calls.map((call) => call.operation);
   return { avd, driver, old, operations, other, phones, screens };
@@ -77,7 +84,7 @@ function rig() {
 
 describe("the Android platform driver", () => {
   it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
-    const { avd, driver, old, operations, other, phones, screens } = rig();
+    const { avd, driver, old, operations, other, phones, screens } = await rig();
     const lifecycle = [
       "resolveSpec",
       "provision",
@@ -203,8 +210,8 @@ describe("the Android platform driver", () => {
     expect(driver.backendTakesImageTags!("fake")).toBe(false);
   });
 
-  it("lists the backends that answer, a drained one's too, and names the one that fails or is not running unreadable, and the catalog leaves the failed one out", async () => {
-    const { avd, driver, old, other } = rig();
+  it("lists the backends that answer, a drained one's too, and names the one that fails or is not running unreadable, also one that starts while the listing runs, and the catalog leaves the failed one out", async () => {
+    const { avd, driver, old, other } = await rig();
     avd.setManagedReality(reality("avd-1"));
     other.setManagedReality(reality("fake-1"));
     old.setManagedReality(reality("old-1"));
@@ -235,6 +242,49 @@ describe("the Android platform driver", () => {
     other.failOn("listCatalog", 3, new Error("engine unreachable"));
     avd.failOn("listCatalog", 2, new Error("sdk gone"));
     await expect(driver.listCatalog()).rejects.toThrow("sdk gone");
+
+    // why: ADR 0102 §7: a backend that starts while the listing waits on another is in neither of the lists the listing began with, and its devices were not read: they are unreadable, never gone.
+    const clock = new FakeClock();
+    let release: () => void = () => undefined;
+    const held = new Promise<DriverReality>((resolve) => {
+      release = () => resolve(reality("held-1"));
+    });
+    const slow = new Proxy(avd, {
+      get: (target, property) =>
+        property === "listManaged" ? async () => await held : Reflect.get(target, property, target),
+    });
+    const attempts = { drained: 0, listed: 0 };
+    const startsOnSecondTry = (kind: keyof typeof attempts) => async () => {
+      attempts[kind] += 1;
+      if (attempts[kind] === 1) throw new BackendRejectedError("engine-unreachable", "down");
+      return other;
+    };
+    const supervisor = new BackendSupervisor({
+      clock,
+      starters: [
+        { id: "late", imageTags: false, start: startsOnSecondTry("listed") },
+        { drained: true, id: "later", imageTags: false, start: startsOnSecondTry("drained") },
+      ],
+    });
+    await supervisor.start();
+    const racing = createAndroidPlatformDriver({
+      backends: [{ backend: slow, id: "avd" }],
+      phones: avd,
+      supervisor,
+    });
+    const listing = racing.listManaged();
+    await advanceUntil(
+      clock,
+      () => supervisor.notRunning().length + supervisor.drainedNotRunning().length === 0,
+      {
+        stepMs: 30_000,
+        withinMs: 30_000,
+      },
+    );
+    release();
+
+    expect((await listing).unreadableBackends).toEqual(["late", "later"]);
+    expect((await racing.listManaged()).unreadableBackends).toEqual([]);
   });
 
   it("answers one android catalog entry made from every running backend's, one backend's own entry when a read names it, and the platform's phones-only entry when none runs", async () => {
@@ -297,7 +347,7 @@ describe("the Android platform driver", () => {
   });
 
   it("keeps seeds, sources and their settles with the avd backend whatever the order, and offers none without it", async () => {
-    const { avd, other, operations } = rig();
+    const { avd, other, operations } = await rig();
     const phones = new FakeDriver({ clock: new FakeClock(), platform: "android" });
     const platform = (...order: readonly ("avd" | "fake")[]) =>
       createAndroidPlatformDriver({
@@ -326,10 +376,15 @@ describe("the Android platform driver", () => {
     expect(without.ensureSeed).toBeUndefined();
     expect(operations(other)).toEqual([]);
 
+    const drainedSupervisor = new BackendSupervisor({
+      clock: new FakeClock(),
+      starters: [{ drained: true, id: "avd", imageTags: false, start: async () => avd }],
+    });
+    await drainedSupervisor.start();
     const drainedAvd = createAndroidPlatformDriver({
       backends: [],
-      drained: [{ backend: avd, id: "avd" }],
       phones,
+      supervisor: drainedSupervisor,
     });
     await drainedAvd.listSources();
     await drainedAvd.destroySource("seed-2");

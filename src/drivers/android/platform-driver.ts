@@ -55,7 +55,6 @@ class AndroidPlatformDriver implements Driver {
   readonly #fixed: AndroidPlatformDriverOptions["backends"];
   readonly #supervisor: BackendSupervisor | undefined;
   readonly #fixedNotRunning: readonly string[];
-  readonly #drained: AndroidPlatformDriverOptions["backends"];
   readonly #drainedNotRunning: readonly string[];
   readonly platform: Driver["platform"];
   readonly defaultModels: Driver["defaultModels"];
@@ -77,7 +76,6 @@ class AndroidPlatformDriver implements Driver {
     this.#fixed = options.backends;
     this.#supervisor = options.supervisor;
     this.#fixedNotRunning = options.notRunning ?? [];
-    this.#drained = options.drained ?? [];
     this.#drainedNotRunning = options.drainedNotRunning ?? [];
     this.platform = phones.platform;
     this.defaultModels = phones.defaultModels;
@@ -108,9 +106,9 @@ class AndroidPlatformDriver implements Driver {
     return [...this.#fixed, ...(this.#supervisor?.entries() ?? [])];
   }
 
-  /** why: ADR 0102 §4: the drained backends that are loaded now: the ones loaded at start, then the supervised ones, which an engine's coming and going changes. */
+  /** why: ADR 0102 §4: the drained backends that are loaded now, which an engine's coming and going changes. */
   #drainedEntries(): readonly AndroidBackendEntry[] {
-    return [...this.#drained, ...(this.#supervisor?.drainedEntries() ?? [])];
+    return this.#supervisor?.drainedEntries() ?? [];
   }
 
   #drainedBackend(id: string): AndroidBackend | undefined {
@@ -270,7 +268,9 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async listManaged(): Promise<DriverReality> {
+    // why: ADR 0102 §7: unreadable is not gone. The backends that run and the ids that do not are read together before the first await, so a backend that starts or stops during the listing is read as it was when the listing began.
     const loaded = [...this.#entries(), ...this.#drainedEntries()];
+    const notRunning = [...this.#notRunning(), ...this.#drainedNotRunningIds()];
     const settled = await Promise.allSettled(loaded.map((entry) => entry.backend.listManaged()));
     // why: a backend whose engine does not answer is not running from this call on, not at the next 30 s check.
     for (const [index, result] of settled.entries()) {
@@ -288,9 +288,7 @@ class AndroidPlatformDriver implements Driver {
     return {
       devices: readings.flatMap((reading) => reading.devices),
       processes: readings.flatMap((reading) => reading.processes),
-      unreadableBackends: [
-        ...new Set([...failed, ...this.#notRunning(), ...this.#drainedNotRunningIds()]),
-      ],
+      unreadableBackends: [...new Set([...failed, ...notRunning])],
     };
   }
 
