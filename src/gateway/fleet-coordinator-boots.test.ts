@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SimlockError } from "../contract/errors/index.js";
 import {
+  deviceFixture,
   grantFixture,
   noCapacityError,
+  physicalDeviceFixture,
   type RequestLeaseOutcome,
   ScriptedWorkerClient,
   statusFixture,
@@ -208,5 +210,46 @@ describe("FleetLeaseCoordinator stops counting a request the moment it is answer
 
     expect(client.calls.filter((call) => call.startsWith("lease.request"))).toHaveLength(1);
     expect(live.calls.filter((call) => call.startsWith("lease.request"))).toEqual([]);
+  });
+});
+
+describe("FleetLeaseCoordinator does not count a request that boots nothing", () => {
+  it("leaves a worker's count alone for a request sent for its warm device or for a phone", async () => {
+    const warm = { devices: [deviceFixture("dev_1", "ready")], request: REQUEST };
+    const phone = {
+      devices: [physicalDeviceFixture("dev_p", "ready", { model: "iPhone 17", osVersion: "26.0" })],
+      request: { model: "iPhone 17", physical: true as const, platform: "ios" as const },
+    };
+
+    for (const first of [warm, phone]) {
+      const { coordinator, directory, workers } = buildFleet();
+      const clients = new Map<string, ScriptedWorkerClient>();
+      for (const id of ["wrk_a", "wrk_b"]) {
+        const client = new ScriptedWorkerClient();
+        client.requestLeaseDefault = { kind: "hang" };
+        clients.set(id, client);
+        directory.add(id, client);
+        connectWorker(workers, id, {
+          devices: id === "wrk_a" ? first.devices : [],
+          models: ["iPhone 16", "iPhone 17"],
+        });
+      }
+
+      void coordinator.request(
+        first.request,
+        requestOptions({ ownerId: "agent-0", requesterId: "agent-0" }),
+      );
+      await tick();
+      void coordinator.request(
+        { ...REQUEST, model: "iPhone 16" },
+        requestOptions({ ownerId: "agent-1", requesterId: "agent-1" }),
+      );
+      await tick();
+
+      const calls = (id: string) =>
+        clients.get(id)?.calls.filter((call) => call.startsWith("lease.request")) ?? [];
+      expect(calls("wrk_a").map((call) => call.includes("agent-0"))).toEqual([true, false]);
+      expect(calls("wrk_b")).toEqual([]);
+    }
   });
 });
