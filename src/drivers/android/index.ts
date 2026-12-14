@@ -87,7 +87,8 @@ import {
 } from "./system-images.js";
 import { createAndroidDeviceInput } from "./input/index.js";
 import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } from "./seeds.js";
-import { connectedRedroidSerials } from "./redroid/index.js";
+import { connectedRedroidSerials, type RedroidBackendOptions } from "./redroid/index.js";
+import type { RedroidSettings } from "./redroid/definition.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { emulatorScreenTarget } from "./screen-target.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
@@ -160,6 +161,8 @@ export interface AndroidDriverOptions {
   readonly pid?: number;
   /** why: the driver's own keys of the `android` config section; without it emulators launch with the section's defaults. */
   readonly config?: Partial<AndroidDriverConfig> | undefined;
+  /** why: the `android.redroid` settings the Redroid backend reads: which Docker engine it talks to. */
+  readonly redroid?: RedroidSettings | undefined;
   /** why: the worker's `android.defaultImageTag`, which `advisories` checks against the images installed for the host CPU. */
   readonly defaultImageTag?: string | undefined;
 }
@@ -183,6 +186,8 @@ export class AndroidDriver implements Driver {
   readonly confirmReadyBeforeGrant = true;
   readonly defaultModels = ANDROID_DEFAULT_MODELS;
   readonly #adbServer: AdbServerSupervisor;
+  readonly #adbPath: string;
+  readonly #options: AndroidDriverOptions;
   readonly #adbServerPort: number;
   readonly #adbTools: AdbTools;
   readonly #avdConfigPart: AvdConfig;
@@ -224,6 +229,8 @@ export class AndroidDriver implements Driver {
   ) {
     this.#adbServer = adbServer;
     this.#adbServerPort = adbServerPort;
+    this.#options = options;
+    this.#adbPath = sdk.adb;
     this.#adbTools = new AdbTools({
       adb: sdk.adb,
       adbServerPort,
@@ -563,6 +570,34 @@ export class AndroidDriver implements Driver {
       return { ANDROID_ADB_SERVER_PORT: "5037", ANDROID_SERIAL: device.deviceId };
     }
     return this.virtualLeaseEnvironment();
+  }
+
+  /** why: ADR 0102 §1: the Redroid backend runs on this driver's adb, adb server, clock and ports, so the factory that starts it asks for them here and the SDK is found once. */
+  redroidBackendOptions(): RedroidBackendOptions {
+    const options = this.#options;
+    const { context, host } = options.redroid ?? {};
+    return {
+      adb: this.#adbPath,
+      adbServerPort: this.#adbServerPort,
+      baseEnv: options.env,
+      bootTimeoutMs: this.#bootTimeoutMs,
+      clock: options.clock,
+      docker: {
+        ...(context === undefined ? {} : { context }),
+        ...(host === undefined ? {} : { host }),
+      },
+      ...(options.scrcpyServerPath === undefined
+        ? {}
+        : { filesystem: options.filesystem, scrcpyServerPath: options.scrcpyServerPath }),
+      idGenerator: idGeneratorFor(options),
+      instanceId: options.instanceId,
+      processRunner: options.processRunner,
+      tcpProbe: options.tcpProbe,
+      ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),
+      ...(options.tcpStreamConnector === undefined
+        ? {}
+        : { tcpStreamConnector: options.tcpStreamConnector }),
+    };
   }
 
   readonly passthroughTools = ANDROID_PASSTHROUGH_TOOLS;
@@ -999,3 +1034,4 @@ export { androidBackendFactories, type AndroidBackendFactory } from "./backends.
 export type { AndroidBackendEntry } from "./backend.js";
 export { createAndroidPlatformDriver } from "./platform-driver.js";
 export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
+export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";

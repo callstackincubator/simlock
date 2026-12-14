@@ -1,6 +1,7 @@
 import { AVD_BACKEND, BackendRejectedError } from "../../driver-api/index.js";
 import type { AndroidBackend } from "./backend.js";
 import type { AndroidDriver } from "./index.js";
+import { startRedroidBackend } from "./redroid/index.js";
 
 /** why: ADR 0102 §1: one way to start a backend an operator may list, so the platform driver starts each listed id in order and a backend that cannot start costs only itself (it throws `BackendRejectedError`). */
 export interface AndroidBackendFactory {
@@ -29,4 +30,13 @@ const avdBackend: AndroidBackendFactory = {
   startDrained: async (phones) => phones,
 };
 
-export const androidBackendFactories: readonly AndroidBackendFactory[] = [avdBackend];
+// why: ADR 0102 §6: a Redroid backend runs only while the operator's Docker engine answers as Linux; the platform driver's supervisor asks again every 30 s.
+const redroidBackend: AndroidBackendFactory = {
+  id: "redroid",
+  start: async (phones) => startRedroidBackend(phones.redroidBackendOptions()),
+};
+
+export const androidBackendFactories: readonly AndroidBackendFactory[] = [
+  avdBackend,
+  redroidBackend,
+];

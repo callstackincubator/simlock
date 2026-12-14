@@ -31,6 +31,7 @@ import {
   createAndroidPlatformDriver,
   type AndroidBackendEntry,
   type AndroidBackendFactory,
+  type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
@@ -107,6 +108,8 @@ export interface DriverDiscoveryContext {
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidDriverConfig;
+  /** why: the `android.redroid` section, which names the Docker engine the Redroid backend talks to. */
+  readonly redroidConfig?: { readonly redroid: RedroidSettings };
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
   /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
@@ -397,6 +400,7 @@ async function discoverAndroidDriver(
       database: options.database,
       driverConfig: options.driversConfig["android"] ?? {},
       config: options.androidConfig,
+      redroid: options.redroidConfig?.redroid,
       ...(options.androidDefaultImageTag === undefined
         ? {}
         : { defaultImageTag: options.androidDefaultImageTag }),
