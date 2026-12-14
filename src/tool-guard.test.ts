@@ -678,9 +678,11 @@ describe("tool-guard.mjs", () => {
       }).stderr,
     ).toContain("opens no pull request");
 
-    expect(bash(`gh pr create --draft --title x --body-file ${body}`, "a1", "implementer")).toEqual(
-      OK,
-    );
+    expect(
+      bash(`gh pr create --draft --title x --body-file ${body}`, "a1", "implementer", {
+        cwd: checkout("task/1"),
+      }),
+    ).toEqual(OK);
     expect(
       bash("gh api -X POST repos/o/r/pulls -f title=x -f head=task/1 -F draft=true", "a1"),
     ).toEqual(OK);
