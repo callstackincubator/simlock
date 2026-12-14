@@ -6,6 +6,7 @@ import { type LeaseRecord, type SerializedDecision } from "../core/domain/index.
 import { type DriverCatalog } from "../core/index.js";
 import {
   type DeviceRecord,
+  type DriverReality,
   type Platform,
   type VirtualDevice,
   type ObservedDevice,
@@ -150,12 +151,19 @@ export class LeaseHealthMonitor {
         this.#counters.delete(device.id);
         continue;
       }
-      const observedDevices = observedByPlatform.get(device.spec.platform);
-      if (observedDevices === undefined) {
+      const reality = observedByPlatform.get(device.spec.platform);
+      if (reality === undefined) {
         // why: This platform's listManaged() failed this tick; skip rather than misread it as a crash.
         continue;
       }
-      const observed = observedDevices.find(
+      if (
+        device.spec.backend !== undefined &&
+        reality.unreadableBackends?.includes(device.spec.backend)
+      ) {
+        // why: The listing could not read this device's backend (its engine is down): not a crash.
+        continue;
+      }
+      const observed = reality.devices.find(
         (candidate) => candidate.deviceId === device.driverDeviceId,
       );
       try {
@@ -186,13 +194,13 @@ export class LeaseHealthMonitor {
 
   async #pollDrivers(
     leased: readonly VirtualDevice[],
-  ): Promise<ReadonlyMap<Platform, readonly ObservedDevice[]>> {
-    const observedByPlatform = new Map<Platform, readonly ObservedDevice[]>();
+  ): Promise<ReadonlyMap<Platform, DriverReality>> {
+    const observedByPlatform = new Map<Platform, DriverReality>();
     const platforms = new Set(leased.map((device) => device.spec.platform));
     for (const platform of platforms) {
       try {
         const reality = await this.options.drivers.get(platform).listManaged();
-        observedByPlatform.set(platform, reality.devices);
+        observedByPlatform.set(platform, reality);
       } catch (error: unknown) {
         // why: One bad shell-out must never be read as evidence of a crash.
         this.#logger.warn("listManaged failed; skipping platform for this tick", {

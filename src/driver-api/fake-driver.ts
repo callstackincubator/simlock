@@ -953,6 +953,7 @@ function statusFor(runState: ObservedRunState): "provisioned" | "ready" | "shutd
 
 function cloneReality(reality: DriverReality): DriverReality {
   return {
+    ...reality,
     devices: reality.devices.map((device) => ({ ...device })),
     processes: reality.processes.map((device) => ({ ...device })),
   };
