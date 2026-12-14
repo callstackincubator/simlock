@@ -34,7 +34,21 @@ const DEFAULT_TIMEOUT_MS = 250;
 /** why: Bounds `send`'s connect alone (architecture rule 11); generous because a starved host, not the peer, is what makes a loopback connect slow. */
 const CONNECT_TIMEOUT_MS = 5_000;
 
+export interface NodeTcpProbeOptions {
+  /** why: Lets a test hand `send` a socket it drives by hand, since a held connect cannot be made with a real loopback socket. */
+  readonly connect?: (options: { readonly host: string; readonly port: number }) => Socket;
+  readonly connectTimeoutMs?: number;
+}
+
 export class NodeTcpProbe implements TcpProbe {
+  readonly #connect: NonNullable<NodeTcpProbeOptions["connect"]>;
+  readonly #connectTimeoutMs: number;
+
+  constructor(options: NodeTcpProbeOptions = {}) {
+    this.#connect = options.connect ?? createConnection;
+    this.#connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+  }
+
   async isListening(
     port: number,
     timeoutMs: number = DEFAULT_TIMEOUT_MS,
@@ -76,13 +90,14 @@ export class NodeTcpProbe implements TcpProbe {
     return new Promise<string>((resolve, reject) => {
       let socket: Socket;
       try {
-        socket = createConnection({ host: "127.0.0.1", port });
+        socket = this.#connect({ host: "127.0.0.1", port });
       } catch (error: unknown) {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
       }
 
       let received = "";
+      let open = false;
       let settled = false;
       const settle = (outcome: () => void): void => {
         if (settled) {
@@ -98,8 +113,9 @@ export class NodeTcpProbe implements TcpProbe {
       // for longer than it runs its timers before it polls the socket the kernel has already
       // connected, so a timeout armed here resolves `""` with the payload never written, and
       // the caller takes that for an answer of silence. The connect gets its own, longer bound.
-      socket.setTimeout(CONNECT_TIMEOUT_MS);
+      socket.setTimeout(this.#connectTimeoutMs);
       socket.once("connect", () => {
+        open = true;
         socket.setTimeout(timeoutMs);
         socket.write(payload);
       });
@@ -111,11 +127,10 @@ export class NodeTcpProbe implements TcpProbe {
       // than a failure: whatever arrived by then is the answer. One while still connecting
       // means nothing was sent, which must not read as an answer of silence.
       socket.once("timeout", () => {
-        const connecting = socket.connecting;
         settle(() =>
-          connecting
-            ? reject(new Error(`connect to 127.0.0.1:${String(port)} timed out`))
-            : resolve(received),
+          open
+            ? resolve(received)
+            : reject(new Error(`connect to 127.0.0.1:${String(port)} timed out`)),
         );
       });
       socket.once("close", () => settle(() => resolve(received)));
