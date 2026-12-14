@@ -11,6 +11,7 @@ function device(
   platform: Platform,
   state: VirtualState,
   lastLeaseEndedAt: number,
+  backend?: string,
 ): VirtualDevice {
   return {
     physical: false,
@@ -19,7 +20,13 @@ function device(
     driverDeviceId: `driver-${id}`,
     id,
     lastLeaseEndedAt,
-    spec: { physical: false, model: "test", osVersion: "1", platform },
+    spec: {
+      physical: false,
+      model: "test",
+      osVersion: "1",
+      platform,
+      ...(backend === undefined ? {} : { backend }),
+    },
     mode: "full",
     state,
   };
@@ -30,6 +37,10 @@ function createHarness(
   leases: LeaseRecord[] = [],
   darkPlatforms: ReadonlySet<Platform> = new Set(),
   observed: readonly ObservedDevice[] = [],
+  extra: {
+    readonly idlePlatforms?: readonly Platform[];
+    readonly unreadableBackends?: readonly string[];
+  } = {},
 ) {
   const order: string[] = [];
   const claimed = new Set<string>();
@@ -61,10 +72,16 @@ function createHarness(
       updateState(target.id, "deleted");
     }),
   };
+  const idleDeletion = {
+    deleteIdle: vi.fn(async (target: VirtualDevice) => {
+      order.push(`delete-idle:${target.id}`);
+    }),
+    platforms: extra.idlePlatforms ?? [],
+  };
   const converger = new StartupConverger({
     claims: { isClaimed: (deviceId) => claimed.has(deviceId) },
     decisions: new SerializedDecision(),
-    idleDeletion: { deleteIdle: async () => undefined, platforms: [] },
+    idleDeletion,
     interruptedReclaimRecovery: recovery,
     quarantineRestore,
     registry: {
@@ -86,7 +103,19 @@ function createHarness(
     new Map(
       (["ios", "android"] as const)
         .filter((platform) => !darkPlatforms.has(platform))
-        .map((platform) => [platform, { devices: observed, processes: [] }] as const),
+        .map(
+          (platform) =>
+            [
+              platform,
+              {
+                devices: observed,
+                processes: [],
+                ...(extra.unreadableBackends === undefined
+                  ? {}
+                  : { unreadableBackends: extra.unreadableBackends }),
+              },
+            ] as const,
+        ),
     ),
   );
 
@@ -231,6 +260,70 @@ describe("StartupConverger", () => {
 
     expect(harness.restored).toEqual(["android-quarantined"]);
   });
+
+  it.each([
+    [
+      "a backend the listing reports unreadable",
+      ["redroid"],
+      [
+        "quarantine-restore",
+        "recover:avd-reclaiming",
+        "delete-spent:avd-reclaiming",
+        "delete-spent:avd-shutdown",
+        "delete-idle:avd-ready",
+        "delete-unsandboxed:avd-ready",
+      ],
+      ["avd-quarantined"],
+    ],
+    [
+      "no backend unreadable",
+      [],
+      [
+        "quarantine-restore",
+        "recover:redroid-reclaiming",
+        "recover:avd-reclaiming",
+        "delete-spent:redroid-reclaiming",
+        "delete-spent:avd-reclaiming",
+        "delete-spent:redroid-shutdown",
+        "delete-spent:avd-shutdown",
+        "delete-idle:redroid-ready",
+        "delete-idle:avd-ready",
+        "delete-unsandboxed:redroid-ready",
+        "delete-unsandboxed:avd-ready",
+      ],
+      ["redroid-quarantined", "avd-quarantined"],
+    ],
+  ] as const)(
+    "starts none of its four steps and no quarantine re-arm for a device of an unreadable backend: %s",
+    async (_name, unreadableBackends, order, restored) => {
+      const devices = (["reclaiming", "shutdown", "ready", "quarantined"] as const).flatMap(
+        (state, index) =>
+          (["redroid", "avd"] as const).map((backend) =>
+            device(`${backend}-${state}`, "android", state, index + 1, backend),
+          ),
+      );
+      const bare = devices
+        .filter((item) => item.state === "ready")
+        .map((item): ObservedDevice => ({
+          address: item.driverDeviceId,
+          deviceId: item.driverDeviceId,
+          driverData: {},
+          runState: "running",
+          sandboxed: false,
+        }));
+      const harness = createHarness(devices, [], new Set(), bare, {
+        idlePlatforms: ["android"],
+        unreadableBackends,
+      });
+      for (const item of devices)
+        if (item.state === "quarantined") harness.quarantined.add(item.id);
+
+      await harness.converger.converge(harness.read);
+
+      expect(harness.order).toEqual(order);
+      expect(harness.restored).toEqual(restored);
+    },
+  );
 
   it("is idempotent after recovery", async () => {
     const recovering = device("recovering", "ios", "reclaiming", 1);
