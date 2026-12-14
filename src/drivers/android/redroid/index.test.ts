@@ -1154,4 +1154,39 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
 
     expect(restartedListeners.listeners.map((listener) => listener.closed)).toEqual([true]);
   });
+
+  it("holds the ports a leased device's rules point to when the start sweep could not list them, as it does for an emulator (#2360)", async () => {
+    const signal = new AbortController().signal;
+    const otherSerial = "127.0.0.1:5701";
+    const other = {
+      ...leased,
+      address: otherSerial,
+      deviceId: "dev2",
+      driverData: { ...leased.driverData, port: 5701, serial: otherSerial },
+    } as const satisfies VirtualDriverDevice;
+    const listing = (serial: string, result: ProcessResult | undefined) =>
+      ({
+        match: { command: "/sdk/adb", args: ["-s", serial, "reverse", "--list"] },
+        ...(result === undefined ? {} : { result }),
+      }) satisfies ScriptedProcessExpectation;
+    const runner = new ScriptedProcessRunner([
+      listing(SERIAL, { code: 1, stderr: "error: device offline", stdout: "" }),
+      listing(SERIAL, { code: 0, stderr: "", stdout: "host-19 tcp:5173 tcp:47000\n" }),
+      {
+        match: {
+          command: "/sdk/adb",
+          args: ["-s", otherSerial, "reverse", "--no-rebind", "tcp:5173", "tcp:47001"],
+        },
+      },
+    ]);
+    const backend = backendOver(runner, new FakeTcpProbe(), {
+      tcpListener: new FakeTcpListenerFactory(),
+      tcpStreamConnector: new FakeTcpStreamConnector(),
+    });
+
+    await backend.deviceTcp?.sweep([{ device: leased, leased: true }]);
+    const reversed = await backend.deviceTcp?.reverse(other, 5173, signal);
+
+    expect(reversed?.hostPort).toBe(47_001);
+  });
 });
