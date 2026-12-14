@@ -46,7 +46,7 @@ export interface AvdConfigOptions {
   readonly adbTools: AdbTools;
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
-  /** why: `android.emulator.headless` and `gpu`, the graphics a source made now records and a seed is judged against. */
+  /** why: `android.emulator.headless` and `gpu` as configured; `graphicsOf` tries the configured `gpu` among the modes an older source's hash may have been made under. */
   readonly graphics: Graphics;
   /** why: `android.emulator.cores`; unset leaves the profile's own count. */
   readonly cores: number | undefined;
