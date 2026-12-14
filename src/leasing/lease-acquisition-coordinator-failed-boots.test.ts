@@ -3,6 +3,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, type Logger, MemoryLogSink } from "../ports/logging/index.js";
 import { capacityDevice, capacityDevices } from "../core/capacity/index.js";
 import { DriverCrashError } from "../driver-api/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
 import {
   request,
   createHarness,
@@ -11,6 +12,8 @@ import {
   seedShutdown,
 } from "./test-lease-acquisition.js";
 import { businessEvent } from "../test-support/events.js";
+
+type Harness = Awaited<ReturnType<typeof createHarness>>;
 
 function capturingLogger(): { readonly logger: Logger; readonly sink: MemoryLogSink } {
   const sink = new MemoryLogSink();
@@ -108,6 +111,99 @@ describe("LeaseAcquisitionCoordinator", () => {
         },
       }),
     ]);
+  });
+
+  it("logs a failed destroy and a failed quarantine by what the device failed at: a warm Android device's confirmation names no boot, a reboot and a boot name theirs (#2350)", async () => {
+    const android = {
+      physical: false,
+      model: "Pixel 9",
+      osVersion: "36",
+      platform: "android",
+    } as const;
+    const slim = { ...request, mode: "slim" } as const;
+    const clock = new FakeClock(1_000);
+    const cases = {
+      confirmation: {
+        ask: android,
+        driver: new FakeDriver({ availableOsVersions: ["36"], clock, platform: "android" }),
+        seed: (harness: Harness) => seedReady(harness, android),
+      },
+      reboot: {
+        ask: { ...slim, except: ["store"] },
+        driver: new FakeDriver({
+          availableOsVersions: ["26.5"],
+          clock,
+          platform: "ios",
+          slimmableOsVersions: ["26.5"],
+        }),
+        seed: (harness: Harness) => seedReady(harness, slim),
+      },
+      boot: {
+        ask: request,
+        driver: new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+        seed: (harness: Harness) => seedShutdown(harness),
+      },
+    };
+    const logged = async ({ ask, driver, seed }: (typeof cases)[keyof typeof cases]) => {
+      const { logger, sink } = capturingLogger();
+      const harness = await createHarness({
+        drivers: [driver],
+        logger,
+        quarantine: {
+          enterFromStalledTransition: () => Promise.reject(new Error("state write failed")),
+        },
+      });
+      const device = await seed(harness);
+      const seeded = driver.calls.length;
+      // why: call 1 is the seed's own boot; call 2 is the waiter's.
+      driver.failOn("makeReady", 2, new DriverCrashError("no answer"));
+      driver.failOn("destroy", 1, new DriverCrashError("would not die"));
+      await harness.coordinator
+        .request(ask, { ownerId: "a", requesterId: "a" })
+        .catch(() => undefined);
+      const calls = driver.calls.slice(seeded);
+      return {
+        // why: what ran on the device before its destroy: a confirmation shuts nothing down and prepares nothing.
+        ran: calls
+          .slice(
+            0,
+            calls.findIndex((call) => call.operation === "destroy"),
+          )
+          .filter((call) => call.operation === "shutdown" || call.operation === "makeReady")
+          .map((call) =>
+            call.operation === "makeReady"
+              ? (call.arguments[1] as { readonly purpose: string }).purpose
+              : call.operation,
+          ),
+        warnings: sink.records
+          .filter(({ fields }) => fields?.deviceId === device.id)
+          .filter(({ fields }) => fields?.step === "destroy" || fields?.step === "quarantine")
+          .map(({ fields, message }) => [fields?.step, message]),
+      };
+    };
+    const bootWarnings = [
+      ["destroy", "destroying a device that failed to boot failed"],
+      ["quarantine", "quarantining a device that failed to boot and to be destroyed failed"],
+    ];
+
+    expect({
+      confirmation: await logged(cases.confirmation),
+      reboot: await logged(cases.reboot),
+      boot: await logged(cases.boot),
+    }).toEqual({
+      confirmation: {
+        ran: ["confirm"],
+        warnings: [
+          ["destroy", "destroying a device that failed to be confirmed failed"],
+          [
+            "quarantine",
+            "quarantining a device that failed to be confirmed and to be destroyed failed",
+          ],
+        ],
+      },
+      reboot: { ran: ["shutdown", "prepare"], warnings: bootWarnings },
+      boot: { ran: ["prepare"], warnings: bootWarnings },
+    });
   });
 
   it("A shut-down device that fails to boot for a waiter and then fails to be destroyed is quarantined and counts once against running capacity.", async () => {
