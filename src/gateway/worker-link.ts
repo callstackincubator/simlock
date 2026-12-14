@@ -306,6 +306,7 @@ export class WorkerLink {
   #releaseHeld(caughtUp: ReadonlySet<string>): void {
     const held = this.#held ?? [];
     this.#held = undefined;
+    if (this.#superseded()) return;
     for (const envelope of held) {
       if (!caughtUp.has(envelope.id)) this.#onWorkerEvent(envelope);
     }
@@ -355,7 +356,12 @@ export class WorkerLink {
       beforeId = oldest.id;
     }
     const caughtUp = missed.flat();
-    for (const envelope of caughtUp) this.#relay(envelope);
+    for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
+      // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
+      if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (this.#superseded()) return new Set();
+      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
+    }
     if (gap !== undefined)
       this.#logger.warn(
         "Could not catch up every event a worker emitted while away; earlier ones are lost",
@@ -724,6 +730,8 @@ type CatchUpGap = "page-cap" | "history-start" | "failed";
 
 /** why: ADR 0109 §7: at most 40 pages of 500 per connect, so a long outage cannot keep the gateway reading one worker. */
 const CATCH_UP_MAX_PAGES = 40;
+
+const CATCH_UP_BATCH = 100;
 
 /** why: the most one `events.replay` answers (`eventsPageQuery`'s bound). */
 const CATCH_UP_PAGE_LIMIT = 500;
