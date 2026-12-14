@@ -4,7 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
-import type { VirtualDevice } from "../driver-api/index.js";
+import { BackendNotRunningError, type VirtualDevice } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry, openTestState } from "./testing.js";
 import { QuarantineCoordinator } from "./quarantine-coordinator.js";
@@ -283,6 +283,47 @@ describe("QuarantineCoordinator", () => {
       state: "quarantined",
     });
     expect(harness.driver.calls.map((call) => call.operation)).not.toContain("reclaim");
+  });
+
+  it("a retry meeting BackendNotRunningError waits health.probeIntervalMs, uncounted, so a stopped backend never strands the device", async () => {
+    const PROBE_MS = 7_000;
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({ clock, platform: "ios" });
+    for (const call of [1, 2, 3]) {
+      driver.failOn("destroy", call, new BackendNotRunningError("android", "redroid"));
+    }
+    const harness = await createHarness({
+      clock,
+      driver,
+      probeIntervalMs: PROBE_MS,
+      target: { lastLeaseEndedAt: 900, leaseIdentity: "fresh" },
+    });
+    await harness.coordinator.enter({
+      attemptedStrategy: "delete",
+      kind: "delete-failed",
+      deviceId: harness.target.id,
+      duration: 0,
+      error: "boom",
+      leaseId: "lease-1",
+    });
+    const destroys = () => harness.driver.calls.filter((call) => call.operation === "destroy");
+
+    for (const waited of [1, 2, 3]) {
+      harness.clock.advance(waited === 1 ? retryConfig.retryBackoffMs : PROBE_MS);
+      await flush();
+      expect(destroys()).toHaveLength(waited);
+      expect(harness.registry.snapshot.virtualDevices[0]).toMatchObject({
+        quarantineNextRetryAt: harness.clock.now() + PROBE_MS,
+        state: "quarantined",
+      });
+      expect(harness.registry.snapshot.virtualDevices[0]?.quarantineAttempts ?? 0).toBe(0);
+    }
+    harness.clock.advance(PROBE_MS);
+    await flush();
+    expect(harness.registry.snapshot.virtualDevices[0]?.state).toBe("deleted");
+    expect(eventsOf(harness.bus).map((event) => event.event)).not.toContain(
+      "device.quarantine-stranded",
+    );
   });
 
   it("A failed quarantine delete retry logs the error and the attempt number.", async () => {
