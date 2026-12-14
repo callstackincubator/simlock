@@ -90,6 +90,11 @@ export interface FakeDriverCall {
   readonly operation: FakeDriverOperation;
 }
 
+export type FakeDriverBackend = { readonly id: string } & Pick<
+  FakeDriverOptions,
+  "availableOsVersions" | "knownModels" | "modelRuntimes"
+>;
+
 export interface FakeDriverOptions {
   readonly availableOsVersions?: readonly string[];
   /** why: the image tag a device made for a request naming none really carries, which a saved source reports. */
@@ -141,6 +146,8 @@ export interface FakeDriverOptions {
   readonly platform: Platform;
   /** why: the backend an Android fake's resolved specs name, as the real driver's does. */
   readonly backend?: string;
+  /** why: the backends an Android fake runs, in the operator's order, each with its own catalog, as a platform driver of several answers; it replaces `backend`. */
+  readonly backends?: readonly FakeDriverBackend[];
   readonly legacyDevices?: Readonly<Record<string, LegacyDevice>>;
   readonly physicalDevices?: readonly FakePhysicalDevice[];
   /**
