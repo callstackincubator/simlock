@@ -371,6 +371,20 @@ describe("ReclaimCoordinator", () => {
     ]);
   });
 
+  it("leaves an interrupted reclaim as it is, with no event and no throw, when its backend stopped answering", async () => {
+    const harness = await createHarness();
+    harness.driver.failOn("shutdown", 1, new BackendNotRunningError("ios", "redroid"));
+    const eventsBefore = harness.bus.replay();
+
+    await expect(harness.coordinator.recoverInterrupted(harness.reclaiming.id)).resolves.toBe(
+      false,
+    );
+
+    expect(harness.registry.snapshot.virtualDevices[0]?.state).toBe("reclaiming");
+    expect(harness.bus.replay()).toEqual(eventsBefore);
+    expect(harness.notifyAvailability).not.toHaveBeenCalled();
+  });
+
   describe("a device whose wipe a daemon start put off", () => {
     async function deferredHarness(identity: VirtualDevice["leaseIdentity"]) {
       const clock = new FakeClock(1_000);
@@ -502,12 +516,13 @@ describe("ReclaimCoordinator", () => {
       async (operation, _name, error, state, quarantineKinds) => {
         const harness = await freshHarness("reclaiming");
         harness.driver.failOn(operation, 1, error);
+        const eventsBefore = harness.bus.replay();
 
         await harness.coordinator.reclaim(released(harness.target));
 
         expect(harness.registry.snapshot.virtualDevices[0]?.state).toBe(state);
         expect(harness.quarantined.map((failure) => failure.kind)).toEqual(quarantineKinds);
-        expect(harness.bus.replay().map((event) => event.event)).not.toContain("device.deleted");
+        expect(harness.bus.replay()).toEqual(eventsBefore);
       },
     );
 

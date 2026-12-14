@@ -11,6 +11,7 @@ import {
 import { type Config } from "../core/config/index.js";
 import { SerializedDecision } from "../core/domain/index.js";
 import {
+  BackendNotRunningError,
   type ObservedDevice,
   type ObservedMark,
   type ObservedRunState,
@@ -450,6 +451,43 @@ describe("LeaseHealthMonitor", () => {
       },
     });
     expect(harness.registry.snapshot.leases).toEqual([]);
+    harness.monitor.dispose();
+  });
+
+  it("keeps the lease and counts no attempt when the last allowed reboot meets a backend that stopped answering", async () => {
+    const harness = await createHarness();
+    const { device, lease } = await seedLeased(harness);
+    harness.driver.setManagedReality({
+      devices: [observedDevice(device.driverDeviceId, "stopped")],
+      processes: [],
+    });
+    harness.driver.failOn("makeReady", 1, new Error("boom-1"));
+    harness.driver.failOn("makeReady", 2, new Error("boom-2"));
+    harness.driver.failOn("makeReady", 3, new BackendNotRunningError("android", "redroid"));
+
+    harness.monitor.start();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(5_000);
+    await flush();
+    harness.clock.advance(30_000);
+    await flush();
+    harness.clock.advance(10_000);
+    await flush();
+
+    expect(makeReadyCalls(harness.driver)).toBe(3);
+    expect(harness.releaseCalls).toEqual([]);
+    expect(harness.registry.snapshot.leases.map((record) => record.id)).toEqual([lease.id]);
+    expect(
+      harness.eventBus.replay().filter((event) => event.event === "device.recovery-failed"),
+    ).toEqual([]);
+    expect(harness.registry.snapshot.devices.find((d) => d.id === device.id)).not.toHaveProperty(
+      "recoveryAttempts",
+    );
     harness.monitor.dispose();
   });
 
