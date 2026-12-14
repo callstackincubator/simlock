@@ -374,6 +374,11 @@ export class QuarantineCoordinator {
     try {
       await driver.destroy(toDriverDevice(device));
     } catch (error: unknown) {
+      if (error instanceof BackendNotRunningError) {
+        // why: the last retry's give-up destroy meeting a stopped backend waits uncounted too, so the engine's outage never strands the device.
+        await this.#waitUncounted(device);
+        return;
+      }
       // Leave it quarantined and counted against capacity: reusing a dirty device or losing
       // track of one is worse. No retry is scheduled; only an operator leaves this state.
       await this.options.decisions.run(() =>
