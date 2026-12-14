@@ -211,13 +211,7 @@ export class EmulatorHost {
     const exited = new Promise<ProcessResult>((resolve) => {
       exit = resolve;
     });
-    const behaviour = this.launchBehaviour(args);
-    const ends = behaviour.ends ?? "boots";
-    const written =
-      behaviour.log !== undefined && typeof options?.stdio === "object"
-        ? this.filesystem.writeFileInPlace(options.stdio.file, behaviour.log, { mode: 0o600 })
-        : Promise.resolve();
-    this.#logWrites.push(written);
+    const { ends, written } = this.#launched(args, options);
     const bound = ends === "boots" && !this.#listening.has(port);
     const pid = this.#nextPid++;
     if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
@@ -243,6 +237,20 @@ export class EmulatorHost {
         return await exited;
       },
     };
+  }
+
+  /** why: what this launch does and the write of the log it leaves, which a wait on the handle outlasts. */
+  #launched(
+    args: readonly string[],
+    options: ProcessRunOptions | undefined,
+  ): { readonly ends: NonNullable<LaunchBehaviour["ends"]>; readonly written: Promise<void> } {
+    const behaviour = this.launchBehaviour(args);
+    const written =
+      behaviour.log !== undefined && typeof options?.stdio === "object"
+        ? this.filesystem.writeFileInPlace(options.stdio.file, behaviour.log, { mode: 0o600 })
+        : Promise.resolve();
+    this.#logWrites.push(written);
+    return { ends: behaviour.ends ?? "boots", written };
   }
 
   /** why: the two read-only `emulator` calls the fake answers; any other is unexpected. */

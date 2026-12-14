@@ -20,6 +20,7 @@ import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./defini
 import { readRecordedGraphics, type Graphics } from "./avd-config.js";
 import { readRendererLog, type HostGpu, type RendererLog } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
+import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator-failures.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { emulatorHelpLists } from "./sdk-paths.js";
 
@@ -55,28 +56,6 @@ export const WIFI_PER_EMULATOR_FLAGS = ["-feature", "-WiFiPacketStream"] as cons
 export const DEFAULT_EMULATOR_LAUNCH = androidDriverConfig.defaults.emulator;
 
 const EMULATOR_HELP_TIMEOUT_MS = 30_000;
-
-/** why: ADR 0120 §5: an emulator that exited before it booted, with what it left in its log, which the host GPU trial quotes. */
-export class EmulatorExitedError extends DriverCrashError {
-  constructor(
-    message: string,
-    readonly termination: string,
-    readonly logLines: readonly string[],
-  ) {
-    super(message);
-  }
-}
-
-/** why: ADR 0120 §5: a boot that ran out of time, with the last lines of the emulator's log. */
-export class EmulatorBootTimeoutError extends BootTimeoutError {
-  constructor(
-    deviceId: string,
-    reason: string,
-    readonly logLines: readonly string[],
-  ) {
-    super(deviceId, reason);
-  }
-}
 
 export interface SnapshotColdBootDiagnostic {
   readonly deviceId: string;
@@ -401,6 +380,31 @@ export class Emulator {
     );
   }
 
+  /** why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the wanted ones. */
+  async #graphicsOf(data: AndroidDriverData): Promise<Graphics> {
+    return (
+      (await readRecordedGraphics(
+        this.#options.filesystem,
+        this.#options.adbTools.avdFolder(data),
+      )) ?? (await this.#options.hostGpu.launchGraphics())
+    );
+  }
+
+  async #exitedBeforeBoot(
+    data: AndroidDriverData,
+    logPath: string,
+    result: ProcessResult,
+  ): Promise<EmulatorExitedError> {
+    const termination =
+      result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
+    const logLines = await this.#logLines(logPath);
+    return new EmulatorExitedError(
+      `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${logLines.join("\n")}`,
+      termination,
+      logLines,
+    );
+  }
+
   async start(
     data: AndroidDriverData,
     launchArgs: readonly string[],
@@ -413,12 +417,7 @@ export class Emulator {
     // why: a stop that landed during the log write must not start `emulator -help`, which holds for 30 s and has no signal of its own; one that lands during it ends this wait at once, and the shared answer is kept for the next start.
     const crashReportFlags = await this.#untilAborted(() => this.#crashReportFlags(), signal);
     signal?.throwIfAborted();
-    // why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the wanted ones.
-    const graphics =
-      (await readRecordedGraphics(
-        this.#options.filesystem,
-        this.#options.adbTools.avdFolder(data),
-      )) ?? (await this.#options.hostGpu.launchGraphics());
+    const graphics = await this.#graphicsOf(data);
     signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
@@ -456,14 +455,7 @@ export class Emulator {
     let waiting = true;
     const exited = handle.wait().then(async (result): Promise<never> => {
       if (!waiting) return new Promise<never>(() => undefined);
-      const termination =
-        result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
-      const logLines = await this.#logLines(logPath);
-      throw new EmulatorExitedError(
-        `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${logLines.join("\n")}`,
-        termination,
-        logLines,
-      );
+      throw await this.#exitedBeforeBoot(data, logPath, result);
     });
     exited.catch(() => undefined);
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);

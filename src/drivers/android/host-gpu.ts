@@ -1,10 +1,10 @@
 import type { Clock } from "../../ports/clock/index.js";
 import type { Graphics } from "./avd-config.js";
-import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator.js";
+import { EmulatorBootTimeoutError, EmulatorExitedError } from "./emulator-failures.js";
 import type { AndroidHostGpuTable, HostGpuRow } from "./source-data.js";
 
 /** why: ADR 0120 §4: the value of `android.emulator.gpu` that is Simlock's own and is never passed to the emulator. */
-export const HOST_IF_USABLE = "host-if-usable";
+const HOST_IF_USABLE = "host-if-usable";
 
 const VERSION_KEY_MAX_LENGTH = 100;
 const DETAIL_MAX_LENGTH = 300;
@@ -38,7 +38,7 @@ export type HostGpuVerdict =
   | { readonly usable: false; readonly reason: string };
 
 /** why: S2 keys an answer by the first line of `emulator -version` up to its build id, so a rebuild of one version keeps its answer. */
-export function hostGpuVersionKey(version: string): string {
+function hostGpuVersionKey(version: string): string {
   const firstLine = version.split(/\r?\n/)[0] ?? "";
   const buildId = firstLine.indexOf(" (build_id");
   return (buildId < 0 ? firstLine : firstLine.slice(0, buildId)).slice(0, VERSION_KEY_MAX_LENGTH);
@@ -112,7 +112,7 @@ export function refusalOfFirstBoot(
   return undefined;
 }
 
-export function cutDetail(text: string): string {
+function cutDetail(text: string): string {
   return text.slice(0, DETAIL_MAX_LENGTH);
 }
 
