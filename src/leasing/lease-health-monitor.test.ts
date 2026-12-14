@@ -14,6 +14,7 @@ import {
   type ObservedDevice,
   type ObservedMark,
   type ObservedRunState,
+  type VirtualSpec,
 } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { loadTestRegistry } from "../core/testing.js";
@@ -106,7 +107,7 @@ async function seedLeased(
   options: {
     readonly driverDeviceId?: string;
     readonly requesterId?: string;
-    readonly spec?: typeof spec | typeof androidSpec;
+    readonly spec?: VirtualSpec;
   } = {},
 ) {
   deviceCounter += 1;
@@ -552,6 +553,37 @@ describe("LeaseHealthMonitor", () => {
     expect(makeReadyCalls(harness.driver)).toBe(0);
     harness.monitor.dispose();
   });
+
+  it.each([
+    ["a backend the listing reports unreadable", ["redroid"], ["avd"]],
+    ["no backend unreadable", [], ["redroid", "avd"]],
+  ] as const)(
+    "skips the devices of a backend the platform driver reports unreadable and judges the others as usual: %s",
+    async (_name, unreadableBackends, releasedBackends) => {
+      const harness = await createHarness({}, "android");
+      const leases = new Map<string, string>();
+      for (const backend of ["redroid", "avd"]) {
+        const { lease } = await seedLeased(harness, {
+          driverDeviceId: `simlock-${backend}`,
+          requesterId: `agent-${backend}`,
+          spec: { ...androidSpec, backend },
+        });
+        leases.set(backend, lease.id);
+      }
+      harness.driver.setManagedReality({ devices: [], processes: [], unreadableBackends });
+
+      harness.monitor.start();
+      harness.clock.advance(30_000);
+      await flush();
+      harness.clock.advance(30_000);
+      await flush();
+
+      expect([...harness.releaseCalls].sort()).toEqual(
+        releasedBackends.map((backend) => leases.get(backend)).sort(),
+      );
+      harness.monitor.dispose();
+    },
+  );
 
   it("a listManaged failure causes no recovery and no lease loss this tick", async () => {
     const harness = await createHarness();
