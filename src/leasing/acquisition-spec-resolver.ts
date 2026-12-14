@@ -54,6 +54,12 @@ export type AcquisitionSpecResolverOptions = Pick<
   | "servedModes"
 >;
 
+interface ResolvedSpec {
+  readonly spec: VirtualSpec;
+  readonly requirement: DeviceRequirement;
+  readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
+}
+
 /** why: turns a request into the exact spec a driver resolves, and a baseline request into that baseline's spec, so the root and the workflow never resolve a spec themselves. */
 export class AcquisitionSpecResolver {
   constructor(private readonly options: AcquisitionSpecResolverOptions) {}
@@ -73,11 +79,7 @@ export class AcquisitionSpecResolver {
     options: LeaseRequestOptions,
     onProgress: (progress: DownloadingProgress) => void,
     requireServed = true,
-  ): Promise<{
-    readonly spec: VirtualSpec;
-    readonly requirement: DeviceRequirement;
-    readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
-  }> {
+  ): Promise<ResolvedSpec> {
     // why: before the baseline branch, any catalog read, download or wait: a phones-only platform makes no virtual device (ADR 0084 §2).
     if (!this.options.catalog.virtualDevices(request.platform)) {
       throw new VirtualDevicesOffError(request);
@@ -110,6 +112,7 @@ export class AcquisitionSpecResolver {
     return this.options.defaultImageTags[request.platform];
   }
 
+  /** why: a spec the driver chose from a kept listing may be an older OS than the host has now, so a mode refusal is tried once more after a fresh listing, for every request, like the refusals #fromListing retries. */
   async #resolveAttempt(
     driver: Driver,
     request: DeviceRequest,
@@ -117,18 +120,30 @@ export class AcquisitionSpecResolver {
     onProgress: (progress: DownloadingProgress) => void,
     defaultTag: boolean,
     requireServed: boolean,
-  ): Promise<{
-    readonly spec: VirtualSpec;
-    readonly requirement: DeviceRequirement;
-    readonly classOf: ((model: string) => DeviceClass | undefined) | undefined;
-  }> {
+  ): Promise<ResolvedSpec> {
+    const attempt = (fresh: boolean) =>
+      this.#attemptOnce(driver, request, options, onProgress, defaultTag, requireServed, fresh);
+    try {
+      return await attempt(false);
+    } catch (error: unknown) {
+      if (!(error instanceof ModeUnavailableError)) throw error;
+      return attempt(true);
+    }
+  }
+
+  async #attemptOnce(
+    driver: Driver,
+    request: DeviceRequest,
+    options: LeaseRequestOptions,
+    onProgress: (progress: DownloadingProgress) => void,
+    defaultTag: boolean,
+    requireServed: boolean,
+    fresh: boolean,
+  ): Promise<ResolvedSpec> {
     const mode = request.mode ?? this.defaultMode(request.platform);
     this.#requireMode(request, mode, requireServed);
     const range = requestedRange(request);
-    const target =
-      range === undefined
-        ? (this.#exactTarget(request, mode) ?? (await this.#resolveClass(request, mode)))
-        : await this.#resolveRanged(request, mode, range);
+    const target = await this.#target(request, mode, range, fresh);
     // why: A range was settled against the catalog above, so it never installs (ADR 0015 §5).
     const exact = defaultTag ? { ...target.exact, defaultTag: true as const } : target.exact;
     const resolved = await this.#resolveOrInstall(onProgress, driver, exact, {
@@ -142,6 +157,20 @@ export class AcquisitionSpecResolver {
       requirement: target.requirement ?? exactRequirement(spec),
       spec,
     };
+  }
+
+  /** why: an exact model reads no listing itself, but the driver resolves its OS from the kept one, so a retry drops it first. */
+  async #target(
+    request: DeviceRequest,
+    mode: DeviceMode,
+    range: OsRange | undefined,
+    fresh: boolean,
+  ): Promise<ResolvedTarget> {
+    if (range !== undefined) return this.#resolveRanged(request, mode, range, fresh);
+    const exact = this.#exactTarget(request, mode);
+    if (exact === undefined) return this.#resolveClass(request, mode, undefined, fresh);
+    if (fresh) await this.options.catalog.listCatalog(request.platform, { fresh });
+    return exact;
   }
 
   /** why: the mode checks that run before the spec is resolved, so a refused request downloads nothing; a seed is made in a mode no lease is asked for, so it skips the served check. */
@@ -230,8 +259,8 @@ export class AcquisitionSpecResolver {
   }
 
   /**
-   * why: The exact request an exact-model request already is, answered without awaiting anything so
-   * its path takes no extra turn of the event loop; `undefined` for one that names no model.
+   * why: The exact request an exact-model request already is, answered without reading a listing;
+   * `undefined` for one that names no model.
    */
   #exactTarget(request: DeviceRequest, mode: DeviceMode): ResolvedTarget | undefined {
     const { class: _class, model, ...rest } = request;
@@ -241,10 +270,40 @@ export class AcquisitionSpecResolver {
   async #resolveClass(
     request: DeviceRequest,
     mode: DeviceMode,
-    range?: OsRange,
+    range: OsRange | undefined,
+    fresh: boolean,
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
-    const entry = (await this.options.catalog.listCatalog(request.platform))[0];
+    return this.#fromListing(
+      request.platform,
+      (entry) => this.#classTarget(entry, deviceClass, request, mode, range),
+      fresh,
+    );
+  }
+
+  /** why: a driver may answer a listing from a kept read, and a runtime installed since must not refuse a request, so a refusal reached from a listing is tried once more from a fresh one. A request that is not refused reads no more. */
+  async #fromListing(
+    platform: Platform,
+    build: (entry: DriverCatalogEntry | undefined) => ResolvedTarget,
+    fresh: boolean,
+  ): Promise<ResolvedTarget> {
+    if (fresh) return build((await this.options.catalog.listCatalog(platform, { fresh }))[0]);
+    try {
+      return build((await this.options.catalog.listCatalog(platform))[0]);
+    } catch (error: unknown) {
+      if (!(error instanceof RuntimeMissingError || error instanceof UnknownModelError))
+        throw error;
+      return build((await this.options.catalog.listCatalog(platform, { fresh: true }))[0]);
+    }
+  }
+
+  #classTarget(
+    entry: DriverCatalogEntry | undefined,
+    deviceClass: DeviceClass,
+    request: DeviceRequest,
+    mode: DeviceMode,
+    range: OsRange | undefined,
+  ): ResolvedTarget {
     if (entry === undefined) throw new UnknownModelError(request.platform, undefined, deviceClass);
     const candidates = classCandidates(
       entry,
@@ -277,19 +336,26 @@ export class AcquisitionSpecResolver {
     request: DeviceRequest,
     mode: DeviceMode,
     range: OsRange,
+    fresh: boolean,
   ): Promise<ResolvedTarget> {
-    if (request.model === undefined) return this.#resolveClass(request, mode, range);
-    const entry = (await this.options.catalog.listCatalog(request.platform))[0];
-    if (entry === undefined) throw new UnknownModelError(request.platform, request.model);
-    const listed = findCatalogModel(entry, request.model);
-    if (listed === undefined) throw new UnknownModelError(request.platform, request.model);
-    return this.#rangedTarget(
-      entry,
-      listed,
-      { kind: "model", model: listed },
-      request,
-      mode,
-      range,
+    if (request.model === undefined) return this.#resolveClass(request, mode, range, fresh);
+    const model = request.model;
+    return this.#fromListing(
+      request.platform,
+      (entry) => {
+        if (entry === undefined) throw new UnknownModelError(request.platform, model);
+        const listed = findCatalogModel(entry, model);
+        if (listed === undefined) throw new UnknownModelError(request.platform, model);
+        return this.#rangedTarget(
+          entry,
+          listed,
+          { kind: "model", model: listed },
+          request,
+          mode,
+          range,
+        );
+      },
+      fresh,
     );
   }
 
