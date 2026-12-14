@@ -243,7 +243,16 @@ export class FleetLeaseIndex {
     workerId: string,
     leases: readonly WorkerReportedLease[],
     devices: readonly ReportedDevice[] = [],
+    { addOnly = false }: { readonly addOnly?: boolean } = {},
   ): void {
+    if (addOnly) {
+      // why: ADR 0109 §3: while the worker's link catches up, a lease this snapshot lacks may be one the catch-up is about to end, and its owner gets `lease-lost` only if the entry is still here; the snapshot is not one of the two misses either, so removal resumes with the first one after the catch-up.
+      this.#addReported(workerId, leases, devices);
+      for (const entry of this.all()) {
+        if (entry.workerId === workerId) this.#missingSince.delete(entry.gatewayLeaseId);
+      }
+      return;
+    }
     const generation = (this.#generation.get(workerId) ?? 0) + 1;
     this.#generation.set(workerId, generation);
     const reported = this.#addReported(workerId, leases, devices);

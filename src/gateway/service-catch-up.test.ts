@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventEnvelope } from "../bus/index.js";
 import { SimlockError } from "../admin/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
-import { memoryRelayCursors } from "./index.js";
+import { MemoryEndedLeaseIds, memoryRelayCursors } from "./index.js";
+import { FleetIndexUpkeep } from "./fleet-index-upkeep.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { GatewayOwnerRoutedFacts, type OwnerRoutedFact } from "./owner-routed-facts.js";
 import { fleet, RecordingLogger } from "./test-service.js";
-import { ScriptedWorkerClient } from "./test-support.js";
-import { WORKER_CALL_TIMEOUT_MS } from "./worker-link.js";
+import { catalogFixture, ScriptedWorkerClient, statusFixture } from "./test-support.js";
+import { WORKER_CALL_TIMEOUT_MS, type WorkerLink } from "./worker-link.js";
 
 function workerEvent(n: number, event = "queue.changed"): EventEnvelope {
   return {
@@ -427,10 +428,142 @@ describe("GatewayService catch-up of a worker's missed events", () => {
       stepMs: 3_000,
       withinMs: 3_000 * 4,
     });
-    expect(statusReads(hung)).toBe(before);
+    expect(statusReads(hung)).toBeGreaterThan(before);
     ticking.clock.advance(WORKER_CALL_TIMEOUT_MS);
     await vi.waitFor(() => expect(hung.calls).toContain("list.get:devices"));
     await ticking.service.stop();
+  });
+
+  it("a refresh asked while the catch-up pages reads the worker and resolves with that view: a saved baseline is listed and an installed runtime is in the catalog", async () => {
+    const harness = fleet({
+      relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+    });
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    worker.replayLog.push(...numbered(1, 1_000));
+    worker.hangReplayAt = 2;
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() => expect(worker.replayRequests).toHaveLength(2));
+    const link = harness.service.target("wrk_1");
+    expect(harness.service.workers.view("wrk_1")?.baselines).toBeUndefined();
+
+    worker.baselines = [
+      {
+        mode: "full",
+        model: "iPhone 17",
+        name: "warm",
+        osVersion: "26.0",
+        platform: "ios",
+        savedAt: "2026-11-02T13:10:00Z",
+        version: 1,
+      },
+    ];
+    worker.catalog = catalogFixture([
+      { models: ["iPhone 17"], platform: "ios", runtimes: ["26.0", "27.0"] },
+    ]);
+    await link?.refresh({ includeCatalog: true });
+    expect(harness.service.workers.view("wrk_1")?.baselines?.map((entry) => entry.name)).toEqual([
+      "warm",
+    ]);
+    expect(
+      harness.service.workers.view("wrk_1")?.catalog?.find((entry) => entry.platform === "ios")
+        ?.runtimes,
+    ).toEqual(["26.0", "27.0"]);
+
+    await harness.service.stop();
+  });
+
+  describe("the lease index while the catch-up runs", () => {
+    /** why: a connect whose catch-up pages (the second page never answers) and then republishes five batches, the newest event being the end of the lease the index holds and the worker no longer lists. */
+    async function indexedLeaseCatchUp(lastEvent: EventEnvelope, hangAt: number | undefined) {
+      const harness = fleet({
+        relayCursors: memoryRelayCursors({ wrk_1: { id: "evt_1", timestamp: 10 } }),
+      });
+      const leaseIndex = new FleetLeaseIndex("gw:instance-1:");
+      leaseIndex.add({
+        gatewayLeaseId: "wrk_1.lse_a",
+        grantedAt: 1,
+        ownerId: "alice",
+        requesterId: "alice",
+        workerId: "wrk_1",
+        workerLeaseId: "lse_a",
+      });
+      const facts: OwnerRoutedFact[] = [];
+      new GatewayOwnerRoutedFacts(harness.eventBus, leaseIndex).subscribe((fact) =>
+        facts.push(fact),
+      );
+      const upkeep = new FleetIndexUpkeep({
+        clock: harness.clock,
+        endedLeaseIds: new MemoryEndedLeaseIds({ clock: harness.clock, retentionMs: 86_400_000 }),
+        leaseIndex,
+        views: harness.service.workers,
+      });
+      harness.service.workers.onViewsChanged(() => upkeep.reconcile());
+      await harness.service.start();
+      const worker = new ScriptedWorkerClient();
+      worker.status = statusFixture({ leases: [] });
+      worker.replayLog.push(...numbered(1, 999), lastEvent);
+      if (hangAt !== undefined) worker.hangReplayAt = hangAt;
+      await harness.join("wrk_1", worker);
+      return { facts, harness, leaseIndex, worker };
+    }
+    const held = (leaseIndex: FleetLeaseIndex) => leaseIndex.resolve("wrk_1.lse_a") !== undefined;
+    /** why: a worker answers each `status.get` with a new leases array, which is what upkeep tells a new snapshot by. */
+    const snapshot = (worker: ScriptedWorkerClient, link: WorkerLink | undefined) => {
+      worker.status = statusFixture({ leases: [] });
+      return link?.refresh();
+    };
+
+    it("two snapshots while it runs, one while it pages and one between republish batches, keep an ended lease's entry until its caught-up end arrives, and its owner gets lease-lost", async () => {
+      const ended = {
+        ...workerEvent(1_000, "lease.expired"),
+        payload: { deviceId: "dev_1", leaseId: "lse_a" },
+      } as unknown as EventEnvelope;
+      const { facts, harness, leaseIndex, worker } = await indexedLeaseCatchUp(ended, 2);
+      await vi.waitFor(() => expect(worker.replayRequests).toHaveLength(2));
+      const link = harness.service.target("wrk_1");
+
+      await snapshot(worker, link);
+      expect(held(leaseIndex)).toBe(true);
+
+      const betweenBatches: { held: boolean; endRelayed: boolean }[] = [];
+      harness.eventBus.subscribeAll((event) => {
+        if (event.id === "evt_501")
+          setImmediate(() => {
+            void snapshot(worker, link)?.then(() =>
+              betweenBatches.push({
+                endRelayed: harness.events.some((other) => other.id === "evt_1000"),
+                held: held(leaseIndex),
+              }),
+            );
+          });
+      });
+      harness.clock.advance(WORKER_CALL_TIMEOUT_MS);
+      await vi.waitFor(() => expect(betweenBatches).toHaveLength(1));
+      expect(betweenBatches).toEqual([{ endRelayed: false, held: true }]);
+
+      await vi.waitFor(() =>
+        expect(facts).toMatchObject([{ leaseId: "wrk_1.lse_a", type: "lease-lost" }]),
+      );
+      expect(held(leaseIndex)).toBe(false);
+      await harness.service.stop();
+    });
+
+    it("after a catch-up that failed, two later snapshots without the lease still remove its entry", async () => {
+      const { harness, leaseIndex, worker } = await indexedLeaseCatchUp(workerEvent(1_000), 2);
+      await vi.waitFor(() => expect(worker.replayRequests).toHaveLength(2));
+      const link = harness.service.target("wrk_1");
+      await snapshot(worker, link);
+      await snapshot(worker, link);
+      expect(held(leaseIndex)).toBe(true);
+
+      harness.clock.advance(WORKER_CALL_TIMEOUT_MS);
+      await vi.waitFor(() => expect(harness.service.workers.isCatchingUp("wrk_1")).toBe(false));
+      await snapshot(worker, link);
+      await snapshot(worker, link);
+      expect(held(leaseIndex)).toBe(false);
+      await harness.service.stop();
+    });
   });
 
   it("owner-routed pushes follow a caught-up lease end or crash notice for a lease the index holds, and none for a local lease or an index without it", async () => {

@@ -134,10 +134,6 @@ export class WorkerLink {
   #held: RelayedEnvelope[] | undefined;
   /** why: ADR 0109 §3: set when the held pushes passed `HELD_PUSH_LIMIT` and the hold ended early, so the catch-up in flight republishes nothing more. */
   #holdOverflowed = false;
-  /** why: ADR 0109 §3: open while a catch-up runs; a refresh asked once it republishes waits for it, so a snapshot never reads a lease the catch-up is about to end. */
-  #catchUpGate: Promise<void> | undefined;
-  /** why: ADR 0109 §3, §7: true while a catch-up still pages the worker's history, which can take minutes; a refresh asked meanwhile reads nothing, so one slow worker never holds up a caller (the tick of every worker, a dispatch), and the refresh that follows the catch-up reads the worker in full. */
-  #catchUpPaging = false;
   /** why: ADR 0109 §3: the ids the catch-up has republished so far, so held pushes released by an overflow between two batches skip them. */
   #republished = new Set<string>();
   #refreshing = false;
@@ -315,19 +311,14 @@ export class WorkerLink {
 
   /** why: ADR 0109 §3: the pushes held since the subscribe go out after the catch-up, so a newer fact never lands before an older one. */
   async #catchUpAndRelease(client: GatewayWorkerClient): Promise<void> {
-    let open!: () => void;
-    this.#catchUpGate = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    this.#catchUpPaging = true;
+    this.options.registry.setCatchingUp(this.workerId, true);
     this.#republished = new Set();
     try {
       await this.#catchUp(client);
       this.#releaseHeld();
     } finally {
-      this.#catchUpPaging = false;
-      this.#catchUpGate = undefined;
-      open();
+      // why: a link a reconnect replaced must not end the catch-up of the link that replaced it.
+      if (!this.#superseded()) this.options.registry.setCatchingUp(this.workerId, false);
     }
   }
 
@@ -350,7 +341,6 @@ export class WorkerLink {
     const cursor = await this.options.relayCursors?.read(this.workerId);
     if (cursor === undefined) return;
     const { caughtUp, gap } = await this.#pageBack(client, cursor);
-    this.#catchUpPaging = false;
     if (this.#superseded()) return;
     if (this.#holdOverflowed) return this.#stopForOverflow();
     for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
@@ -443,8 +433,8 @@ export class WorkerLink {
    * queued follow-up waits for that follow-up, not for the one already in flight. Never rejects.
    */
   async refresh(options: RefreshOptions = {}): Promise<void> {
-    const client = await this.#clientAfterCatchUp();
-    if (client === undefined) return;
+    const client = this.#client;
+    if (client === undefined || this.#closed) return;
     if (this.#incompatible) return this.#queryUpdate(client);
     if (this.#refreshing) {
       this.#queuedRefresh = queueRefresh(this.#queuedRefresh, options);
@@ -476,13 +466,6 @@ export class WorkerLink {
         else void this.refresh(queued.options).then(queued.resolve);
       }
     }
-  }
-
-  /** why: a refresh asked while a catch-up pages reads nothing; one asked while it republishes waits for it. Answers the client to read, `undefined` for none. */
-  async #clientAfterCatchUp(): Promise<GatewayWorkerClient | undefined> {
-    if (this.#catchUpPaging) return undefined;
-    await this.#catchUpGate;
-    return this.#closed ? undefined : this.#client;
   }
 
   #countTimeout(error: unknown): void {
