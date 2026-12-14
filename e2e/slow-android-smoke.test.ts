@@ -335,7 +335,12 @@ describe.skipIf(ANDROID_SDK === undefined)(
       async () => {
         const env = await withDaemon({
           driver: "real",
-          configOverrides: { idle: { shutdownAfterMs: 300 }, warmPool: { learn: false } },
+          // why: B14: `gpu` stays unset and `headless` is true; a window makes `auto` draw on the host too, so only the trial's answer is proved.
+          configOverrides: {
+            android: { emulator: { headless: true } },
+            idle: { shutdownAfterMs: 300 },
+            warmPool: { learn: false },
+          },
         });
         try {
           const root = join(env.home, "devices", "android");
@@ -382,7 +387,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "a copy boots from the seed's snapshot",
             ).toBe(true);
           }
-          // why: B14: with `android.emulator.gpu` unset the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
+          // why: B14: with `android.emulator.gpu` unset and `headless` true the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
           if (process.platform === "darwin") {
             for (const grant of [first, second]) {
               const log = await readFile(
