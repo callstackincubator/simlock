@@ -77,4 +77,48 @@ describe("driverScriptControl", () => {
     expect(await driver.inspectPhysical("PHONE-A"), "after the rewrite").toEqual(locked);
     expect(await control.get()).toEqual({ ios: { physicalDevices: [LOCKED, SECOND] } });
   });
+
+  it("shows a daemon that inspects a phone while a reclaim records the removed apps the phone's scripted refusal, not not-connected", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "simlock-driver-script-"));
+    directories.push(dir);
+    const path = join(dir, "fake-driver-script.json");
+    const control = driverScriptControl(path);
+    const driver = new OutOfProcessFakeDriver({
+      clock: { cancel: () => undefined, now: () => 0, setTimer: () => undefined },
+      logPath: undefined,
+      platform: "ios",
+      scriptPath: path,
+    });
+    const withApps: ScriptedPhysicalDevice = {
+      ...LOCKED,
+      installedApps: ["kept.app", "stray.app"],
+    };
+    const locked = {
+      enrollable: false,
+      message: "scripted locked for PHONE-A",
+      reason: "locked",
+    };
+    await control.set({ ios: { physicalDevices: [withApps] } });
+
+    const during: unknown[] = [];
+    pause.betweenTruncateAndWrite = async () => {
+      during.push(await driver.inspectPhysical("PHONE-A"));
+    };
+    await driver.reclaim(
+      {
+        address: "PHONE-A",
+        deviceId: "PHONE-A",
+        driverData: {},
+        enrolledApps: ["kept.app"],
+        physical: true,
+      },
+      { clean: "standard" },
+    );
+    pause.betweenTruncateAndWrite = undefined;
+
+    expect(during, "read while the script is rewritten").toEqual([locked]);
+    expect(await control.get()).toEqual({
+      ios: { physicalDevices: [{ ...withApps, installedApps: ["kept.app"] }] },
+    });
+  });
 });
