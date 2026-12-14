@@ -185,11 +185,11 @@ class AndroidPlatformDriver implements Driver {
     return this.#backendOf(request.backend).resolveSpec(request);
   }
 
-  /** why: I12: a `redroid-<API level>` id is the Redroid backend's, and refused as unknown while that backend does not run; every other id is an SDK system image, the phone part's. */
+  /** why: I12: a `redroid-<API level>` id is the Redroid backend's, and refused as unknown, with the same ids, while that backend does not run; every other id is an SDK system image, the phone part's. */
   #componentsOf(component: string): BackendComponents | Driver {
     if (!isRedroidComponent(component)) return this.#phones;
     const components = this.#runningBackend("redroid")?.components;
-    if (components === undefined) throw unknownRedroidComponent(component, []);
+    if (components === undefined) throw unknownRedroidComponent(component);
     return components;
   }
 
@@ -213,10 +213,9 @@ class AndroidPlatformDriver implements Driver {
     try {
       return [...phones, ...(await redroid.listComponents())];
     } catch (error: unknown) {
-      // why: an engine that stops during the listing leaves its images unlisted, and the SDK components still listed; the backend is down from this call on.
-      if (!(error instanceof BackendRejectedError)) throw error;
-      this.#supervisor?.markDown("redroid", error);
-      return phones;
+      // why: unreadable is not gone: a listing that omitted the images of an engine that stopped would show them as uninstalled, so this one fails; the backend is down from this call on, and the next listing is without it.
+      if (error instanceof BackendRejectedError) this.#supervisor?.markDown("redroid", error);
+      throw error;
     }
   }
 

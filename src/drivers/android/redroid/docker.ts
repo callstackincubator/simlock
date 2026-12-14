@@ -1,4 +1,4 @@
-import { BackendRejectedError } from "../../../driver-api/index.js";
+import { BackendRejectedError, DriverCrashError } from "../../../driver-api/index.js";
 import {
   ProcessSpawnError,
   type ProcessResult,
@@ -8,6 +8,9 @@ import {
 /** why: B36: what the docker CLI prints when the engine behind its socket, host or context does not answer: Docker 28 ("Cannot connect to the Docker daemon at ..."), Docker 29 ("failed to connect to the docker API at ...", for a unix socket or tcp) and the Windows pipe. */
 const ENGINE_DOWN =
   /Cannot connect to the Docker daemon|failed to connect to the docker API|error during connect|daemon running\?/i;
+
+/** why: `docker image inspect` of an image the engine does not hold exits 1 and says so, in Docker 28 and 29. */
+const NO_SUCH_IMAGE = /No such image/i;
 
 /** why: I7: each docker verb waits as long as its table row says; `image` (the install check) takes a read's bound. */
 type DockerVerb = "create" | "image" | "info" | "inspect" | "ps" | "rm" | "run" | "start" | "stop";
@@ -89,10 +92,16 @@ export class Docker {
       "--format",
       CONTAINER_LIST_FORMAT,
     ]);
+    // why: safety rule 8: a failed `ps` lists no port as held, so it must not read as an engine with no containers.
+    if (result.code !== 0) {
+      throw new DriverCrashError(
+        `docker ps failed: ${result.stderr.trim() || "it did not finish"}`,
+      );
+    }
     return parseContainerRows(result.stdout);
   }
 
-  /** why: I7: an image is installed when `docker image inspect` finds it, and absent when it exits 1. */
+  /** why: I7: an image is installed when `docker image inspect` finds it, and absent when it exits 1 saying "No such image"; any other answer throws. */
   async hasImage(image: string): Promise<boolean> {
     return (await this.imageInfo(image)) !== undefined;
   }
@@ -102,7 +111,13 @@ export class Docker {
     image: string,
   ): Promise<{ readonly id: string; readonly sizeBytes: number } | undefined> {
     const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
-    if (result.code !== 0) return undefined;
+    if (result.code === 1 && NO_SUCH_IMAGE.test(result.stderr)) return undefined;
+    // why: safety rule 8: an inspect that failed or timed out says nothing of the image, so it is no proof the engine holds none.
+    if (result.code !== 0) {
+      throw new DriverCrashError(
+        `docker image inspect ${image} failed: ${result.stderr.trim() || "it did not finish"}`,
+      );
+    }
     const [id = "", size = ""] = result.stdout.trim().split(" ");
     return { id, sizeBytes: Number(size) };
   }

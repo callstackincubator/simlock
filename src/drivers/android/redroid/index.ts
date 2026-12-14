@@ -22,7 +22,7 @@ import type { AndroidBackend } from "../backend.js";
 import type { RedroidDriverData } from "./device-data.js";
 import { createRedroidComponents } from "./components.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from "./docker.js";
-import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 export { REDROID_IMAGE_TAGS };
 export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
@@ -237,13 +237,16 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
   async function provision(spec: VirtualSpec): Promise<VirtualDriverDevice> {
     const deviceId = options.idGenerator.generate();
     const container = `simlock-${options.instanceId.slice(0, 8)}-${deviceId}`;
-    const image = `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[spec.osVersion] ?? ""}`;
+    const image = `${REDROID_REPOSITORY}:${redroidImageTag(spec.osVersion) ?? ""}`;
     const screen = screenOf(spec.model);
     const { cpus, memoryMiB } = options.limits ?? {};
     const { created, port } = await inPortTurn(async () => {
       const taken = await freePort();
       const result = await docker.run([
         "create",
+        // why: safety rule 4: an image removed since the lease was resolved is never pulled by this create, which has no consent to download.
+        "--pull",
+        "never",
         "--name",
         container,
         "--privileged",
@@ -266,6 +269,9 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       ]);
       return { created: result, port: taken };
     });
+    if (created.code !== 0 && /No such image/i.test(created.stderr)) {
+      throw missingRedroidImage(spec.osVersion);
+    }
     if (created.code !== 0) {
       throw new Error(`docker create ${container} failed: ${created.stderr.trim().split("\n")[0]}`);
     }

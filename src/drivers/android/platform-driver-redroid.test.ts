@@ -287,13 +287,8 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
   const HELD = `sha256:0a61 ${String(SIZE)}`;
   const serves = { backend: "redroid", osVersion: "34" };
 
-  function driverOver(
-    runner: ScriptedProcessRunner,
-    redroidRuns = true,
-    phoneVersions: readonly string[] = [],
-  ) {
-    const clock = new FakeClock();
-    const backend = createRedroidBackend({
+  function redroidOver(runner: ScriptedProcessRunner, clock: FakeClock) {
+    return createRedroidBackend({
       adb: "/sdk/adb",
       adbServerPort: 5038,
       baseEnv: {},
@@ -305,20 +300,23 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
       processRunner: runner,
       tcpProbe: new FakeTcpProbe(),
     });
+  }
+  function driverOver(
+    runner: ScriptedProcessRunner,
+    redroidRuns = true,
+    phoneVersions: readonly string[] = [],
+  ) {
+    const clock = new FakeClock();
     return createAndroidPlatformDriver({
-      backends: redroidRuns ? [{ backend, id: "redroid" }] : [],
-      phones: new FakeDriver({
-        availableOsVersions: phoneVersions,
-        clock,
-        platform: "android",
-      }),
+      backends: redroidRuns ? [{ backend: redroidOver(runner, clock), id: "redroid" }] : [],
+      phones: new FakeDriver({ availableOsVersions: phoneVersions, clock, platform: "android" }),
     });
   }
   const unknown =
     "Unknown component redroid-99; known: redroid-31, redroid-33, redroid-34, redroid-35";
   const options = () => ({ onProgress: () => undefined, signal: new AbortController().signal });
 
-  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, lists the SDK components still when the engine stops during the listing, leaves an SDK component to the phone part and refuses to remove an image the engine will not, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
+  it("installs by pulling the image and reading its id, finds an installed one without a pull, lists redroid-34 with its size, removes only the image whose id was recorded, fails a listing the engine stops during and lists the SDK components alone after it, reads a failed inspect as no answer of the image's, leaves an SDK component to the phone part and refuses to remove an image the engine will not, and refuses redroid-99 and a worker that does not run Redroid as unknown", async () => {
     const runner = new ScriptedProcessRunner([
       inspectOf(undefined),
       inspectOf(undefined),
@@ -365,11 +363,19 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
     await expect(driver.findComponent("redroid-99")).rejects.toThrow(unknown);
     await expect(driver.installComponent("redroid-99", options())).rejects.toThrow(unknown);
     await expect(stopped.installComponent("redroid-34", options())).rejects.toThrow(
-      "Unknown component redroid-34",
+      unknown.replace("redroid-99", "redroid-34"),
+    );
+    await expect(stopped.findComponent("redroid-constructor")).rejects.toThrow(
+      unknown.replace("redroid-99", "redroid-constructor"),
+    );
+    await expect(driver.installComponent("redroid-constructor", options())).rejects.toThrow(
+      unknown.replace("redroid-99", "redroid-constructor"),
     );
     await expect(stopped.listComponents()).resolves.toEqual([]);
 
-    const dying = driverOver(
+    const said: BackendRejection["payload"][] = [];
+    const dyingClock = new FakeClock();
+    const dyingBackend = redroidOver(
       new ScriptedProcessRunner([
         {
           match: {
@@ -383,12 +389,45 @@ describe("an operator installs, lists and removes redroid-34 through the platfor
           },
         },
       ]),
-      true,
-      ["33"],
+      dyingClock,
     );
+    const supervisor = new BackendSupervisor({
+      clock: dyingClock,
+      onRejected: (payload) => said.push(payload),
+      starters: [{ id: "redroid", imageTags: false, start: async () => dyingBackend }],
+    });
+    await supervisor.start();
+    const dying = createAndroidPlatformDriver({
+      backends: [],
+      phones: new FakeDriver({
+        availableOsVersions: ["33"],
+        clock: dyingClock,
+        platform: "android",
+      }),
+      supervisor,
+    });
+    await expect(dying.listComponents()).rejects.toThrow(BackendRejectedError);
+    expect(said).toEqual([
+      expect.objectContaining({ backend: "redroid", reason: "engine-unreachable" }),
+    ]);
     await expect(dying.listComponents()).resolves.toEqual([
       expect.objectContaining({ version: "33" }),
     ]);
+    supervisor.stop();
+
+    const unreadable = new ScriptedProcessRunner([
+      {
+        match: {
+          command: "docker",
+          args: ["image", "inspect", IMAGE_34, "--format", INSPECT_FORMAT],
+        },
+        result: { code: 1, stderr: "permission denied\n", stdout: "" },
+      },
+    ]);
+    await expect(driverOver(unreadable).installComponent("redroid-34", options())).rejects.toThrow(
+      `docker image inspect ${IMAGE_34} failed: permission denied`,
+    );
+    expect(unreadable.calls.map((call) => call.args[0])).toEqual(["image"]);
 
     const sdk = driverOver(new ScriptedProcessRunner([]), true, ["33"]);
     expect(sdk.componentFootprint("33")).toMatchObject({ bytes: 0 });

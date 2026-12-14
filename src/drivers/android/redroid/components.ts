@@ -11,7 +11,7 @@ import type { ProcessRunner } from "../../../ports/process/index.js";
 import { runInstallerProcess } from "../../installer-process.js";
 import type { BackendComponents } from "../backend.js";
 import type { Docker } from "./docker.js";
-import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 const COMPONENT_PREFIX = "redroid-";
 
@@ -22,7 +22,7 @@ export function isRedroidComponent(component: string): boolean {
 
 /** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
 export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
-  const known = level !== undefined && REDROID_IMAGE_TAGS[level] !== undefined;
+  const known = level !== undefined && redroidImageTag(level) !== undefined;
   return new RuntimeMissingError(
     "android",
     level ?? "",
@@ -30,25 +30,19 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
   );
 }
 
-/** why: I12: the refusal for an id no worker serves, naming the ids it does (`known: none` when the engine is not running, so nothing is served). */
-export function unknownRedroidComponent(
-  component: string,
-  known: readonly string[] = Object.keys(REDROID_IMAGE_TAGS).map(
-    (level) => COMPONENT_PREFIX + level,
-  ),
-): BadDeviceRequestError {
-  return new BadDeviceRequestError(
-    `Unknown component ${component}; known: ${known.length === 0 ? "none" : known.join(", ")}`,
-  );
+/** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
+export function unknownRedroidComponent(component: string): BadDeviceRequestError {
+  const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => COMPONENT_PREFIX + level);
+  return new BadDeviceRequestError(`Unknown component ${component}; known: ${known.join(", ")}`);
 }
 
 function imageOf(level: string): string {
-  return `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[level]}`;
+  return `${REDROID_REPOSITORY}:${redroidImageTag(level) ?? ""}`;
 }
 
 function levelOf(component: string): string {
   const level = component.slice(COMPONENT_PREFIX.length);
-  if (!isRedroidComponent(component) || REDROID_IMAGE_TAGS[level] === undefined) {
+  if (!isRedroidComponent(component) || redroidImageTag(level) === undefined) {
     throw unknownRedroidComponent(component);
   }
   return level;

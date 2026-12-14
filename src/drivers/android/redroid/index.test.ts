@@ -52,7 +52,7 @@ const IMAGE = "redroid/redroid:14.0.0_64only-240527";
 const SERIAL = "127.0.0.1:5700";
 const INSPECT_FORMAT = "{{.State.Status}} {{.State.ExitCode}} {{.Image}}";
 const PACKAGE = "package:/system/framework/framework-res.apk";
-const CREATE_ARGS = [/^create$/, ...Array<RegExp>(17).fill(/.*/)];
+const CREATE_ARGS = [/^create$/, ...Array<RegExp>(19).fill(/.*/)];
 /** why: provision reads the image's id back from the container it created, the answer `docker inspect` gives it. */
 const inspectCreated: ScriptedProcessExpectation = {
   match: { command: "docker", args: ["inspect", "--format", INSPECT_FORMAT, CONTAINER] },
@@ -120,6 +120,8 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
     expect(ready.address).toBe(SERIAL);
     expect(runner.calls.map((call) => call.args)).toContainEqual([
       "create",
+      "--pull",
+      "never",
       "--name",
       CONTAINER,
       "--privileged",
@@ -202,6 +204,24 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
       `docker create ${CONTAINER} failed: Conflict. The container name "/${CONTAINER}" is already in use`,
     );
     expect(runner.calls.filter((call) => call.startsWith("docker start"))).toEqual([]);
+
+    const removed = new AnsweringRunner((call) =>
+      call.startsWith("docker create")
+        ? { code: 1, stderr: `Error response from daemon: No such image: ${IMAGE}` }
+        : {},
+    );
+    await expect(backendOver(removed).provision(spec)).rejects.toMatchObject({
+      component: "redroid-34",
+      name: "RuntimeMissingError",
+    });
+
+    const unlisted = new AnsweringRunner((call) =>
+      call.startsWith("docker ps") ? { code: 1, stderr: "permission denied" } : {},
+    );
+    await expect(backendOver(unlisted).provision(spec)).rejects.toThrow(
+      "docker ps failed: permission denied",
+    );
+    expect(unlisted.calls.filter((call) => call.startsWith("docker create"))).toEqual([]);
   };
 
   const connectingDevice: VirtualDriverDevice = {
@@ -725,12 +745,17 @@ describe("Redroid's resolveSpec with an image tag refuses one the request names,
       ).rejects.toMatchObject({ model, name: "UnknownModelError", platform: "android" });
     }
 
-    const installedFrom34 = new ScriptedProcessRunner([
-      inspect("12.0.0_64only-240527", false),
-      inspect("13.0.0_64only-240527", false),
-      inspect("14.0.0_64only-240527", true),
-      inspect("15.0.0_64only-250627", true),
-    ]);
+    const installed = (): ScriptedProcessRunner =>
+      new ScriptedProcessRunner([
+        inspect("12.0.0_64only-240527", false),
+        inspect("13.0.0_64only-240527", false),
+        inspect("14.0.0_64only-240527", true),
+        inspect("15.0.0_64only-250627", true),
+      ]);
+    await expect(
+      backendOver(installed()).resolveSpec({ ...request, osVersion: "constructor" }),
+    ).rejects.toMatchObject({ component: undefined, name: "RuntimeMissingError" });
+    const installedFrom34 = installed();
     await expect(backendOver(installedFrom34).resolveSpec(request)).resolves.toEqual({
       backend: "redroid",
       model: "Pixel 8",
