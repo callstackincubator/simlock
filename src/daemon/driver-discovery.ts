@@ -1,3 +1,4 @@
+import type { BackendStartSink } from "./backend-start-sink.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -111,6 +112,8 @@ export interface DriverDiscoveryContext {
   readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
   /** why: how each backend id starts; production lists only `avd`, and a test names a backend of its own. */
   readonly androidBackendFactories?: readonly AndroidBackendFactory[];
+  /** why: ADR 0102 §4: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
+  readonly backendStartSink?: BackendStartSink;
 }
 
 export interface DriverDiscovery {

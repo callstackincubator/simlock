@@ -26,6 +26,8 @@ import {
   emitSlimDiagnostic,
   type DriverDiscoveryContext,
 } from "./driver-discovery.js";
+import { advanceUntil } from "../test-support/advance-until.js";
+import { createBackendStartSink } from "./backend-start-sink.js";
 import { SIMLOCK_HOME, start, stopDaemons, writeModule } from "./test-main.js";
 
 afterEach(stopDaemons);
@@ -900,6 +902,61 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     return filesystem;
   }
 
+  it("tells the daemon once, through the bus and the sink, that a listed backend which could not start has started, and nothing more at its next check", async () => {
+    const clock = new FakeClock();
+    const eventBus = new EventBus(clock);
+    const started: unknown[] = [];
+    eventBus.subscribe("driver.backend-started", (envelope) => started.push(envelope.payload));
+    const sink = createBackendStartSink();
+    const resumed: string[] = [];
+    const down = new BackendRejectedError("engine-unreachable", "the engine does not answer");
+    const late = fakeBackendFactory("late");
+    let engineAnswers = false;
+    const filesystem = await androidSdk();
+    await filesystem.mkdirp(SIMLOCK_HOME);
+    await filesystem.writeFileAtomic(
+      join(SIMLOCK_HOME, "adb-server.json"),
+      JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+    );
+    const { backendRejections, drivers } = await discoverAndroid(
+      filesystem,
+      new FakeTcpProbe([5038]),
+      [4242],
+      {
+        androidBackendFactories: [
+          {
+            ...late,
+            start: async (phones) => {
+              if (!engineAnswers) throw down;
+              return late.start(phones);
+            },
+          },
+        ],
+        androidVirtualDevices: ["late"],
+        backendStartSink: sink,
+        clock,
+        eventBus,
+      },
+    );
+    const driver = drivers.find((candidate) => candidate.platform === "android");
+
+    expect(backendRejections.map(({ payload }) => payload.backend)).toEqual(["late"]);
+    expect(backendsOf(driver)).toEqual([]);
+
+    engineAnswers = true;
+    await advanceUntil(clock, () => started.length > 0, { stepMs: 30_000, withinMs: 30_000 });
+    sink.bind((platform, backend) => resumed.push(`${platform}:${backend}`));
+
+    expect(started).toEqual([{ backend: "late", platform: "android" }]);
+    expect(resumed).toEqual(["android:late"]);
+    expect(backendsOf(driver)).toEqual(["late"]);
+
+    clock.advance(30_000);
+    await vi.dynamicImportSettled();
+    expect(started).toHaveLength(1);
+    expect(resumed).toHaveLength(1);
+  });
+
   async function discoverAndroid(
     filesystem: MemoryFilesystem,
     tcpProbe: FakeTcpProbe,
@@ -910,6 +967,8 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         | "androidVirtualDevices"
         | "recordedBackends"
         | "androidBackendFactories"
+        | "backendStartSink"
+        | "eventBus"
         | "androidConfig"
         | "clock"
         | "androidDefaultImageTag"
