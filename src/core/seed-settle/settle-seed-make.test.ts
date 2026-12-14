@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { AVD_BACKEND, type VirtualSpec } from "../../driver-api/index.js";
-import { flush, iphoneSpec, quick, seedEvents, settlerRig, minute } from "./test-rig.js";
+import {
+  deferred,
+  flush,
+  iphoneSpec,
+  minute,
+  quick,
+  seedEvents,
+  settlerRig,
+  type SettlerRig,
+} from "./test-rig.js";
 
 const androidSpec: VirtualSpec = {
   backend: AVD_BACKEND,
@@ -63,6 +72,74 @@ describe("seed settler: a lease that needs a new device", () => {
       expect(ended, `${row.name}: the end`).toMatchObject(
         row.aborted ? [{ payload: { outcome: "aborted", reason: "seed-make" } }] : [],
       );
+    }
+  });
+
+  it("leaves a settle an operator asked for or waits for running", async () => {
+    const ask = (rig: SettlerRig, spec = iphoneSpec) =>
+      void rig.settler.settle(spec, { onProgress: () => undefined }).catch(() => undefined);
+    const cases: readonly {
+      readonly name: string;
+      readonly stops: boolean;
+      readonly operatorRuns?: boolean;
+      /** why: the row asks the settler itself, mid-answer. */
+      readonly asksItself?: boolean;
+      readonly act: (rig: SettlerRig) => Promise<void> | void;
+    }[] = [
+      { name: "no operator's call: stopped", stops: true, act: () => undefined },
+      {
+        name: "an operator's settle",
+        operatorRuns: true,
+        stops: false,
+        act: () => undefined,
+      },
+      { name: "a call for the same seed joined it", stops: false, act: (rig) => ask(rig) },
+      {
+        name: "a call for another kind waits behind it",
+        stops: false,
+        act: (rig) => ask(rig, { ...iphoneSpec, model: "iPhone 16" }),
+      },
+      {
+        name: "the call arrives while the driver answers",
+        asksItself: true,
+        stops: false,
+        act: async (rig) => {
+          const answer = deferred<boolean>();
+          rig.ios.needsSeedMake = () => answer.promise;
+          rig.settler.leaseNeedsDevice(androidSpec);
+          await flush();
+          ask(rig);
+          await flush();
+          answer.resolve(true);
+        },
+      },
+      {
+        name: "the call arrived first and its listing has not ended",
+        stops: false,
+        act: async (rig) => {
+          const listing = deferred<ReturnType<typeof quick>[]>();
+          rig.ios.listSources = () => listing.promise;
+          ask(rig);
+          await flush();
+        },
+      },
+    ];
+    for (const row of cases) {
+      const rig = await settlerRig();
+      rig.ios.needsSeedMake = async () => true;
+      rig.android.needsSeedMake = async () => true;
+      rig.ios.sources = [quick("seed", 3)];
+      rig.ios.ensureSeed = async () => ({ leases: 3, settled: false, sourceId: "seed" });
+      rig.ios.settleSeed = (_id, signal) => abortable(signal);
+      await rig.started();
+      if (row.operatorRuns === true) ask(rig);
+      else await rig.advance(5 * minute);
+      await flush();
+      expect(rig.ios.settles[0]?.signal.aborted, `${row.name}: running`).toBe(false);
+      await row.act(rig);
+      if (row.asksItself !== true) rig.settler.leaseNeedsDevice(androidSpec);
+      await flush();
+      expect(rig.ios.settles[0]?.signal.aborted, row.name).toBe(row.stops);
     }
   });
 });
