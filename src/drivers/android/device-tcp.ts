@@ -197,8 +197,12 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
   };
   // why: a leased emulator or a phone whose rules the sweep could not list; its rules may be live, so `reverse` lists them again before it picks a port (#2360).
   const unlisted = new Map<string, VirtualDriverDevice | PhysicalDriverDevice>();
+  // why: an emulator's release while its listing is in flight must outlast the listing: the device is gone, so what the listing read is not held and a failed one is not remembered.
+  const releases = new Map<string, number>();
   const holdRules = async (device: VirtualDriverDevice | PhysicalDriverDevice): Promise<void> => {
+    const before = releases.get(device.deviceId) ?? 0;
     const rules = await tunnelRules(options.runAdb, options.warn, device);
+    if ((releases.get(device.deviceId) ?? 0) !== before) return;
     if (rules === undefined) unlisted.set(device.deviceId, device);
     else unlisted.delete(device.deviceId);
     for (const { port } of rules ?? []) keep(device.deviceId, { port });
@@ -271,7 +275,10 @@ export function createAndroidDeviceTcp(options: AndroidDeviceTcpOptions): Androi
       }
     },
     async release(device): Promise<void> {
-      if (!device.physical) unlisted.delete(device.deviceId);
+      if (!device.physical) {
+        unlisted.delete(device.deviceId);
+        releases.set(device.deviceId, (releases.get(device.deviceId) ?? 0) + 1);
+      }
       const mine = held.get(device.deviceId);
       if (mine === undefined) return;
       // why: Simlock removes no rule it did not set on a phone, so a port a rule there still points to stays reserved; a phone whose rules cannot be read keeps all its ports.

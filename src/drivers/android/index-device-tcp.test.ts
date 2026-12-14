@@ -44,7 +44,7 @@ class HangingTcpStreamConnector extends FakeTcpStreamConnector {
   }
 }
 
-// why: stands in for adb at a restart: the first `reverse --list` fails as the test says and every later one shows the rules; it answers by command, not by order, so it does not say when a fix reads again.
+// why: stands in for adb at a restart: the first `reverse --list` fails as the test says and every later one shows the rules, unless `everyListFails` makes every one fail or `secondList` answers the second as the test says; it answers by command, not by order, so it does not say when a fix reads again.
 class FirstListFailsRunner extends EmulatorExitingRunner {
   lists = 0;
 
@@ -52,6 +52,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
     private readonly firstList: () => Promise<ProcessResult>,
     private readonly rules: string,
     private readonly everyListFails = false,
+    private readonly secondList?: () => Promise<ProcessResult>,
   ) {
     super([]);
   }
@@ -65,6 +66,7 @@ class FirstListFailsRunner extends EmulatorExitingRunner {
     }
     if (line.endsWith("reverse --list")) {
       this.lists += 1;
+      if (this.lists === 2 && this.secondList !== undefined) return this.secondList();
       return this.lists === 1 || this.everyListFails ? this.firstList() : answer(this.rules);
     }
     if (line.includes("reverse --no-rebind")) return answer("");
@@ -511,6 +513,7 @@ describe("AndroidDriver deviceTcp", () => {
 
   it.each([
     {
+      device: emulator,
       everyListFails: false,
       name: "an emulator destroyed after the sweep could not list its rules is not listed again",
       release: true,
@@ -518,6 +521,15 @@ describe("AndroidDriver deviceTcp", () => {
       warnsOnReverse: false,
     },
     {
+      device: PHYSICAL_DEVICE,
+      everyListFails: false,
+      name: "a phone reclaimed after the sweep could not list its rules is still listed again",
+      release: true,
+      ports: [47_001, 47_002],
+      warnsOnReverse: false,
+    },
+    {
+      device: emulator,
       everyListFails: true,
       name: "a device whose second listing fails too still gets its ports handed out, with a warning",
       release: false,
@@ -526,7 +538,7 @@ describe("AndroidDriver deviceTcp", () => {
     },
   ])(
     "after a failed sweep listing under a lease, $name (#2360)",
-    async ({ everyListFails, ports, release, warnsOnReverse }) => {
+    async ({ device, everyListFails, ports, release, warnsOnReverse }) => {
       const probe = new FakeTcpProbe([5038, 5037]);
       probe.replyWith("OKAY00040029");
       const runner = new FirstListFailsRunner(
@@ -553,8 +565,8 @@ describe("AndroidDriver deviceTcp", () => {
       } as const;
       const warnings = () => sink.records.filter(({ level }) => level === "warn").length;
 
-      await driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
-      if (release) await driver.deviceTcp?.release(emulator);
+      await driver.deviceTcp?.sweep([{ device, leased: true }]);
+      if (release) await driver.deviceTcp?.release(device);
       const warnedBefore = warnings();
       const first = await driver.deviceTcp?.reverse(other, 5173, signal());
       const second = await driver.deviceTcp?.reverse(other, 3000, signal());
@@ -563,6 +575,44 @@ describe("AndroidDriver deviceTcp", () => {
       expect(warnings() > warnedBefore).toBe(warnsOnReverse);
     },
   );
+
+  it("an emulator destroyed while its listing is in flight keeps no port the listing read (#2360)", async () => {
+    const probe = new FakeTcpProbe([5038, 5037]);
+    probe.replyWith("OKAY00040029");
+    let answerSecond: (result: ProcessResult) => void = () => undefined;
+    const runner = new FirstListFailsRunner(
+      () => Promise.resolve({ code: 1, stderr: "error: device offline", stdout: "" }),
+      "",
+      false,
+      () => new Promise<ProcessResult>((resolve) => (answerSecond = resolve)),
+    );
+    const driver = await createDriver(await androidFilesystem(), runner, {
+      tcpListener: new FakeTcpListenerFactory(),
+      tcpProbe: probe,
+    });
+    const other = {
+      address: "emulator-5588",
+      deviceId: "simlock_two",
+      driverData: {
+        ...emulator.driverData,
+        avdName: "simlock_two",
+        port: 5588,
+        serial: "emulator-5588",
+      },
+      physical: false,
+    } as const;
+
+    await driver.deviceTcp?.sweep([{ device: emulator, leased: true }]);
+    const reversing = driver.deviceTcp?.reverse(other, 5173, signal());
+    await vi.waitFor(() => expect(runner.lists).toBe(2));
+    await driver.deviceTcp?.release(emulator);
+    answerSecond({ code: 0, stderr: "", stdout: "host-19 tcp:5173 tcp:47000\n" });
+    const next = await reversing;
+    await driver.deviceTcp?.reverse(other, 3000, signal());
+
+    expect(next?.hostPort).toBe(47_000);
+    expect(runner.lists).toBe(2);
+  });
 });
 
 describe("AndroidDriver tunnels of a destroyed device", () => {
