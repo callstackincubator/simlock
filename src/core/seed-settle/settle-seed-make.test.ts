@@ -106,7 +106,7 @@ describe("seed settler: a lease that needs a new device", () => {
         act: async (rig) => {
           const answer = deferred<boolean>();
           rig.ios.needsSeedMake = () => answer.promise;
-          rig.settler.leaseNeedsDevice(androidSpec);
+          rig.settler.leaseNeedsDevice(iphoneSpec);
           await flush();
           ask(rig);
           await flush();

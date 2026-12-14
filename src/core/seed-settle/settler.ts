@@ -79,6 +79,8 @@ interface Target {
 interface Running {
   readonly platform: Platform;
   readonly controller: AbortController;
+  /** why: an operator's settle is never stopped for a seed make (ADR 0123 §2). */
+  readonly operator: boolean;
   abortReason?: AbortReason;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
@@ -110,6 +112,8 @@ class SeedSettlerImpl implements SeedSettler {
   readonly #bootedAt = new Map<string, number>();
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
+  /** why: an operator's call whose listing has not ended is in no line yet, and still keeps a background settle running (ADR 0123 §2). */
+  #admitting = 0;
   readonly #failedUntil = new Map<string, number>();
   /** why: ADR 0119: the seeds the last listing found (the early drivers' only while the worker was not quiet); between listings the settler decides on them. */
   #kept: readonly (SettleCandidate & { readonly target: Target })[] = [];
@@ -182,12 +186,26 @@ class SeedSettlerImpl implements SeedSettler {
   }
 
   leaseNeedsDevice(spec: VirtualSpec): void {
-    if (this.#running === undefined || spec.baseline !== undefined) return;
+    const running = this.#running;
+    if (!this.#stoppable(running) || spec.baseline !== undefined) return;
     const driver = this.#driverOf(spec.platform);
     if (driver?.needsSeedMake === undefined) return;
     void driver.needsSeedMake(spec).then((makes) => {
-      if (makes) this.#abort("seed-make");
+      if (makes && this.#running === running && this.#stoppable(running)) {
+        this.#abort("seed-make");
+      }
     });
+  }
+
+  /** why: ADR 0123 §2: a background settle with no operator's call in line or being admitted; it is read again after the driver answers. */
+  #stoppable(running: Running | undefined): running is Running {
+    return (
+      running !== undefined &&
+      !running.operator &&
+      running.abortReason === undefined &&
+      this.#operators.length === 0 &&
+      this.#admitting === 0
+    );
   }
 
   settle(
@@ -222,16 +240,21 @@ class SeedSettlerImpl implements SeedSettler {
         spec,
         specKey: [spec.platform, spec.model, spec.osVersion, spec.imageTag ?? ""].join("|"),
       };
-      this.#admit(entry).catch((error: unknown) => {
-        reject(
-          new SeedSettleFailedError(
-            spec.platform,
-            spec.model,
-            "failed",
-            `seed ${spec.model} could not be settled: ${errorMessage(error)}`,
-          ),
-        );
-      });
+      this.#admitting += 1;
+      this.#admit(entry)
+        .catch((error: unknown) => {
+          reject(
+            new SeedSettleFailedError(
+              spec.platform,
+              spec.model,
+              "failed",
+              `seed ${spec.model} could not be settled: ${errorMessage(error)}`,
+            ),
+          );
+        })
+        .finally(() => {
+          this.#admitting -= 1;
+        });
     });
   }
 
@@ -596,6 +619,7 @@ class SeedSettlerImpl implements SeedSettler {
     }
     const running: Running = {
       platform: target.platform,
+      operator: target.operator !== undefined,
       controller: new AbortController(),
       done: Promise.resolve(),
     };
