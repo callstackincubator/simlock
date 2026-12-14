@@ -321,14 +321,21 @@ export class WorkerLink {
     if (cursor === undefined) return new Set();
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
+    let failure: unknown;
     for (;;) {
-      const page = await this.#withTimeout(
-        client.replayEvents({
-          limit: CATCH_UP_PAGE_LIMIT,
-          ...(beforeId === undefined ? {} : { beforeId }),
-        }),
-        "events.replay",
-      );
+      let page: readonly RelayedEnvelope[];
+      try {
+        page = await this.#withTimeout(
+          client.replayEvents({
+            limit: CATCH_UP_PAGE_LIMIT,
+            ...(beforeId === undefined ? {} : { beforeId }),
+          }),
+          "events.replay",
+        );
+      } catch (error: unknown) {
+        failure = error;
+        break;
+      }
       // why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it.
       const idAt = page.findIndex((envelope) => envelope.id === cursor.id);
       const reached = idAt >= 0 || page.some((envelope) => envelope.timestamp < cursor.timestamp);
@@ -341,6 +348,16 @@ export class WorkerLink {
     }
     const caughtUp = missed.flat();
     for (const envelope of caughtUp) this.#relay(envelope);
+    if (failure !== undefined)
+      this.#logger.warn(
+        "Could not catch up every event a worker emitted while away; earlier ones are lost",
+        {
+          workerId: this.workerId,
+          reason: "failed",
+          caughtUp: caughtUp.length,
+          message: errorMessage(failure),
+        },
+      );
     return new Set(caughtUp.map((envelope) => envelope.id));
   }
 
