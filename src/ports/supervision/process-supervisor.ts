@@ -37,7 +37,11 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     this.#options = options;
   }
 
-  async commandLine(pid: number): Promise<string | undefined> {
+  commandLine(pid: number): Promise<string | undefined> {
+    return this.#readCommandLine(pid, Infinity);
+  }
+
+  async #readCommandLine(pid: number, cap: number): Promise<string | undefined> {
     if (!isAddressablePid(pid)) {
       return undefined;
     }
@@ -47,10 +51,10 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
     try {
       result = windows
         ? await this.#options.processRunner.run("powershell.exe", windowsCommandLineRead(pid), {
-            timeoutMs: COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: Math.min(POWERSHELL_COMMAND_LINE_TIMEOUT_MS, cap),
           })
         : await this.#options.processRunner.run("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
-            timeoutMs: COMMAND_LINE_TIMEOUT_MS,
+            timeoutMs: Math.min(PS_COMMAND_LINE_TIMEOUT_MS, cap),
           });
     } catch {
       return undefined;
@@ -96,8 +100,8 @@ export class NodeProcessSupervisor implements ProcessSupervisor {
       // why: depth 2 is the wrapper, its program and the program's children (the emulator's
       // qemu), each only if it started after its parent did, as `windowsKillScript` checks.
       const { command, args } = windowsKillCommand(pid, 2);
-      // why: the fallback runs up to `TREE_KILL_TIMEOUT_MS` later, when the pid may belong to another process, so the wrapper's command line is read now and the fallback signals only a pid that still shows the same one. An unreadable line sends nothing, as `commandLine` says.
-      const before = this.commandLine(pid);
+      // why: the fallback runs up to `TREE_KILL_TIMEOUT_MS` later, when the pid may belong to another process, so the wrapper's command line is read now and the fallback signals only a pid that still shows the same one. An unreadable line sends nothing, as `commandLine` says. This read is capped at `TREE_KILL_FIRST_READ_CAP_MS`, the 5 s it always had, so the longer Windows bound delays the fallback's second read but never widens the span in which a reused pid can match the first: a read that answers later than that would match a stranger's line.
+      const before = this.#readCommandLine(pid, TREE_KILL_FIRST_READ_CAP_MS);
       // why: `run` bounds the helper, which `spawn` would not; the helper answers later than this call returns, so a run that never finished (spawn error, timeout, killed) ends the wrapper alone, as before, if the pid is still the wrapper. A numeric exit, including the script's exit 1 for a wrapper already gone, sends nothing: that pid may be reused by now.
       const fallBack = () => {
         void this.#signalWrapper(pid, signal, before).catch(() => {
@@ -193,9 +197,13 @@ export class FakeProcessSupervisor implements ProcessSupervisor {
   }
 }
 
-/** why: PowerShell's first start on a cold host takes seconds, and `ps` answers in milliseconds; one bound covers both. */
-const COMMAND_LINE_TIMEOUT_MS = 5_000;
+/** why: `ps` answers in milliseconds, so a hung one is ended at 5 s rather than held longer. */
+const PS_COMMAND_LINE_TIMEOUT_MS = 5_000;
+/** why: PowerShell's start on a loaded Windows host takes seconds: nine CI runs took 3.1 s to 4.1 s when they passed and were ended at 5 s when they did not (#2342). */
+const POWERSHELL_COMMAND_LINE_TIMEOUT_MS = 15_000;
 const TREE_KILL_TIMEOUT_MS = 10_000;
+/** why: the first tree-kill read's cap is the bound it had before the Windows read became 15 s (#2342), so a pid reused at 6 s is never matched by a read that answers at 8 s. */
+const TREE_KILL_FIRST_READ_CAP_MS = 5_000;
 
 /**
  * why: Windows has no `ps`; `Win32_Process` holds the command line as the parent passed it.

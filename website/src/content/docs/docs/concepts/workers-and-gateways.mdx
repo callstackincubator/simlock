@@ -62,7 +62,7 @@ A worker can take a request only when it:
 Among those, the gateway prefers:
 
 1. **A worker with a warm device** that matches, mode included, so the agent skips the boot. For a baseline, only a copy of its newest version counts. On Android, a worker's default image tag decides which ready emulator counts as a match.
-2. **A worker with room to boot one**: calm workers before those whose new devices are paused by [memory pressure](/simlock/docs/concepts/queue-and-capacity#memory-pressure), then workers under their RAM budget, then the one with the most free device slots.
+2. **A worker with room to boot one**: calm workers before those whose new devices are paused by [memory pressure](/simlock/docs/concepts/queue-and-capacity#memory-pressure), then workers under their RAM budget, then the one starting the fewest devices, then the one this gateway has sent the fewest unanswered requests, then the one with the most free device slots. Requests that arrive together spread over workers that are equally busy, one each, before any gets a second.
 
 A request for a physical device goes only to a worker with a matching enrolled device that is free now.
 

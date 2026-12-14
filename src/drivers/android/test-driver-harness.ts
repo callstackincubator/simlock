@@ -14,6 +14,7 @@ import {
   FakeTcpStreamConnector,
 } from "../../ports/tcp/index.js";
 import { type DeviceProfileSource } from "./device-profile-source.js";
+import type { RedroidSettings } from "./redroid/definition.js";
 import {
   AndroidDriver,
   type AndroidDriverDiagnostic,
@@ -153,6 +154,7 @@ export async function createDriver(
     /** why: a settle judges its copy idle from it; with none the driver offers no `settleSeed`. */
     readonly platform?: NodeJS.Platform;
     readonly processTable?: ProcessTable;
+    readonly redroid?: RedroidSettings;
     readonly scrcpyServerPath?: string;
     readonly tcpListener?: FakeTcpListenerFactory;
     readonly tcpProbe?: FakeTcpProbe;
@@ -204,6 +206,7 @@ function onlyProvided(options: {
   readonly bootTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
   readonly processTable?: ProcessTable;
+  readonly redroid?: RedroidSettings;
   readonly scrcpyServerPath?: string;
   readonly tcpListener?: FakeTcpListenerFactory;
   readonly tcpStreamConnector?: FakeTcpStreamConnector;
@@ -220,6 +223,7 @@ function onlyProvided(options: {
       onDiagnostic: options.onDiagnostic,
       platform: options.platform,
       processTable: options.processTable,
+      redroid: options.redroid,
     }),
     config: omitUndefined({ emulator: options.emulator, bootTimeoutMs: options.bootTimeoutMs }),
   };

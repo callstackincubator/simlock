@@ -70,11 +70,11 @@ interface Late {
 }
 
 // why: the bug a PR from `bug/<number>` fixes, as fast-track.mjs reads it: the issue's labels
-// and the size of the PR.
+// and the files the PR changes.
 interface Bug {
   readonly number: number;
   readonly labels: readonly string[];
-  readonly lines: number;
+  readonly files: readonly string[];
 }
 
 // why: the feature behind the PRs' `Closes #<n>`: its parent link, sub-issues, the files each
@@ -180,7 +180,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     body: fleet.body,
     head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: fs.existsSync(d + "/" + fleet.movedAfter) ? "abc" + pr + "9" : "abc" + pr },
     mergeable: fleet.mergeable[Math.min(asked, fleet.mergeable.length - 1)],
-    additions: fleet.bug === null ? 0 : fleet.bug.lines,
+    additions: 0,
     deletions: 0,
     changed_files: 1,
   };
@@ -218,7 +218,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
 } else if (fleet.feature !== null && path === "repos/o/r/issues/" + fleet.feature.parent + "/sub_issues") {
   value = page(fleet.feature.subIssues);
 } else if (/^repos\\/o\\/r\\/pulls\\/\\d+\\/files$/.test(path)) {
-  const files = fleet.feature === null ? [] : (fleet.feature.files[pr] ?? []);
+  const files = fleet.feature === null ? (fleet.bug?.files ?? []) : (fleet.feature.files[pr] ?? []);
   value = page(files.map((filename) => ({ filename, status: "modified" })));
 } else if (fleet.feature !== null && path.startsWith("repos/o/r/contents/") && fields.ref === "abc" + fleet.target) {
   process.stdout.write(fleet.feature.adrs[path.slice("repos/o/r/contents/".length)] ?? "");
@@ -383,18 +383,24 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
   it("does not merge the fix of a fast-tracked bug that fails the exit check, before it looks at CI", () => {
     const result = gate({
       runs: [run("failure")],
-      bug: { number: 5, labels: ["bug:ready", "fast-track"], lines: 251 },
+      bug: {
+        number: 5,
+        labels: ["bug:ready", "fast-track"],
+        files: ["src/leasing/lease.ts", "src/core/queue.ts"],
+      },
     });
 
     expect(result.merged).toBe(false);
     expect(result.status).toBe(1);
-    expect(result.output).toContain("fast-track: #5 held: PR #7 changes 251 lines, over 250");
+    expect(result.output).toContain(
+      "fast-track: #5 held: PR #7 changes source in 2 components (src/core, src/leasing), and a fast-tracked fix stays in one",
+    );
     expect(result.output).toContain("not merged: PR #7 is held by the fast track");
     expect(result.output).not.toContain("CI not green");
   });
 
   it("lets the eighth fix of a fast-tracked bug in 24 hours past the fast track, and not the ninth", () => {
-    const bug = { number: 5, labels: ["bug:ready", "fast-track"], lines: 10 };
+    const bug = { number: 5, labels: ["bug:ready", "fast-track"], files: ["src/core/queue.ts"] };
 
     const eighth = gate({ bug, fastTrackMergesToday: 7 });
     expect(eighth.output).toContain("fast-track: #5 PR #7 passes the exit check");

@@ -289,6 +289,7 @@ export class ScriptedWorkerClient {
   closed = false;
   readonly hangingCalls = new Set<string>();
   #statusHold: Promise<void> | undefined;
+  #subscribeHold: Promise<void> | undefined;
   /** why: Makes the closure `subscribeEvents` returns hang forever instead of resolving -- the exact
    * shape of D2's `events.unsubscribe` round trip that never answers. Read at call time, not
    * captured when the closure is created, so a test can flip this after the worker is already
@@ -362,6 +363,18 @@ export class ScriptedWorkerClient {
     // why: The cast is the point of this double: a `WorkerLink` only ever touches the members below,
     // and fabricating the other twenty would say less about what it depends on, not more.
     return this as unknown as GatewayWorkerClient;
+  }
+
+  /** why: `events.subscribe` registers its listener, then answers only once the returned function is called, as a worker whose subscribe answer is still on the wire. */
+  holdSubscribe(): () => void {
+    let release!: () => void;
+    this.#subscribeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      this.#subscribeHold = undefined;
+      release();
+    };
   }
 
   holdStatus(): () => void {
@@ -550,12 +563,38 @@ export class ScriptedWorkerClient {
     };
   }
 
+  /** why: the worker's own history, oldest first, which `events.replay` pages through newest first as a real worker does. */
+  readonly replayLog: EventEnvelope[] = [];
+  /** why: makes the n-th `events.replay` call (counted from 1) throw `error`; every other call answers. */
+  failReplayAt: { readonly call: number; readonly error: unknown } | undefined;
+  /** why: makes the n-th `events.replay` call (counted from 1) never answer, as a worker that stopped replying. */
+  hangReplayAt: number | undefined;
+  /** why: the input of each `events.replay` call, to see where a catch-up asked back to. */
+  readonly replayRequests: Array<{ readonly beforeId?: string; readonly limit?: number }> = [];
+
+  async replayEvents(input: {
+    readonly beforeId?: string;
+    readonly limit?: number;
+  }): Promise<EventEnvelope[]> {
+    this.calls.push("events.replay");
+    this.replayRequests.push(input);
+    if (this.failReplayAt?.call === this.replayRequests.length) throw this.failReplayAt.error;
+    if (this.hangReplayAt === this.replayRequests.length) return new Promise<never>(() => {});
+    this.#throwIfFailing();
+    const end =
+      input.beforeId === undefined
+        ? this.replayLog.length
+        : this.replayLog.findIndex((event) => event.id === input.beforeId);
+    return this.replayLog.slice(Math.max(0, end - (input.limit ?? 100)), end);
+  }
+
   async subscribeEvents(
     listener: (push: { event: EventEnvelope }) => void,
   ): Promise<() => Promise<void>> {
     this.calls.push("events.subscribe");
     if (!this.subscribeDespiteFailure) this.#throwIfFailing();
     this.#eventListener = listener;
+    await this.#subscribeHold;
     return async () => {
       if (this.hangUnsubscribe) return new Promise<never>(() => {});
       this.#eventListener = undefined;

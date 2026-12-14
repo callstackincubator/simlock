@@ -248,6 +248,7 @@ export class RuntimeComponents {
                 ? 0
                 : (foreign.get(image.runtimeIdentifier)?.unused ?? 0),
               receipt: imageReceipt(image),
+              serves: { osVersion: image.version },
               version: image.version,
               ...(image.build === undefined ? {} : { variant: image.build }),
               ...(image.sizeBytes === undefined ? {} : { sizeBytes: image.sizeBytes }),

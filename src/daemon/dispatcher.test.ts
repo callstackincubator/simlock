@@ -294,7 +294,7 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(output("not a tag!"))).toThrow();
   });
 
-  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 8 capability names", async () => {
+  it("catalog.get gives a platform's entry its virtualTags only when there are some, and bounds them to 12 capability names", async () => {
     const android = () =>
       new FakeDriver({ availableOsVersions: ["36"], clock: new FakeClock(0), platform: "android" });
     const entries = async (virtualTags: { ios?: string[]; android?: string[] }) =>
@@ -322,10 +322,10 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       ),
     });
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 8 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 12 }, () => "a"))),
     ).not.toThrow();
     expect(() =>
-      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 9 }, () => "a"))),
+      OPERATIONS["catalog.get"].output.parse(output(Array.from({ length: 13 }, () => "a"))),
     ).toThrow();
     expect(() => OPERATIONS["catalog.get"].output.parse(output(["Bank"]))).toThrow();
   });
@@ -334,6 +334,9 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     const clock = new FakeClock(10_000);
     const base = await buildDispatcher({ clock });
     const slowCatalog: CatalogReader = {
+      backends: () => [],
+      hasBackends: () => false,
+      backendTakesImageTags: () => true,
       async listCatalog(...arguments_) {
         // why: a later macrotask, so status's own answer has already been taken by then.
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -418,7 +421,11 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       platform: "ios",
       version: "27.0",
     };
-    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual(["component.installed"]);
+    expect(WORKER_VIEW_CATALOG_EVENTS).toEqual([
+      "component.installed",
+      "driver.backend-started",
+      "driver.backend-rejected",
+    ]);
     await dispatcher.dispatch("worker.list", {}, admin);
 
     eventBus.emit("component.installed", payload, "test");
@@ -449,6 +456,9 @@ describe("Dispatcher: the fleet operations on a worker", () => {
     let calls = 0;
     const { dispatcher } = await buildDispatcher({
       catalog: {
+        backends: () => [],
+        hasBackends: () => false,
+        backendTakesImageTags: () => true,
         listCatalog: async () => {
           calls += 1;
           if (calls === 1) throw new Error("the catalog could not be read");
@@ -975,6 +985,9 @@ describe("Dispatcher: warm.forget", () => {
 describe("Dispatcher: #parseOutput", () => {
   it("fails closed with an opaque Internal error when a handler's output violates its contract schema, instead of leaking the malformed payload", async () => {
     const badCatalog: CatalogReader = {
+      backends: () => [],
+      hasBackends: () => false,
+      backendTakesImageTags: () => true,
       listCatalog: async () => [{ notAValidCatalogEntry: true } as never],
     };
     const { dispatcher } = await buildDispatcher({ catalog: badCatalog });

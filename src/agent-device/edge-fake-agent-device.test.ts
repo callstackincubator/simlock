@@ -86,7 +86,7 @@ describe("FakeAgentDevice as agent-device behaves", () => {
     const fake = new FakeAgentDevice();
     const codeOf = async (response: Response) =>
       ((await response.json()) as Envelope).error?.data?.code;
-    // why: a retry of the same scope by the same client is answered with its lease; only another client meets DEVICE_IN_USE.
+    // why: another client, because the same client's allocate under the same id is answered with its lease.
     const other = allocation(3, { clientId: "client-2" });
     expect(
       await codeOf(await call(fake, "agent_device.lease.allocate", allocation(1))),

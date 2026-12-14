@@ -160,7 +160,7 @@ const CATALOG_IMAGES_MAX = 1024;
 const CATALOG_CUSTOM_MODELS_MAX = CATALOG_ALIASED_MODELS_MAX;
 
 const CATALOG_SLIM_CATEGORIES_MAX = 32;
-const CATALOG_VIRTUAL_TAGS_MAX = 8;
+const CATALOG_VIRTUAL_TAGS_MAX = 12;
 
 export { capabilityNameSchema } from "./schema-parts.js";
 

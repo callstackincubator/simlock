@@ -187,6 +187,8 @@ ${variables}
   <true/>
   <key>ExitTimeOut</key>
   <integer>${String(STOP_LIMIT_SECONDS)}</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StandardOutPath</key>
   <string>${xmlText(definition.logPath)}</string>
   <key>StandardErrorPath</key>

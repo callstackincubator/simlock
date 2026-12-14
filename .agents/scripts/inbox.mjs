@@ -15,8 +15,10 @@
 //              refactor to set ready or close
 //   prs        a PR to review, to merge by hand, to run on hardware, or a routine PR stuck in draft
 //   sort       an issue with no <kind>:<state> label, which no automation sees
-//   session    work that starts with a spec session: a request, an unfinished spec, a draft task
-//   run        work an agent may start now: `deliver` on it
+//   session    work that starts in a session: a request to sort into its lane (delivery rule
+//              19), an unfinished spec, a draft task
+//   run        work an agent may start now: `deliver` on it, or `make-change` on a request the
+//              fast track marked a small change
 //   decisions  an issue, open or closed, that still marks a decision delivery took as pending
 //              the maintainer: in its body, or in a comment when the body has none
 //   untriaged  a `bug:new` with no triage report; this one waits on an agent, not on a person
@@ -93,7 +95,8 @@ const ISSUE_RULES = [
   [(i) => i.assignees.length > 0, null, ""],
   [(i) => i.kindState === "bug:new" && !i.triaged, "untriaged", "an agent triages it"],
   [(i) => i.kindState === "bug:new", "decide", "read the triage report: add bug:ready, or reply"],
-  [(i) => i.kindState === "request:new", "session", "spec-session, or close it"],
+  [(i) => i.kindState === "request:new" && i.labels.includes("fast-track"), "run", "make-change"],
+  [(i) => i.kindState === "request:new", "session", "route-work, or close it"],
   [(i) => i.kindState === "feature:spec", "session", "spec-session to finish the spec"],
   [(i) => i.kindState === "task:draft" && i.parentState === "feature:spec", null, ""],
   [

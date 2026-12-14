@@ -88,7 +88,7 @@ describe("loadConfig", () => {
     }
   });
 
-  it("loads <platform>.virtualDevices as true when unset, false when set, refuses a non-boolean naming the key, and ignores it with a warning on a gateway", async () => {
+  it("loads <platform>.virtualDevices as true when unset, false when set, refuses a non-boolean iOS value naming the key, and ignores it with a warning on a gateway", async () => {
     const load = async (file: unknown, role: "gateway" | "worker" = "worker") => {
       const filesystem = new MemoryFilesystem();
       const warn = vi.fn();
@@ -111,14 +111,68 @@ describe("loadConfig", () => {
     const ios = (await load({ ios: { virtualDevices: false } })).config;
     expect([ios.android.virtualDevices, ios.ios.virtualDevices]).toEqual([true, false]);
     for (const value of ["no", 0]) {
-      await expect(load({ android: { virtualDevices: value } }), String(value)).rejects.toThrow(
-        'Invalid config value for "android.virtualDevices": expected a boolean',
+      await expect(load({ ios: { virtualDevices: value } }), String(value)).rejects.toThrow(
+        'Invalid config value for "ios.virtualDevices": expected a boolean',
       );
     }
     const gateway = await load({ ios: { virtualDevices: false } }, "gateway");
     expect(gateway.warn).toHaveBeenCalledWith(
       'Ignoring "ios": it configures a worker, and this daemon runs in gateway mode.',
     );
+  });
+
+  it("loads android.virtualDevices as true, false or a list of 1 to 4 known backends in routing order, refuses the rest with the message naming what is expected, and keeps ios.virtualDevices a boolean", async () => {
+    const backends = [
+      { id: "avd", imageTags: true, platform: "android" },
+      { id: "fake", imageTags: false, platform: "android" },
+    ] as const;
+    const load = async (file: unknown) => {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp("/home/agent/.simlock");
+      await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
+      return loadConfig({ backends, configPath, filesystem, systemStats: createStats() });
+    };
+    const accepted: readonly (readonly [unknown, unknown])[] = [
+      [undefined, true],
+      [true, true],
+      [false, false],
+      [["avd"], ["avd"]],
+      [
+        ["avd", "fake"],
+        ["avd", "fake"],
+      ],
+      [
+        ["fake", "avd"],
+        ["fake", "avd"],
+      ],
+      [["fake"], ["fake"]],
+    ];
+    for (const [written, loaded] of accepted) {
+      const config = await load(
+        written === undefined ? {} : { android: { virtualDevices: written } },
+      );
+      expect(config.android.virtualDevices, JSON.stringify(written)).toEqual(loaded);
+    }
+    const refused: readonly (readonly [unknown, string])[] = [
+      [[], "expected true, false, or a list of 1 to 4 backends"],
+      ["avd", "expected true, false, or a list of 1 to 4 backends"],
+      [["avd", "fake", "a", "b", "c"], "expected true, false, or a list of 1 to 4 backends"],
+      [["avd", "avd"], 'expected each backend once, "avd" is listed twice'],
+      [["docker"], 'expected a backend this worker knows (avd, fake), not "docker"'],
+    ];
+    for (const [written, message] of refused) {
+      await expect(
+        load({ android: { virtualDevices: written } }),
+        JSON.stringify(written),
+      ).rejects.toThrow(`Invalid config value for "android.virtualDevices": ${message}`);
+    }
+    await expect(load({ ios: { virtualDevices: ["avd"] } })).rejects.toThrow(
+      'Invalid config value for "ios.virtualDevices": expected a boolean',
+    );
+    for (const tag of ["fake", "emulator"]) {
+      const config = await load({ android: { virtualTags: [tag] } });
+      expect(config.android.virtualTags, tag).toEqual([tag]);
+    }
   });
 
   it("loads ios.modes as both when unset, makes ios.defaultMode follow a one-mode list that leaves it unset, and ignores the key with a warning on a gateway", async () => {

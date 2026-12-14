@@ -81,5 +81,7 @@ export interface FleetViews {
   views(): readonly WorkerView[];
   routingViews(): readonly WorkerView[];
   view(workerId: string): WorkerView | undefined;
+  /** why: ADR 0109 §3: true while the worker's link catches up on the events it missed. */
+  isCatchingUp(workerId: string): boolean;
   onViewsChanged(listener: () => void): () => void;
 }

@@ -25,7 +25,7 @@ async function load(file: unknown, overrides?: unknown) {
 
 const accepted = {
   full: { bootTimeoutMs: 400_000 },
-  simulator: { audio: false, createTimeoutMs: 90_000, headless: false },
+  simulator: { audio: false, createTimeoutMs: 90_000, headless: false, maxConcurrentBoots: 2 },
   slim: { bootTimeoutMs: 900_000, categories: ["logging", "diagnostics"] },
 };
 
@@ -40,12 +40,17 @@ describe("the iOS driver's keys of the ios config section", () => {
       audio: true,
       createTimeoutMs: 30_000,
       headless: true,
+      maxConcurrentBoots: 1,
     });
     expect(defaulted.warn).not.toHaveBeenCalled();
     expect(set.section.full).toEqual(accepted.full);
     expect(set.section.slim).toEqual(accepted.slim);
     expect(set.section.simulator).toEqual(accepted.simulator);
     expect(set.warn).not.toHaveBeenCalled();
+    for (const maxConcurrentBoots of [1, 2, 100]) {
+      const kept = await load({ ios: { simulator: { maxConcurrentBoots } } });
+      expect(kept.section.simulator.maxConcurrentBoots).toBe(maxConcurrentBoots);
+    }
   });
 
   it.each([
@@ -58,6 +63,10 @@ describe("the iOS driver's keys of the ios config section", () => {
     ["ios.simulator.audio", { simulator: { audio: "no" } }],
     ["ios.simulator.headless", { simulator: { headless: "no" } }],
     ["ios.simulator.createTimeoutMs", { simulator: { createTimeoutMs: 0 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: 0 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: -1 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: 1.5 } }],
+    ["ios.simulator.maxConcurrentBoots", { simulator: { maxConcurrentBoots: "2" } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: 0 } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: -1 } }],
     ["ios.full.bootTimeoutMs", { full: { bootTimeoutMs: "300000" } }],
@@ -106,7 +115,12 @@ describe("the iOS driver's keys of the ios config section", () => {
 
     expect(warn).toHaveBeenCalledWith(`Unknown config key: "${key}"`);
     expect(section.slim).toEqual({ bootTimeoutMs: 600_000 });
-    expect(section.simulator).toEqual({ audio: true, createTimeoutMs: 30_000, headless: true });
+    expect(section.simulator).toEqual({
+      audio: true,
+      createTimeoutMs: 30_000,
+      headless: true,
+      maxConcurrentBoots: 1,
+    });
   });
 });
 

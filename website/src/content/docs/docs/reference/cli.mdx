@@ -135,7 +135,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--mode <slim or full>` | The device mode. `full` is guaranteed; `slim` is best effort and falls back to `full`. | The serving worker's default mode (`full` unless configured) |
 | `--needs <feature,...>` | Keep the services of these slim features running on a slim iOS simulator, such as `push,contacts`. One to 32 of the 27 names on [Slim iOS simulators](/simlock/docs/concepts/slim-simulators), none twice; another name is a `BAD_REQUEST` that lists them. Allowed with any mode and platform: a lease that gets a device already running them is granted as it is. The grant's `device.needs` lists them, and a physical device reports none. | None |
 | `--except <category,...>` | iOS only: keep these slim categories running on a slim simulator, such as `store,other`. One to 16 names, each lowercase letters, digits and `-`, starting with a letter, none twice. Needs a slim lease: a `--mode full`, a worker whose default mode is `full` with no `--mode`, a full `--baseline`, `--physical` and `--platform android` are each a `BAD_REQUEST`. The grant's `device.except` lists them; on a runtime older than iOS 18.5 you get a `full` device with no `except`. See [Slim iOS simulators](/simlock/docs/concepts/slim-simulators). | None: the worker's whole slim set is turned off |
-| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
+| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. A running way to make Android devices is also such a tag, such as `avd` for the emulator (`android.virtualDevices`). With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
 | `--image-tag <tag>` | Android only: the system image type, such as `google_apis_playstore`. Never downloads. | Simlock picks an installed image |
 | `--baseline <name>` | Start from a saved baseline: the device is a new copy of it, with the operator's apps, files and settings. The `SIMLOCK_BASELINE` environment variable sets it when the flag is absent; an empty value sends nothing. Cannot be combined with `--class` or `--physical`. See [Lease a prepared device](/simlock/docs/using-devices/lease-a-prepared-device). | None: a plain device |
 | `--agent-id <id>` | The requester identity for this lease. Must not be empty, hold no control characters, and be at most 256 characters. | See [Requester identity](#requester-identity) |
@@ -356,6 +356,8 @@ simlock catalog [--platform <ios|android>] [--json]
 | --- | --- | --- |
 | `--platform <ios or android>` | Show one platform only. | Both |
 | `--json` | Print one JSON line in place of the text view. | Off |
+
+On iOS, a runtime installed through Xcode, not Simlock, can take up to a minute to show in `catalog`; a lease that would refuse an OS reads again first, so it is not refused. A runtime removed in Xcode can still be picked by a lease for up to a minute. A runtime installed or removed through Simlock shows at once.
 
 ## simlock mcp
 
@@ -581,6 +583,8 @@ The report also lists, under `sources`, the copies on disk that new devices are 
 
 On a worker whose login service names a Node or `main.js` that is gone, the report holds a `service-broken` finding and stderr gets `Service broken: <name> (<manager>) names missing <path>. Run `simlock daemon install` again.` (`<path>, <path>` for two).
 
+On a worker that lists `redroid` in `android.virtualDevices`, doctor also checks the Docker engine and its binder, and reports each `redroid-` finding with its fix: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
+
 A gateway refuses `doctor` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2): run it on each worker.
 
 ## simlock cleanup
@@ -707,7 +711,7 @@ When the pool has learned no kind that matches, it prints the kind it was asked 
 
 ## simlock component
 
-Install, list and remove iOS simulator runtimes and Android system images. See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
+Install, list and remove iOS simulator runtimes, Android system images and, on a worker that runs Redroid, its images (`redroid-<API level>`). See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
 
 ```text
 simlock component install <ios|android> <version> [--worker <id>... | --all-workers]
@@ -721,7 +725,7 @@ Install one runtime or system image. Needs the admin role. Progress goes to stde
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4` or `android 35`. Required. | — |
+| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4`, `android 35` or `android redroid-34`. Required. | — |
 | `--worker <id>` | On a gateway: install on this worker. Repeat for more workers. | — |
 | `--all-workers` | On a gateway: install on every worker. Cannot be combined with `--worker`. | — |
 
@@ -741,11 +745,11 @@ Remove a runtime or system image that Simlock installed. Needs the admin role.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The component to remove. Required. | — |
+| `<ios or android> <version>` | The component to remove, such as `android redroid-34`. Required. | — |
 | `--dry-run` | Report what would be removed, without removing it or asking. | Off |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
 
-Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
+Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). On a worker that runs Redroid, removing an image such as `android redroid-34` fails with `CAPABILITY_MISSING` naming `redroid` while its engine is not running, does not answer or fails in a way Simlock does not recognise (the message gives Docker's first line): start the engine or fix what Docker says and run it again. A worker that does not run Redroid removes none: it answers `COMPONENT_NOT_OWNED`, or `BAD_REQUEST` for an image Simlock installed there earlier. A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock baseline
 
@@ -1001,4 +1005,4 @@ A daemon started on demand inherits the environment of the command that started 
 | `SIMLOCK_IOS_DEVICE_SET` | iOS simulator under `simlock` (not set under `default`) | The device set to pass to `xcrun simctl --set`. |
 | `SIMLOCK_DEVICE_UDID` | Physical iOS device | The device's UDID. |
 | `ANDROID_ADB_SERVER_PORT` | Android | The adb server that sees the device: Simlock's own server for an emulator, `5037` for a physical device. |
-| `ANDROID_SERIAL` | Physical Android device | The device's adb serial. |
+| `ANDROID_SERIAL` | Android | The device's adb serial: an emulator's address, or a phone's serial. |
