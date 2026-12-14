@@ -85,13 +85,8 @@ class Projector implements ProjectionHandle {
     const at = amount(envelope.timestamp);
     if (at === undefined) return;
     const payload = payloadOf(envelope.payload);
-    if (envelope.event === "worker.disconnected") {
-      if (this.#options.fleet) this.#disconnected(payload, at);
-      return;
-    }
-    if (envelope.event === "worker.connected") {
-      const worker = text(payload.workerId);
-      if (this.#options.fleet && worker !== undefined) this.#connectedAt.set(worker, at);
+    if (envelope.event === "worker.disconnected" || envelope.event === "worker.connected") {
+      if (this.#options.fleet) this.#workerLink(envelope.event, payload, at);
       return;
     }
     const origin = this.#originOf(payload);
@@ -367,9 +362,7 @@ class Projector implements ProjectionHandle {
     level: number,
     eventAt: number,
   ): void {
-    const at = origin.relayed
-      ? Math.max(eventAt, this.#connectedAt.get(origin.worker) ?? eventAt)
-      : eventAt;
+    const at = this.#stepTime(origin, eventAt);
     this.#minutes.step(origin.worker, platform, value, level, at);
     if (!this.#options.fleet) return;
     if (!origin.relayed) {
@@ -391,6 +384,11 @@ class Projector implements ProjectionHandle {
     }
     byValue.set(value, level);
     this.#fleetTotal(platform, value, at);
+  }
+
+  #stepTime(origin: Origin, eventAt: number): number {
+    if (!origin.relayed) return eventAt;
+    return Math.max(eventAt, this.#connectedAt.get(origin.worker) ?? eventAt);
   }
 
   #fleetTotal(platform: string, value: UsageValue, at: number): void {
@@ -483,9 +481,14 @@ class Projector implements ProjectionHandle {
     }
   }
 
-  #disconnected(payload: Readonly<Record<string, unknown>>, at: number): void {
+  #workerLink(event: string, payload: Readonly<Record<string, unknown>>, at: number): void {
     const worker = text(payload.workerId);
     if (worker === undefined) return;
+    if (event === "worker.connected") this.#connectedAt.set(worker, at);
+    else this.#disconnected(worker, at);
+  }
+
+  #disconnected(worker: string, at: number): void {
     this.#connected.delete(worker);
     const gone = this.#levels.get(worker);
     this.#levels.delete(worker);

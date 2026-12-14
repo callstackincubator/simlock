@@ -30,7 +30,7 @@ import type { AcceptedUplink } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import type { RelayCursors } from "./relay-cursors.js";
+import type { RelayCursor, RelayCursors } from "./relay-cursors.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import type { WorkerGrantedDevice, WorkerRegistry } from "./worker-registry.js";
@@ -320,14 +320,27 @@ export class WorkerLink {
   async #catchUp(client: GatewayWorkerClient): Promise<ReadonlySet<string>> {
     const cursor = await this.options.relayCursors?.read(this.workerId);
     if (cursor === undefined) return new Set();
+    const { caughtUp, gap } = await this.#pageBack(client, cursor);
+    for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
+      // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
+      if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (this.#superseded()) return new Set();
+      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
+    }
+    this.#logCatchUp(caughtUp.length, gap);
+    return new Set(caughtUp.map((envelope) => envelope.id));
+  }
+
+  /** why: pages the worker's history newest first until a page holds the cursor, and answers what came after it, oldest first, with why it stopped early when it did. */
+  async #pageBack(
+    client: GatewayWorkerClient,
+    cursor: RelayCursor,
+  ): Promise<{ readonly caughtUp: RelayedEnvelope[]; readonly gap?: CatchUpGap }> {
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
-    let gap: { readonly reason: CatchUpGap; readonly failure?: unknown } | undefined;
     for (let calls = 0; ; calls += 1) {
-      if (calls === CATCH_UP_MAX_PAGES) {
-        gap = { reason: "page-cap" };
-        break;
-      }
+      if (calls === CATCH_UP_MAX_PAGES)
+        return { caughtUp: missed.flat(), gap: { reason: "page-cap" } };
       let page: readonly RelayedEnvelope[];
       try {
         page = await this.#withTimeout(
@@ -338,46 +351,36 @@ export class WorkerLink {
           "events.replay",
         );
       } catch (error: unknown) {
-        gap = { reason: "failed", failure: error };
-        break;
+        return { caughtUp: missed.flat(), gap: { reason: "failed", failure: error } };
       }
-      // why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it.
-      const idAt = page.findIndex((envelope) => envelope.id === cursor.id);
-      const reached = idAt >= 0 || page.some((envelope) => envelope.timestamp < cursor.timestamp);
-      const newerAt = page.findIndex((envelope) => envelope.timestamp >= cursor.timestamp);
-      const from = idAt >= 0 ? idAt + 1 : newerAt < 0 ? page.length : newerAt;
-      missed.unshift(page.slice(from));
-      if (reached) break;
+      const { after, reached } = splitAtCursor(page, cursor);
+      missed.unshift(after);
+      if (reached) return { caughtUp: missed.flat() };
       const oldest = page[0];
-      if (oldest === undefined || page.length < CATCH_UP_PAGE_LIMIT) {
-        gap = { reason: "history-start" };
-        break;
-      }
+      if (oldest === undefined || page.length < CATCH_UP_PAGE_LIMIT)
+        return { caughtUp: missed.flat(), gap: { reason: "history-start" } };
       beforeId = oldest.id;
     }
-    const caughtUp = missed.flat();
-    for (let from = 0; from < caughtUp.length; from += CATCH_UP_BATCH) {
-      // why: ADR 0109 §7: a batch at a time, so a long catch-up does not stop the gateway; a link a reconnect or `stop()` replaced republishes nothing more.
-      if (from > 0) await new Promise<void>((resolve) => setImmediate(resolve));
-      if (this.#superseded()) return new Set();
-      for (const envelope of caughtUp.slice(from, from + CATCH_UP_BATCH)) this.#relay(envelope);
-    }
-    if (gap === undefined && caughtUp.length > 0)
-      this.#logger.info("Caught up events a worker emitted while away", {
-        workerId: this.workerId,
-        count: caughtUp.length,
-      });
-    if (gap !== undefined)
-      this.#logger.warn(
-        "Could not catch up every event a worker emitted while away; earlier ones are lost",
-        {
+  }
+
+  #logCatchUp(count: number, gap: CatchUpGap | undefined): void {
+    if (gap === undefined) {
+      if (count > 0)
+        this.#logger.info("Caught up events a worker emitted while away", {
           workerId: this.workerId,
-          reason: gap.reason,
-          caughtUp: caughtUp.length,
-          ...(gap.failure === undefined ? {} : { message: errorMessage(gap.failure) }),
-        },
-      );
-    return new Set(caughtUp.map((envelope) => envelope.id));
+          count,
+        });
+      return;
+    }
+    this.#logger.warn(
+      "Could not catch up every event a worker emitted while away; earlier ones are lost",
+      {
+        workerId: this.workerId,
+        reason: gap.reason,
+        caughtUp: count,
+        ...(gap.failure === undefined ? {} : { message: errorMessage(gap.failure) }),
+      },
+    );
   }
 
   /**
@@ -736,7 +739,22 @@ interface RelayedEnvelope {
   readonly module: string;
 }
 
-type CatchUpGap = "page-cap" | "history-start" | "failed";
+interface CatchUpGap {
+  readonly reason: "page-cap" | "history-start" | "failed";
+  readonly failure?: unknown;
+}
+
+/** why: a cursor whose id the worker no longer keeps is found by its time: the first event stamped at or after it. */
+function splitAtCursor(
+  page: readonly RelayedEnvelope[],
+  cursor: RelayCursor,
+): { readonly after: RelayedEnvelope[]; readonly reached: boolean } {
+  const idAt = page.findIndex((envelope) => envelope.id === cursor.id);
+  const reached = idAt >= 0 || page.some((envelope) => envelope.timestamp < cursor.timestamp);
+  const newerAt = page.findIndex((envelope) => envelope.timestamp >= cursor.timestamp);
+  const from = idAt >= 0 ? idAt + 1 : newerAt < 0 ? page.length : newerAt;
+  return { after: page.slice(from), reached };
+}
 
 /** why: ADR 0109 §7: at most 40 pages of 500 per connect, so a long outage cannot keep the gateway reading one worker. */
 const CATCH_UP_MAX_PAGES = 40;

@@ -22,7 +22,6 @@ export {
   stateRelayCursors,
 } from "./relay-cursors.js";
 export { isGatewayOwnEventName } from "./worker-link.js";
-export type { RelayCursor, RelayCursors } from "./relay-cursors.js";
 export { GatewayDispatcher } from "./dispatcher.js";
 export { GatewayService, type GatewayServiceOptions } from "./service.js";
 export type { WorkerDirectory } from "./fleet-ports.js";
