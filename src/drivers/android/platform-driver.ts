@@ -190,11 +190,11 @@ class AndroidPlatformDriver implements Driver {
   }
 
   async saveSource(device: VirtualDriverDevice) {
-    return this.#backendOf(device.backend).saveSource(device);
+    return this.#servingBackendOf(device.backend).saveSource(device);
   }
 
   async makeReady(device: VirtualDriverDevice, options: Parameters<Driver["makeReady"]>[1]) {
-    return this.#backendOf(device.backend).makeReady(device, options);
+    return this.#servingBackendOf(device.backend).makeReady(device, options);
   }
 
   async reclaim(device: AnyDevice, options: { readonly clean: "standard" | "full" }) {

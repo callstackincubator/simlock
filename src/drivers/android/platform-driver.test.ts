@@ -185,9 +185,17 @@ describe("the Android platform driver", () => {
     expect((old.input as FakeInputFactory).opens).toBe(1);
     expect((old.deviceTcp as FakeDeviceTcp).reverseLog).toEqual([8081]);
     expect((await driver.passthrough!("adb", drained, [])).command).toBe("old");
+    await driver.makeReady(drained, { mode: "full", purpose: "recover" });
+    await driver.saveSource(drained);
     await driver.shutdown(drained);
     await driver.destroy(drained);
-    expect(operations(old)).toEqual(["provision", "shutdown", "destroy"]);
+    expect(operations(old)).toEqual([
+      "provision",
+      "makeReady",
+      "saveSource",
+      "shutdown",
+      "destroy",
+    ]);
     await expect(driver.provision(spec("old"))).rejects.toBeInstanceOf(BackendNotRunningError);
 
     expect(driver.estimate({ operation: "provision" }, spec("redroid"))).toBe(33);
