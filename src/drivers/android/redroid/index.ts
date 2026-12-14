@@ -25,6 +25,7 @@ import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
 import { createAndroidScreenCapture } from "../screen/index.js";
 import { emulatorScreenTarget } from "../screen-target.js";
+import { createAndroidDeviceTcp, type AndroidDeviceTcp } from "../device-tcp.js";
 import { PassthroughRules } from "../passthrough-rules.js";
 import { LIBRARY_PROFILES } from "../profiles/index.js";
 
@@ -394,9 +395,31 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     ? createAndroidDeviceInput({ clock: options.clock, serverPath: scrcpyServerPath, targetFor })
     : undefined;
 
+  const deviceTcp: AndroidDeviceTcp | undefined =
+    options.tcpListener === undefined
+      ? undefined
+      : {
+          ...createAndroidDeviceTcp({
+            clock: options.clock,
+            connector: tcpStreamConnector,
+            listeners: options.tcpListener,
+            target: tcpStreamConnector === undefined ? undefined : targetFor,
+            // why: a Redroid device is its own container, so the registry's record is the proof it is simlock's.
+            isOwn: async () => true,
+            runAdb: async (device, args, timeoutMs) =>
+              await options.processRunner.run(options.adb, ["-s", dataOf(device).serial, ...args], {
+                env: adbEnv(),
+                timeoutMs,
+              }),
+            warn: () => undefined,
+          }),
+          // why: only an emulator program serves adb on a console port; a container's adb is its serial.
+          supportsEmulatorPort: () => false,
+        };
+
   return {
     check: async () => verifyEngine(docker),
-    deviceTcp: undefined,
+    deviceTcp,
     input,
     screenCapture,
     destroy,
