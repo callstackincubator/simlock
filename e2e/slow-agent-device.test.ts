@@ -43,6 +43,8 @@ import {
   setLimits,
   succeeds,
   waitForFree,
+  SEED_SETTLE_MS,
+  settleSeedOfWarmUp,
   warmUp,
   withinBudget,
   type Agent,
@@ -198,8 +200,9 @@ function defineSuite(target: Target): void {
     });
     sharedEnvs.add(env);
     await awaitAgentDevice();
+    await settleSeedOfWarmUp(env, target);
     await warmUp(env, target, 1);
-  }, 420_000);
+  }, 420_000 + SEED_SETTLE_MS);
 
   afterAll(async () => {
     await env?.teardown();

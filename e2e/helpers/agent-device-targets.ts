@@ -202,6 +202,26 @@ export async function setLimits(
   await daemon.restart();
 }
 
+/**
+ * why: ADR 0119: on Android a quick seed is settled soon after its first lease, and with `maxRunning: 1` that settle would hold the only slot between two cases. A warm-up lease names no device, so it gets the catalog's default phone; settling that kind's seed first leaves no quick seed to settle once the pool learns it. iOS settles when the worker is quiet and is not touched.
+ */
+export async function settleSeedOfWarmUp(daemon: SharedTestEnv, target: Target): Promise<void> {
+  if (target.platform !== "android") return;
+  const catalog = await daemon.cli(["catalog", "--json", "--platform", "android"]);
+  expect(catalog.code, catalog.stderr).toBe(0);
+  const phone = (
+    catalog.json as { platforms: { platform: string; classDefaults: Record<string, string> }[] }
+  ).platforms.find((entry) => entry.platform === "android")?.classDefaults["phone"];
+  expect(phone, "the catalog names a default Android phone").toBeDefined();
+  const seeded = await daemon.cli(["seed", "android", phone ?? "", "--json"], {
+    timeout: SEED_SETTLE_MS,
+  });
+  expect(seeded.code, seeded.stderr).toBe(0);
+}
+
+/** why: a make and a settle take about 5 minutes on a loaded Mac; `simlock seed` itself waits up to 60. */
+export const SEED_SETTLE_MS = 20 * 60_000;
+
 export async function warmUp(daemon: SharedTestEnv, target: Target, count: number): Promise<void> {
   const ids: string[] = [];
   // why: a failed warm-up lease must not leave the earlier ones held, or their emulators outlive the test.
