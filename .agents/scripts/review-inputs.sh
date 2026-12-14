@@ -36,7 +36,8 @@
 #   issue.md               the issue the PR closes: the second segment of a <kind>/<n> branch
 #                          (feature/<n>-adr[-suffix] is the feature <n>), else the first "Closes #n" in the PR body
 #   feature.md             the issue's parent: its GitHub parent, else its "Part of #n" line
-#   triage.md              a bug's triage report: the last comment with a Simplest fix section
+#   triage.md              a bug's triage report: the last comment with a Simplest fix section,
+#                          then every comment with a Decision section, in thread order
 #   spec/                  every ADR that issue.md, feature.md, triage.md or the diff's ADR hunks
 #                          name, as the base has it; every rule file listed under Rules in play;
 #                          and, when there is an issue, always-in-scope.md
@@ -226,16 +227,23 @@ if [ -n "$issue" ]; then
   if printf '%s\n' "$labels" | grep -q '^bug:'; then
     # why: `gh api --paginate` follows Link headers to numeric-ID repository URLs, which the
     # proxy also refuses, so pages are requested by number. Each page prints its length first.
-    page=1 triage=
+    page=1 triage= decisions=
     while :; do
       got=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q 'length,
         ([.[] | select((.body // "") | test("(^|\n)## Simplest fix"))] | last | .body // empty)')
       last=$(printf '%s\n' "$got" | tail -n +2)
       [ -z "$last" ] || triage=$last
+      # why: each element ends in \001 because command substitution strips trailing newlines, which
+      # would join the last decision of one page to the first of the next; the marks go after.
+      more=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q '
+        [.[] | select((.body // "") | test("(^|\n)## Decision[ \t]*(\r?\n|$)")) | "\n" + .body + "\n\u0001"] | join("")')
+      decisions=$decisions$more
       [ "$(printf '%s\n' "$got" | head -n 1)" -ge 100 ] || break
       page=$((page + 1))
     done
-    [ -z "$triage" ] || printf '%s\n' "$triage" | tr -d '\r' >"$out/triage.md"
+    if [ -n "$triage" ]; then
+      { printf '%s\n' "$triage"; printf '%s' "$decisions" | tr -d '\001'; } | tr -d '\r' >"$out/triage.md"
+    fi
     if [ ! -s "$out/triage.md" ]; then
       rm -f "$out/triage.md"
       say "bug #$issue has no triage report (no comment with a '## Simplest fix' section)"

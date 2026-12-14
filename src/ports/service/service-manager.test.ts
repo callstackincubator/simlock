@@ -115,7 +115,7 @@ async function installed(
 describe("LaunchdServiceManager (#830)", () => {
   // why: launchd and systemd are not on Windows, and these files are read back by `/` path.
   it.skipIf(process.platform === "win32")(
-    "launchd reads the plist install wrote: arguments, saved variables, service keys and log paths",
+    "launchd reads the plist install wrote: arguments, saved variables, service keys, the Interactive process type and log paths",
     async () => {
       const saved = {
         SIMLOCK_DRIVERS_MODULE: "/x/drivers.js",
@@ -181,6 +181,7 @@ describe("LaunchdServiceManager (#830)", () => {
           KeepAlive: { SuccessfulExit: false },
           AbandonProcessGroup: true,
           ExitTimeOut: 300,
+          ProcessType: "Interactive",
           StandardOutPath: testCase.logPath,
           StandardErrorPath: testCase.logPath,
         });

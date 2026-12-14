@@ -81,10 +81,7 @@ describe("AndroidDriver image fit", () => {
     }
 
     it("quotes a provision at 1 s with a fresh seed and 150 s without one, and a prepare boot at 4 s for a copy and 70 s otherwise", async () => {
-      const harness = await seedHarness([
-        ...makingTheSeed(),
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-      ]);
+      const harness = await seedHarness(makingTheSeed());
       const spec = { ...harness.spec, physical: false } as const;
       const provision = { operation: "provision" } as const;
       expect(harness.driver.estimate(provision, spec)).toBe(150_000);
@@ -169,7 +166,7 @@ describe("AndroidDriver image fit", () => {
       const other = await seedHarness([
         ...makingTheSeed(),
         processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
-        ...makingASeedFrom(otherHome),
+        ...makingASeedFrom(otherHome).slice(1),
         uninstall,
         noEmulators,
       ]);
@@ -177,12 +174,7 @@ describe("AndroidDriver image fit", () => {
       expect(await other.filesystem.exists(seedHome)).toBe(false);
       expect(await other.filesystem.exists(otherHome)).toBe(true);
 
-      const stuck = await seedHarness([
-        ...makingTheSeed(),
-        uninstall,
-        noEmulators,
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-      ]);
+      const stuck = await seedHarness([...makingTheSeed(), uninstall, noEmulators]);
       await remove(stuck, seedHome);
       await expect(stuck.driver.listSources()).resolves.toMatchObject([
         { id: "seed_two", staleReason: `system image ${packageName} is not installed` },

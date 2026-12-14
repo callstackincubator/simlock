@@ -18,7 +18,9 @@
 // For fast-track.mjs: `FAST_TRACK`, the facts a triage report answers under `## Fast track`, in
 // order; `fastTrackFacts(text)`, null when `text` is not a triage report, else its Fast track
 // lines as `{ name, yes, why }` (none when the section is missing or a line is out of shape);
-// `writtenByAgent(text)`, whether the body ends with the footer; `handoffPart(text, name)`, the
+// `SMALL_CHANGE`, the facts a spec brief answers under `## Small change` (rule 19), and
+// `smallChangeFacts(text)`, null when `text` has no such section, else its lines in the same
+// shape; `writtenByAgent(text)`, whether the body ends with the footer; `handoffPart(text, name)`, the
 // text of one of a handoff's four parts on one line, read as the check above reads its labels
 // (null when the part is missing).
 const FOOTER = /^[*_]Written by an agent\.[*_]$/;
@@ -32,12 +34,13 @@ const TRIAGE = [
   "Fast track",
 ];
 export const FAST_TRACK = [
-  "Defect",
   "Fix tried",
-  "Nothing public added or broken",
+  "One component",
+  "Nothing public broken",
   "No ADR or rule changed",
   "One fix",
 ];
+export const SMALL_CHANGE = ["Decided", "One PR", "Inside the decisions", "Nothing broken"];
 const FACT = /^- (.+?): (yes|no\s+[—–-]\s+(\S.*))$/;
 
 // why: the first lines name what a body is; the first kind whose `at` holds checks it.
@@ -76,6 +79,20 @@ export function fastTrackFacts(raw) {
     .map((l) => l.trim())
     .filter((l) => l !== "" && !FOOTER.test(l));
   const facts = lines.map((l) => FACT.exec(l));
+  if (facts.some((f) => f === null)) return [];
+  return facts.map((f) => ({ name: f[1], yes: f[2] === "yes", why: f[3] ?? "" }));
+}
+
+export function smallChangeFacts(raw) {
+  const lines = section(
+    withoutCode(String(raw ?? "").replace(/\r/g, "")).split("\n"),
+    "Small change",
+  );
+  if (lines === null) return null;
+  const facts = lines
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !FOOTER.test(l))
+    .map((l) => FACT.exec(l));
   if (facts.some((f) => f === null)) return [];
   return facts.map((f) => ({ name: f[1], yes: f[2] === "yes", why: f[3] ?? "" }));
 }

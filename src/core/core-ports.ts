@@ -51,7 +51,10 @@ export interface LeaseExpirer {
 }
 
 export interface CatalogReader {
-  listCatalog(platform?: Platform): Promise<readonly PlatformCatalog[]>;
+  listCatalog(
+    platform?: Platform,
+    options?: { readonly fresh?: boolean },
+  ): Promise<readonly PlatformCatalog[]>;
 }
 
 /**
