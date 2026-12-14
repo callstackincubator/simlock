@@ -200,12 +200,18 @@ export class EmulatorHost {
     args: readonly string[],
     options: ProcessRunOptions | undefined,
   ): ProcessHandle {
-    const env = options?.env;
     if (command === binaries.adb && args.includes("logcat")) return this.#logcat();
     if (command !== binaries.emulator || args[0] !== "-avd") {
       throw new Error(`Unexpected spawn: ${command} ${args.join(" ")}`);
     }
-    const avdName = join(env?.["ANDROID_AVD_HOME"] ?? avdDirectory, `${args[1] ?? ""}.avd`);
+    return this.#launchEmulator(args, options);
+  }
+
+  #launchEmulator(args: readonly string[], options: ProcessRunOptions | undefined): ProcessHandle {
+    const avdName = join(
+      options?.env?.["ANDROID_AVD_HOME"] ?? avdDirectory,
+      `${args[1] ?? ""}.avd`,
+    );
     const port = Number(args[args.indexOf("-port") + 1]);
     let exit!: (result: ProcessResult) => void;
     const exited = new Promise<ProcessResult>((resolve) => {
