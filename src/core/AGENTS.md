@@ -36,7 +36,7 @@ Devices:
 - `nameForLease` names a `ready` device after a lease's label under that claim, with no boot, and keeps the claim for the handoff. It reports a failed rename and leaves the record as it is.
 - `devices.except_categories` holds the list a lease kept running, written in the grant commit (`createLease`). `devices.needs` and `lease_requests.needs` hold `needs` likewise, on a virtual device.
 - `shutdown`, `destroy` and `dispose` answer `undefined` for a leased, gone or moved device. That is not an error.
-- Unreadable is not gone: startup skips a platform it could not list; doctor reports no drift there.
+- Unreadable is not gone: startup skips a platform it could not list, and a device of a backend its listing names in `unreadableBackends`; doctor, the lease reconciler and the health monitor leave both alone. `core.resumeBackend(platform, backend)` runs startup's four steps for that backend's devices when it is back.
 - Warm pool and startup never install. Instance id is never regenerated.
 - `sweepWriteLeftovers` logs a pid-less legacy leftover and never deletes it.
 - Doctor's `service-broken` comes from an injected `serviceCheck`, never from drift.
@@ -44,8 +44,8 @@ Devices:
 Reclaim and quarantine:
 
 - Reclaim runs after leasing's lease-end commit. A virtual device: shutdown → destroy → `deleted`. A physical device: commit what `driver.reclaim` returns.
-- A failed reclaim quarantines. A physical device that is not present goes `absent` instead, and its reclaim runs again when it is back.
-- Quarantine retries run under the `reclaim` claim: a virtual device is destroyed, a physical one reclaimed. A physical device not present waits `health.probeIntervalMs`, and that try is not counted.
+- A failed reclaim quarantines, except `BackendNotRunningError`: that leaves the device as it is, to be finished by `resumeBackend`. A physical device that is not present goes `absent` instead, and its reclaim runs again when it is back.
+- Quarantine retries run under the `reclaim` claim: a virtual device is destroyed, a physical one reclaimed. A physical device not present, or a virtual device whose destroy meets `BackendNotRunningError`, waits `health.probeIntervalMs`, and that try is not counted.
 - Out of retries, a virtual device is destroyed and a physical one unenrolled (`device.quarantine-abandoned`). A destroy that fails leaves the device quarantined, with its capacity slot and no further retry (`device.quarantine-stranded`).
 - `quarantineCause` is written at entry; retries keep it and every exit drops it.
 
