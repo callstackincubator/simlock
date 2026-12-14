@@ -158,4 +158,27 @@ describe("the Android platform driver", () => {
       virtualDevices: false,
     });
   });
+
+  it("keeps seeds, sources and their settles with the avd backend whatever the order, and offers none without it", async () => {
+    const { avd, other, operations } = rig();
+    const phones = new FakeDriver({ clock: new FakeClock(), platform: "android" });
+    const platform = (...order: readonly ("avd" | "fake")[]) =>
+      createAndroidPlatformDriver({
+        backends: order.map((id) => ({ backend: id === "avd" ? avd : other, id })),
+        phones,
+      });
+
+    const reversed = platform("fake", "avd");
+    await reversed.listSources();
+    await reversed.destroySource("seed-1");
+    expect(operations(avd)).toEqual(["listSources", "destroySource"]);
+    expect(operations(other)).toEqual([]);
+    expect(operations(phones)).toEqual([]);
+
+    const without = platform("fake");
+    expect(await without.listSources()).toEqual([]);
+    expect(without.settleSeed).toBeUndefined();
+    expect(without.ensureSeed).toBeUndefined();
+    expect(operations(other)).toEqual([]);
+  });
 });
