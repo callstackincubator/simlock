@@ -18,6 +18,7 @@ import { leaseCases, leaseReplyFacts } from "../src/agent-device/testing.js";
 import {
   assertPinnedAgentDevice,
   assertRunnerPrebuilt,
+  builtRunners,
   cleanupAgents,
   freeLoopbackPort,
   handOverLease,
@@ -228,10 +229,17 @@ function defineSuite(target: Target): void {
   }, DEVICE_READY_MS + 180_000);
 
   it.runIf(platform === "ios")(
-    "within 10 min of the worker's start its log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and neither simulator set keeps the throwaway",
-    { timeout: 700_000 },
+    "within 10 min of the worker's start its log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, no simulator set was made for the build, and an agent's first open and snapshot use that runner and build none",
+    { timeout: 900_000 },
     async () => {
-      await assertRunnerPrebuilt(env, pinnedEntry);
+      const prebuilt = await assertRunnerPrebuilt(env, pinnedEntry);
+
+      const a = await agent("a");
+      ok(await open(a));
+      // why: a snapshot starts the runner, and needs an open app; Settings is on every simulator.
+      ok(await a.run(["open", "com.apple.Preferences"]));
+      ok(await a.run(["snapshot"], FIRST_SNAPSHOT));
+      expect(await builtRunners(pinnedEntry)).toEqual(prebuilt);
     },
   );
 
