@@ -1,16 +1,46 @@
 # How work flows
 
-The maintainer's guide to how work moves from an issue to `main`: what you
-do, what agents do, and where each step is defined. The binding rules are
+The maintainer's guide to how work moves from a request or an issue to
+`main`: what you do, what agents do, and where each step is defined. The binding rules are
 in [agent-rules/delivery.md](agent-rules/delivery.md); each skill and agent
 holds its own steps. This page links to them rather than restating them.
 
+## Which lane
+
+Describe the work in a session and the `route-work` skill sorts it,
+says the lane in one line and starts it. It asks you only what neither
+your message nor the code answers. Delivery rule 19 defines the lanes.
+
+| Lane             | When                                                                                         | Spec                      | Issue           | PRs      | Runs through                                         |
+| ---------------- | -------------------------------------------------------------------------------------------- | ------------------------- | --------------- | -------- | ---------------------------------------------------- |
+| Feature          | a decision is open, an ADR is needed, something public breaks, or it takes more than one PR  | a spec session            | feature + tasks | a stack  | `spec-session`, then `deliver`                       |
+| Small change     | your request decides it, one PR, inside the ADRs, nothing a caller uses breaks               | your request, in the PR   | none            | one      | `make-change`                                        |
+| Bug              | the product does the wrong thing                                                             | the triage report         | bug             | one      | `deliver`                                            |
+| Refactor         | structure changes, behaviour does not                                                        | four sections             | refactor        | one      | `deliver`                                            |
+| Agent kit        | skills, agents, briefs, hooks, rules, routines                                               | a plan in the session     | none            | one or more | `change-agent-kit`, then `make-change`            |
+| Upkeep           | only docs, only tests, a dependency, vendored code, CI or build tooling                      | none                      | none            | one      | the task's skill, then `make-change`                 |
+| Decision         | an ADR on its own                                                                            | the ADR                   | none            | one      | `write-adr`, then `make-change`                      |
+| Nothing changes  | a question, a measurement, a prototype, a review of someone's PR                             | none                      | none            | none     | `explore-before-change`, `debug-on-device`, `review` |
+
+Red CI goes to `fix-red-ci` whatever the lane. One message that asks for
+several things is split and each part routed. Work that outgrows its
+lane stops and is routed again: a small change that needs a decision
+becomes a feature, and a bug whose fix would change an ADR or a
+feature's spec becomes a feature that names the bug.
+
+The four lanes with no issue are **direct work**: your message in the
+session is the go-ahead, the session builds it, and it ends with the
+blind review its diff's kind gets and the merge gate. An unattended run
+starts only a small change the fast track passed.
+
 ## The model
 
-GitHub Issues is the spec and the queue. Every issue carries exactly one
+GitHub Issues is the spec and the queue for the lanes that have an
+issue. Every issue carries exactly one
 `<kind>:<state>` label, and agents act only on `bug:new` (to triage it,
-and to fix it when the fast track passes it), `bug:ready`, `task:ready`
-and `refactor:ready`. The body is the spec; a
+and to fix it when the fast track passes it), `bug:ready`, `task:ready`,
+`refactor:ready` and a `request:new` the fast track marked a small
+change. The body is the spec; a
 comment changes nothing until a spec session folds it in. A reporter's
 issue is never rewritten. After `ready`, state is read from GitHub itself
 (assignee, linked PR, closed).
@@ -18,7 +48,7 @@ Issue `<n>` is built on branch `<kind>/<n>`.
 
 | Label             | Meaning                                                  |
 | ----------------- | -------------------------------------------------------- |
-| `request:new`     | Inbox. Never picked up, body never edited.               |
+| `request:new`     | Inbox. Picked up only with `fast-track`.                 |
 | `bug:new`         | An agent may triage it; the fast track may set it ready. |
 | `bug:needs-info`  | Could not reproduce. Waiting on the reporter.            |
 | `bug:ready`       | An agent may fix it.                                     |
@@ -33,41 +63,73 @@ Issue `<n>` is built on branch `<kind>/<n>`.
 | `refactor:ready`  | An agent may build it; it needs no spec.                 |
 | `refactor:blocked` | Waiting on the maintainer to clear a blocker.           |
 
+## A small change
+
+1. Say what you want changed. `route-work` reads the code and answers
+   four facts: your request decides it, one PR delivers it, it follows
+   the accepted ADRs, and nothing a caller does today stops working.
+   Adding a flag or a config key, or changing a default, breaks nothing.
+2. All four hold: `make-change` tells you the Done when lines it will
+   check, builds the change tests first in the session, and opens a PR
+   whose body quotes your request. It may ask you one question, once.
+3. The PR gets the blind reviews its diff's kind gets and merges through
+   the gate. No issue is opened; a request it settles is closed by the PR.
+4. One fact fails, before or while building: it stops, says which, and
+   takes the work to a spec session. What it built stays on the branch.
+
+Upkeep, a lone ADR and agent kit work run the same way. Agent kit work
+may take several PRs: the session says the plan first, one line per PR.
+
+**Unattended.** The hourly spec brief sorts a `request:new` issue the
+same way and writes the four facts in its comment. All `yes`, on a
+request someone with write access filed: `fast-track.mjs` labels it
+`fast-track` and the same run builds it, with no question to you. Its PR
+is held as a fast-tracked bug's is. An outsider's request waits: add
+`fast-track` to have it built, and you merge its PR. One `no`: the brief
+asks its questions as before.
+
 ## A bug
+
+A bug you describe in a session is filed as `bug:new` in your words, so
+it is counted, and delivered in the same run.
 
 1. A bug arrives as `bug:new`, and an agent may triage it from there.
 2. `triage-bug` (or `deliver` on a `bug:new` issue) reproduces it as a
    failing test on `bug/<n>-repro` and posts one report comment (delivery
    rule 8). If it cannot reproduce, it moves the issue to `bug:needs-info`.
 3. **Fast track** (delivery rule 17): the report ends with five yes/no
-   facts (a defect, the fix was tried, nothing public added or broken, no
-   ADR or rule changed, one fix). All `yes`: `fast-track.mjs` sets
-   `bug:ready` and `fast-track`. Under `deliver` the same run goes on to
-   step 5; under `triage-bug` the hourly sweep takes it.
-   `deliver #<n> no-fast-track` skips this.
+   facts. Two say the triage is sure (the fix was tried, there is one
+   fix) and three say the fix has no serious consequence (one component,
+   nothing public broken, no ADR or rule changed). All `yes`:
+   `fast-track.mjs` sets `bug:ready` and `fast-track`. Under `deliver`
+   the same run goes on to step 5; under `triage-bug` the hourly sweep
+   takes it. `deliver #<n> no-fast-track` skips this.
 4. Otherwise the label stays `bug:new` and you read the report. Agree: add
    `bug:ready`, which also accepts the shape the report proposes for a
    gap. Disagree: reply and run `triage-bug` again; the new report
-   supersedes the old one.
+   supersedes the old one. A bug whose cause is a decision becomes a
+   feature that names it.
 5. `deliver` builds the fix on `bug/<n>` from the repro branch, reviews it
    and merges it. The triage test becomes the regression test. The gate
-   holds a fast-tracked fix that grew past 250 lines or 8 files, touches
-   a surface file (delivery rule 17 lists them), the protocol version or
-   an ADR, or needed a
-   `## Decision taken`: the PR stays open and ready with the reason in
-   its handoff. Merge it yourself, or remove `fast-track` from the issue,
-   re-add `bug:ready` and run `deliver` again.
+   holds a fast-tracked fix only for a serious consequence: source
+   changed in more than one component, the protocol version or an ADR
+   touched, or a `## Decision taken`. Its size holds nothing. A held PR
+   stays open and ready with the reason in its handoff. Merge it
+   yourself, or remove `fast-track` from the issue, re-add `bug:ready`
+   and run `deliver` again.
 
-`gh issue list --label fast-track --state all` lists every bug that took
-the fast track. The limits are `MAX_LINES` and `MAX_FILES` at the top of
-`.agents/scripts/fast-track.mjs`, and the held paths `SURFACE_PATHS` in
-`.agents/scripts/surface-paths.mjs`.
+`gh issue list --label fast-track --state all` lists every bug and
+request that took the fast track. What counts as a component is
+`componentOf` in `.agents/scripts/fast-track.mjs`, and the held paths are
+the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
 
 ## A feature
 
 1. Create a `feature:spec` issue, or take up a `request:new` one: the spec
    session creates the feature from it and links the two. The request
-   closes when the feature ships.
+   closes when the feature ships. Asked in a session, `route-work` files
+   the stub for you; a feature that grew out of a bug names it on its
+   `Request:` line, and the bug closes with it.
 2. The hourly spec brief posts round 1 on a `request:new` issue; answer
    it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
@@ -186,9 +248,9 @@ ADRs to _Accepted_ (delivery rule 10) is yours too, unless delivery did it.
 
 `node .agents/scripts/inbox.mjs` lists everything that waits on you, each
 with the one action it needs: triage reports to read, blockers, PRs to
-review or merge, issues with no state label, work that needs a spec
-session, work `deliver` may start, and decisions delivery took that are
-still marked pending. `--save` records the list, and the next run marks
+review or merge, issues with no state label, work that starts in a
+session (a request to sort, a spec to finish), work `deliver` may start,
+and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 
 T3 Code tasks use it. **Inbox** (hourly) labels unlabelled reports `bug:new`

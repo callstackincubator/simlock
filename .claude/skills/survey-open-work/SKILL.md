@@ -20,14 +20,14 @@ Rules cited are in `docs/internal/agent-rules/delivery.md`.
 that waits on a person, each with the one action it needs. Its header
 names each section; the ones a survey is usually asked about:
 
-| Section     | Holds                                                                              |
-| ----------- | ---------------------------------------------------------------------------------- |
-| `decide`    | A one-click decision: a triage report to read, a blocker to clear.                 |
-| `prs`       | A pull request to review, merge by hand or run on hardware.                        |
-| `sort`      | An issue with no state label, which no automation sees.                            |
-| `session`   | Work that starts with a spec session: a request, an unfinished spec, a draft task. |
-| `run`       | Work an agent may start now with `deliver`.                                        |
-| `untriaged` | A new bug with no triage report. This one waits on an agent.                       |
+| Section     | Holds                                                                               |
+| ----------- | ----------------------------------------------------------------------------------- |
+| `decide`    | A one-click decision: a triage report to read, a blocker to clear.                  |
+| `prs`       | A pull request to review, merge by hand or run on hardware.                         |
+| `sort`      | An issue with no state label, which no automation sees.                             |
+| `session`   | Work that starts in a session: a request to sort, an unfinished spec, a draft task. |
+| `run`       | Work an agent may start now with `deliver`.                                         |
+| `untriaged` | A new bug with no triage report. This one waits on an agent.                        |
 
 `--save` records the list for the next run to compare with; a survey
 leaves it out. `--digest` adds what merged with no person, what is held
@@ -40,10 +40,12 @@ two is invalid and is corrected before anything else happens to it. The
 table under "Kinds and labels" gives each label's meaning, and
 "Transitions per kind" who moves it. What follows from them:
 
-- An agent acts only on a new bug (to triage it, nothing more), a ready
-  bug, a ready task and a ready refactor (rule 1). Nothing else is work.
-- A request, a feature still in spec and a draft task need a spec session
-  first: the `spec-session` skill.
+- An agent acts only on a new bug (to triage it, and to fix it when the
+  fast track passes it), a ready bug, a ready task, a ready refactor and
+  a request labelled `fast-track` (rule 1). Nothing else is work.
+- A feature still in spec and a draft task need a spec session first:
+  the `spec-session` skill. A request is sorted first (the `route-work`
+  skill): a small change needs none (rule 19).
 - A planned feature is never picked up itself: delivering it means
   delivering its ready tasks in their Depends on order.
 - A blocked issue waits on the maintainer. Its newest `## Handoff` comment
