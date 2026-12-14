@@ -20,10 +20,12 @@ import type { Filesystem } from "../../../ports/filesystem/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../../ports/tcp/index.js";
 import type { AndroidBackend } from "../backend.js";
 import type { RedroidDriverData } from "./device-data.js";
+import { createRedroidComponents } from "./components.js";
 import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
 
 export { REDROID_IMAGE_TAGS, REDROID_REPOSITORY };
+export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -515,6 +517,11 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
 
   return {
     check: async () => verifyEngine(docker),
+    components: createRedroidComponents({
+      clock: options.clock,
+      docker,
+      processRunner: options.processRunner,
+    }),
     deviceTcp,
     input,
     screenCapture,

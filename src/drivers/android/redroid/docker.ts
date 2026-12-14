@@ -45,16 +45,24 @@ export class Docker {
     this.#options = options;
   }
 
+  /** why: I7: the arguments and environment that aim one docker call at the operator's engine, for `run` and for a pull that streams its output. */
+  aimed(args: readonly string[]): {
+    readonly args: readonly string[];
+    readonly env: NodeJS.ProcessEnv;
+  } {
+    const { baseEnv, context, host } = this.#options;
+    return {
+      args: context === undefined ? args : ["--context", context, ...args],
+      env: host === undefined ? { ...baseEnv } : { ...baseEnv, DOCKER_HOST: host },
+    };
+  }
+
   async run(args: readonly [DockerVerb, ...string[]]): Promise<ProcessResult> {
-    const { baseEnv, context, host, processRunner } = this.#options;
-    const result = await processRunner.run(
-      "docker",
-      context === undefined ? args : ["--context", context, ...args],
-      {
-        env: host === undefined ? { ...baseEnv } : { ...baseEnv, DOCKER_HOST: host },
-        timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
-      },
-    );
+    const aimed = this.aimed(args);
+    const result = await this.#options.processRunner.run("docker", aimed.args, {
+      env: aimed.env,
+      timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
+    });
     // why: B36: an engine that stopped between two checks is `engine-unreachable` on any verb, so no caller reads its failed answer as a container that is gone or an empty list.
     if (result.code !== 0 && ENGINE_DOWN.test(result.stderr)) {
       throw new BackendRejectedError(
@@ -80,8 +88,17 @@ export class Docker {
 
   /** why: I7: an image is installed when `docker image inspect` finds it, and absent when it exits 1. */
   async hasImage(image: string): Promise<boolean> {
+    return (await this.imageInfo(image)) !== undefined;
+  }
+
+  /** why: I7, I12: the id (the receipt of ADR 0010 §5) and the size of an image on the engine, `undefined` when it holds none. */
+  async imageInfo(
+    image: string,
+  ): Promise<{ readonly id: string; readonly sizeBytes: number } | undefined> {
     const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
-    return result.code === 0;
+    if (result.code !== 0) return undefined;
+    const [id = "", size = ""] = result.stdout.trim().split(" ");
+    return { id, sizeBytes: Number(size) };
   }
 }
 

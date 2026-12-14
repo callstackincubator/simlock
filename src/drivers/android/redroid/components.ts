@@ -1,0 +1,143 @@
+import {
+  BadDeviceRequestError,
+  DriverCrashError,
+  type DriverComponent,
+  type InstalledComponent,
+  removeListedComponent,
+} from "../../../driver-api/index.js";
+import type { Clock } from "../../../ports/clock/index.js";
+import type { ProcessRunner } from "../../../ports/process/index.js";
+import { runInstallerProcess } from "../../installer-process.js";
+import type { BackendComponents } from "../backend.js";
+import type { Docker } from "./docker.js";
+import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
+
+const COMPONENT_PREFIX = "redroid-";
+
+/** why: I12: a Redroid image is the component `redroid-<API level>`, so the platform driver sends every such id, and no other, to this backend. */
+export function isRedroidComponent(component: string): boolean {
+  return component.startsWith(COMPONENT_PREFIX);
+}
+
+/** why: I12: the refusal for an id no worker serves, naming the ids it does (`known: none` when the engine is not running, so nothing is served). */
+export function unknownRedroidComponent(
+  component: string,
+  known: readonly string[] = Object.keys(REDROID_IMAGE_TAGS).map(
+    (level) => COMPONENT_PREFIX + level,
+  ),
+): BadDeviceRequestError {
+  return new BadDeviceRequestError(
+    `Unknown component ${component}; known: ${known.length === 0 ? "none" : known.join(", ")}`,
+  );
+}
+
+function imageOf(level: string): string {
+  return `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS[level]}`;
+}
+
+function levelOf(component: string): string {
+  const level = component.slice(COMPONENT_PREFIX.length);
+  if (!isRedroidComponent(component) || REDROID_IMAGE_TAGS[level] === undefined) {
+    throw unknownRedroidComponent(component);
+  }
+  return level;
+}
+
+function componentOf(level: string, image: { readonly id: string }): InstalledComponent {
+  return {
+    receipt: { imageId: image.id },
+    serves: { backend: "redroid", osVersion: level },
+    version: COMPONENT_PREFIX + level,
+  };
+}
+
+/** why: I12: `docker pull` prints one line per layer, so the percentage is the layers finished of the layers it has announced; a layer the engine already has counts as finished. */
+function pullProgress(): (line: string) => number | undefined {
+  let announced = 0;
+  let finished = 0;
+  return (line) => {
+    if (line.endsWith(": Pulling fs layer")) announced += 1;
+    else if (line.endsWith(": Pull complete") || line.endsWith(": Already exists")) finished += 1;
+    else return undefined;
+    return announced === 0 ? undefined : Math.min(100, Math.floor((finished / announced) * 100));
+  };
+}
+
+export function createRedroidComponents(options: {
+  readonly clock: Clock;
+  readonly docker: Docker;
+  readonly processRunner: ProcessRunner;
+}): BackendComponents {
+  const { docker } = options;
+
+  async function listComponents(): Promise<readonly DriverComponent[]> {
+    const listed: DriverComponent[] = [];
+    for (const level of Object.keys(REDROID_IMAGE_TAGS)) {
+      const image = await docker.imageInfo(imageOf(level));
+      if (image !== undefined) {
+        listed.push({
+          ...componentOf(level, image),
+          foreignDevices: 0,
+          sizeBytes: image.sizeBytes,
+        });
+      }
+    }
+    return listed;
+  }
+
+  return {
+    findComponent: async (component) => {
+      const level = levelOf(component);
+      const image = await docker.imageInfo(imageOf(level));
+      return image === undefined ? undefined : componentOf(level, image);
+    },
+    installComponent: async (component, install) => {
+      const level = levelOf(component);
+      const name = imageOf(level);
+      // why: a tag that moved upstream would change the id a recorded receipt names, so an image the engine holds is never pulled again.
+      const before = await docker.imageInfo(name);
+      if (before !== undefined)
+        return { ...componentOf(level, before), outcome: "already-installed" };
+      const aimed = docker.aimed(["pull", name]);
+      const pulled = await runInstallerProcess(
+        options.processRunner,
+        options.clock,
+        "docker",
+        aimed.args,
+        {
+          env: aimed.env,
+          onProgress: install.onProgress,
+          progressOf: pullProgress(),
+          signal: install.signal,
+        },
+      );
+      if (pulled.stopped)
+        throw new DriverCrashError(`docker pull ${name} was ended before it finished`);
+      if (pulled.result.code !== 0) {
+        throw new DriverCrashError(`docker pull ${name} failed: ${pulled.result.stderr.trim()}`);
+      }
+      const after = await docker.imageInfo(name);
+      if (after === undefined) {
+        throw new DriverCrashError(
+          `docker pull ${name} succeeded but the engine holds no such image`,
+        );
+      }
+      return { ...componentOf(level, after), outcome: "installed" };
+    },
+    listComponents,
+    removeComponent: async (receipt) =>
+      removeListedComponent({
+        list: listComponents,
+        platform: "android",
+        receipt,
+        remove: async ({ version }) => {
+          const name = imageOf(levelOf(version));
+          const removed = await docker.run(["image", "rm", name]);
+          if (removed.code !== 0) {
+            throw new DriverCrashError(`docker image rm ${name} failed: ${removed.stderr.trim()}`);
+          }
+          return {};
+        },
+      }),
+  };
+}

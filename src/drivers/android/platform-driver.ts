@@ -17,10 +17,12 @@ import {
 } from "../../driver-api/index.js";
 import type {
   AndroidBackend,
+  BackendComponents,
   AndroidBackendEntry,
   AndroidPlatformDriverOptions,
 } from "./backend.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
+import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import {
   routedDeviceTcp,
@@ -183,24 +185,41 @@ class AndroidPlatformDriver implements Driver {
     return this.#backendOf(request.backend).resolveSpec(request);
   }
 
+  /** why: I12: a `redroid-<API level>` id is the Redroid backend's, and refused as unknown while that backend does not run; every other id is an SDK system image, the phone part's. */
+  #componentsOf(component: string): BackendComponents | Driver {
+    if (!isRedroidComponent(component)) return this.#phones;
+    const components = this.#runningBackend("redroid")?.components;
+    if (components === undefined) throw unknownRedroidComponent(component, []);
+    return components;
+  }
+
   async findComponent(component: string) {
-    return this.#phones.findComponent(component);
+    return this.#componentsOf(component).findComponent(component);
   }
 
   async installComponent(...args: Parameters<Driver["installComponent"]>) {
-    return this.#phones.installComponent(...args);
+    return this.#componentsOf(args[0]).installComponent(...args);
   }
 
+  /** why: I12: an image lives on the engine's disk, so a Redroid component reserves none. */
   componentFootprint(component: string) {
-    return this.#phones.componentFootprint(component);
+    return isRedroidComponent(component) ? undefined : this.#phones.componentFootprint(component);
   }
 
   async listComponents() {
-    return this.#phones.listComponents();
+    const redroid = this.#runningBackend("redroid")?.components;
+    return [
+      ...(await this.#phones.listComponents()),
+      ...(redroid === undefined ? [] : await redroid.listComponents()),
+    ];
   }
 
+  /** why: a receipt names its owner: an image's id is a Redroid component's, and an SDK system image's receipt never holds one. */
   async removeComponent(receipt: ComponentReceipt, options: { readonly signal: AbortSignal }) {
-    return this.#phones.removeComponent(receipt, options);
+    if (!Object.hasOwn(receipt, "imageId")) return this.#phones.removeComponent(receipt, options);
+    const redroid = this.#runningBackend("redroid")?.components;
+    if (redroid === undefined) throw new BackendNotRunningError("android", "redroid");
+    return redroid.removeComponent(receipt, options);
   }
 
   async provision(spec: VirtualSpec, options?: Parameters<Driver["provision"]>[1]) {
