@@ -179,6 +179,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
       comment("## Reproduction\nred\n\n## Simplest fix\na flat 2 s"),
       comment("## Decision\n\nA tenth of the age instead."),
       comment("Thanks."),
+      comment("## Decision taken\n\nNot a decision to follow."),
       comment("## Decision\n\nFollow-up: capped at 2 s."),
     ];
     expect(inputs(BUG, comments).read("triage.md")).toBe(
