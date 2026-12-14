@@ -255,12 +255,7 @@ export class Seeds {
     });
   }
 
-  /**
-   * why: A seed is stale when what it was made from no longer matches the machine: its system image
-   * is gone or changed, the emulator is another version, or the launch settings its snapshot
-   * depends on changed. Recomputed on each call, so a reason clears once things match again.
-   */
-  /** why: a backend loaded for cleanup only (ADR 0102 §5) may have no emulator program, and its sources are then listed with the emulator's version unjudged, never failed. */
+  /** why: a backend loaded for cleanup only (ADR 0102 §4) may have no emulator program, and its sources are then listed with the emulator's version unjudged, never failed. */
   async #installedEmulatorVersion(): Promise<string | undefined> {
     try {
       return await this.#emulator.version();
@@ -270,6 +265,11 @@ export class Seeds {
     }
   }
 
+  /**
+   * why: A seed is stale when what it was made from no longer matches the machine: its system image
+   * is gone or changed, the emulator is another version, or the launch settings its snapshot
+   * depends on changed. Recomputed on each call, so a reason clears once things match again.
+   */
   async #staleReasonOf(
     row: SourceRow,
     images: readonly SystemImage[],
