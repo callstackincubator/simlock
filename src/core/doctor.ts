@@ -544,13 +544,7 @@ export class Doctor {
     return catalogs;
   }
 
-  /**
-   * why: the warm pool's configured targets (a learned kind is never a finding) that cannot be met: those the last pass found a runtime
-   * or a model missing for, and the platforms (or the machine) whose targets add up to more than
-   * the running limit leaves once the reserve is held back. Read, never acted on, like
-   * `prerequisite-missing`. A target short for RAM, the device limit or a failed boot is no
-   * finding: those pass with time or with an operator's choice of machine. None with the pool off.
-   */
+  /** why: ADR 0102 §5: a configured tag equal to a backend id this worker does not run is a finding, read and never acted on. */
   #backendTagFindings(): DoctorFinding[] {
     const { backendTags } = this.options;
     if (backendTags === undefined) return [];
@@ -558,6 +552,13 @@ export class Doctor {
     return absentBackendTagFindings(backendTags, android?.backends?.() ?? []);
   }
 
+  /**
+   * why: the warm pool's configured targets (a learned kind is never a finding) that cannot be met: those the last pass found a runtime
+   * or a model missing for, and the platforms (or the machine) whose targets add up to more than
+   * the running limit leaves once the reserve is held back. Read, never acted on, like
+   * `prerequisite-missing`. A target short for RAM, the device limit or a failed boot is no
+   * finding: those pass with time or with an operator's choice of machine. None with the pool off.
+   */
   async #warmPoolFindings(): Promise<DoctorFinding[]> {
     const { warmPool } = this.options;
     const { enabled, targets } = this.options.config.warmPool;

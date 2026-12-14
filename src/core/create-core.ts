@@ -103,8 +103,9 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
-  /** why: the RAM of a device of each backend that has its own figure; no caller supplies it yet, and a backend without a figure counts the platform's. */
+  /** why: the ids of every backend the registry defines and the operator's tag lists, so doctor can name a tag equal to a backend this worker does not run. */
   readonly backendTags?: DoctorOptions["backendTags"];
+  /** why: the RAM of a device of each backend that has its own figure; a backend without a figure counts the platform's. */
   readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 
