@@ -813,7 +813,7 @@ export class AndroidDriver implements Driver {
 
   /** why: whether the SDK holds the emulator and the command-line tools: adb alone serves the phones, and the `avd` backend is then rejected. */
   get sdkComplete(): boolean {
-    return true;
+    return this.#sdk.partial !== true;
   }
 
   /** why: the emulator is the one backend there is today. */
@@ -951,6 +951,7 @@ async function discoverSdk(options: AndroidDriverOptions): Promise<AndroidSdkPat
   if (location.kind === "complete") {
     return location.paths;
   }
+  if (location.kind === "incomplete" && location.adbOnly !== undefined) return location.adbOnly;
   throw new SdkMissingError(location.searched);
 }
 

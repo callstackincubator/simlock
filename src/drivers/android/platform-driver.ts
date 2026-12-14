@@ -94,6 +94,11 @@ class AndroidPlatformDriver implements Driver {
     return device.physical ? this.#phones : this.#running.get(device.backend ?? AVD_BACKEND);
   }
 
+  /** why: the ids of the backends that run, in the operator's order. */
+  backends(): readonly string[] {
+    return this.#entries.map((entry) => entry.id);
+  }
+
   async revalidateRoot(): Promise<void> {
     return this.#phones.revalidateRoot();
   }

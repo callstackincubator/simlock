@@ -352,13 +352,14 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     };
     const cases = [
       ["unset", {}, ["avd"], []],
-      ["true", { androidBackends: ["avd"] }, ["avd"], []],
-      ["false", { androidBackends: [] }, [], []],
-      ["two in order", { androidBackends: ["fake", "avd"] }, ["fake", "avd"], []],
-      ["order reversed", { androidBackends: ["avd", "fake"] }, ["avd", "fake"], []],
+      ["true", { androidVirtualDevices: true }, ["avd"], []],
+      ["avd listed", { androidVirtualDevices: ["avd"] }, ["avd"], []],
+      ["false", { androidVirtualDevices: false }, [], []],
+      ["two in order", { androidVirtualDevices: ["fake", "avd"] }, ["fake", "avd"], []],
+      ["order reversed", { androidVirtualDevices: ["avd", "fake"] }, ["avd", "fake"], []],
       [
         "one cannot start",
-        { androidBackends: ["down", "fake"] },
+        { androidVirtualDevices: ["down", "fake"] },
         ["fake"],
         [
           {
@@ -378,7 +379,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       expect(found.rejected, name).toEqual(rejected);
     }
 
-    const incomplete = await start({ androidBackends: ["avd"] }, ["emulator"]);
+    const incomplete = await start({ androidVirtualDevices: ["avd"] }, ["emulator"]);
     expect(incomplete.driver?.deviceRoot).toBe(ANDROID_ROOT);
     expect(backendsOf(incomplete.driver)).toEqual([]);
     expect(incomplete.rejected).toEqual([
@@ -746,7 +747,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     overrides: Partial<
       Pick<
         DriverDiscoveryContext,
-        | "androidBackends"
+        | "androidVirtualDevices"
         | "androidBackendFactories"
         | "androidConfig"
         | "clock"

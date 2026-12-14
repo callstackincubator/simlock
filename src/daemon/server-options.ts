@@ -16,7 +16,7 @@ import {
   type PhysicalAutoEnrollment,
 } from "../core/index.js";
 import { type Config } from "../core/config/index.js";
-import { type DriverRejection } from "../driver-api/index.js";
+import { type BackendRejection, type DriverRejection } from "../driver-api/index.js";
 import {
   type LeaseHealthMonitor,
   type PhysicalDeviceWatcher,
@@ -96,6 +96,8 @@ export interface DaemonServerCommonOptions {
    * refusal lands as an event in the ring buffer here.
    */
   readonly driverRejections?: readonly DriverRejection[];
+  /** why: a listed backend that did not start is a fact of the daemon, not a refusal of its platform: it lands as an event and `doctor` does not call the platform unavailable. */
+  readonly backendRejections?: readonly BackendRejection[];
   readonly eventBus: EventBus;
   readonly host: ConnectionHost;
   readonly hostLoad?: { start(): void; dispose(): void };

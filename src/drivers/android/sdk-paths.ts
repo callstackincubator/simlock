@@ -11,6 +11,8 @@ export interface AndroidSdkPaths {
   readonly emulator: string;
   readonly root: string;
   readonly sdkmanager: string;
+  /** why: ADR 0102 §1: set when only adb was found, so the phones are served and the `avd` backend is rejected; the other paths are where the tools would be and nothing runs them. */
+  readonly partial?: true;
 }
 
 /**
@@ -58,7 +60,13 @@ function sdkSearchRoots(
  */
 export type SdkLocation =
   | { readonly kind: "complete"; readonly paths: AndroidSdkPaths }
-  | { readonly kind: "incomplete"; readonly root: string; readonly searched: readonly string[] }
+  | {
+      readonly kind: "incomplete";
+      readonly root: string;
+      readonly searched: readonly string[];
+      /** why: the paths of a searched root that holds adb but lacks the emulator or the command-line tools; the phones need no more. */
+      readonly adbOnly?: AndroidSdkPaths;
+    }
   | { readonly kind: "absent"; readonly searched: readonly string[] };
 
 export async function locateSdk(
@@ -77,9 +85,25 @@ export async function locateSdk(
     if (paths !== undefined) return { kind: "complete", paths };
   }
   const first = directories[0];
-  return first === undefined
-    ? { kind: "absent", searched }
-    : { kind: "incomplete", root: first, searched };
+  if (first === undefined) return { kind: "absent", searched };
+  for (const root of directories) {
+    if (await filesystem.exists(adbPath(root, platform))) {
+      return { adbOnly: adbOnlyPaths(root, platform), kind: "incomplete", root: first, searched };
+    }
+  }
+  return { kind: "incomplete", root: first, searched };
+}
+
+function adbOnlyPaths(root: string, platform: NodeJS.Platform): AndroidSdkPaths {
+  const bin = `${root}/cmdline-tools/latest/bin`;
+  return {
+    adb: adbPath(root, platform),
+    avdmanager: withWindowsExtension(`${bin}/avdmanager`, platform, ".bat"),
+    emulator: emulatorPath(root, platform),
+    partial: true,
+    root,
+    sdkmanager: withWindowsExtension(`${bin}/sdkmanager`, platform, ".bat"),
+  };
 }
 
 async function isDirectory(filesystem: Filesystem, path: string): Promise<boolean> {

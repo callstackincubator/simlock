@@ -327,6 +327,9 @@ export class DaemonServer {
       // rather than being taken on trust here, one step from the ring buffer.
       this.options.eventBus.emit(rejection.event, rejection.payload, "daemon");
     }
+    for (const rejection of this.options.backendRejections ?? []) {
+      this.options.eventBus.emit(rejection.event, rejection.payload, "daemon");
+    }
     this.#logger.info("Daemon started", {
       config: configSnapshot,
       protocolVersion: this.#protocolRange.max,

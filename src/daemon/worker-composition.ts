@@ -217,10 +217,11 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
-  const { cleanupDrivers, drivers, prerequisiteChecks, rejections } =
+  const { backendRejections, cleanupDrivers, drivers, prerequisiteChecks, rejections } =
     options.drivers === undefined
       ? await discoverDrivers({
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
+          androidVirtualDevices: config.android.virtualDevices,
           clock,
           database: state.database,
           ...(config.android.defaultImageTag === undefined
@@ -244,6 +245,7 @@ export async function composeWorker(
           tcpProbe,
         })
       : {
+          backendRejections: [],
           cleanupDrivers: [],
           drivers: options.drivers,
           prerequisiteChecks: options.prerequisiteChecks ?? [],
@@ -597,6 +599,7 @@ export async function composeWorker(
     doctor: core.doctor,
     settings,
     driverRejections: rejections,
+    backendRejections,
     defaultRequesterId:
       options.defaultRequesterId ?? process.env.SIMLOCK_AGENT_ID ?? String(process.pid),
     eventBus,
