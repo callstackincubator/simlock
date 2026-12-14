@@ -46,6 +46,44 @@ describe("Doctor with a platform it cannot observe", () => {
     expect(registry.snapshot.devices[0]?.state).toBe("ready");
   });
 
+  it.each([
+    ["a backend the listing reports unreadable", ["redroid"], ["avd-device"]],
+    ["no backend unreadable", [], ["redroid-device", "avd-device"]],
+  ] as const)(
+    "reports no drift for the devices of a backend the platform driver reports unreadable, and judges the others as usual: %s",
+    async (_name, unreadableBackends, missing) => {
+      const clock = new FakeClock(10_000);
+      const eventBus = new EventBus(clock);
+      const registry = await loadRegistry(clock, eventBus);
+      const redroid = await readyDevice(registry, "redroid-device", "android", "redroid");
+      const avd = await readyDevice(registry, "avd-device", "android", "avd");
+      const driver = new FakeDriver({ clock, platform: "android" });
+      driver.setManagedReality({ devices: [], processes: [], unreadableBackends });
+
+      const report = await new Doctor({
+        decisions: new SerializedDecision(),
+        clock,
+        config: config(),
+        drivers: [driver],
+        eventBus,
+        registry,
+      }).reconcile({ fix: true });
+
+      const ids = new Map([
+        ["redroid-device", redroid.id],
+        ["avd-device", avd.id],
+      ]);
+      expect(
+        report.findings.map((finding) =>
+          finding.kind === "registry-device-missing" ? finding.deviceId : finding.kind,
+        ),
+      ).toEqual(missing.map((name) => ids.get(name)));
+      expect(registry.snapshot.devices.find((device) => device.id === redroid.id)?.state).toBe(
+        unreadableBackends.length === 0 ? "deleted" : "ready",
+      );
+    },
+  );
+
   it("stays silent about a platform that simply has no driver on this host", async () => {
     const { eventBus, registry } = await readyIosDevice();
 
