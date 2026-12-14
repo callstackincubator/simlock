@@ -78,7 +78,12 @@ interface Granted {
   readonly serial: string;
 }
 
-async function lease(env: TestEnv, requires: string, os?: string): Promise<Granted> {
+async function lease(
+  env: TestEnv,
+  requires: string,
+  os?: string,
+  agentId = "android-redroid",
+): Promise<Granted> {
   const granted = await env.cli(
     [
       "lease",
@@ -88,7 +93,7 @@ async function lease(env: TestEnv, requires: string, os?: string): Promise<Grant
       requires,
       ...(os === undefined ? [] : ["--os", os]),
       "--agent-id",
-      "android-redroid",
+      agentId,
       "--detach",
     ],
     { timeout: DEVICE_READY_MS },
@@ -109,7 +114,16 @@ async function firstSettingsRow(
   const size = /(\d+)x(\d+)/.exec(
     (await env.cli(["adb", "-s", serial, "shell", "wm size"])).stdout,
   );
-  const dump = (await env.cli(["adb", "-s", serial, "shell", "uiautomator dump /dev/tty"])).stdout;
+  // why: `uiautomator dump /dev/tty` prints no hierarchy through a non-interactive adb shell, so the dump goes to a file that is read back.
+  const dump = (
+    await env.cli([
+      "adb",
+      "-s",
+      serial,
+      "shell",
+      "uiautomator dump /sdcard/simlock-ui.xml >/dev/null && cat /sdcard/simlock-ui.xml",
+    ])
+  ).stdout;
   const row = /resource-id="android:id\/title"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(
     dump,
   );
@@ -225,6 +239,7 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
           configOverrides: {
             android: { redroid: { context: CONTEXT }, virtualDevices: ["avd", "redroid"] },
             capabilities: {
+              input: { enabled: true },
               stream: { bitrateKbps: 1500, enabled: true, fps: 30, maxDimension: 720 },
               tunnel: { enabled: true },
             },
@@ -358,7 +373,7 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
           expect((await tunnel.waitForExit(10_000)).code).toBe(0);
 
           // why: an avd emulator and a Redroid device are leased from one worker, each on its own backend.
-          const emulator = await lease(env, "avd");
+          const emulator = await lease(env, "avd", undefined, "android-avd");
           expect(emulator.serial).toMatch(/^emulator-\d+$/);
           expect(granted.serial).toMatch(/^127\.0\.0\.1:57\d\d$/);
 
@@ -372,8 +387,13 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
             "sys.boot_completed",
           ]);
           expect(stillThere.stdout.trim()).toBe("1");
-          const listed = await env.cli(["list", "--leases"]);
-          expect(JSON.stringify(listed.json)).toContain(granted.serial);
+          const devices = (await env.cli(["list", "--devices"])).json as {
+            address: string;
+            id: string;
+          }[];
+          expect(devices.find((device) => device.id === granted.deviceId)?.address).toBe(
+            granted.serial,
+          );
 
           expect((await env.cli(["release", emulator.leaseId])).code).toBe(0);
           expect((await env.cli(["release", granted.leaseId])).code).toBe(0);
