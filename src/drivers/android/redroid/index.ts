@@ -46,7 +46,6 @@ export function connectedRedroidSerials(adbDevices: string): readonly string[] {
     .map((match) => match[1]!);
 }
 
-export type { RedroidDriverData } from "./device-data.js";
 export {
   isRedroidDriverData,
   readRedroidDeviceData,
