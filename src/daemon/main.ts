@@ -27,7 +27,11 @@ import {
   baselinesOwner,
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
-import { driversWithDefaults, driverConfigEntries } from "../driver-registry/index.js";
+import {
+  backendDefinitions,
+  driversWithDefaults,
+  driverConfigEntries,
+} from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
@@ -239,6 +243,7 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
+    backends: backendDefinitions,
     driverSections: driverConfigEntries,
     hostPlatform: process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),

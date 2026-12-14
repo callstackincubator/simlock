@@ -1,6 +1,9 @@
-import type { Config, DriverConfigEntry } from "../core/config/index.js";
-import { androidDriverConfig } from "../drivers/android/definition.js";
+import type { BackendDefinition, Config, DriverConfigEntry } from "../core/config/index.js";
+import { androidDriverConfig, avdBackendDefinition } from "../drivers/android/definition.js";
 import { iosDriverConfig } from "../drivers/ios/definition.js";
+
+// why: ADR 0102 §1: the Android backends an operator may list in `android.virtualDevices`, in the order a new one is added; a new backend is its folder plus one line here.
+export const backendDefinitions: readonly BackendDefinition[] = [avdBackendDefinition];
 
 export const driverConfigEntries: readonly DriverConfigEntry[] = [
   androidDriverConfig,
