@@ -121,4 +121,17 @@ describe("driverScriptControl", () => {
       ios: { physicalDevices: [{ ...withApps, installedApps: ["kept.app"] }] },
     });
   });
+
+  it("settles two writes that overlap on one script and leaves one of them whole", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "simlock-driver-script-"));
+    directories.push(dir);
+    const control = driverScriptControl(join(dir, "fake-driver-script.json"));
+    const first = { ios: { physicalDevices: [LOCKED] } };
+    const second = { ios: { physicalDevices: [SECOND] } };
+
+    const settled = await Promise.allSettled([control.set(first), control.set(second)]);
+
+    expect(settled.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect([first, second]).toContainEqual(await control.get());
+  });
 });
