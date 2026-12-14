@@ -16,8 +16,8 @@ Stages:
 - Workers are walked in id order, and the pick is the first one left.
 - A physical request skips every stage with `appliesToPhysical: false`. That leaves it one rank,
   `warm-hit`: with no pickable device nothing is picked, and the request waits.
-- `boots-under-way` (ADR 0121): a boot is a device made or started, not ready: the larger of the
-  worker's `reserved` and the gateway's `unansweredBoots`, which ends with the request's wait.
+- `boots-under-way` (ADR 0121): a boot is a device made or started and not yet ready. The gateway's
+  own count of them ends with the wait on the request, not with the lease.
 - `explain` decides nothing: it gives, per view, the reason `select` would pass it over.
 
 Serviceability (`assess`):

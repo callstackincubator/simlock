@@ -342,7 +342,7 @@ export class FleetDispatch {
       .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
   }
 
-  // why: ADR 0121 §3: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
+  // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
   #countAsBoot(waiter: FleetWaiter, decision: RoutingDecision): () => void {
     if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return () => {};
     const { workerId } = decision;
@@ -443,7 +443,7 @@ export class FleetDispatch {
     let grant: LeaseGrant;
     const endCount = this.#countAsBoot(waiter, decision);
     try {
-      // why: the count ends as the wait settles, before any branch below runs, and without a promise hop that a walk would wait on (architecture rule 12).
+      // why: the count ends as the wait settles, before any branch below runs, so a walk that follows never sees an ended request still counted.
       try {
         grant = await this.options.forwarding.withLeaseRequestTimeout(
           client.requestLease(

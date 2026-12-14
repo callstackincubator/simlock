@@ -4,7 +4,7 @@ function counted(value: number | undefined): number {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/** why: Ranks the worker with the fewest boots under way first (ADR 0121). Boots are the larger of
+/** why: Ranks the worker with the fewest boots under way first. Boots are the larger of
  * what the worker reports (`capacity.global.reserved`) and what this gateway has sent and not had
  * answered, never their sum, since the report soon holds the same boots. The gateway's own count
  * also breaks a tie, because a larger reported figure can hide it. A report is a claim, so a

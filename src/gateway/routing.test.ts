@@ -476,34 +476,45 @@ describe("the boots-under-way rank of the warm-then-free policy", () => {
     readonly leased?: number;
     /** why: boots a worker reports on the other platform: only `global.reserved` holds them. */
     readonly elsewhere?: number;
+    /** why: requests this gateway sent to the worker and has not had answered. */
+    readonly unanswered?: number;
   }
 
   function worker(id: string, spec: Spec, platform: "ios" | "android" = "ios"): WorkerView {
     const base = statusFixture().capacity;
     const booting = spec.booting ?? 0;
     const leased = spec.leased ?? 0;
-    return view(id, {
-      capacity: {
-        ...base,
-        global: {
-          ...base.global,
-          maxRunning: spec.slots,
-          reserved: booting + (spec.elsewhere ?? 0),
-          running: leased,
+    return withUnanswered(
+      spec.unanswered,
+      view(id, {
+        capacity: {
+          ...base,
+          global: {
+            ...base.global,
+            maxRunning: spec.slots,
+            reserved: booting + (spec.elsewhere ?? 0),
+            running: leased,
+          },
+          [platform]: {
+            ...base[platform],
+            maxRunning: spec.slots,
+            reserved: booting,
+            running: leased,
+          },
         },
-        [platform]: {
-          ...base[platform],
-          maxRunning: spec.slots,
-          reserved: booting,
-          running: leased,
-        },
-      },
-      catalog:
-        platform === "ios"
-          ? view(id).catalog
-          : catalogFixture([{ models: ["Pixel 9"], platform: "android", runtimes: ["35"] }])
-              .platforms,
-    });
+        catalog:
+          platform === "ios"
+            ? view(id).catalog
+            : catalogFixture([{ models: ["Pixel 9"], platform: "android", runtimes: ["35"] }])
+                .platforms,
+      }),
+    );
+  }
+
+  function withUnanswered(unanswered: number | undefined, base: WorkerView): WorkerView {
+    return unanswered === undefined
+      ? base
+      : ({ ...base, unansweredBoots: unanswered } as WorkerView);
   }
 
   it("picks the worker with the fewest boots under way whatever its free slots, then the fewest unanswered requests, then the most free slots, then the first id", () => {
@@ -552,6 +563,24 @@ describe("the boots-under-way rank of the warm-then-free policy", () => {
         picked: "wrk_a",
         stage: "free-capacity",
         workers: [worker("wrk_b", { slots: 4 }), worker("wrk_a", { slots: 4 })],
+      },
+      {
+        name: "equal boots, and the worker with fewer unanswered requests wins at fewer free slots",
+        picked: "wrk_b",
+        stage: "boots-under-way",
+        workers: [
+          worker("wrk_a", { booting: 2, slots: 8, unanswered: 2 }),
+          worker("wrk_b", { booting: 2, slots: 4 }),
+        ],
+      },
+      {
+        name: "unanswered requests the worker has not reported yet count as boots",
+        picked: "wrk_b",
+        stage: "boots-under-way",
+        workers: [
+          worker("wrk_a", { slots: 8, unanswered: 3 }),
+          worker("wrk_b", { booting: 2, slots: 4 }),
+        ],
       },
       {
         name: "an Android request, with the boots on iOS",

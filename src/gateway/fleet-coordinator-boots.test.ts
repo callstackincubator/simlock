@@ -223,6 +223,52 @@ describe("FleetLeaseCoordinator stops counting a request the moment it is answer
     expect(a.calls.some((call) => call.includes("agent-2"))).toBe(false);
   });
 
+  it("places a request queued behind the one that ends by the count without it", async () => {
+    const { coordinator, directory, workers } = buildFleet();
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const a = new ScriptedWorkerClient();
+    a.requestLeaseQueue.push({ ...grant, beforeGrant: () => answered });
+    a.requestLeaseDefault = { kind: "hang" };
+    const b = new ScriptedWorkerClient();
+    b.requestLeaseDefault = { kind: "hang" };
+    directory.add("wrk_a", a);
+    directory.add("wrk_b", b);
+    const slots = (maxRunning: number) => {
+      const capacity = reporting(0);
+      return {
+        ...capacity,
+        global: { ...capacity.global, maxRunning },
+        ios: { ...capacity.ios, maxRunning },
+      };
+    };
+    connectWorker(workers, "wrk_a", { capacity: slots(0) });
+    connectWorker(workers, "wrk_b", { capacity: slots(0) });
+
+    for (const requester of ["agent-0", "agent-1", "agent-2", "agent-3"]) {
+      void coordinator
+        .request(REQUEST, requestOptions({ ownerId: requester, requesterId: requester }))
+        .catch(() => undefined);
+      await tick();
+    }
+    for (const id of ["wrk_a", "wrk_b"]) {
+      connectWorker(workers, id, { capacity: slots(4), refreshOnly: true });
+      await tick();
+    }
+    const placed = (client: ScriptedWorkerClient) =>
+      client.calls.filter((call) => call.startsWith("lease.request")).map((call) => call.slice(-7));
+    expect(placed(a)).toEqual(["agent-0", "agent-2"]);
+    expect(placed(b)).toEqual(["agent-1"]);
+
+    answer();
+    await tick();
+
+    expect(placed(a)).toEqual(["agent-0", "agent-2", "agent-3"]);
+    expect(placed(b)).toEqual(["agent-1"]);
+  });
+
   it("never counts a request sent to a worker with no live connection", async () => {
     const { coordinator, directory, workers } = buildFleet();
     const live = new ScriptedWorkerClient();
