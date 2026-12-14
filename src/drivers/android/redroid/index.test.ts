@@ -492,3 +492,50 @@ describe("the health monitor sees a Redroid device as running only when its cont
     expect(runner.calls.includes(`adb connect ${SERIAL}`)).toBe(connected);
   });
 });
+
+describe("a worker with Redroid lists the phone and tablet library profiles and the API levels whose images are installed", () => {
+  const absent = (tag: string) => ({
+    match: {
+      command: "docker",
+      args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
+    },
+    result: { code: 1, stderr: `Error response from daemon: No such image: ${tag}\n`, stdout: "" },
+  });
+  const present = (tag: string) => ({
+    match: {
+      command: "docker",
+      args: ["image", "inspect", `redroid/redroid:${tag}`, "--format", "{{.Id}} {{.Size}}"],
+    },
+    stdoutLines: ["sha256:0a61 674553971"],
+  });
+  const TAGS = [
+    "12.0.0_64only-240527",
+    "13.0.0_64only-240527",
+    "14.0.0_64only-240527",
+    "15.0.0_64only-250627",
+  ];
+
+  it.each([
+    { name: "image redroid-34 installed", installed: ["34"], runtimes: ["34"], fits: ["34"] },
+    { name: "no image installed", installed: [], runtimes: [], fits: [] },
+  ])("$name", async ({ fits, installed, runtimes }) => {
+    const runner = new ScriptedProcessRunner(
+      TAGS.map((tag, index) =>
+        installed.includes(["31", "33", "34", "35"][index]!) ? present(tag) : absent(tag),
+      ),
+    );
+
+    const catalog = await backendOver(runner).listCatalog();
+
+    expect(catalog.runtimes).toEqual(runtimes);
+    expect(catalog.defaultRuntime).toBe(runtimes.at(-1));
+    expect(catalog.modelRuntimes["Pixel 8"]).toEqual(fits);
+    expect(catalog.models).toEqual(
+      expect.arrayContaining(["Pixel 8", "Pixel 9 Pro XL", "Medium Phone", "Medium Tablet"]),
+    );
+    expect(catalog.models).not.toEqual(expect.arrayContaining(["Television (1080p)"]));
+    expect([...new Set(Object.values(catalog.modelClasses))].sort()).toEqual(["phone", "tablet"]);
+    expect(catalog.modelClasses["Medium Tablet"]).toBe("tablet");
+    expect(catalog.modelAliases["Pixel 8"]).toEqual(["pixel_8"]);
+  });
+});
