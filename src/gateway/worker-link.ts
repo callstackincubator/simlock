@@ -354,6 +354,11 @@ export class WorkerLink {
     return new Set(caughtUp.map((envelope) => envelope.id));
   }
 
+  /** why: a catch-up ends without paging or republishing more once its link is gone or its hold ended early. */
+  #catchUpStopped(): boolean {
+    return this.#holdOverflowed || this.#superseded();
+  }
+
   /** why: the hold ended early, so the pushes already went out; the catch-up stops where it is and says it left a gap. */
   #stopForOverflow(republished: readonly RelayedEnvelope[]): ReadonlySet<string> {
     this.#logCatchUp(republished.length, {
@@ -371,7 +376,7 @@ export class WorkerLink {
     const missed: RelayedEnvelope[][] = [];
     let beforeId: string | undefined;
     for (let calls = 0; ; calls += 1) {
-      if (this.#holdOverflowed || this.#superseded()) return { caughtUp: [] };
+      if (this.#catchUpStopped()) return { caughtUp: [] };
       if (calls === CATCH_UP_MAX_PAGES)
         return { caughtUp: missed.flat(), gap: { reason: "page-cap" } };
       let page: readonly RelayedEnvelope[];
