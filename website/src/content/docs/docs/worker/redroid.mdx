@@ -17,6 +17,7 @@ Simlock pulls the Redroid image from Docker Hub when you ask it to, and ships no
 - A Docker engine that runs Linux containers: Docker on a Linux worker, or Colima on a Mac. Docker Desktop, OrbStack and Windows hosts are not supported.
 - A kernel with binder, Android's IPC feature. On Ubuntu it is the `binder_linux` module from `linux-modules-extra`.
 - The user that runs the daemon can run `docker` without `sudo`.
+- `adb`, from Android's platform-tools, on the daemon's `PATH` or in an Android SDK. Simlock talks to every Redroid device through it. The rest of the SDK, the emulator and the command-line tools, is not needed.
 - Free disk on the engine: about 2 GB for each API level you install (a pull downloads about 650 MB), plus each container's data.
 
 <Aside type="caution">

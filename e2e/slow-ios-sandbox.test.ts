@@ -92,7 +92,7 @@ describe.skipIf(
   process.platform !== "darwin" || process.env.SIMLOCK_E2E_AGENT_DEVICE === undefined,
 )("a sandboxed worker (real simulator)", { tags: ["slow", "ios"] }, () => {
   it(
-    "on a sandboxed worker, within 10 min of its start the log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and neither simulator set keeps the throwaway",
+    "on a sandboxed worker, within 10 min of its start the log says the iOS runner is built, agent-device's runner cache holds this agent-device and Xcode version, and no simulator set was made for the build",
     { timeout: 700_000 },
     async () => {
       await sweepStaleDeviceSets();
