@@ -26,22 +26,22 @@ Seeds and copies (ADR 0061):
 
 - Every device is a copy of its kind's seed, or of the ready baseline source a lease names (`options.source`). A stale baseline source is refused, never copied.
 - A seed is never leased or booted after its snapshot save; its copy boots (ADR 0090 §3).
-- A seed is judged stale on every provision (image, emulator version, cores, graphics), then destroyed and made again; a baseline never for its graphics. `listSources` reports the reason.
-- `removeComponent` destroys the image's seeds after the uninstall; a failed one stays, listed stale.
-- A source records its `headless` and `gpu` in `config.ini` (ADR 0120); copies carry them and a start reads them from the AVD it boots. None: the configured ones, or an older source's, found by trying each known pair against its hash (no pair named: a window, `auto`).
+- A seed is judged stale on every provision (its image, the emulator's version, its launch settings), then destroyed and made again. `listSources` reports the reason, which clears when things match.
+- A source records its `headless` and `gpu` in `config.ini` (ADR 0120): a start reads them from its AVD, else the configured ones; an older one has those its hash was made under.
 - A settle (ADR 0090) swaps an idle copy of the quick seed in as the kind's seed. A seed's copies, a settle's own copy of it and its deletion take turns (`SeedTurns`).
 - One make per kind at a time. `Seeds` takes that lock (`seed:<spec key>`) and the device states from `DeviceTable`, never a lock of its own.
 - A `making` row of an earlier process, or older than any make takes, is swept at the next listing or make of its kind; its emulator is stopped by its path first.
+- `removeComponent` destroys the image's seeds after the uninstall; one that fails stays, listed stale.
 - The driver counts the user's own AVDs naming an image (`foreignDevices`); core refuses the removal while any exist.
 
 Boot:
 
-- A copy boots from `simlock_boot`. A snapshot that does not load cold-boots the same disk, with only the diagnostic `snapshot-cold-boot` (`emulator.log` lacks `Successfully loaded snapshot '`).
-- Never `-wipe-data`, except once for a device made before copies. Always `-no-snapshot-save`. A recovery boot never wipes and never loads a snapshot.
+- A copy boots from `simlock_boot`. A snapshot that does not load cold-boots the same disk: only the diagnostic `snapshot-cold-boot`, when `emulator.log` lacks `Successfully loaded snapshot '`.
+- Never `-wipe-data`, except once for a device made before copies. Always `-no-snapshot-save`. A recovery boot never wipes, never loads a snapshot.
 - `-grpc` always goes with `-port` (else no gRPC endpoint and no `avd/running` file), so a console port claims three: itself, the adb port above it and the gRPC port (`GRPC_PORT_OFFSET`).
 - `-crash-report-mode never` (a stale dump opens a boot-blocking dialog) is passed only when `emulator -help` lists it: 36.1.9 exits on it (#1297). It deletes the dumps in the emulator's database, so `ANDROID_EMU_CRASH_REPORTING_DATABASE` names a file in the root.
 - `-feature -WiFiPacketStream` is on every launch (#1586): copies share their seed's Wi-Fi MAC, so on netsim's one Wi-Fi network all but one are dropped. A seed made without it is stale.
-- Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer, since after a snapshot load the boot properties pass before `pm` does.
+- Ready is more than `sys.boot_completed`: `emu avd path` must name the device's own folder (else `DriverCrashError`), and `pm path android` must answer, as after a snapshot load the boot properties pass before `pm` does.
 - `android.emulator.cores` goes into `config.ini`, never `-cores`: a snapshot does not load under another count.
 - No slim: `resolveSpec` ignores `mode`.
 
@@ -53,8 +53,10 @@ Physical phones:
 Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model. A devices.xml name the library shadows: advisory `device-profile-hidden`.
-- Catalog `legacy` is the SDK device definition's `deprecated` flag, from the cmdline-tools jar.
-- A component is an API level. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`: licence consent is never implied by download permission.
+- The sdkmanager catalog is never read.
+- Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
+- Existing devices are not re-checked for fit.
+- A component is an API level. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`: download permission never implies licence consent.
 
 Tunnels (`device-tcp.ts`):
 
@@ -62,7 +64,7 @@ Tunnels (`device-tcp.ts`):
 - `connect` opens the device port through `openDeviceSocket` on the screen's target, with no `adb forward`, so a worker that dies leaves nothing listening.
 - `close` removes the rule, then the listener. A removal that fails keeps the listener, which closes every connection at once, until the driver's `destroy` of an emulator or `reclaim` of a phone frees the port (`release`).
 - Safety rule 1 on a phone: only the tunnel's own `reverse --remove` at close touches its rules. Its reclaim runs no `reverse --remove-all` and no `forward --remove`; it reads `reverse --list` and frees only the ports no rule points to (a failed read frees none).
-- `sweep`, which the daemon calls before any request is served, removes from every present, idle, owned emulator the rules whose host side is in the tunnel range. On a leased emulator, and on any phone, it removes nothing and holds the ports those rules point to. A failed removal only warns.
+- `sweep`, which the daemon calls before any request is served, removes from every present, idle, owned emulator the rules whose host side is in the tunnel range. On a leased emulator or any phone it removes nothing and holds the ports those rules point to. A failed removal only warns.
 
 ## Known gaps
 
