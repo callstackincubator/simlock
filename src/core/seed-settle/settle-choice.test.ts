@@ -240,4 +240,24 @@ describe("seed settler: which seed it settles and when", () => {
     await fiveMinutesOfReadings();
     expect(listings(rig), "10 minutes, 40 readings").toEqual({ android: 2, ios: 2 });
   });
+
+  it("lists again when a settle of a kept seed ends because the seed is gone, before the 5 minutes are over", async () => {
+    const rig = await settlerRig();
+    rig.ios.sources = [quick("iphone-seed", 3)];
+    rig.ios.settleSeed = async () => {
+      rig.ios.sources = [quick("other-seed", 2)];
+      throw new Error("the seed is gone");
+    };
+    await rig.started();
+    await rig.advance(5 * minute);
+    expect(
+      rig.ios.settles.map((call) => call.sourceId),
+      "the kept seed is tried",
+    ).toEqual(["iphone-seed"]);
+    const listed = rig.ios.listCalls;
+    await rig.advance(minute);
+    rig.pressure.reading(none);
+    await flush();
+    expect(rig.ios.listCalls - listed, "a reading a minute later, 1 minute into the 5").toBe(1);
+  });
 });
