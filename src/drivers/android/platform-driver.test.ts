@@ -3,13 +3,19 @@ import { FakeClock } from "../../ports/clock/index.js";
 import {
   BackendNotRunningError,
   type DriverReality,
+  type PhysicalDriverDevice,
   type VirtualDriverDevice,
   type VirtualSpec,
 } from "../../driver-api/index.js";
 import { FakeDriver } from "../../driver-api/testing.js";
 
 type FakeDriverOptions = ConstructorParameters<typeof FakeDriver>[0];
+import { FakeInputFactory } from "../../driver-api/io/input/testing.js";
+import { FakeDeviceTcp } from "../../driver-api/io/tcp/testing.js";
+import type { ScreenCapture } from "../../driver-api/io/screen/index.js";
 import { createAndroidPlatformDriver } from "./index.js";
+
+const SCREEN = { bitrateKbps: 1000, fps: 30, maxDimension: 1080 };
 
 function spec(backend: string): VirtualSpec {
   return { backend, model: "Pixel 8", osVersion: "14", physical: false, platform: "android" };
@@ -24,17 +30,35 @@ function reality(deviceId: string): DriverReality {
 
 function rig() {
   const clock = new FakeClock();
-  const fake = (estimate: number, physicalDevices: FakeDriverOptions["physicalDevices"] = []) =>
+  const screens: string[] = [];
+  const channels = (name: string): Partial<FakeDriverOptions> => ({
+    deviceTcp: new FakeDeviceTcp(),
+    input: new FakeInputFactory({ height: 2400, orientation: "portrait", width: 1080 }),
+    passthrough: () => ({ args: [], command: name, env: {} }),
+    screenCapture: {
+      open: async (device) => {
+        screens.push(`${name}:${device.deviceId}`);
+        return { body: new ReadableStream<Uint8Array>(), close: async () => undefined };
+      },
+      unavailable: async () => undefined,
+    } satisfies ScreenCapture,
+  });
+  const fake = (
+    estimate: number,
+    name: string,
+    physicalDevices: FakeDriverOptions["physicalDevices"] = [],
+  ) =>
     new FakeDriver({
       availableOsVersions: ["14"],
       clock,
       estimateMs: { provision: estimate },
       physicalDevices,
       platform: "android",
+      ...channels(name),
     });
-  const phones = fake(33, [{ ids: ["R58M123ABC"] }]);
-  const avd = fake(11);
-  const other = fake(22);
+  const phones = fake(33, "phones", [{ ids: ["R58M123ABC"] }]);
+  const avd = fake(11, "avd");
+  const other = fake(22, "fake");
   const driver = createAndroidPlatformDriver({
     backends: [
       { backend: avd, id: "avd" },
@@ -44,12 +68,12 @@ function rig() {
     phones,
   });
   const operations = (driverCalls: FakeDriver) => driverCalls.calls.map((call) => call.operation);
-  return { avd, driver, operations, other, phones };
+  return { avd, driver, operations, other, phones, screens };
 }
 
 describe("the Android platform driver", () => {
-  it("sends every virtual verb of a device to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
-    const { avd, driver, operations, other, phones } = rig();
+  it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to its phone part, and a device of a backend not running is never sent anywhere", async () => {
+    const { avd, driver, operations, other, phones, screens } = rig();
     const lifecycle = ["provision", "makeReady", "shutdown", "destroy"] as const;
 
     for (const [id, own, estimate] of [
@@ -64,6 +88,16 @@ describe("the Android platform driver", () => {
 
       expect(operations(own)).toEqual(lifecycle);
       expect(driver.estimate({ operation: "provision" }, spec(id))).toBe(estimate);
+
+      const signal = new AbortController().signal;
+      await driver.screenCapture!.open(device, SCREEN, signal);
+      await driver.input!.open(device, signal);
+      await driver.deviceTcp!.reverse(device, 8081, signal);
+      expect(screens.at(-1)).toBe(`${id}:${device.deviceId}`);
+      expect((own.input as FakeInputFactory).opens).toBe(1);
+      expect((own.deviceTcp as FakeDeviceTcp).reverseLog).toEqual([8081]);
+      expect(driver.deviceTcp!.supports(device)).toBe(true);
+      expect((await driver.passthrough!("adb", device, [])).command).toBe(id);
     }
     expect(operations(avd)).toEqual(lifecycle);
     expect(operations(other)).toEqual(lifecycle);
@@ -71,6 +105,23 @@ describe("the Android platform driver", () => {
     await driver.listPresentPhysical([{ driverDeviceId: "R58M123ABC" }]);
     await driver.inspectPhysical("R58M123ABC");
     expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical"]);
+
+    const phone: PhysicalDriverDevice = {
+      address: "",
+      deviceId: "R58M123ABC",
+      driverData: {},
+      enrolledApps: [],
+      physical: true,
+    };
+    const signal = new AbortController().signal;
+    await driver.screenCapture!.open(phone, SCREEN, signal);
+    await driver.input!.open(phone, signal);
+    await driver.deviceTcp!.reverse(phone, 8081, signal);
+    expect(screens.at(-1)).toBe("phones:R58M123ABC");
+    expect((phones.input as FakeInputFactory).opens).toBe(1);
+    expect((phones.deviceTcp as FakeDeviceTcp).reverseLog).toEqual([8081]);
+    expect((await driver.passthrough!("adb", phone, [])).command).toBe("phones");
+    expect((await driver.passthrough!("adb", undefined, [])).command).toBe("phones");
 
     const stranded: VirtualDriverDevice = {
       address: "",
@@ -81,6 +132,18 @@ describe("the Android platform driver", () => {
     };
     await expect(driver.shutdown(stranded)).rejects.toBeInstanceOf(BackendNotRunningError);
     await expect(driver.destroy(stranded)).rejects.toMatchObject({ backend: "redroid" });
+    await expect(driver.screenCapture!.open(stranded, SCREEN, signal)).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+    await expect(driver.input!.open(stranded, signal)).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+    await expect(driver.deviceTcp!.reverse(stranded, 8081, signal)).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+    await expect(driver.passthrough!("adb", stranded, [])).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
     expect(operations(avd)).toEqual(lifecycle);
     expect(operations(phones)).toEqual(["listPresentPhysical", "inspectPhysical"]);
   });
