@@ -43,7 +43,7 @@ Platform: ios
 - When the worker sets `android.defaultImageTag`, a `Default image tag: <tag>` line follows the `Runtimes` line. Through a gateway it shows only when every Android worker reports the same tag. `--json` carries it as `defaultImageTag` under the same rule.
 - A platform whose tools are missing is not listed. Run `simlock doctor` to see why.
 
-`catalog` shows only what is installed and never downloads. Add `--json` for the structured form.
+`catalog` shows only what is installed and never downloads. On iOS, a runtime installed through Xcode can take up to a minute to show. Add `--json` for the structured form.
 
 ## Install a runtime or image
 
