@@ -1,6 +1,6 @@
 # 0122. A gateway tells a worker it is drained, and a drained worker starts no background seed settle
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-14
 - **Issue:** [#2383](https://github.com/callstackincubator/simlock/issues/2383) (request [#2283](https://github.com/callstackincubator/simlock/issues/2283))
 - **Narrows:** [ADR 0012](0012-a-worker-answers-the-fleet-operations-as-a-fleet-of-one.md)
