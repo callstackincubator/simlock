@@ -7,11 +7,24 @@ import { buildDispatcher, session } from "./test-dispatcher.js";
 describe("Dispatcher: android backends", () => {
   const LEASE = { model: "Pixel 7", osVersion: "34", platform: "android" } as const;
 
-  function android(backends: readonly string[]): FakeDriver {
+  function android(
+    backends: readonly (string | { readonly id: string; readonly runtimes: readonly string[] })[],
+  ): FakeDriver {
     return new FakeDriver({
       availableOsVersions: ["34"],
-      backends: backends.map((id) => ({ id })),
+      backends: backends.map((backend) =>
+        typeof backend === "string"
+          ? { id: backend }
+          : {
+              availableOsVersions: backend.runtimes,
+              id: backend.id,
+              knownModels: ["Pixel 7"],
+              modelClasses: { "Pixel 7": "phone" },
+            },
+      ),
       clock: new FakeClock(0),
+      knownModels: ["Pixel 7"],
+      modelClasses: { "Pixel 7": "phone" },
       platform: "android",
     });
   }
@@ -37,6 +50,60 @@ describe("Dispatcher: android backends", () => {
       );
 
       expect(grant.device.spec.backend, JSON.stringify(row)).toBe(row.expected);
+    }
+  });
+
+  it("walks the backends for a class or ranged request and never installs: the first candidate's RUNTIME_MISSING when none has the pairing, else the first backend that has it", async () => {
+    const both = [
+      { id: "fake", runtimes: ["34"] },
+      { id: "avd", runtimes: ["34", "35"] },
+    ] as const;
+    const rows = [
+      { backends: both, requires: ["fake"], osVersion: "35", refused: true },
+      { backends: both, requires: undefined, osVersion: "36", refused: true },
+      { backends: both, requires: undefined, osVersion: ">=35", backend: "avd", os: "35" },
+      { backends: both, requires: undefined, osVersion: "34", backend: "fake", os: "34" },
+    ] as const;
+
+    for (const row of rows) {
+      const installs: unknown[] = [];
+      const { dispatcher } = await buildDispatcher({
+        components: {
+          claimProvision: () => () => undefined,
+          inProgress: () => [],
+          install: async (call) => {
+            installs.push(call);
+            return { outcome: "installed", version: "99" };
+          },
+          list: async () => [],
+          remove: async () => {
+            throw new Error("no removal in this test");
+          },
+        },
+        engine: { modelPreferences: { android: { phone: ["Pixel 7"] } } },
+        extraDrivers: [android(row.backends)],
+      });
+      const request = {
+        class: "phone",
+        osVersion: row.osVersion,
+        platform: "android",
+        requesterId: "a",
+        ...(row.requires === undefined ? {} : { requires: [...row.requires] }),
+      } as const;
+
+      if ("refused" in row) {
+        await expect(
+          dispatcher.dispatch("lease.request", request, session()),
+          JSON.stringify(row),
+        ).rejects.toMatchObject({ downloadable: false, name: "RuntimeMissingError" });
+      } else {
+        const grant = await dispatcher.dispatch("lease.request", request, session());
+        expect(grant.device.spec, JSON.stringify(row)).toMatchObject({
+          backend: row.backend,
+          osVersion: row.os,
+        });
+      }
+      expect(installs, JSON.stringify(row)).toEqual([]);
     }
   });
 });
