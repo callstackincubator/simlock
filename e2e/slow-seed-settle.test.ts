@@ -15,7 +15,9 @@ const execFileAsync = promisify(execFile);
  * processes use in the 5 minutes after it is ready, then settles the seed with `simlock seed`,
  * leases a copy of the settled seed, and measures the same. Android must use under half of
  * the quick copy's CPU time; iOS has no ratio (measured 0.95 of the quick copy's total, which is
- * dominated by the boot both copies share) and must use under 0.3 cores from its minute 3.
+ * dominated by the boot both copies share) and must use under 0.3 cores in its minutes 4 and 5. Minute 3
+ * is left out: iOS starts a burst of system daemons about 2 minutes after every boot, in quick copies
+ * too, so it says nothing about the settle (#2335).
  *
  * Run only through `scripts/slow-e2e.sh e2e/slow-seed-settle.test.ts`, never in CI.
  */
@@ -150,7 +152,7 @@ describe.skipIf(process.platform !== "darwin")(
         platform: "ios" as const,
         ratio: undefined,
         osFlags: [],
-        claim: "uses under 0.3 cores from its third minute",
+        claim: "uses under 0.3 cores in its minutes 4 and 5",
       },
     ])(
       "a copy of a $platform seed settled with simlock seed $claim",
@@ -177,6 +179,10 @@ describe.skipIf(process.platform !== "darwin")(
           const settled = await lease(env, platform, osFlags, "seed-settled");
           const settledMinutes = await measure(settled);
           await release(env, settled);
+          // why: a passing run must leave both copies' figures in the lane's log, as a failing one does.
+          console.info(
+            `quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}`,
+          );
 
           if (ratio !== undefined) {
             expect(
@@ -185,10 +191,11 @@ describe.skipIf(process.platform !== "darwin")(
             ).toBeLessThan(total(quickMinutes) * ratio);
           }
           if (platform === "ios") {
-            for (const seconds of settledMinutes.slice(2)) {
-              expect(seconds / 60, "cores used by the settled iOS copy from minute 3").toBeLessThan(
-                0.3,
-              );
+            for (const seconds of settledMinutes.slice(3)) {
+              expect(
+                seconds / 60,
+                `cores used by the settled iOS copy in minutes 4 and 5: quick copy ${JSON.stringify(quickMinutes)} s per minute, settled copy ${JSON.stringify(settledMinutes)}`,
+              ).toBeLessThan(0.3);
             }
           }
         } finally {
