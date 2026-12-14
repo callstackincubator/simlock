@@ -315,7 +315,9 @@ describe("AndroidDriver image fit", () => {
       });
       await expect(
         harness.filesystem.readFile(join(copyHome, "simlock.avd", "config.ini")),
-      ).resolves.toBe("hw.ramSize=2048\nsimlock.mark=three\n");
+      ).resolves.toBe(
+        "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\nsimlock.mark=three\n",
+      );
       await expect(harness.filesystem.readFile(join(copyHome, "simlock.ini"))).resolves.toBe(
         `avd.ini.encoding=UTF-8\npath=${join(copyHome, "simlock.avd")}\ntarget=android-34\n`,
       );
@@ -506,6 +508,14 @@ describe("AndroidDriver image fit", () => {
           )
           .get() as { image_identity: string; emulator_version: string };
         const saved = await harness.filesystem.readFile(`${savedHome}/simlock.avd/config.ini`);
+        // why: a baseline of a version before the graphics record carries none.
+        await harness.filesystem.writeFileAtomic(
+          `${savedHome}/simlock.avd/config.ini`,
+          saved
+            .split("\n")
+            .filter((line) => !/^simlock\.(headless|gpu)=/.test(line))
+            .join("\n"),
+        );
         // why: the hash a driver before the flag stored, rebuilt here with the same FNV-1a over the same parts, because no public surface writes an old hash.
         let hash = 0x811c9dc5;
         for (const character of [
@@ -579,7 +589,7 @@ describe("AndroidDriver image fit", () => {
         });
         expect(poweredSaved).toEqual({
           imageTag: "google_apis",
-          sizeBytes: 121,
+          sizeBytes: 161,
           sourceId: "baseline_four",
         });
         await kept(powered);

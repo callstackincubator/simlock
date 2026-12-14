@@ -35,7 +35,7 @@ const copyHome = join(avdDirectory, "simlock_one");
 function reopened(
   harness: Awaited<ReturnType<typeof seedHarness>>,
   expectations: readonly ScriptedProcessExpectation[],
-  options: { readonly clock?: FakeClock; readonly seedLaunchInputs?: readonly string[] } = {},
+  options: { readonly clock?: FakeClock; readonly emulator?: AndroidEmulatorLaunchOptions } = {},
 ) {
   const runner = new EmulatorExitingRunner([...expectations]);
   const part = createPart(harness.filesystem, runner, {
@@ -99,6 +99,12 @@ class CopyRecordingFilesystem extends MemoryFilesystem {
 /** why: aborts a signal at the moment the make writes a file, so a test can land an abort between two commands where no process is running. */
 class WriteHookFilesystem extends MemoryFilesystem {
   onWrite: ((path: string) => void) | undefined;
+  onRead: ((path: string) => void) | undefined;
+
+  override readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
+    this.onRead?.(String(args[0]));
+    return super.readFile(...args);
+  }
 
   override writeFileAtomic(
     path: string,
@@ -254,7 +260,7 @@ describe("Seeds", () => {
         {
           emulatorVersion: original,
           reason: "android.emulator launch settings changed",
-          seedLaunchInputs: ["headless=true", "gpu=auto"],
+          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
         },
       ] as const;
 
@@ -267,7 +273,7 @@ describe("Seeds", () => {
         const changed = await reopened(
           harness,
           [processResult(binaries.emulator, ["-version"], stale.emulatorVersion)],
-          "seedLaunchInputs" in stale ? { seedLaunchInputs: stale.seedLaunchInputs } : {},
+          "emulator" in stale ? { emulator: stale.emulator } : {},
         );
         await expect(changed.seeds.listSources()).resolves.toMatchObject([
           { id: "seed_two", staleReason: stale.reason },
@@ -774,6 +780,7 @@ describe("Seeds", () => {
         readonly hook?: (path: string) => boolean;
         readonly library?: true;
         readonly listSucceeds?: true;
+        readonly readsRecordAfterLog?: true;
         readonly spawn?: number;
       }[] = [
         ...steps.map((during, spawn) => ({ during, spawn })),
@@ -798,6 +805,10 @@ describe("Seeds", () => {
         {
           during: "the emulator's log file written, before its spawn",
           hook: (path) => path.endsWith(".log"),
+        },
+        {
+          during: "the graphics read from the AVD's config.ini, after the log is written",
+          readsRecordAfterLog: true,
         },
         {
           during: "the emulator's flag probe, which never answers",
@@ -846,8 +857,15 @@ describe("Seeds", () => {
           // why: the library's Pixel 9 needs Android 35; the read the profile's resolution made is kept until a file it keys changes, and a new image folder changes it, so the make reads the list again.
           await installedImage(filesystem, `${sdk}/system-images/android-35/google_apis/arm64-v8a`);
         }
+        let logWritten = false;
         filesystem.onWrite = (path) => {
+          if (path.endsWith(".log")) logWritten = true;
           if (aborting.hook?.(path) === true) abort();
+        };
+        filesystem.onRead = (path) => {
+          if (aborting.readsRecordAfterLog === true && logWritten && path.endsWith("config.ini")) {
+            abort();
+          }
         };
         if (aborting.helpNeverAnswers === true) {
           harness.runner.helpHangs = true;
@@ -1444,7 +1462,7 @@ describe("Seeds", () => {
     });
 
     it("refuses a copy of the seed that does not fit in the device root's free space before copying, and copies one that fits exactly", async () => {
-      const seedBytes = 4_112;
+      const seedBytes = 4_152;
       const provisionWith = async (freeBytes: number, failFirstCopies = 0) => {
         const filesystem = new CopyRecordingFilesystem(freeBytes, failFirstCopies);
         const harness = await seedHarness([...makingTheSeed()], { filesystem });
@@ -1605,7 +1623,7 @@ describe("Seeds", () => {
           model: "Pixel 5",
           osVersion: "34",
           settled: false,
-          sizeBytes: 16,
+          sizeBytes: 56,
         },
         { id: "seed_orphan", kind: "seed", model: "unknown", orphan: true, osVersion: "unknown" },
       ]);

@@ -17,6 +17,7 @@ Simlock pulls the Redroid image from Docker Hub when you ask it to, and ships no
 - A Docker engine that runs Linux containers: Docker on a Linux worker, or Colima on a Mac. Docker Desktop, OrbStack and Windows hosts are not supported.
 - A kernel with binder, Android's IPC feature. On Ubuntu it is the `binder_linux` module from `linux-modules-extra`.
 - The user that runs the daemon can run `docker` without `sudo`.
+- `adb`, from Android's platform-tools, on the daemon's `PATH` or in an Android SDK. Simlock talks to every Redroid device through it. The rest of the SDK, the emulator and the command-line tools, is not needed.
 - Free disk on the engine: about 2 GB for each API level you install (a pull downloads about 650 MB), plus each container's data.
 
 <Aside type="caution">
@@ -125,6 +126,7 @@ A lease that names an API level whose image is missing pulls it when downloads a
 
 | Finding | What it means | Fix |
 | --- | --- | --- |
+| `android-platform-tools` | `adb` is in no Android SDK Simlock searched and not on the `PATH`. A worker that does not list `avd` needs only `adb`. | Install Android's platform-tools and put `adb` on the `PATH`, or set `ANDROID_HOME` to an SDK that holds `platform-tools/adb`. |
 | `redroid-docker-missing` | `docker` is not on the `PATH`. | Install Docker, or `brew install colima docker` on a Mac. |
 | `redroid-context-missing` | `android.redroid.context` names a context `docker context ls` does not list. | Name a listed context, or remove the setting. |
 | `redroid-engine-unreachable` | The engine does not answer. | `colima start` on a Mac, `sudo systemctl start docker` on Linux. |

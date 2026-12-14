@@ -24,16 +24,26 @@ import { emulatorHelpListing, writeSeedFiles } from "./test-seed-harness.js";
  * `runner()` is one daemon process's view of it -- the driver keeps its port reservations per
  * runner, as a real daemon keeps them per process.
  *
- * Two behaviours are the real tools', not Simlock's. An emulator told to take a console port
- * another one holds exits at once: `emulator -help` (36.1.9) says that "if any of these ports
- * is already used, the emulator will fail to start". And a serial is answered by whichever
- * emulator is listening on its port.
+ * A serial is answered by whichever emulator is listening on its port, as the real tools do. An
+ * emulator told to take a console port another one holds never gets ready there, and its log
+ * is its own: emulator 37.2.13 was measured to keep running, unreachable on that port or bound
+ * elsewhere, and to name its GPU in its log all the same.
  */
+/** why: what one `emulator -avd` launch does: the text its log file holds, and whether it boots (the default), exits at once or never gets ready. */
+export interface LaunchBehaviour {
+  readonly ends?: "boots" | "dies" | "exits" | "hangs";
+  readonly log?: string;
+  /** why: text the emulator writes to its log later, once `when` is settled: a line it prints while its boot still runs. */
+  readonly later?: { readonly text: string; readonly when: Promise<unknown> };
+}
+
 export class EmulatorHost {
   /** why: the AVD folder each console port's emulator runs, as its `emu avd path` answers it. */
   readonly #listening = new Map<number, string>();
   readonly #exits = new Map<number, () => void>();
   readonly #pids = new Map<number, number>();
+  /** why: the console ports whose emulator exits when its boot animation is first asked, after its boot properties passed. */
+  readonly #dying = new Set<number>();
   /** why: the `logcat` listeners a driver has open; a default network that comes up is announced to each. */
   readonly #logcats = new Set<(line: string) => void>();
   #nextPid = 1;
@@ -43,6 +53,20 @@ export class EmulatorHost {
   jobs: string | undefined = "Active jobs:\n  N/A\n";
   /** why: what `emu avd snapshot list` prints; a test of a save that did not take empties it. */
   snapshotListing = "simlock_boot\n";
+  /** why: what each launch does, told by its arguments; every launch boots with an empty log unless a test says otherwise. */
+  launchBehaviour: (args: readonly string[]) => LaunchBehaviour = () => ({});
+  /** why: `emulator -help` answers once this settles, so a test makes the probe before a launch take as long as it likes; `undefined` answers at once. */
+  helpGate: Promise<unknown> | undefined;
+  /** why: the first line `emulator -version` prints. */
+  version = "Android emulator version 36.1.9";
+  /** why: `emulator -version` exits 1 with this error; `undefined` leaves it answering. */
+  versionError: string | undefined;
+  /** why: the folder `emu avd path` answers in place of the running emulator's own; `undefined` leaves the emulator's own. */
+  avdPathAnswer: string | undefined;
+  /** why: the error `avdmanager create` prints and exits 1 with; `undefined` leaves it working. */
+  avdmanagerCreateError: string | undefined;
+  /** why: the log files launches write, awaited before an adb answer or an exit is seen, so a log is there when the driver reads it. */
+  readonly #logWrites: Promise<unknown>[] = [];
 
   constructor(private readonly filesystem: MemoryFilesystem) {}
 
@@ -88,7 +112,7 @@ export class EmulatorHost {
       spawn: (command, args, options) =>
         command === binaries.sdkmanager && args[0] === "--uninstall"
           ? this.#uninstall(args[1] ?? "")
-          : this.#spawn(command, args, options?.env),
+          : this.#spawn(command, args, options),
       spawnStreaming: (command, args) => {
         throw new Error(`Unexpected streaming invocation: ${command} ${args.join(" ")}`);
       },
@@ -100,13 +124,15 @@ export class EmulatorHost {
     args: readonly string[],
     env: NodeJS.ProcessEnv | undefined,
   ): Promise<ProcessResult> {
+    await Promise.all(this.#logWrites);
+    if (command === binaries.emulator && args[0] === "-help") await this.helpGate;
     const result =
       command === binaries.avdmanager
         ? await this.#avdmanager(args, env?.["ANDROID_AVD_HOME"] ?? avdDirectory)
         : command === binaries.adb
           ? this.#adb(args)
           : command === binaries.emulator
-            ? emulatorQuery(args)
+            ? this.#emulatorQuery(args)
             : undefined;
     if (result === undefined) {
       throw new Error(`Unexpected process invocation: ${command} ${args.join(" ")}`);
@@ -137,6 +163,9 @@ export class EmulatorHost {
       return ok();
     }
     if (args[0] !== "create") return undefined;
+    if (this.avdmanagerCreateError !== undefined) {
+      return { code: 1, stderr: this.avdmanagerCreateError, stdout: "" };
+    }
     await writeSeedFiles(this.filesystem, home, "hw.ramSize=2048\n", avdName);
     return ok();
   }
@@ -153,6 +182,10 @@ export class EmulatorHost {
       return { code: 1, stderr: `adb: device '${args[1]}' not found`, stdout: "" };
     }
     const rest = args.slice(2).join(" ");
+    if (rest === "shell getprop init.svc.bootanim" && this.#dying.delete(port)) {
+      this.#exit(port);
+      return { code: 1, stderr: `error: device '${args[1]}' offline`, stdout: "" };
+    }
     if (rest === "emu kill" || rest === "shell reboot -p") {
       this.#exit(port);
       return ok("OK: killing emulator, bye bye\n");
@@ -169,7 +202,7 @@ export class EmulatorHost {
       return ok(`${basename(this.#listening.get(port) ?? "", ".avd")}\n`);
     }
     if (rest === "emu avd path") {
-      return ok(`${this.#listening.get(port) ?? ""}\r\nOK\r\n`);
+      return ok(`${this.avdPathAnswer ?? this.#listening.get(port) ?? ""}\r\nOK\r\n`);
     }
     const answer = ADB_ANSWERS.get(rest);
     return answer === undefined ? undefined : ok(answer);
@@ -178,38 +211,91 @@ export class EmulatorHost {
   #spawn(
     command: string,
     args: readonly string[],
-    env: NodeJS.ProcessEnv | undefined,
+    options: ProcessRunOptions | undefined,
   ): ProcessHandle {
     if (command === binaries.adb && args.includes("logcat")) return this.#logcat();
     if (command !== binaries.emulator || args[0] !== "-avd") {
       throw new Error(`Unexpected spawn: ${command} ${args.join(" ")}`);
     }
-    const avdName = join(env?.["ANDROID_AVD_HOME"] ?? avdDirectory, `${args[1] ?? ""}.avd`);
+    return this.#launchEmulator(args, options);
+  }
+
+  #launchEmulator(args: readonly string[], options: ProcessRunOptions | undefined): ProcessHandle {
+    const avdName = avdOf(args, options);
     const port = Number(args[args.indexOf("-port") + 1]);
     let exit!: (result: ProcessResult) => void;
     const exited = new Promise<ProcessResult>((resolve) => {
       exit = resolve;
     });
-    const bound = !this.#listening.has(port);
+    const launched = this.#launched(args, options);
+    const { ends, written } = launched;
+    const bound = (ends === "boots" || ends === "dies") && !this.#listening.has(port);
+    // why: an emulator that never binds its console port, because it hangs or another holds the port, never gets ready and is ended by a kill.
+    const stalls = ends === "hangs" || (ends !== "exits" && !bound);
     const pid = this.#nextPid++;
+    if (ends === "exits") exit({ code: 1, stderr: "", stdout: "" });
     if (bound) {
-      this.#listening.set(port, avdName);
-      this.#pids.set(port, pid);
-      this.#exits.set(port, () => exit({ code: 0, stderr: "", stdout: "" }));
-    } else {
-      exit({ code: 1, stderr: `console port ${port} is already used`, stdout: "" });
+      this.#bind(port, avdName, pid, ends === "dies", () =>
+        exit({ code: 0, stderr: "", stdout: "" }),
+      );
     }
     return {
       // why: Killing an emulator that never bound must not stop the one that did.
       kill: () => {
         if (bound && this.#listening.get(port) === avdName) this.#exit(port);
+        if (stalls) exit({ code: null, signal: "SIGKILL", stderr: "", stdout: "" });
       },
       pid,
       stderr: emptyLines(),
       stdout: emptyLines(),
       unref: () => undefined,
-      wait: () => exited,
+      wait: async () => {
+        await written;
+        return await exited;
+      },
     };
+  }
+
+  /** why: an emulator that took its console port: the folder it runs, its pid, how it ends, and whether it dies at its first boot animation probe. */
+  #bind(port: number, avdName: string, pid: number, dies: boolean, end: () => void): void {
+    this.#listening.set(port, avdName);
+    this.#pids.set(port, pid);
+    this.#exits.set(port, end);
+    if (dies) this.#dying.add(port);
+  }
+
+  /** why: what this launch does and the write of the log it leaves, which a wait on the handle outlasts. */
+  #launched(
+    args: readonly string[],
+    options: ProcessRunOptions | undefined,
+  ): { readonly ends: NonNullable<LaunchBehaviour["ends"]>; readonly written: Promise<void> } {
+    const behaviour = this.launchBehaviour(args);
+    const file = typeof options?.stdio === "object" ? options.stdio.file : undefined;
+    const written =
+      behaviour.log !== undefined && file !== undefined
+        ? this.filesystem.writeFileInPlace(file, behaviour.log, { mode: 0o600 })
+        : Promise.resolve();
+    this.#logWrites.push(written);
+    const { later } = behaviour;
+    if (later !== undefined && file !== undefined) {
+      void later.when.then(async () => {
+        await written;
+        const before = await this.filesystem.readFile(file);
+        await this.filesystem.writeFileInPlace(file, before + later.text, { mode: 0o600 });
+      });
+    }
+    return { ends: behaviour.ends ?? "boots", written };
+  }
+
+  /** why: the two read-only `emulator` calls the fake answers; any other is unexpected. */
+  #emulatorQuery(args: readonly string[]): ProcessResult | undefined {
+    if (args[0] === "-version") {
+      return this.versionError === undefined
+        ? ok(this.version)
+        : { code: 1, stderr: this.versionError, stdout: "" };
+    }
+    if (args[0] === "-help") return ok(emulatorHelpListing);
+    return undefined;
   }
 
   /** why: a one-shot `logcat -m 1`: it ends with the first line it prints, or when it is killed. */
@@ -241,6 +327,11 @@ export class EmulatorHost {
     this.#exits.get(port)?.();
     this.#exits.delete(port);
   }
+}
+
+/** why: the AVD folder an `emulator -avd` launch runs, from its name and its `ANDROID_AVD_HOME`. */
+function avdOf(args: readonly string[], options: ProcessRunOptions | undefined): string {
+  return join(options?.env?.["ANDROID_AVD_HOME"] ?? avdDirectory, `${args[1] ?? ""}.avd`);
 }
 
 export class RecordingRunner implements ProcessRunner {
@@ -288,11 +379,4 @@ export function copyPathExpectation(
     ["-s", serial, "emu", "avd", "path"],
     `${join(avdDirectory, folder, "simlock.avd")}\r\nOK\r\n`,
   );
-}
-
-/** why: the two read-only `emulator` calls the fake answers; any other is unexpected. */
-function emulatorQuery(args: readonly string[]): ProcessResult | undefined {
-  if (args[0] === "-version") return ok("Android emulator version 36.1.9");
-  if (args[0] === "-help") return ok(emulatorHelpListing);
-  return undefined;
 }
