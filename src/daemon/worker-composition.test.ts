@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { BackendDefinition } from "../core/config/index.js";
 import type { VirtualDevice } from "../driver-api/index.js";
-import { backendRamFigures, recordedAndroidBackends } from "./worker-composition.js";
+import {
+  backendRamFigures,
+  recordedAndroidBackends,
+  workerTagSources,
+} from "./worker-composition.js";
 
 const GIB = 1024 ** 3;
 
@@ -28,6 +32,19 @@ describe("backendRamFigures", () => {
       sized: GIB / 2,
     });
     expect(backendRamFigures([], { memoryMb: 512 })).toEqual({});
+  });
+});
+
+describe("workerTagSources", () => {
+  it("makes each ordinary worker tag a capability that reads available, and none of a tag equal to a backend id, which only that backend's devices carry", async () => {
+    const sources = workerTagSources(["lab", "avd", "emulator", "redroid"], ["avd", "redroid"]);
+
+    expect(sources.map((source) => source.name)).toEqual(["lab", "emulator"]);
+    expect(await Promise.all(sources.map((source) => source.read()))).toEqual([
+      { state: "available" },
+      { state: "available" },
+    ]);
+    expect(workerTagSources(["avd"], [])).toHaveLength(1);
   });
 });
 

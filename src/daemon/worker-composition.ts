@@ -69,7 +69,11 @@ import type { SystemStats } from "../ports/stats/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { TcpProbe } from "../ports/tcp/index.js";
 import { createLeaseInputs } from "./lease-inputs.js";
-import { createModuleHost, type OptionalModuleDefinition } from "../modules/index.js";
+import {
+  createModuleHost,
+  type ModuleCapabilitySource,
+  type OptionalModuleDefinition,
+} from "../modules/index.js";
 import { DaemonServer } from "./server.js";
 import type { Settings } from "./settings.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
@@ -601,11 +605,10 @@ export async function composeWorker(
     // why: the source's name is the config key's; the core names no module, so the composition supplies it.
     capabilitySources: [
       ...moduleHost.capabilitySources,
-      // why: a tag is the operator's word, so nothing reads its state: it is always available (ADR 0091 §2).
-      ...config.tags.map((name) => ({
-        name,
-        read: () => Promise.resolve({ state: "available" }),
-      })),
+      ...workerTagSources(
+        config.tags,
+        backendDefinitions.map((definition) => definition.id),
+      ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
@@ -940,6 +943,16 @@ function deviceRoots(drivers: readonly Driver[]): string[] {
   return drivers.flatMap((driver) =>
     "deviceRoot" in driver && typeof driver.deviceRoot === "string" ? [driver.deviceRoot] : [],
   );
+}
+
+/** why: a tag is the operator's word, so nothing reads its state: it is always available (ADR 0091 §2). A tag equal to a backend id names that backend (ADR 0102 §5), so it is no capability of the worker: only the devices of that backend carry it. */
+export function workerTagSources(
+  tags: readonly string[],
+  backendIds: readonly string[],
+): readonly ModuleCapabilitySource[] {
+  return tags
+    .filter((name) => !backendIds.includes(name))
+    .map((name) => ({ name, read: () => Promise.resolve({ state: "available" }) }));
 }
 
 /** why: ADR 0102 §1: the bytes one device of each backend takes, for the resource capacity strategy. */
