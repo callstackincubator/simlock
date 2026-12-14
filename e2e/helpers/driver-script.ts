@@ -1,6 +1,7 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 
+import { writeScriptFile } from "../fake-driver/write-script-file.js";
 import type { FakeDriverLogEntry, FakeDriverScript } from "../fake-driver/types.js";
 
 export interface DriverScriptControl {
@@ -22,7 +23,7 @@ export function driverScriptControl(scriptPath: string): DriverScriptControl {
     path: scriptPath,
     async set(script) {
       await mkdir(dirname(scriptPath), { recursive: true });
-      await writeFile(scriptPath, JSON.stringify(script, null, 2), "utf8");
+      await writeScriptFile(scriptPath, JSON.stringify(script, null, 2));
     },
     async merge(script) {
       const current = await this.get();
