@@ -52,6 +52,18 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
       },
       { match: { command: "docker", args: ["start", CONTAINER] }, stdoutLines: [CONTAINER] },
       {
+        match: {
+          command: "docker",
+          args: [
+            "inspect",
+            "--format",
+            "{{.State.Status}} {{.State.ExitCode}} {{.Image}}",
+            CONTAINER,
+          ],
+        },
+        stdoutLines: ["running 0 sha256:aa"],
+      },
+      {
         match: { command: "/sdk/adb", args: ["connect", SERIAL] },
         stdoutLines: [`connected to ${SERIAL}`],
       },

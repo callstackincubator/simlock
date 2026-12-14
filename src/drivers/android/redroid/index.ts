@@ -1,4 +1,9 @@
-import type { DriverDevice, VirtualDriverDevice, VirtualSpec } from "../../../driver-api/index.js";
+import {
+  BootTimeoutError,
+  type DriverDevice,
+  type VirtualDriverDevice,
+  type VirtualSpec,
+} from "../../../driver-api/index.js";
 import type { Clock } from "../../../ports/clock/index.js";
 import type { IdGenerator } from "../../../ports/ids/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
@@ -112,17 +117,46 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     return { address: data.serial, deviceId, driverData: data, physical: false };
   }
 
+  async function failBoot(data: RedroidDriverData, error: BootTimeoutError): Promise<never> {
+    await docker.run(["rm", "-f", data.container]);
+    throw error;
+  }
+
   async function makeReady(device: VirtualDriverDevice): Promise<VirtualDriverDevice> {
     const data = dataOf(device);
-    await docker.run(["start", data.container]);
+    const started = await docker.run(["start", data.container]);
+    if (started.code !== 0) {
+      return await failBoot(data, new BootTimeoutError(device.deviceId, started.stderr.trim()));
+    }
+    const deadline = options.clock.now() + options.bootTimeoutMs;
     for (;;) {
+      const [status, exitCode] = (
+        await docker.run([
+          "inspect",
+          "--format",
+          "{{.State.Status}} {{.State.ExitCode}} {{.Image}}",
+          data.container,
+        ])
+      ).stdout
+        .trim()
+        .split(" ");
+      if (status === "exited") {
+        return await failBoot(
+          data,
+          new BootTimeoutError(device.deviceId, `container exited with code ${exitCode ?? ""}`),
+        );
+      }
       await adb(["connect", data.serial]);
       const boot = await adb(["-s", data.serial, "shell", "getprop", "sys.boot_completed"]);
       if (boot.stdout.trim() === "1") break;
+      if (options.clock.now() >= deadline) {
+        return await failBoot(data, new BootTimeoutError(device.deviceId));
+      }
       await sleep(BOOT_POLL_MS);
     }
     return { ...device, address: data.serial };
   }
+
   return {
     destroy: async () => unbuilt("destroy"),
     destroySource: async () => unbuilt("destroySource"),
