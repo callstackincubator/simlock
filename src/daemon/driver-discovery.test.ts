@@ -176,7 +176,7 @@ describe("discoverDrivers", () => {
     );
   });
 
-  it("asks a worker that lists only redroid for adb alone in the Android prerequisite check (#2399): nothing with adb on the PATH and no SDK, one adb finding with no adb anywhere, and the whole SDK once avd is listed too", async () => {
+  it("asks a worker that lists only redroid for adb alone in the Android prerequisite check (#2399): nothing with adb on the PATH and no SDK, one adb finding with no adb anywhere, a phones-only worker the same, and the whole SDK once avd is listed too", async () => {
     const engineAnswers = () =>
       new ScriptedProcessRunner([
         {
@@ -192,7 +192,7 @@ describe("discoverDrivers", () => {
         },
       ]);
     const androidFindings = async (
-      virtualDevices: readonly string[],
+      virtualDevices: boolean | readonly string[],
       adbOnPath: boolean,
     ): Promise<readonly { prerequisite: string; message: string; remedy: string }[]> => {
       const filesystem = new MemoryFilesystem();
@@ -254,6 +254,12 @@ describe("discoverDrivers", () => {
     ).toEqual(["android-platform-tools"]);
     expect(noAdb[0]?.message).toContain("adb");
     expect(noAdb[0]?.remedy).toContain("PATH");
+
+    expect(await androidFindings(false, true), "phones only, adb on the PATH").toEqual([]);
+    expect(
+      (await androidFindings(false, false)).map((found) => found.prerequisite),
+      "phones only, no adb anywhere",
+    ).toEqual(["android-platform-tools"]);
 
     expect(
       (await androidFindings(["avd", "redroid"], true)).map((found) => found.prerequisite),

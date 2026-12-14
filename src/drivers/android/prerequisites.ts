@@ -17,6 +17,8 @@ const REQUIRED_EMULATOR_FLAGS = [
 const COMMAND_LINE_TOOLS_PAGE = "https://developer.android.com/studio#command-line-tools-only";
 
 interface AndroidPrerequisitesOptions {
+  /** why: emulators need the whole SDK; a worker that lists no `avd` (Redroid, phones) needs only adb, as driver discovery's `adbOnly` start does (#2399). Defaults to `true`. */
+  readonly emulators?: boolean;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
   readonly homeDirectory: string;
@@ -47,6 +49,19 @@ async function missingAndroidPrerequisites(
     options.filesystem,
     platform,
   );
+  if (options.emulators === false) {
+    if (location.kind !== "complete" && location.adbOnly === undefined) {
+      return [
+        {
+          message: `adb was not found in an Android SDK (searched: ${location.searched.join(", ")}) or on the PATH.`,
+          prerequisite: "android-platform-tools",
+          remedy:
+            "Install Android's platform-tools and put `adb` on the PATH, or set ANDROID_HOME to an SDK that holds platform-tools/adb.",
+        },
+      ];
+    }
+    return [];
+  }
   if (location.kind === "absent") {
     // why: One finding, not one per tool: with no SDK at all, every tool is missing for the same reason.
     return [
