@@ -311,6 +311,10 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
         ? undefined
         : `mid-transition ${device.transitionAgeMs}ms`,
       device.stalled === true ? "stalled" : undefined,
+      device.cpu?.cores === undefined ? undefined : `CPU ${device.cpu.cores.toFixed(1)} cores`,
+      device.cpu?.firstMinuteSeconds === undefined
+        ? undefined
+        : `first minute ${Math.round(device.cpu.firstMinuteSeconds)} CPU-seconds`,
     ].filter((marker) => marker !== undefined);
     const suffix = markers.length === 0 ? "" : ` (${markers.join(", ")})`;
     const where = device.workerId === undefined ? "" : ` on ${esc(device.workerId)}`;
