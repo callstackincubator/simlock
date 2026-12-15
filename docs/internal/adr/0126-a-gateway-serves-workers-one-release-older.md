@@ -108,5 +108,8 @@ sequenceDiagram
 - A change to a call the gateway sends to workers must work against the
   previous release's worker, or carry the trailer.
 - Every pull request pays for a second build, of the last release tag.
-- The window opens with the first release cut after this lands; until
-  then the record is empty and the lane skips.
+- The record starts closed, because main's gateway already cannot speak
+  the releases before it, and the lane skips while it is closed. The
+  window opens with the first release cut after the release recording
+  lands, so the first release that keeps an older worker serving is the
+  second one after this lands.
