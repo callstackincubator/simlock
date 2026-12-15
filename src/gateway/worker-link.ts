@@ -479,7 +479,6 @@ export class WorkerLink {
    * it. Never rejects: it ends when the worker was told, refused or failed the call, or the
    * connection closed.
    */
-  // fallow-ignore-next-line unused-class-member -- reached through the `WorkerDispatchTarget` interface (the service's view listener and the drain handlers); the audit cannot follow a member access through that.
   tellDrained(): Promise<void> {
     this.#telling ??= this.#tellUntilCurrent().finally(() => {
       this.#telling = undefined;
@@ -489,30 +488,34 @@ export class WorkerLink {
 
   async #tellUntilCurrent(): Promise<void> {
     for (;;) {
-      const client = this.#client;
-      const view = this.options.registry.view(this.workerId);
-      if (
-        client === undefined ||
-        this.#superseded() ||
-        this.#drainRefused ||
-        view?.connection !== "connected" ||
-        view.drained === this.#toldDrained
-      ) {
-        return;
-      }
-      const drained = view.drained;
-      const input = { workerId: this.workerId };
-      try {
-        await this.#withTimeout<unknown>(
-          drained ? client.drainWorker(input) : client.undrainWorker(input),
-          drained ? "worker.drain" : "worker.undrain",
-        );
-        this.#toldDrained = drained;
-      } catch (error: unknown) {
-        this.#toldDrained = undefined;
-        this.#drainRefused = isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE";
-        return;
-      }
+      const drained = this.#answerToTell();
+      if (drained === undefined || !(await this.#tell(drained))) return;
+    }
+  }
+
+  /** why: the registry's current answer when the worker still has to be told it, and `undefined` when it was, refused, or cannot be reached. */
+  #answerToTell(): boolean | undefined {
+    const view = this.options.registry.view(this.workerId);
+    if (this.#client === undefined || this.#superseded() || this.#drainRefused) return undefined;
+    if (view?.connection !== "connected" || view.drained === this.#toldDrained) return undefined;
+    return view.drained;
+  }
+
+  async #tell(drained: boolean): Promise<boolean> {
+    const client = this.#client;
+    if (client === undefined) return false;
+    const input = { workerId: this.workerId };
+    try {
+      await this.#withTimeout<unknown>(
+        drained ? client.drainWorker(input) : client.undrainWorker(input),
+        drained ? "worker.drain" : "worker.undrain",
+      );
+      this.#toldDrained = drained;
+      return true;
+    } catch (error: unknown) {
+      this.#toldDrained = undefined;
+      this.#drainRefused = isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE";
+      return false;
     }
   }
 
