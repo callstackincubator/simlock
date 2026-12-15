@@ -41,19 +41,3 @@ export function programsOf(lsofOutput: string): ReadonlyMap<number, string> {
   }
   return programs;
 }
-
-/** why: every live process under `root`, however deep, in the order passes over `entries` find them. */
-export function descendantsOf(entries: readonly ProcessEntry[], root: number): readonly number[] {
-  const found = new Set<number>([root]);
-  for (let grown = true; grown;) {
-    grown = false;
-    for (const entry of entries) {
-      if (found.has(entry.ppid) && !found.has(entry.pid)) {
-        found.add(entry.pid);
-        grown = true;
-      }
-    }
-  }
-  found.delete(root);
-  return [...found];
-}
