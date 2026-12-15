@@ -42,7 +42,7 @@ import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/ind
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { ProcessTable } from "../../ports/supervision/index.js";
+import type { ProcessEntry, ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
 import { BootLine } from "./boot-line.js";
@@ -658,6 +658,10 @@ export class IosSimctlDriver implements Driver {
   /** why: ADR 0103 §2 (X4): the pid of the root `launchd_sim` the last passing sandbox check of a simulator found, the identity of its boot; `undefined` on a worker without the sandbox. */
   jailRootPid(udid: string): number | undefined {
     return this.#jailBoot?.rootPid(udid);
+  }
+
+  cpuRoot(_device: VirtualDriverDevice, _processes: readonly ProcessEntry[]): number | undefined {
+    return undefined;
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {
