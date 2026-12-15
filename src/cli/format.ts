@@ -264,6 +264,18 @@ function daemonLines(daemon: StatusGetOutput["daemon"], cliVersion: string | und
   ];
 }
 
+/** why: a running device's CPU now and first minute, each only when it has the figure. */
+function cpuMarkers(
+  cpu: NonNullable<StatusGetOutput["devices"]>[number]["cpu"],
+): (string | undefined)[] {
+  return [
+    cpu?.cores === undefined ? undefined : `CPU ${cpu.cores.toFixed(1)} cores`,
+    cpu?.firstMinuteSeconds === undefined
+      ? undefined
+      : `first minute ${Math.round(cpu.firstMinuteSeconds)} CPU-seconds`,
+  ];
+}
+
 // fallow-ignore-next-line complexity -- stable human status rendering is intentionally a single formatter.
 export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: string): string {
   const { capacity, daemon, devices, host, installs, leases, queueDepth, workers } = status;
@@ -311,10 +323,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
         ? undefined
         : `mid-transition ${device.transitionAgeMs}ms`,
       device.stalled === true ? "stalled" : undefined,
-      device.cpu?.cores === undefined ? undefined : `CPU ${device.cpu.cores.toFixed(1)} cores`,
-      device.cpu?.firstMinuteSeconds === undefined
-        ? undefined
-        : `first minute ${Math.round(device.cpu.firstMinuteSeconds)} CPU-seconds`,
+      ...cpuMarkers(device.cpu),
     ].filter((marker) => marker !== undefined);
     const suffix = markers.length === 0 ? "" : ` (${markers.join(", ")})`;
     const where = device.workerId === undefined ? "" : ` on ${esc(device.workerId)}`;

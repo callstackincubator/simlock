@@ -111,25 +111,32 @@ type Step =
   | { readonly lease: string }
   | { readonly shutdown: string };
 
+/** why: one step of a script, run against the rig `play` made. */
+async function apply(
+  harness: Awaited<ReturnType<typeof rig>>,
+  ids: ReadonlyMap<string, string>,
+  step: Step,
+): Promise<void> {
+  if ("table" in step) harness.table.set(step.table);
+  else if ("fail" in step) harness.table.failNext(new Error("ps timed out"));
+  else if ("ready" in step) await harness.ready(ids.get(step.ready) ?? "");
+  else if ("lease" in step) await harness.lease(ids.get(step.lease) ?? "");
+  else if ("shutdown" in step) await harness.shutdown(ids.get(step.shutdown) ?? "");
+  else {
+    const until = harness.clock.now() + step.after * 1_000;
+    await advanceUntil(harness.clock, () => harness.clock.now() >= until, {
+      stepMs: 1_000,
+      withinMs: step.after * 1_000,
+    });
+  }
+}
+
 /** why: runs a script against a fresh rig with two registered phones; a `table` step sets the process list, `after` moves the clock by seconds, `fail` makes the next reads fail until a table is set. */
 async function play(steps: readonly Step[]) {
   const harness = await rig();
   const ids = new Map<string, string>();
   for (const name of ["phone-0", "phone-1"]) ids.set(name, (await harness.register(name)).id);
-  for (const step of steps) {
-    if ("table" in step) harness.table.set(step.table);
-    else if ("fail" in step) harness.table.failNext(new Error("ps timed out"));
-    else if ("ready" in step) await harness.ready(ids.get(step.ready) ?? "");
-    else if ("lease" in step) await harness.lease(ids.get(step.lease) ?? "");
-    else if ("shutdown" in step) await harness.shutdown(ids.get(step.shutdown) ?? "");
-    else {
-      const until = harness.clock.now() + step.after * 1_000;
-      await advanceUntil(harness.clock, () => harness.clock.now() >= until, {
-        stepMs: 1_000,
-        withinMs: step.after * 1_000,
-      });
-    }
-  }
+  for (const step of steps) await apply(harness, ids, step);
   return { ...harness, ids };
 }
 

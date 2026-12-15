@@ -205,6 +205,19 @@ const NO_MEMORY_PRESSURE: MemoryPressureReader = {
   onReading: () => () => undefined,
 };
 
+/** why: a worker with no process table (Windows) builds no sampler, and its devices have no CPU figures. */
+function buildDeviceCpu(options: CoreOptions, registry: Registry): DeviceCpu | undefined {
+  if (options.processTable === undefined) return undefined;
+  return createDeviceCpu({
+    clock: options.clock,
+    drivers: options.drivers,
+    eventBus: options.eventBus,
+    logger: options.logger ?? new NoopLogger(),
+    processTable: options.processTable,
+    registry,
+  });
+}
+
 export function createCore(options: CoreOptions): Core {
   const { decisions, registry } = options;
   const memoryPressure = options.memoryPressure ?? NO_MEMORY_PRESSURE;
@@ -407,17 +420,7 @@ export function createCore(options: CoreOptions): Core {
     notifyAvailability,
     registry,
   });
-  const deviceCpu =
-    options.processTable === undefined
-      ? undefined
-      : createDeviceCpu({
-          clock: options.clock,
-          drivers: options.drivers,
-          eventBus: options.eventBus,
-          logger: options.logger ?? new NoopLogger(),
-          processTable: options.processTable,
-          registry,
-        });
+  const deviceCpu = buildDeviceCpu(options, registry);
   const nuke = new NukeService({
     acquisition: {
       // why: closing acquisition first makes the pool skip every new action; then a boot or shutdown it

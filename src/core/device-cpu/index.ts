@@ -1,7 +1,12 @@
 import type { EventBus } from "../../bus/index.js";
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
-import { descendants, PeakCpu, type ProcessTable } from "../../ports/supervision/index.js";
+import {
+  descendants,
+  PeakCpu,
+  type ProcessEntry,
+  type ProcessTable,
+} from "../../ports/supervision/index.js";
 import { type Driver, toDriverDevice, type VirtualDevice } from "../../driver-api/index.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 import type { Registry } from "../registry.js";
@@ -40,6 +45,49 @@ interface Watched {
   reported: boolean;
   readings: { readonly at: number; readonly seconds: number }[];
   firstMinuteSeconds?: number;
+}
+
+/** why: adds the tree under `rootEntry` to the device's sums and keeps the readings `current` needs; returns the CPU-seconds so far. */
+function track(
+  state: Watched,
+  rootEntry: ProcessEntry,
+  processes: readonly ProcessEntry[],
+  at: number,
+): number {
+  if (state.rootPid !== undefined && state.rootPid !== rootEntry.pid) {
+    // why: another process is the root now (a reboot): the sums start again and the minute under way cannot be seen whole.
+    state.peaks = new PeakCpu();
+    state.readings = [];
+    state.reported = true;
+  }
+  state.rootPid = rootEntry.pid;
+  state.peaks.add(descendants(rootEntry, processes));
+  const seconds = state.peaks.total();
+  state.readings.push({ at, seconds });
+  // why: keep the newest reading that is old enough to be a baseline now, and everything after it.
+  const baseline = state.readings.findLastIndex((reading) => at - reading.at >= MIN_SPAN_MS);
+  if (baseline > 0) state.readings = state.readings.slice(baseline);
+  return seconds;
+}
+
+/** why: the opening reading must come soon after ready and the closing one soon after the minute, else the minute was not seen whole and is never reported. */
+function firstMinute(
+  state: Watched,
+  seconds: number,
+  at: number,
+): { readonly seconds: number; readonly windowMs: number } | undefined {
+  if (state.reported) return undefined;
+  if (state.opening === undefined) {
+    if (at - state.readyAt > OPENING_LATE_MS) state.reported = true;
+    else state.opening = { at, seconds };
+    return undefined;
+  }
+  const windowMs = at - state.opening.at;
+  if (windowMs < FIRST_MINUTE_MS) return undefined;
+  state.reported = true;
+  if (windowMs > CLOSING_LATE_MS) return undefined;
+  state.firstMinuteSeconds = Math.round((seconds - state.opening.seconds) * 10) / 10;
+  return { seconds: state.firstMinuteSeconds, windowMs };
 }
 
 /** why: adds up the CPU of each ready or leased virtual device's process tree and reports the first minute once. */
@@ -85,32 +133,9 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       const root = driver?.cpuRoot?.(toDriverDevice(device), processes);
       const rootEntry = processes.find((entry) => entry.pid === root);
       if (rootEntry === undefined) continue;
-      if (state.rootPid !== undefined && state.rootPid !== rootEntry.pid) {
-        // why: another process is the root now (a reboot): the sums start again and the minute under way cannot be seen whole.
-        state.peaks = new PeakCpu();
-        state.readings = [];
-        state.reported = true;
-      }
-      state.rootPid = rootEntry.pid;
-      state.peaks.add(descendants(rootEntry, processes));
-      const seconds = state.peaks.total();
-      state.readings.push({ at, seconds });
-      // why: keep the newest reading that is old enough to be a baseline now, and everything after it.
-      const baseline = state.readings.findLastIndex((reading) => at - reading.at >= MIN_SPAN_MS);
-      if (baseline > 0) state.readings = state.readings.slice(baseline);
-      if (state.reported) continue;
-      if (state.opening === undefined) {
-        if (at - state.readyAt > OPENING_LATE_MS) state.reported = true;
-        else state.opening = { at, seconds };
-      } else if (at - state.opening.at >= FIRST_MINUTE_MS) {
-        if (at - state.opening.at > CLOSING_LATE_MS) {
-          state.reported = true;
-          continue;
-        }
-        state.firstMinuteSeconds = Math.round((seconds - state.opening.seconds) * 10) / 10;
-        report(device, state.firstMinuteSeconds, at - state.opening.at);
-        state.reported = true;
-      }
+      const seconds = track(state, rootEntry, processes, at);
+      const minute = firstMinute(state, seconds, at);
+      if (minute !== undefined) report(device, minute.seconds, minute.windowMs);
     }
   }
 

@@ -441,6 +441,20 @@ function tagsLine(device: WorkerDevice): string | undefined {
     : `tags ${device.tags.join(", ")}`;
 }
 
+/** why: a running device's CPU now and first minute as the drawer prints them, each only when it has the figure. */
+function cpuFacts(device: WorkerDevice): {
+  cpuNow?: string | undefined;
+  firstMinute?: string | undefined;
+} {
+  return {
+    cpuNow: device.cpu?.cores === undefined ? undefined : formatCores(device.cpu.cores),
+    firstMinute:
+      device.cpu?.firstMinuteSeconds === undefined
+        ? undefined
+        : `${String(Math.round(device.cpu.firstMinuteSeconds))} CPU-seconds`,
+  };
+}
+
 function deviceRow(
   device: WorkerDevice,
   worker: WorkerView,
@@ -474,11 +488,7 @@ function deviceRow(
           : `${device.spec.baseline.name} v${String(device.spec.baseline.version)}`,
       imageTag: virtual ? device.spec.imageTag : undefined,
       mode: virtual && !device.servesDefaultMode ? device.mode : undefined,
-      cpuNow: device.cpu?.cores === undefined ? undefined : formatCores(device.cpu.cores),
-      firstMinute:
-        device.cpu?.firstMinuteSeconds === undefined
-          ? undefined
-          : `${String(Math.round(device.cpu.firstMinuteSeconds))} CPU-seconds`,
+      ...cpuFacts(device),
       since: entered === undefined ? undefined : formatDuration(now - entered),
     }),
   };
