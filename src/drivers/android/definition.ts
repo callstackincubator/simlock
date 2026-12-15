@@ -56,12 +56,15 @@ export function defaultAndroidDeviceRoot(simlockHome: string): string {
 
 const MAX_DNS_SERVERS = 4;
 
-// why: the emulator's `-dns-server` takes at most four servers, and Redroid writes each into a static IP config, which takes only an address.
+// why: the emulator's `-dns-server` takes at most four servers, and Redroid writes each into a static IP config, which takes only an address; an IPv6 zone id (`fe80::1%lo0`) names an interface of the host, which the device does not have.
 function dnsServerAddresses(value: unknown, path: string): string {
   const expected = `1 to ${MAX_DNS_SERVERS} IPv4 or IPv6 addresses, separated by commas`;
   if (typeof value !== "string") throw invalidValue(path, expected);
   const servers = value.split(",").map((server) => server.trim());
-  if (servers.length > MAX_DNS_SERVERS || servers.some((server) => isIP(server) === 0)) {
+  if (
+    servers.length > MAX_DNS_SERVERS ||
+    servers.some((server) => isIP(server) === 0 || server.includes("%"))
+  ) {
     throw invalidValue(path, expected);
   }
   return servers.join(",");

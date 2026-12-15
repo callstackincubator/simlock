@@ -661,20 +661,20 @@ describe.skipIf(ANDROID_SDK === undefined)(
       },
     );
     it(
-      "android.dnsServers: a Pixel 9 lease's emulator is started with -dns-server and the configured servers, and the guest resolves no name when they answer nothing",
-      { timeout: 600_000 },
+      "android.dnsServers: a Pixel 9 lease made after the setting, from a seed made before it, is started with -dns-server and the configured servers, and its guest resolves no name when they answer nothing",
+      { timeout: 900_000 },
       async () => {
         // why: TEST-NET-1 addresses nothing answers, so the case needs no VPN or network and a name the host's DNS resolves fails in the guest only if the guest asks these servers.
         const servers = "192.0.2.1,192.0.2.2";
         const env = await withDaemon({
           driver: "real",
           configOverrides: {
-            android: { dnsServers: servers, emulator: { headless: true } },
+            android: { emulator: { headless: true } },
             idle: { shutdownAfterMs: 300 },
             warmPool: { learn: false },
           },
         });
-        try {
+        const lease = async (agent: string) => {
           const granted = await env.cli(
             [
               "lease",
@@ -683,31 +683,44 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "--device",
               "Pixel 9",
               "--agent-id",
-              "dns",
+              agent,
               "--detach",
             ],
             { timeout: DEVICE_READY_MS },
           );
           expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
-          const address = (granted.json as { device: { address?: string } }).device.address ?? "";
-          const port = /^emulator-(\d+)$/.exec(address)?.[1];
-          expect(port, `the serial ${address} names a console port`).toBeDefined();
+          return granted.json as { device: { address?: string }; lease: { id: string } };
+        };
+        try {
+          // why: the setting does not make a seed stale, so the copy leased after it boots from a seed snapshot made without it, as an operator's existing seed would.
+          const before = await lease("dns-before");
+          expect((await env.cli(["release", before.lease.id])).code).toBe(0);
 
-          const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
-          const launched = stdout
-            .split("\n")
-            .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
-          expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
-          expect(
-            launched.some((line) => line.includes(`-dns-server ${servers}`)),
-            `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
-          ).toBe(true);
+          await env.withConfig({ android: { dnsServers: servers } }, async () => {
+            const address = (await lease("dns-after")).device.address ?? "";
+            const port = /^emulator-(\d+)$/.exec(address)?.[1];
+            expect(port, `the serial ${address} names a console port`).toBeDefined();
 
-          const lookup = await env.cli(
-            ["adb", "-s", address, "shell", "ping", "-c", "1", "-W", "3", "example.com"],
-            { timeout: 60_000 },
-          );
-          expect(`${lookup.stdout}${lookup.stderr}`).toMatch(/unknown host/i);
+            const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
+            const launched = stdout
+              .split("\n")
+              .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
+            expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+            expect(
+              launched.some((line) => line.includes(`-dns-server ${servers}`)),
+              `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
+            ).toBe(true);
+            expect(
+              launched.some((line) => line.includes("-snapshot simlock_boot")),
+              "the copy boots from the seed's snapshot",
+            ).toBe(true);
+
+            const lookup = await env.cli(
+              ["adb", "-s", address, "shell", "ping", "-c", "1", "-W", "3", "example.com"],
+              { timeout: 60_000 },
+            );
+            expect(`${lookup.stdout}${lookup.stderr}`).toMatch(/unknown host/i);
+          });
         } finally {
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })

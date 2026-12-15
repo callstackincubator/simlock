@@ -89,6 +89,7 @@ describe("the Android driver's keys of the android config section", () => {
       "dns.corp.example",
       "10.0.0.53,",
       "10.0.0.256",
+      "fe80::1%lo0",
       "1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4,5.5.5.5",
       53,
       true,

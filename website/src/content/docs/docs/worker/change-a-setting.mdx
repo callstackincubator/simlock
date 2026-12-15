@@ -205,7 +205,7 @@ Neither an Android emulator nor a Redroid device follows your Mac's or PC's spli
 simlock config set android.dnsServers 10.0.0.53,10.0.1.53
 ```
 
-List 1 to 4 IPv4 or IPv6 addresses, separated by commas. Host names are refused.
+List 1 to 4 IPv4 or IPv6 addresses, separated by commas. Host names and IPv6 zone ids such as `fe80::1%en0` are refused.
 
 - **Emulators** get the servers at each boot after the restart, an existing emulator included.
 - **Redroid devices** get them when they are created, so devices made after the restart. Android in the container may sort the servers instead of keeping your order.
