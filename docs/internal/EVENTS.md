@@ -99,6 +99,8 @@ worker is ever contacted. `lease-id-taken` (ADR 0020; widens a published vocabul
 | `device.orphan-purged` | driver device id, platform, device root | `simlock doctor --purge-orphans` destroyed a device that sat inside a validly-marked Simlock device root with no registry record — see [ADR 0001](adr/0001-simlock-owned-device-roots.md) | Doctor | implemented |
 | `device.slimmed` | device id, address, platform (ios), categories, label count, duration, signature, unknown labels | *after* the boot's readback (`launchctl print-disabled system`) shows every managed label as written, and the overrides file write succeeded or was already as wanted (ADR 0060) | driver-diagnostics | implemented |
 
+| `device.cpu-measured` | device id, platform, model, OS version, mode, CPU seconds in the first minute, window in ms | the second reading that began 60 s or more after the opening reading of a device's run, when the minute was seen whole (the device's figures are stored first) | device-cpu | implemented |
+
 `device.slimmed` reports a fact committed to the *simulator's own launchd database*, not to the
 Simlock registry (ADR 0002, `docs/internal/adr/0002-opt-in-slim-ios-simulators.md`) -- so events rule 3 ("emit post-commit
 only") is satisfied by waiting for that commit to become observable, not by waiting on a registry
