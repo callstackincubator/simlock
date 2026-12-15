@@ -8,7 +8,8 @@
   0009](0009-gateway-routing-is-a-list-of-stages.md) §5 (a request that
   holds a "cannot serve" refusal and has no worker left to try is
   rejected with it; requirement 4 below makes it wait instead, for a
-  refusal by a worker on an older negotiated version) and the
+  refusal by a worker on an older negotiated version, except a `noWait`
+  request, which ends with that refusal) and the
   contract's rule that every bump moves `min` (a gateway keeps one
   release's range open towards its workers). Keeps [ADR
   0003](0003-one-typed-daemon-contract-behind-every-frontend.md) §6:
@@ -66,7 +67,11 @@ flowchart LR
    another worker. When no other worker is left, it stays queued, not
    rejected with that refusal as ADR 0009 §5 has it, until a worker on
    the gateway's version is connected; where none is connected and a
-   missing runtime would end it, the request ends as today.
+   missing runtime would end it, the request ends as today. A `noWait`
+   request never waits: with no other worker left, it ends with the
+   worker's refusal, `BAD_REQUEST`, as today (the design of #2433, B2 and
+   I3), and the `NO_CAPACITY` of ADR 0009 §5 stays for a worker's refusal
+   for capacity.
 5. **A CI lane proves it on every pull request.** A gateway built from
    the branch and a worker built from the oldest recorded release's tag,
    both with fake drivers, run one scenario: join, status, lease, exec,
@@ -93,7 +98,7 @@ sequenceDiagram
   W-->>G: negotiated: 0.11's version
   G->>W: lease.request with a 0.12-only field
   W-->>G: BAD_REQUEST
-  Note over G: worker-too-old: try another worker or wait
+  Note over G: worker-too-old: try another worker, or wait; noWait ends BAD_REQUEST
 ```
 
 ## Alternatives rejected
