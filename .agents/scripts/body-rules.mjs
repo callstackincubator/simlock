@@ -4,6 +4,8 @@
 // headings and the footer line.
 //
 //   every body          the last line is `*Written by an agent.*` (rule 12)
+//   `## Answer`         the last line is RELAYED in its place (rule 21): `ask.mjs answer` writes
+//                       the maintainer's choice, and `writtenByAgent` reads it as a person's
 //   `## Handoff`        Done, Not done, Findings, Blocked on, once each and in that order (rule
 //                       2); at most 150 words
 //   `## Reproduction`   (a triage report, maybe after `Supersedes the report above.`) the
@@ -24,6 +26,7 @@
 // text of one of a handoff's four parts on one line, read as the check above reads its labels
 // (null when the part is missing).
 const FOOTER = /^[*_]Written by an agent\.[*_]$/;
+export const RELAYED = "_The maintainer's answer, relayed by an agent._";
 const HANDOFF = ["Done", "Not done", "Findings", "Blocked on"];
 const TRIAGE = [
   "Reproduction",
@@ -59,7 +62,8 @@ export function bodyDefects(raw) {
     .map((l) => l.trim())
     .filter((l) => l !== "");
   const defects = [];
-  if (!FOOTER.test(filled.at(-1) ?? "")) {
+  const answer = /^## Answer\s*$/.test(filled[0] ?? "") && filled.at(-1) === RELAYED;
+  if (!answer && !FOOTER.test(filled.at(-1) ?? "")) {
     defects.push(
       "Every body and comment an agent writes ends with the line `*Written by an agent.*` (delivery rule 12): add it as the last line.",
     );
