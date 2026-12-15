@@ -94,16 +94,16 @@ describe("scripts/release.mjs bump", () => {
       readFileSync(path, "utf8"),
     );
     expect(run(cwd, ["bump", "0.4.0"]).status).toBe(0);
-    const [root, ...rest] = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map(
-      (path) => readFileSync(path, "utf8"),
+    const [rootAfter, ...rest] = [
+      join(cwd, "package.json"),
+      ...packages.map((p) => join(cwd, p)),
+    ].map((path) => readFileSync(path, "utf8"));
+    const [rootBefore, ...restBefore] = before;
+    const bumped = (text: string) => text.replace('"0.3.0"', '"0.4.0"');
+    expect(rootAfter).toBe(
+      `${bumped(rootBefore as string).slice(0, -"\n}\n".length)},\n  "simlock": {\n    "oldestWorker": "0.4.0"\n  }\n}\n`,
     );
-    const { simlock: _written, ...published } = JSON.parse(root as string) as Record<
-      string,
-      unknown
-    >;
-    expect([`${JSON.stringify(published, null, 2)}\n`, ...rest]).toEqual(
-      before.map((text) => text.replace('"0.3.0"', '"0.4.0"')),
-    );
+    expect(rest).toEqual(restBefore.map(bumped));
   });
 
   it("writes simlock.oldestWorker into package.json: the record's oldest release when it is open, the release when it is closed", () => {
@@ -142,30 +142,17 @@ function openRecord(version: string, oldest: string, min: number, max: number): 
 }
 
 describe("scripts/release.mjs record-release", () => {
-  it("writes the release, the oldest release with its protocol range and the range, in the formatter's form", () => {
-    const cwd = scratch(
-      {
-        [RECORD_PATH]: openRecord("0.11.0", "0.11.0", 121, 121),
-        "src/contract/protocol/protocol.ts": protocolFile(130, 130),
-      },
-      "0.12.0",
-    );
-    const result = run(cwd, ["record-release", "0.12.0"]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(
-      openRecord("0.12.0", "0.12.0", 130, 130),
-    );
-  });
-
-  it("keeps the oldest release while the protocol range is unchanged, and takes the release when the record is closed or either end of the range moved", () => {
+  it("writes the release, the oldest release (kept while the range is unchanged) and the range in the formatter's form, and refuses a version unlike package.json's or a record without the LAST_RELEASE marker, writing nothing", () => {
     const closed = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
-    const cases = [
+    const unmarked = `${LAST_RELEASE_HEAD}export const OTHER = 1;\n`;
+    const written = [
+      { record: openRecord("0.11.0", "0.11.0", 121, 121), version: "0.12.0", oldest: "0.12.0" },
       { record: openRecord("0.12.0", "0.12.0", 130, 130), version: "0.12.1", oldest: "0.12.0" },
       { record: closed, version: "0.13.0", oldest: "0.13.0" },
       { record: openRecord("0.12.0", "0.11.0", 129, 130), version: "0.12.1", oldest: "0.12.1" },
       { record: openRecord("0.12.0", "0.11.0", 130, 131), version: "0.12.1", oldest: "0.12.1" },
     ];
-    for (const { record, version, oldest } of cases) {
+    for (const { record, version, oldest } of written) {
       const cwd = scratch(
         { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
         version,
@@ -177,39 +164,20 @@ describe("scripts/release.mjs record-release", () => {
       );
       rmSync(cwd, { force: true, recursive: true });
     }
-  });
 
-  it("writes a file that passes oxfmt --check, over the repository's own record file", () => {
-    const repo = join(import.meta.dirname, "..");
-    const own = readFileSync(join(repo, RECORD_PATH), "utf8");
-    const cwd = scratch(
-      { [RECORD_PATH]: own, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
-      "0.12.0",
-    );
-    expect(run(cwd, ["record-release", "0.12.0"]).status).toBe(0);
-    const checked = spawnSync(
-      join(repo, "node_modules", ".bin", "oxfmt"),
-      ["--check", join(cwd, RECORD_PATH)],
-      { cwd, encoding: "utf8" },
-    );
-    expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
-    expect(checked.status).toBe(0);
-  });
-
-  it("refuses a version unlike package.json's, and a record file without the LAST_RELEASE marker, and writes nothing", () => {
-    const cases = [
+    const refused = [
       {
         record: openRecord("0.11.0", "0.11.0", 121, 121),
         version: "0.12.1",
         message: "record-release: 0.12.1 is not package.json's version 0.12.0",
       },
       {
-        record: `${LAST_RELEASE_HEAD}export const OTHER = 1;\n`,
+        record: unmarked,
         version: "0.12.0",
-        message: "record-release: " + RECORD_PATH + " holds no LAST_RELEASE",
+        message: `record-release: ${RECORD_PATH} holds no LAST_RELEASE`,
       },
     ];
-    for (const { record, version, message } of cases) {
+    for (const { record, version, message } of refused) {
       const cwd = scratch(
         { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
         "0.12.0",
@@ -220,6 +188,23 @@ describe("scripts/release.mjs record-release", () => {
       expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(record);
       rmSync(cwd, { force: true, recursive: true });
     }
+
+    const repo = join(import.meta.dirname, "..");
+    const cwd = scratch(
+      {
+        [RECORD_PATH]: readFileSync(join(repo, RECORD_PATH), "utf8"),
+        "src/contract/protocol/protocol.ts": protocolFile(130, 130),
+      },
+      "0.12.0",
+    );
+    expect(run(cwd, ["record-release", "0.12.0"]).status).toBe(0);
+    const checked = spawnSync(
+      join(repo, "node_modules", ".bin", "oxfmt"),
+      ["--check", join(cwd, RECORD_PATH)],
+      { cwd, encoding: "utf8" },
+    );
+    expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
+    expect(checked.status).toBe(0);
   });
 });
 
