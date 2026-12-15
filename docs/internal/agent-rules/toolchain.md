@@ -17,6 +17,7 @@ A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <
 | One console DOM test file (`*.dom.test.tsx`)   | `pnpm exec vitest run --project ui-dom <file>` |
 | One timing file (`*.timing.test.ts`)           | `pnpm exec vitest run --project timing <file>` |
 | Fast e2e files (builds first)                  | `pnpm test:e2e <files>`                      |
+| Fleet-window lane against an older ref (a build of the ref) | `FLEET_WINDOW_REF=<ref> pnpm test:fleet-window` |
 | Console specs the diff touched, Chromium only (1) | `pnpm test:console --project=chromium <spec files>` |
 | Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`              |
 | Website build and its HTTP API check (2)       | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
@@ -119,7 +120,7 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   after ` -- `, and one that no longer hides a finding fails. The `pnpm
   check` steps run as parallel jobs (static checks, unit tests, the unit
   tests on Windows in three shards, the timing tests, the e2e lane in three
-  shards); the Quality check passes only when all of them do. The Windows
+  shards, the fleet-window lane); the Quality check passes only when all of them do. The Windows
   shards run on every push to `main`, and on a pull request whose change
   can give another result on Windows (list in `ci.yml`). The Swift tests and
   the timing tests also run on every push to `main`; on a pull request the
@@ -503,6 +504,11 @@ in this repository. Nothing routes work to one yet.
   no bump, or a bump with no shape change, fails. A contract edit that
   changes no wire shape (a refactor, a client-only error code) carries the
   commit trailer `Protocol-bump: none (<reason>)`.
+  A change to a call the gateway sends to workers keeps the last release's
+  worker working, which the `fleet-window` CI job proves on every pull
+  request, or carries the trailer `Fleet-window: broken (<reason>)` and
+  closes the window in `src/contract/protocol/last-release.ts`; the bump
+  check accepts the trailer and the closed record only together.
 
 - **Two unit groups.** `vitest.unit.config.ts` is the `unit` project. A
   file that calls `vi.mock` or `vi.doMock` runs in a worker of its own;

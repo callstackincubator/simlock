@@ -173,6 +173,59 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: pnpm exec vitest run --project e2e --tags-filter='!slow' --shard="$SHARD/3"
 
+  # why: ADR 0126 §5: a gateway built from this branch must still serve the last release's worker. The
+  # record in src/contract/protocol/last-release.ts decides: closed, the job says why and passes; open, it
+  # builds the oldest worker's tag beside this tree and runs one scenario against it. A break needs the
+  # `Fleet-window: broken (<reason>)` trailer, which the static job's bump check holds to the record.
+  fleet-window:
+    name: Fleet window
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the record
+        id: record
+        run: |
+          node --input-type=module -e '
+            import { readFileSync, appendFileSync } from "node:fs";
+            const text = readFileSync("src/contract/protocol/last-release.ts", "utf8");
+            const closed = /LAST_RELEASE[^=]*=\s*\{\s*closed:\s*"([^"]*)"/.exec(text);
+            const oldest = /LAST_RELEASE[^=]*=\s*\{[^}]*oldest:\s*"([^"]+)"/.exec(text);
+            if (closed === null && oldest === null) throw new Error("last-release.ts records neither closed nor oldest");
+            const out = closed !== null ? `closed=${closed[1]}\n` : `oldest=${oldest[1]}\n`;
+            appendFileSync(process.env.GITHUB_OUTPUT, out);
+          '
+      - name: The window is closed
+        if: ${{ steps.record.outputs.closed != '' }}
+        env:
+          REASON: ${{ steps.record.outputs.closed }}
+        run: 'echo "fleet window closed: $REASON"'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.record.outputs.closed == '' }}
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
+      - name: Install dependencies
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      # why: the checkout is shallow, so the oldest worker's tag is fetched by name.
+      - name: Fetch the oldest worker's tag
+        if: ${{ steps.record.outputs.closed == '' }}
+        env:
+          OLDEST: ${{ steps.record.outputs.oldest }}
+        run: git fetch --depth=1 origin tag "v$OLDEST"
+      - name: Fleet window scenario
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: pnpm run test:fleet-window
+
   # why: the Swift tests are the only proof of the capture program's lifecycle (stop on a dead
   # daemon, the envelope, the panel follower), and `swift test` builds every target of the package,
   # including the one that links CoreDevice symbols first shipped with Xcode 27, so only the
@@ -198,7 +251,7 @@ jobs:
   # by a failed need would count as passed; a job skipped by Changes leaves it green.
   quality:
     name: Quality
-    needs: [static, unit, windows-unit, timing, e2e, swift]
+    needs: [static, unit, windows-unit, timing, e2e, fleet-window, swift]
     if: always()
     runs-on: ubuntu-24.04
     permissions: {}

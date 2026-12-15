@@ -40,6 +40,7 @@ Protocol version:
 
 - `PROTOCOL_VERSION_RANGE` in `protocol/protocol.ts` holds it, and nothing else writes the number. `DAEMON_PROTOCOL_VERSION` (`src/daemon-protocol/`) is its `max`.
 - Every change to a contract shape bumps it by one in the same PR. Move `min` too, unless a compatibility path stays side by side.
+- A change to a call the gateway sends to workers keeps the last release's worker working (the `fleet-window` CI job runs one scenario against it), or carries `Fleet-window: broken (<reason>)` and closes the window in `protocol/last-release.ts`; the bump check accepts the trailer and the closed record only together.
 - `.agents/scripts/protocol-bump-check.mjs` (push and CI) counts every file under `src/contract/` as a shape except tests, `index.ts` files and its `NOT_SHAPES` helpers, and reads the protocol at `PROTOCOL_PATHS`; a helper with no wire shape joins `NOT_SHAPES`.
 - `daemon.stop` and `daemon.update` are accepted at any version, so the upgrade path exists. Their input and answer never change shape; `operations/operations.test.ts` pins `daemon.update`'s JSON schemas.
 
