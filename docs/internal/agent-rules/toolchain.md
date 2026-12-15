@@ -400,9 +400,9 @@ the `dispatch` skill starts every thread on the model it runs on.
 - **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
   whose header says which script runs on which event: the refusal of an
   edit in a shared main checkout, the rules and skills of a path with its
-  first edit, the module manuals, the tool guard, the refusal of a stage
-  agent started with its parent's conversation, and the report guard
-  when a stage agent stops. The commit and push hooks are git's and run
+  first edit, the module manuals, the tool guard, the budget guard, the
+  refusal of a stage agent started with its parent's conversation, and
+  the report guard when a stage agent stops. The commit and push hooks are git's and run
   under any tool.
 - **Once per machine.** Codex runs a project's hooks only after it was
   shown them: in the main checkout start `codex`, accept the trust
@@ -411,14 +411,16 @@ the `dispatch` skill starts every thread on the model it runs on.
   worktree Codex reads the main checkout's `.codex/hooks.json`, never the
   worktree's (measured on 0.177.1), so a change to the hooks takes effect
   once `main` has it.
-- **Not on Codex.** Codex shows a hook an agent's prompt encrypted, so
-  the tool guard checks no stage agent's prompt there (the ledger tag,
-  the `mode:` line) and adds no brief, protocol or rule text to one: the
-  agent opens the file its definition names. The budget guard, the usage
-  counts and the review ledger read Claude Code's transcripts only. The
-  `gh` shim and `ensure-pnpm.sh` are not started, because
-  `session-env.sh` reaches the shell through Claude Code's environment
-  file.
+- **Not on Codex.** Codex shows a hook an agent's prompt encrypted, and
+  writes it encrypted in the session's rollout. So the tool guard checks
+  no stage agent's prompt there (the ledger tag, the `mode:` line) and
+  adds no brief, protocol or rule text to one: the agent opens the file
+  its definition names. And the review ledger, `instruction-reads.mjs`
+  and `delivery-counters.mjs`, which find a run by its prompt's tag,
+  count Claude Code's runs only; `node .agents/scripts/usage.mjs
+  <rollout>` does print what a Codex session used. The `gh` shim and
+  `ensure-pnpm.sh` are not started, because `session-env.sh` reaches the
+  shell through Claude Code's environment file.
 - **Not tried.** A whole delivery on Codex. Each piece above was measured
   alone, on Codex 0.177.1.
 

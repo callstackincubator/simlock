@@ -6,10 +6,10 @@
 // `.claude/settings.json` wires for it, on the same stdin, with `SIMLOCK_HARNESS=codex` set:
 //
 //   SessionStart              checkout-age.mjs, notes.mjs       their text is the session's context
-//   PreToolUse   Bash         tool-guard.mjs                    a refusal exits 2, the reason on stderr
-//   PreToolUse   apply_patch  edit-hook.mjs, once per file      refuses an edit in a shared main
-//                                                               checkout; sends the rules of the path
-//   PreToolUse   spawn_agent  no script: the rule below
+//   PreToolUse   Bash         budget-guard.mjs, tool-guard.mjs  a refusal exits 2, the reason on stderr
+//   PreToolUse   apply_patch  budget-guard.mjs, then            refuses an edit in a shared main
+//                             edit-hook.mjs once per file       checkout; sends the rules of the path
+//   PreToolUse   spawn_agent  budget-guard.mjs, and the rule below
 //   PostToolUse  Bash         clock.mjs, manual-hook.mjs
 //   PostToolUse  apply_patch  manual-hook.mjs                   the module manuals of the paths
 //   SubagentStop              report-guard.mjs                  its answer goes to Codex as it is
@@ -48,9 +48,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = {
   SessionStart: { "": ["checkout-age.mjs", "notes.mjs"] },
   PreToolUse: {
-    Bash: ["tool-guard.mjs"],
-    apply_patch: ["edit-hook.mjs"],
-    collaborationspawn_agent: [],
+    Bash: ["budget-guard.mjs", "tool-guard.mjs"],
+    apply_patch: ["budget-guard.mjs", "edit-hook.mjs"],
+    collaborationspawn_agent: ["budget-guard.mjs"],
   },
   PostToolUse: { Bash: ["clock.mjs", "manual-hook.mjs"], apply_patch: ["manual-hook.mjs"] },
   SubagentStop: { "": ["report-guard.mjs"] },

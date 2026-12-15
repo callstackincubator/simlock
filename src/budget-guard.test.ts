@@ -201,6 +201,123 @@ describe("budget-guard turn cap and stall check", () => {
   });
 });
 
+// why: a Codex session as its rollouts record it: the session's file and the files of two
+// sub-agents, c1 holding the given records and c2 none. The call is made by `agent`, or by the
+// session itself when `agent` is null.
+async function callOnRollout(
+  agent: string | null,
+  records: readonly object[],
+  command: string,
+  limits: Record<string, string>,
+) {
+  const dir = mkdtempSync(join(tmpdir(), "budget-guard-codex-"));
+  const rollout = (id: string, lines: readonly object[]) => {
+    const file = join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`);
+    const all = [{ type: "session_meta", payload: { session_id: "s1", id } }, ...lines];
+    writeFileSync(file, all.map((line) => JSON.stringify(line)).join("\n") + "\n");
+    return file;
+  };
+  const files: Record<string, string> = {
+    s1: rollout("s1", agent === null ? records : []),
+    c1: rollout("c1", agent === null ? [] : records),
+    c2: rollout("c2", []),
+  };
+  const child = spawn(BASH, ["-c", '"$0" "$1"; exit $?', process.execPath, SCRIPT], {
+    detached: true,
+    env: {
+      ...process.env,
+      TMPDIR: dir,
+      TEMP: dir,
+      TMP: dir,
+      CLAUDE_BUDGET_TOKENS: "0",
+      CLAUDE_BUDGET_HOURS: "0",
+      CLAUDE_BUDGET_AGENT_TOKENS: "0",
+      CLAUDE_BUDGET_AGENT_TURNS: "0",
+      ...limits,
+    },
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  child.stdin.end(
+    JSON.stringify({
+      transcript_path: files[agent ?? "s1"],
+      session_id: "s1",
+      ...(agent !== null && { agent_id: agent, agent_type: "implementer" }),
+      tool_name: "Bash",
+      tool_input: { command },
+    }),
+  );
+  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  return { status, stderr };
+}
+
+const response = (id: string, inputTokens: number) => ({
+  type: "token_usage_record",
+  payload: { response_id: id, model: "gpt-x", usage: { input_tokens: inputTokens } },
+});
+const shell = (id: string, command: string, seconds: string, output: string) => [
+  {
+    type: "response_item",
+    payload: {
+      type: "custom_tool_call",
+      name: "exec",
+      call_id: id,
+      input: `const r = await tools.exec_command({cmd:${JSON.stringify(command)}}); text(r.output);`,
+    },
+  },
+  {
+    type: "response_item",
+    payload: {
+      type: "custom_tool_call_output",
+      call_id: id,
+      output: [
+        { type: "input_text", text: `Script completed\nWall time ${seconds} seconds\nOutput:\n` },
+        { type: "input_text", text: output },
+      ],
+    },
+  },
+];
+
+describe("budget-guard on a Codex session", () => {
+  it("holds a Codex sub-agent to its own limit by its own rollout, and lets another sub-agent of the session run", async () => {
+    const limit = { CLAUDE_BUDGET_AGENT_TOKENS: "1000" };
+    const used = [response("r1", 2_000)];
+
+    const over = await callOnRollout("c1", used, "pnpm test:changed", limit);
+    expect(over.status).toBe(2);
+    expect(over.stderr).toContain("Budget limit reached: this agent");
+    expect((await callOnRollout("c2", used, "pnpm test:changed", limit)).status).toBe(0);
+  });
+
+  it("blocks a Codex command that ran twice with the same result, whatever each run took and whatever chunk id it got, and not after different results", async () => {
+    const same = [...shell("k1", "ls", "0.1", "a\nb"), ...shell("k2", "ls", "0.4", "a\nb")];
+    const stalled = await callOnRollout("c1", same, "ls", {});
+    expect(stalled.status).toBe(2);
+    expect(stalled.stderr).toContain("Stall");
+
+    const whole = (chunk: string, seconds: number) =>
+      JSON.stringify({ chunk_id: chunk, wall_time_seconds: seconds, exit_code: 0, output: "a" });
+    const printed = [
+      ...shell("k1", "ls", "0.1", whole("21037b", 0.0000025)),
+      ...shell("k2", "ls", "0.1", whole("3af519", 2.6e-6)),
+    ];
+    expect((await callOnRollout("c1", printed, "ls", {})).status).toBe(2);
+
+    const differ = [...shell("k1", "ls", "0.1", "a"), ...shell("k2", "ls", "0.1", "b")];
+    expect((await callOnRollout("c1", differ, "ls", {})).status).toBe(0);
+  });
+
+  it("blocks a Codex session past its hard limit as it does past the soft one, and kills nothing", async () => {
+    const limit = { CLAUDE_BUDGET_TOKENS: "1000" };
+
+    expect((await callOnRollout(null, [response("r1", 900)], "ls", limit)).status).toBe(0);
+    const over = await callOnRollout(null, [response("r1", 5_000)], "ls", limit);
+    expect(over.status).toBe(2);
+    expect(over.stderr).toContain("Budget limit reached: this session");
+    expect(over.stderr).not.toContain("killing session");
+  });
+});
+
 /**
  * why: The exemption file sits in the git common dir of the clone the script is in, so each test
  * runs a copy of the guard inside a fresh repository and never reads or writes this clone's file.

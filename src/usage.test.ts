@@ -45,6 +45,30 @@ function session(): string {
   return main;
 }
 
+// why: a Codex session as its rollouts record it: the session's own file, a sub-agent's file
+// whose first record names the session, and another session's file in the same day's folder.
+function codexSession() {
+  const dir = mkdtempSync(join(tmpdir(), "usage-codex-"));
+  const rollout = (id: string, session: string, ...responses: object[]) => {
+    const file = join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`);
+    const records = [
+      { type: "session_meta", payload: { session_id: session, id } },
+      ...responses.map((payload) => ({ type: "token_usage_record", payload })),
+    ];
+    writeFileSync(file, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    return file;
+  };
+  const main = rollout("s1", "s1", {
+    response_id: "r1",
+    model: "gpt-x",
+    usage: { input_tokens: 1_000_000, cached_input_tokens: 600_000, output_tokens: 20_000 },
+  });
+  const response = { response_id: "r2", model: "gpt-y", usage: { input_tokens: 300_000 } };
+  const agent = rollout("c1", "s1", response, response);
+  rollout("s2", "s2", { response_id: "r3", model: "gpt-x", usage: { input_tokens: 5_000_000 } });
+  return { main, agent };
+}
+
 function run(args: readonly string[], env: Record<string, string> = {}) {
   try {
     const stdout = execFileSync(process.execPath, [SCRIPT, ...args], {
@@ -65,6 +89,14 @@ describe("usage.mjs", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("tokens=2.0M turns=2 agents=1\n  model-a 1.6M\n  model-b 0.4M\n");
+  });
+
+  it("reads a Codex session from its rollouts: cached input counts as a cache read, a response once, and only the sub-agents whose first record names the session, from any of its files", () => {
+    const { main, agent } = codexSession();
+    const expected = "tokens=0.9M turns=2 agents=1\n  gpt-x 0.6M\n  gpt-y 0.3M\n";
+
+    expect(run([main]).stdout).toBe(expected);
+    expect(run([agent]).stdout).toBe(expected);
   });
 
   it("reads the transcript from CLAUDE_TRANSCRIPT_PATH when none is given, and fails without either", () => {
