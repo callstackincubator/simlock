@@ -43,5 +43,28 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     await tick();
     await expect(outcome).resolves.toBeDefined();
     expect(state.state).toBe("fulfilled");
+
+    const mixed = fleetOf({ wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max });
+    mixed.clients["wrk_b"]!.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    const granted = await mixed.coordinator.request(REQUEST, requestOptions());
+    expect(granted.lease.id).toBeDefined();
+    expect(
+      mixed.clients["wrk_b"]!.calls.filter((call) => call.startsWith("lease.request")),
+    ).toHaveLength(1);
+
+    const noWait = fleetOf({ wrk_a: OLDER_VERSION });
+    await expect(
+      noWait.coordinator.request(REQUEST, requestOptions({ noWait: true })),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(
+      noWait.eventBus.replay().find((event) => event.event === "lease.rejected")?.payload,
+    ).toMatchObject({ reason: "worker-failed" });
+
+    const current = fleetOf({ wrk_a: PROTOCOL_VERSION_RANGE.max });
+    await expect(current.coordinator.request(REQUEST, requestOptions())).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
   });
 });
