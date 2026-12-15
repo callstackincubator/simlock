@@ -256,4 +256,32 @@ describe("ask.mjs", () => {
     expect(answer("#8", "A")).toBe("1: ask: #8 has no open Ask: it was answered, or never asked.");
     expect(answer("1", "D")).toBe("1: ask: the Ask on #7 has no option D.");
   });
+
+  it("counts the week's Asks: how many were answered, how many as recommended, how long an answer took and what the answers started", () => {
+    const ask = (id: number, at: string) => comment(id, GOOD, at);
+    const answered = (id: number, letter: string, then: string, at: string) =>
+      comment(id, `## Answer\n\n**${letter}** — x → ${then}`, at);
+    const files = world([
+      item(1, [
+        ask(1, "2026-12-14T08:00:00Z"),
+        answered(2, "A", "continue", "2026-12-14T10:00:00Z"),
+      ]),
+      item(2, [ask(3, "2026-12-13T08:00:00Z"), answered(4, "B", "close", "2026-12-13T18:00:00Z")]),
+      item(3, [ask(5, "2026-12-12T08:00:00Z"), answered(6, "C", "wait", "2026-12-13T08:00:00Z")]),
+      item(4, [ask(7, "2026-12-14T09:00:00Z")]),
+      item(5, [
+        ask(8, "2026-12-01T08:00:00Z"),
+        answered(9, "A", "continue", "2026-12-14T10:00:00Z"),
+      ]),
+    ]);
+
+    expect(run(["counts", "--world", "world.json"], files).said).toBe(
+      "0: Asks, last 7 days: 4 asked, 3 answered (1 as recommended), 1 open. Median 10 h to an answer.\n" +
+        "Answers started: continue 1, close 1, wait 1, adopt 0.",
+    );
+    expect(run(["counts", "--world", "world.json", "--days", "1"], world([])).said).toBe(
+      "0: Asks, last 1 days: 0 asked, 0 answered (0 as recommended), 0 open.\n" +
+        "Answers started: continue 0, close 0, wait 0, adopt 0.",
+    );
+  });
 });

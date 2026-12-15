@@ -73,6 +73,8 @@ Nobody is watching this run. Ask nothing.
      `Decisions taken` and `Red main` parts from the file, and `No
      dispatch task:` each linked machine whose `list_scheduled_tasks` for
      this project shows no enabled task titled `[Simlock] Dispatch`.
+     On a Monday also `Last week:` what `node .agents/scripts/ask.mjs
+     counts` prints.
 
 ## Starting a thread
 
