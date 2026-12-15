@@ -63,18 +63,8 @@ function body(pull, commit) {
   ].join("\n");
 }
 
-function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: { "dry-run": { type: "boolean" } },
-  });
-  const [number, commit] = positionals;
-  if (!/^\d+$/.test(number ?? "") || !/^[0-9a-f]{40}$/.test(commit ?? "")) {
-    console.error("adopt-pr: adopt-pr.mjs <pr> <full commit> [--dry-run]");
-    process.exit(2);
-  }
-  const repo = repository();
-  stopWhenPaused(repo, "not adopted:");
+// why: every reason to refuse is checked before anything is fetched or pushed.
+function checked(repo, number, commit) {
   const pull = api(`repos/${repo}/pulls/${number}`);
   if (pull.state !== "open") refuse(`#${number} is ${pull.state}`);
   if (pull.head.sha !== commit) {
@@ -87,46 +77,48 @@ function main() {
   if (!approved(comments, commit)) {
     refuse(`no "## Answer" on #${number} says adopt ${commit}. Only the maintainer's answer does.`);
   }
+  return pull;
+}
+
+const send = (at, payload) =>
+  JSON.parse(run("gh", ["api", "-X", "POST", at, "--input", "-"], JSON.stringify(payload)));
+
+function publish(repo, pull, commit, branch) {
+  run("git", ["fetch", "-q", "origin", `pull/${pull.number}/head`]);
+  const fetched = run("git", ["rev-parse", "FETCH_HEAD"]);
+  if (fetched !== commit) refuse(`pull/${pull.number}/head fetched as ${fetched}, not ${commit}`);
+  run("git", ["push", "-q", "origin", `${commit}:refs/heads/${branch}`]);
+  const head = `head=${repo.split("/")[0]}:${branch}`;
+  const [open] = api("-X", "GET", `repos/${repo}/pulls`, "-f", head, "-f", "state=open");
+  if (open !== undefined) return open;
+  const ours = send(`repos/${repo}/pulls`, {
+    title: pull.title,
+    head: branch,
+    base: pull.base.ref,
+    draft: true,
+    body: body(pull, commit),
+  });
+  const note = `Thank you. The maintainer looked at ${commit.slice(0, 9)} and the work continues in #${ours.number}, with your commits kept as they are. This pull request closes when that one merges.\n\n${FOOTER}`;
+  send(`repos/${repo}/issues/${pull.number}/comments`, { body: note });
+  return ours;
+}
+
+function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { "dry-run": { type: "boolean" } },
+  });
+  const [number, commit] = positionals;
+  if (!/^\d+$/.test(number ?? "") || !/^[0-9a-f]{40}$/.test(commit ?? "")) {
+    console.error("adopt-pr: adopt-pr.mjs <pr> <full commit> [--dry-run]");
+    process.exit(2);
+  }
+  const repo = repository();
+  stopWhenPaused(repo, "not adopted:");
+  const pull = checked(repo, number, commit);
   const branch = `adopt/${number}`;
   if (values["dry-run"]) return console.log(`would adopt: #${number} ${commit} as ${branch}`);
-
-  run("git", ["fetch", "-q", "origin", `pull/${number}/head`]);
-  const fetched = run("git", ["rev-parse", "FETCH_HEAD"]);
-  if (fetched !== commit) refuse(`pull/${number}/head fetched as ${fetched}, not ${commit}`);
-  run("git", ["push", "-q", "origin", `${commit}:refs/heads/${branch}`]);
-  const owner = repo.split("/")[0];
-  const open = api(
-    "-X",
-    "GET",
-    `repos/${repo}/pulls`,
-    "-f",
-    `head=${owner}:${branch}`,
-    "-f",
-    "state=open",
-  );
-  const ours =
-    open[0] ??
-    JSON.parse(
-      run(
-        "gh",
-        ["api", "-X", "POST", `repos/${repo}/pulls`, "--input", "-"],
-        JSON.stringify({
-          title: pull.title,
-          head: branch,
-          base: pull.base.ref,
-          draft: true,
-          body: body(pull, commit),
-        }),
-      ),
-    );
-  if (open.length === 0) {
-    const note = `Thank you. The maintainer looked at ${commit.slice(0, 9)} and the work continues in #${ours.number}, with your commits kept as they are. This pull request closes when that one merges.\n\n${FOOTER}`;
-    run(
-      "gh",
-      ["api", "-X", "POST", `repos/${repo}/issues/${number}/comments`, "--input", "-"],
-      JSON.stringify({ body: note }),
-    );
-  }
+  const ours = publish(repo, pull, commit, branch);
   return console.log(`adopted: #${number} as #${ours.number} on ${branch}`);
 }
 
