@@ -1,0 +1,443 @@
+#!/usr/bin/env node
+// An Ask is the one form in which work waits on the maintainer: a comment headed `## Ask` on the
+// issue or PR, and the label `needs-owner`. It is written for a reader who has seen nothing of
+// the work, so the hourly message is built from Asks alone and nobody opens GitHub to answer.
+//
+//   node .agents/scripts/ask.mjs lint --file <ask.md>
+//   node .agents/scripts/ask.mjs post <n> --file <ask.md>
+//   node .agents/scripts/ask.mjs list [--max <k>] [--save] [--state <file>]
+//   node .agents/scripts/ask.mjs missing [--max <k>] < <what inbox.mjs printed>
+//   node .agents/scripts/ask.mjs answer <ref> <letter>|go [--note <words>] [--state <file>]
+//
+// The comment, in this order (docs/internal/templates/ask.md):
+//
+//   ## Ask
+//   **What happened:** at most WHAT_WORDS words
+//   **Question:** one question
+//   - **A** — <the choice>. Effect: <what happens next>. Undo: <how, or that it cannot be>. → <then>
+//   - **B** — ...                                   two to four options, lettered in order
+//   **Recommended:** <letter> — <why>
+//   **If you say nothing:** <what waits, and what goes on without it>
+//
+// <then> is what the answer starts: `continue` (a thread takes the work up again with the
+// answer), `close` (the issue or PR is closed), `wait` (nothing; asked again after SNOOZE_DAYS),
+// or `adopt <commit>` (an outside PR's commit is safe to run agents on: adopt-pr.mjs).
+//
+// `lint` prints `ask: ok`, or one `B <what is wrong>` line each and exits 1. `post` lints, then
+// posts the comment and adds the label; it refuses while the item has an Ask nobody answered.
+//
+// `list` prints the message: `Asks: <n> open, <k> shown, <m> new.`, then the oldest <k> (default
+// 5), numbered, each with its title, its age and the Ask's own words, and how to reply. An Ask
+// is open while no `## Answer` comment follows it. `--save` records the numbering and which
+// Asks were shown (default `asks-state.json` in the clone's git directory), and `new` counts
+// the ones the last `--save` had not shown.
+//
+// `missing` reads the inbox and prints `write: #<a> #<b>` (or `write: none`): the oldest <k>
+// (default 3) items that wait on the maintainer and have no open Ask. Those are every line
+// under `decide`, `prs`, `sort` and `stalled`, and a `request:new` under `session`. One whose
+// newest answer was `wait` under SNOOZE_DAYS ago, or anything else under a day ago, is left
+// out: the first is snoozed, the second is being taken up.
+//
+// `answer` records the maintainer's choice: <ref> is a number of the last saved list, or
+// `#<n>`. It posts `## Answer` with the option's text and the note, removes the label, closes
+// the item when the option says `close`, and prints `then: <then> #<n>`. `go` in place of the
+// letter takes the option the Ask recommends, and `answer all go` does so for every Ask of the
+// last saved list.
+//
+// `--world <file>` reads `{ now, items: [{ number, title, pr, author, createdAt, comments:
+// [{ id, body, createdAt }] }] }` instead of GitHub and prints each write as `would: ...`.
+// The repo is GH_REPO, else the origin remote's owner/name. Exit 2 on a usage error.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+import { repository } from "./cli-args.mjs";
+
+const LABEL = "needs-owner";
+const WHAT_WORDS = 100;
+const ASK_WORDS = 260;
+const SNOOZE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIELDS = ["What happened", "Question", "Recommended", "If you say nothing"];
+const THEN = /^(continue|close|wait|adopt [0-9a-f]{40})$/;
+const ASK = /^## Ask\b/;
+const ANSWER = /^## Answer\b/;
+const FOOTER = "_Written by an agent._";
+const SECTIONS = new Set(["decide", "prs", "sort", "stalled"]);
+
+const words = (text) => text.split(/\s+/).filter(Boolean).length;
+
+function parseAsk(body) {
+  const lines = body.replaceAll("\r", "").split("\n");
+  const ask = { heading: ASK.test(lines[0] ?? ""), fields: {}, options: [], repeated: [] };
+  let into = null;
+  for (const line of lines.slice(1)) {
+    const field = /^\*\*([^*]+):\*\*\s*(.*)$/.exec(line);
+    const option = /^- \*\*([A-Z])\*\* — (.*)$/.exec(line);
+    if (field !== null && FIELDS.includes(field[1])) {
+      if (field[1] in ask.fields) ask.repeated.push(field[1]);
+      ask.fields[field[1]] = field[2];
+      into = { field: field[1] };
+    } else if (option !== null) {
+      ask.options.push({ letter: option[1], text: option[2] });
+      into = { option: ask.options.length - 1 };
+    } else if (line.trim() === "" || line.trim() === FOOTER) {
+      into = null;
+    } else if (into?.field !== undefined) {
+      ask.fields[into.field] += ` ${line.trim()}`;
+    } else if (into?.option !== undefined) {
+      ask.options[into.option].text += ` ${line.trim()}`;
+    }
+  }
+  for (const option of ask.options) {
+    const then = /^(.*?)\s*→\s*(.+)$/.exec(option.text);
+    option.choice = (then?.[1] ?? option.text).trim();
+    option.starts = then?.[2].trim() ?? null;
+  }
+  return ask;
+}
+
+function problems(body) {
+  const ask = parseAsk(body);
+  const found = [];
+  if (!ask.heading) found.push("the first line is `## Ask`");
+  for (const name of FIELDS) {
+    if ((ask.fields[name] ?? "").trim() === "") found.push(`**${name}:** is missing or empty`);
+  }
+  for (const name of ask.repeated) found.push(`**${name}:** is there twice`);
+  const what = words(ask.fields["What happened"] ?? "");
+  if (what > WHAT_WORDS) found.push(`What happened is ${what} words; at most ${WHAT_WORDS}`);
+  const question = (ask.fields.Question ?? "").trim();
+  if (question !== "" && (!question.endsWith("?") || question.split("?").length !== 2)) {
+    found.push("Question is one question and ends with `?`");
+  }
+  found.push(...optionProblems(ask));
+  const total = words(body);
+  if (total > ASK_WORDS) found.push(`the Ask is ${total} words; at most ${ASK_WORDS}`);
+  return found;
+}
+
+function optionProblems(ask) {
+  const found = [];
+  const letters = ask.options.map((o) => o.letter).join("");
+  if (ask.options.length < 2 || ask.options.length > 4 || !"ABCD".startsWith(letters)) {
+    found.push(`two to four options, lettered A, B, C, D in order; found "${letters}"`);
+  }
+  for (const option of ask.options) {
+    for (const part of ["Effect:", "Undo:"]) {
+      if (!option.choice.includes(part)) found.push(`option ${option.letter} has no ${part}`);
+    }
+    if (option.starts === null || !THEN.test(option.starts)) {
+      found.push(
+        `option ${option.letter} ends with → continue, → close, → wait or → adopt <full commit>`,
+      );
+    }
+  }
+  const pick = /^([A-Z])\b/.exec((ask.fields.Recommended ?? "").trim())?.[1];
+  if (pick !== undefined && !letters.includes(pick)) {
+    found.push(`Recommended names ${pick}, which is no option`);
+  }
+  if (pick === undefined && (ask.fields.Recommended ?? "").trim() !== "") {
+    found.push("Recommended starts with an option's letter");
+  }
+  return found;
+}
+
+// why: an Ask is open until an `## Answer` follows it; a newer Ask replaces an older open one.
+function standing(comments) {
+  let ask = null;
+  let answer = null;
+  for (const comment of comments) {
+    if (ASK.test(comment.body ?? "")) {
+      ask = comment;
+      answer = null;
+    } else if (ANSWER.test(comment.body ?? "") && ask !== null) {
+      answer = comment;
+    }
+  }
+  return { ask, answer, open: ask !== null && answer === null };
+}
+
+function message(items, now, max, seen) {
+  const open = items
+    .map((item) => ({ item, ...standing(item.comments) }))
+    .filter((s) => s.open)
+    .sort(
+      (a, b) => a.ask.createdAt.localeCompare(b.ask.createdAt) || a.item.number - b.item.number,
+    );
+  const shown = open.slice(0, max);
+  const fresh = shown.filter((s) => !seen.includes(s.ask.id)).length;
+  const lines = [`Asks: ${open.length} open, ${shown.length} shown, ${fresh} new.`];
+  shown.forEach((s, index) => lines.push("", ...entry(s, index + 1, now, seen)));
+  if (shown.length > 0) {
+    lines.push(
+      "",
+      "Reply with a number and a letter for each you decide, such as `1A 2B`. Words after one " +
+        "go to the agent with it: `2B but keep the flag`.",
+    );
+  }
+  return {
+    text: lines.join("\n"),
+    shown: shown.map((s) => ({ number: s.item.number, ask: s.ask.id })),
+  };
+}
+
+function entry({ item, ask }, index, now, seen) {
+  const parsed = parseAsk(ask.body);
+  const days = Math.floor((new Date(now) - new Date(ask.createdAt)) / DAY_MS);
+  const by = item.pr ? `PR by @${item.author}` : "issue";
+  const fresh = seen.includes(ask.id) ? "" : " — new";
+  return [
+    `**${index}. ${item.title}** (${by} #${item.number}, asked ${days} d ago)${fresh}`,
+    `What happened: ${parsed.fields["What happened"] ?? ""}`,
+    `Question: ${parsed.fields.Question ?? ""}`,
+    ...parsed.options.map((o) => `- **${index}${o.letter}** — ${o.choice}`),
+    `Recommended: ${parsed.fields.Recommended ?? ""}`,
+    `If you say nothing: ${parsed.fields["If you say nothing"] ?? ""}`,
+  ];
+}
+
+function waiting(inbox) {
+  const numbers = [];
+  let section = null;
+  for (const line of inbox.split("\n")) {
+    const heading = /^## (\S+)/.exec(line);
+    if (heading !== null) section = heading[1];
+    const item = /^[+ ] #(\d+) \d+d ([^|]*)\|/.exec(line);
+    if (item === null) continue;
+    const request = section === "session" && item[2].trim().startsWith("request:new");
+    if ((SECTIONS.has(section) || request) && !numbers.includes(Number(item[1]))) {
+      numbers.push(Number(item[1]));
+    }
+  }
+  return numbers;
+}
+
+function needsAsk(comments, now) {
+  const { ask, answer, open } = standing(comments);
+  if (open) return false;
+  if (ask === null || answer === null) return true;
+  const age = new Date(now) - new Date(answer.createdAt);
+  const snoozed = /→\s*wait\b/.test(answer.body);
+  return age >= (snoozed ? SNOOZE_DAYS * DAY_MS : DAY_MS);
+}
+
+function answerBody(option, note) {
+  const said = note === undefined || note.trim() === "" ? [] : ["", `> ${note.trim()}`];
+  return [
+    "## Answer",
+    "",
+    `**${option.letter}** — ${option.choice} → ${option.starts}`,
+    ...said,
+    "",
+    "_The maintainer's answer, relayed by an agent._",
+  ].join("\n");
+}
+
+function gh(args, input) {
+  return execFileSync("gh", args, {
+    encoding: "utf8",
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+}
+
+function github(repo) {
+  const comments = (number) =>
+    JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments`]))
+      .flat()
+      .map((c) => ({ id: c.id, body: c.body ?? "", createdAt: c.created_at }));
+  const item = (i) => ({
+    number: i.number,
+    title: i.title,
+    pr: i.pull_request !== undefined,
+    author: i.user?.login ?? "ghost",
+    createdAt: i.created_at,
+    comments: comments(i.number),
+  });
+  const kind = (it) => (it.pr ? "pr" : "issue");
+  return {
+    now: new Date().toISOString(),
+    labelled: () =>
+      JSON.parse(
+        gh([
+          "api",
+          "--paginate",
+          "--slurp",
+          "-X",
+          "GET",
+          `repos/${repo}/issues`,
+          "-f",
+          `labels=${LABEL}`,
+          "-f",
+          "state=open",
+          "-f",
+          "per_page=100",
+        ]),
+      )
+        .flat()
+        .map(item),
+    one: (number) => item(JSON.parse(gh(["api", `repos/${repo}/issues/${number}`]))),
+    comment: (it, body) =>
+      gh(
+        ["api", "-X", "POST", `repos/${repo}/issues/${it.number}/comments`, "--input", "-"],
+        JSON.stringify({ body }),
+      ),
+    // why: the gh shim lets a sub-agent change labels only through `gh issue|pr edit`.
+    label: (it, flag) => gh([kind(it), "edit", String(it.number), "-R", repo, flag, LABEL]),
+    close: (it) => gh([kind(it), "close", String(it.number), "-R", repo]),
+  };
+}
+
+function world(file) {
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  const find = (number) => data.items.find((i) => i.number === number);
+  const would = (what) => console.log(`would: ${what}`);
+  return {
+    now: data.now,
+    labelled: () => data.items.filter((i) => standing(i.comments).open),
+    one: (number) => find(number) ?? usage(`#${number} is not in the world file`),
+    comment: (it, body) => would(`comment on #${it.number}:\n${body}`),
+    label: (it, flag) => would(`${flag} ${LABEL} on #${it.number}`),
+    close: (it) => would(`close #${it.number}`),
+  };
+}
+
+function usage(text) {
+  console.error(`ask: ${text}`);
+  process.exit(2);
+}
+
+function stateFile(given) {
+  if (given !== undefined) return given;
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8",
+  }).trim();
+  return path.join(common, "asks-state.json");
+}
+
+function readState(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return { shown: [], seen: [] };
+  }
+}
+
+function readAsk(file) {
+  if (file === undefined) usage("--file <ask.md> is required");
+  const body = fs.readFileSync(file, "utf8").trim();
+  const found = problems(body);
+  if (found.length === 0) return body.endsWith(FOOTER) ? body : `${body}\n\n${FOOTER}`;
+  for (const line of found) console.log(`B ${line}`);
+  console.log("The form: docs/internal/templates/ask.md");
+  return process.exit(1);
+}
+
+function post(source, number, file) {
+  const body = readAsk(file);
+  const item = source.one(number);
+  if (standing(item.comments).open) {
+    console.log(`ask: #${number} has an Ask nobody answered. One question at a time: it waits.`);
+    process.exit(1);
+  }
+  source.comment(item, body);
+  source.label(item, "--add-label");
+  console.log(`asked: #${number}`);
+}
+
+function list(source, values) {
+  const file = stateFile(values.state);
+  const before = readState(file);
+  const { text, shown } = message(
+    source.labelled(),
+    source.now,
+    Number(values.max ?? 5),
+    before.seen,
+  );
+  console.log(text);
+  if (!values.save) return;
+  const seen = [...new Set([...before.seen, ...shown.map((s) => s.ask)])].slice(-500);
+  fs.writeFileSync(file, `${JSON.stringify({ shown, seen }, null, 2)}\n`);
+}
+
+function missing(source, values) {
+  const max = Number(values.max ?? 3);
+  const found = [];
+  // why: one read of comments per candidate, so a long inbox costs a bounded number of calls.
+  for (const number of waiting(fs.readFileSync(0, "utf8")).slice(0, max * 5)) {
+    if (found.length === max) break;
+    if (needsAsk(source.one(number).comments, source.now)) found.push(number);
+  }
+  console.log(`write: ${found.length === 0 ? "none" : found.map((n) => `#${n}`).join(" ")}`);
+}
+
+function answer(source, [ref, letter], values) {
+  if (ref === undefined || !/^([A-D]|go)$/.test(letter ?? "")) usage("answer <ref> <letter>|go");
+  const shown = readState(stateFile(values.state)).shown;
+  if (ref === "all") {
+    if (letter !== "go") usage("answer all go");
+    for (const { number } of shown) answerOne(source, number, letter, values.note);
+    if (shown.length === 0) console.log("ask: the last list showed no Ask.");
+    return;
+  }
+  const number = ref.startsWith("#") ? Number(ref.slice(1)) : shown[Number(ref) - 1]?.number;
+  if (!Number.isInteger(number)) {
+    console.log(`ask: no Ask numbered ${ref} in the last list. Name it as #<n>.`);
+    process.exit(1);
+  }
+  if (!answerOne(source, number, letter, values.note)) process.exit(1);
+}
+
+function answerOne(source, number, letter, note) {
+  const item = source.one(number);
+  const { ask, open } = standing(item.comments);
+  if (!open) {
+    console.log(`ask: #${number} has no open Ask: it was answered, or never asked.`);
+    return false;
+  }
+  const parsed = parseAsk(ask.body);
+  const pick = letter === "go" ? /^([A-D])\b/.exec(parsed.fields.Recommended ?? "")?.[1] : letter;
+  const option = parsed.options.find((o) => o.letter === pick);
+  if (option === undefined) {
+    console.log(`ask: the Ask on #${number} has no option ${pick ?? "it recommends"}.`);
+    return false;
+  }
+  source.comment(item, answerBody(option, note));
+  source.label(item, "--remove-label");
+  if (option.starts === "close") source.close(item);
+  console.log(`then: ${option.starts} #${number}`);
+  return true;
+}
+
+function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      file: { type: "string" },
+      max: { type: "string" },
+      save: { type: "boolean" },
+      state: { type: "string" },
+      note: { type: "string" },
+      world: { type: "string" },
+    },
+  });
+  const [command, ...rest] = positionals;
+  if (command === "lint") {
+    readAsk(values.file);
+    console.log("ask: ok");
+    return;
+  }
+  const source = values.world === undefined ? github(repository()) : world(values.world);
+  if (command === "post") {
+    if (!/^\d+$/.test(rest[0] ?? "")) usage("post <n> --file <ask.md>");
+    post(source, Number(rest[0]), values.file);
+  } else if (command === "list") list(source, values);
+  else if (command === "missing") missing(source, values);
+  else if (command === "answer") answer(source, rest, values);
+  else usage("lint | post | list | missing | answer; the header says how");
+}
+
+main();

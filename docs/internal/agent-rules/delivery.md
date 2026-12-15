@@ -527,6 +527,39 @@ is open, done means closed as completed.
     that reaches its limit posts its handoff and stops, as the block
     message says.
 
+21. **Work that waits on the maintainer waits as an Ask.** The maintainer
+    looks for nothing and opens no issue or PR to answer: the hourly
+    dispatch brings them the open Asks, and each one stands alone. An Ask
+    is a comment headed `## Ask` and the label `needs-owner`, written
+    with `.agents/scripts/ask.mjs post` (its header holds the form and
+    its limits; the `ask-owner` skill, the steps): what happened, one
+    question, two to four options with what each starts and how it is
+    undone, a recommendation, and what silence does. An issue or PR has
+    one open Ask at a time. `ask.mjs answer` records the maintainer's
+    choice as `## Answer`: that comment is their word, the go-ahead of
+    rule 19 and the answer rule 3 folds in. An Ask is only for what the
+    maintainer alone decides:
+
+    - what the product does where no spec and no accepted ADR says, and a
+      change of a feature's scope or final design;
+    - a triage report the fast track did not pass, and a request nobody
+      sorted;
+    - changing or removing a test limit, or merging with a failing check;
+    - anything hard to undo, outside this repository, or that costs
+      money; installs and settings on their machines, secrets, sign-ins
+      and permissions;
+    - a conflict between their instructions and the code or the ADRs;
+    - the same item failing twice for the same reason, and a run that
+      died twice;
+    - possible data loss, a security problem, a lost live lease, and
+      whether an outside contributor's code is safe to run agents on.
+
+    Everything else is decided by the run: by the rule, the ADR or the
+    spec that covers it, else by the conservative option, said in a `##
+    Decision taken` (rule 3). The maintainer reverses one within a week;
+    after a week with no word the decision stands and the inbox stops
+    listing it.
+
 ## Procedures
 
 **Claiming work.** Find it, claim it, branch, and finish with a PR that
