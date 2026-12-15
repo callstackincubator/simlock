@@ -512,7 +512,9 @@ is open, done means closed as completed.
     (`.agents/scripts/budget-guard.mjs`, its header) stops a session at
     its time and token limits. Lifting those limits for one session
     lifts a cost limit, so only the maintainer grants it, by typing
-    `--exempt <session-id>` in their own terminal. An agent never grants
+    `--exempt <session-id>` in their own terminal. The command refuses a
+    shell with no terminal, but nothing stops an agent determined to get
+    past it; this rule does. An agent never grants
     an exemption, to itself or to another session, never writes the
     exemption file, and never changes a `CLAUDE_BUDGET_*` limit. An agent
     that reaches its limit posts its handoff and stops, as the block

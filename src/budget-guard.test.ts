@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,6 +202,20 @@ describe("budget-guard turn cap and stall check", () => {
 });
 
 /**
+ * why: The exemption file sits in the git common dir of the clone the script is in, so each test
+ * runs a copy of the guard inside a fresh repository and never reads or writes this clone's file.
+ */
+function repoWithGuard() {
+  const dir = mkdtempSync(join(tmpdir(), "budget-guard-"));
+  spawnSync("git", ["init", "-q", dir]);
+  const scripts = join(dir, ".agents", "scripts");
+  mkdirSync(scripts, { recursive: true });
+  for (const name of ["budget-guard.mjs", "usage.mjs", "awake.mjs"])
+    copyFileSync(join(dirname(SCRIPT), name), join(scripts, name));
+  return { dir, script: join(scripts, "budget-guard.mjs") };
+}
+
+/**
  * why: Runs the hook once in a fresh git repository, whose common dir holds the exemptions, for a
  * session that is past its one-hour time limit by `overMs`. `exempt` lists the session ids the
  * exemption file names; `agent` makes the call a sub-agent's, with 2,000 tokens used against an
@@ -207,9 +228,9 @@ async function callPastLimit(opts: {
   tool?: string;
   command?: string;
   mainLines?: readonly string[];
+  cwd?: string;
 }) {
-  const dir = mkdtempSync(join(tmpdir(), "budget-guard-"));
-  spawnSync("git", ["init", "-q", dir]);
+  const { dir, script } = repoWithGuard();
   if (opts.exempt.length > 0)
     writeFileSync(
       join(dir, ".git", "claude-budget-exempt.json"),
@@ -228,8 +249,9 @@ async function callPastLimit(opts: {
     join(dir, "claude-budget-s1.json"),
     JSON.stringify({ activeMs: HOUR + opts.overMs, lastSeen: Date.now(), files: {} }),
   );
-  const child = spawn(BASH, ["-c", '"$0" "$1"; exit $?', process.execPath, SCRIPT], {
-    cwd: dir,
+  const cwd = opts.cwd ?? dir;
+  const child = spawn(BASH, ["-c", '"$0" "$1"; exit $?', process.execPath, script], {
+    cwd,
     detached: true,
     env: {
       ...process.env,
@@ -247,7 +269,7 @@ async function callPastLimit(opts: {
     JSON.stringify({
       transcript_path: transcript,
       session_id: "s1",
-      cwd: dir,
+      cwd,
       tool_name: opts.tool ?? "Read",
       ...(opts.agent === true ? { agent_id: "a1" } : {}),
       ...(opts.command === undefined ? {} : { tool_input: { command: opts.command } }),
@@ -264,6 +286,12 @@ describe("budget-guard session exemption", () => {
       stderr: "",
     });
     expect((await callPastLimit({ exempt: ["s1"], overMs: 2 * HOUR })).status).toBe(0);
+  });
+
+  it("finds the grant from the guard's own clone when the tool call runs outside it", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "budget-guard-outside-"));
+    const result = await callPastLimit({ exempt: ["s1"], overMs: 2 * HOUR, cwd: outside });
+    expect(result).toEqual({ status: 0, stderr: "" });
   });
 
   it("still blocks a session the file does not name, without mentioning the exemption", async () => {
@@ -292,14 +320,15 @@ describe("budget-guard session exemption", () => {
   });
 });
 
-function cli(dir: string, args: readonly string[], tty = false) {
+function cli(guard: { dir: string; script: string }, args: readonly string[], tty = false) {
+  const { dir, script } = guard;
   // why: `script` gives the command a terminal, which --exempt requires; BSD and util-linux
   // spell it differently.
   const command = !tty
-    ? [process.execPath, SCRIPT, ...args]
+    ? [process.execPath, script, ...args]
     : process.platform === "darwin"
-      ? ["script", "-q", "/dev/null", process.execPath, SCRIPT, ...args]
-      : ["script", "-qec", [process.execPath, SCRIPT, ...args].join(" "), "/dev/null"];
+      ? ["script", "-q", "/dev/null", process.execPath, script, ...args]
+      : ["script", "-qec", [process.execPath, script, ...args].join(" "), "/dev/null"];
   const result = spawnSync(command[0]!, command.slice(1), {
     cwd: dir,
     encoding: "utf8",
@@ -311,10 +340,10 @@ function cli(dir: string, args: readonly string[], tty = false) {
 describe("budget-guard exemption commands", () => {
   const ID = "1f698e4d-2fa8-428f-b096-f8f827a1d627";
 
-  it("refuses --exempt from a shell with no terminal, so an agent's Bash call cannot grant one", () => {
-    const dir = mkdtempSync(join(tmpdir(), "budget-guard-"));
-    spawnSync("git", ["init", "-q", dir]);
-    const result = cli(dir, ["--exempt", ID]);
+  it("refuses --exempt from a shell with no terminal, such as a plain Bash call of an agent", () => {
+    const guard = repoWithGuard();
+    const { dir } = guard;
+    const result = cli(guard, ["--exempt", ID]);
     expect(result.status).toBe(2);
     expect(result.out).toContain("own terminal");
     expect(existsSync(join(dir, ".git", "claude-budget-exempt.json"))).toBe(false);
@@ -323,14 +352,13 @@ describe("budget-guard exemption commands", () => {
   it.skipIf(process.platform === "win32")(
     "grants from a terminal, lists the grant with its time, and removes it",
     () => {
-      const dir = mkdtempSync(join(tmpdir(), "budget-guard-"));
-      spawnSync("git", ["init", "-q", dir]);
-      expect(cli(dir, ["--exempt", "not-a-uuid"], true).out).toContain("usage:");
-      expect(cli(dir, ["--exempt", ID], true).status).toBe(0);
-      const listed = cli(dir, ["--exemptions"]);
+      const guard = repoWithGuard();
+      expect(cli(guard, ["--exempt", "not-a-uuid"], true).out).toContain("usage:");
+      expect(cli(guard, ["--exempt", ID], true).status).toBe(0);
+      const listed = cli(guard, ["--exemptions"]);
       expect(listed.out).toMatch(new RegExp(`${ID}\\s+granted \\d{4}-\\d\\d-\\d\\dT`));
-      expect(cli(dir, ["--unexempt", ID]).status).toBe(0);
-      expect(cli(dir, ["--exemptions"]).out).not.toContain(ID);
+      expect(cli(guard, ["--unexempt", ID]).status).toBe(0);
+      expect(cli(guard, ["--exemptions"]).out).not.toContain(ID);
     },
   );
 });
