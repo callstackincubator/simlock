@@ -51,6 +51,16 @@ function write(nwo, known, value) {
   else gh(["-X", "POST", at, "-f", `name=${NAME}`, "-f", `value=${value}`]);
 }
 
+// why: only another machine's stamp, and only a fresh one, stands this machine down; text it did
+// not write, a stamp of its own and one from the future do not.
+function standDown(stamp, machine, now) {
+  const [, at, who] = /^(\S+) (.+)$/.exec(stamp) ?? [];
+  if (who === undefined || who === machine) return null;
+  const minutes = Math.floor((now.getTime() - new Date(at).getTime()) / 60_000);
+  const fresh = minutes >= 0 && minutes < FRESH_MINUTES;
+  return fresh ? `skip: ${who} dispatched ${minutes} min ago` : null;
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
@@ -61,16 +71,15 @@ function main() {
     },
   });
   const now = values.now === undefined ? new Date() : new Date(values.now);
-  const nwo = values.stamp === undefined || !values["dry-run"] ? repository() : null;
-  const found = values.stamp === undefined ? read(nwo) : { known: true, stamp: values.stamp };
-  if (found === null) return console.log("go");
-  const [, at, who] = /^(\S+) (.+)$/.exec(found.stamp) ?? [];
-  const minutes = Math.floor((now.getTime() - new Date(at ?? "").getTime()) / 60_000);
-  if (who !== undefined && who !== values.machine && minutes >= 0 && minutes < FRESH_MINUTES) {
-    return console.log(`skip: ${who} dispatched ${minutes} min ago`);
+  const given = values.stamp !== undefined;
+  const nwo = given && values["dry-run"] ? null : repository();
+  const found = given ? { known: true, stamp: values.stamp } : read(nwo);
+  const skip = found === null ? null : standDown(found.stamp, values.machine, now);
+  if (skip !== null) return console.log(skip);
+  if (found !== null && !values["dry-run"]) {
+    write(nwo, found.known, `${now.toISOString()} ${values.machine}`);
   }
-  if (!values["dry-run"]) write(nwo, found.known, `${now.toISOString()} ${values.machine}`);
-  console.log("go");
+  return console.log("go");
 }
 
 main();
