@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -58,5 +58,18 @@ describe("main-checkout.mjs", () => {
 
     rmSync(tree, { recursive: true, force: true });
     expect(check(repo)).toEqual({ status: 0, said: "" });
+  });
+
+  it("is imported by a process that has no script path, as a hook imports it, without running the commit check", () => {
+    const repo = clone();
+    git(repo, "worktree", "add", "-q", "-b", "task/1", join(`${repo}-tree`, "t"));
+    const source = `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)}); console.log(m.sharedMainCheckout(process.cwd()).worktrees);`;
+
+    const out = spawnSync("node", ["--input-type=module", "-e", source], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+
+    expect({ status: out.status, printed: out.stdout.trim() }).toEqual({ status: 0, printed: "1" });
   });
 });

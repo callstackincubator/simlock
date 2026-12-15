@@ -80,8 +80,16 @@ export function refusal(what, { root, worktrees }) {
 }
 
 // why: started through a symlinked path, `argv[1]` is not the module's own path, and the check
-// would be skipped without a word.
-if (fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+// would be skipped without a word; imported under `node -e`, there is no `argv[1]` to resolve.
+function startedAsScript() {
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (startedAsScript()) {
   const shared = sharedMainCheckout(path.resolve(process.argv[2] ?? process.cwd()));
   if (shared !== null) {
     process.stderr.write(`${refusal("a commit", shared)}\n`);
