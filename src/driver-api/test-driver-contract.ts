@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { untaggedRuntimes } from "../contract/catalog/index.js";
 import type {
   Driver,
   DriverDevice,
@@ -148,8 +149,19 @@ export function driverContract(name: string, options: DriverContractOptions): vo
     });
 
     describe("components", () => {
-      it("each listed component is found by its version", async () => {
-        const listed = await driver().listComponents();
+      it("each listed component is found by its version, except a version the catalog pairs only as tag-only", async () => {
+        const catalog = await driver().listCatalog();
+        const untagged = new Set(
+          Object.keys(catalog.modelRuntimes).flatMap((model) => untaggedRuntimes(catalog, model)),
+        );
+        const tagOnly = new Set(
+          Object.values(catalog.tagOnlyRuntimes ?? {})
+            .flat()
+            .filter((version) => !untagged.has(version)),
+        );
+        const listed = (await driver().listComponents()).filter(
+          (component) => !tagOnly.has(component.version),
+        );
 
         const found = await Promise.all(
           listed.map((component) => driver().findComponent(component.version)),

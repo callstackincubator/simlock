@@ -1,4 +1,4 @@
-import { findCatalogModel } from "../contract/catalog/index.js";
+import { findCatalogModel, pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 import type { ComponentProgress } from "../contract/relay/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { DispatchError } from "../dispatch/index.js";
@@ -203,18 +203,25 @@ export class FleetInstalls {
 
   /**
    * why: ADR 0115 §3: a request gets one finished install. While the installing worker's catalog does
-   * not list the version the request keeps waiting; once it lists it and the walk still finds the
-   * runtime missing, no worker pairs the model with it.
+   * not list the version, or lists it for the request's model only as a level an image tag reaches
+   * (ADR 0118), the request keeps waiting; once the catalog lists it otherwise and the walk still
+   * finds the runtime missing, no worker pairs the model with it.
    */
   recheck(waiter: FleetWaiter): void {
     const record = this.#records.get(waiter);
     if (record?.finished === undefined) return;
     const { version, workerId } = record.finished;
-    const listed = this.options.views
+    const entry = this.options.views
       .view(workerId)
-      ?.catalog?.find((entry) => entry.platform === record.platform)
-      ?.runtimes.includes(version);
-    if (listed !== true) return;
+      ?.catalog?.find((listed) => listed.platform === record.platform);
+    if (entry?.runtimes.includes(version) !== true) return;
+    const model = waiter.request.model;
+    const named = model === undefined ? undefined : findCatalogModel(entry, model);
+    const tagOnly =
+      named !== undefined &&
+      pairedRuntimes(entry, named).includes(version) &&
+      !untaggedRuntimes(entry, named).includes(version);
+    if (tagOnly) return;
     this.#reject(
       waiter,
       record,

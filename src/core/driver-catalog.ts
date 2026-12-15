@@ -1,6 +1,6 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
-import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
+import { classCandidates, pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 import {
   DEVICE_CLASSES,
   type DeviceClass,
@@ -315,7 +315,10 @@ export class DriverCatalog {
         deviceClass,
         this.#preferences[platform]?.[deviceClass] ?? [],
       );
-      const chosen = counted.find((model) => pairedRuntimes(entry, model).length > 0) ?? counted[0];
+      const chosen =
+        counted.find((model) => untaggedRuntimes(entry, model).length > 0) ??
+        counted.find((model) => pairedRuntimes(entry, model).length > 0) ??
+        counted[0];
       if (chosen !== undefined) defaults[deviceClass] = chosen;
     }
     return defaults;

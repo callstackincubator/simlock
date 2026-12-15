@@ -14,7 +14,12 @@ import {
   unmetNames,
 } from "../../core/domain/index.js";
 import { type DeviceClass } from "../../driver-api/index.js";
-import { findCatalogModel, modelClass, pairedRuntimes } from "../../contract/catalog/index.js";
+import {
+  findCatalogModel,
+  modelClass,
+  pairedRuntimes,
+  untaggedRuntimes,
+} from "../../contract/catalog/index.js";
 import type { WorkerView } from "../worker-registry.js";
 import type { RoutableRequest } from "./pipeline.js";
 
@@ -22,7 +27,13 @@ export function matchRequest(worker: WorkerView, request: RoutableRequest): stri
   if (request.physical === true) return undefined;
   const narrowed = withBaseline(worker, request);
   const catalog = catalogOf(worker, narrowed);
-  return catalog === undefined ? undefined : servingModel(catalog, narrowed);
+  if (catalog === undefined) return undefined;
+  const asCame = servingModel(catalog, narrowed);
+  if (asCame !== undefined) return asCame;
+  const defaulted = withDefaultImageTag(worker, catalog, narrowed);
+  return defaulted.request === narrowed
+    ? undefined
+    : servingModel(defaulted.catalog, defaulted.request);
 }
 
 type BaselineListed = NonNullable<WorkerView["baselines"]>[number];
@@ -89,7 +100,6 @@ export function deviceFit(
   const narrowed = withBaseline(worker, request);
   const catalog = catalogOf(worker, narrowed);
   if (catalog === undefined) return undefined;
-  if (servingModel(catalog, narrowed) === undefined) return undefined;
   const defaulted = withDefaultImageTag(worker, catalog, narrowed);
   const effective = defaulted.request;
   const model = servingModel(defaulted.catalog, effective);
@@ -185,8 +195,12 @@ function pairedRuntimesOf(
   request: RoutableRequest,
 ): readonly string[] {
   const { imageTag } = request;
+  if (imageTag === undefined) {
+    return request.baseline === undefined
+      ? untaggedRuntimes(catalog, model)
+      : pairedRuntimes(catalog, model);
+  }
   const runtimes = pairedRuntimes(catalog, model);
-  if (imageTag === undefined) return runtimes;
   return runtimes.filter((runtime) =>
     (catalog.images ?? []).some((image) => image.tag === imageTag && image.runtime === runtime),
   );

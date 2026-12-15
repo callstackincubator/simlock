@@ -42,6 +42,20 @@ export function pairedRuntimes(
   return (Object.hasOwn(entry.modelRuntimes, model) ? entry.modelRuntimes[model] : undefined) ?? [];
 }
 
+/** why: ADR 0118 §2: the levels a lease naming no image tag may take for `model`: its paired levels minus those only a tag reaches; a catalog that lists none is read as today. */
+export function untaggedRuntimes(
+  entry: {
+    readonly modelRuntimes: Readonly<Record<string, readonly string[]>>;
+    readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>> | undefined;
+  },
+  model: string,
+): readonly string[] {
+  const tagOnly = Object.hasOwn(entry.tagOnlyRuntimes ?? {}, model)
+    ? entry.tagOnlyRuntimes?.[model]
+    : undefined;
+  return pairedRuntimes(entry, model).filter((runtime) => tagOnly?.includes(runtime) !== true);
+}
+
 export function classCandidates(
   entry: CatalogNames & { readonly modelClasses: Readonly<Record<string, DeviceClass>> },
   deviceClass: DeviceClass,

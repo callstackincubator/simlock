@@ -199,7 +199,10 @@ export function harness(
     /** why: the running backends that take no image tag; by default every backend takes tags. */
     tagless?: readonly string[];
     /** why: what a platform's catalog read answers; by default a catalog that lists nothing. */
-    catalog?: (platform?: Platform) => Promise<readonly PlatformCatalog[]>;
+    catalog?: (
+      platform?: Platform,
+      options?: { readonly backend?: string },
+    ) => Promise<readonly PlatformCatalog[]>;
     /** why: the worker's memory pressure; by default none, so no step is held. */
     memoryPressure?: MemoryPressureReader;
   } = {},

@@ -23,7 +23,7 @@ import {
   type DeviceProfileSourceDiagnostic,
   type HiddenUserProfile,
 } from "./device-profile-source.js";
-import { fits } from "./image-fit.js";
+import { fits, isAtdImage } from "./image-fit.js";
 import { LibraryDeviceProfileSource } from "./profiles/index.js";
 import { SdkDeviceDefinitions } from "./sdk-device-definitions.js";
 import {
@@ -125,7 +125,10 @@ export class Catalog {
       };
     }
 
-    const levels = fittingApiLevels(profile, images);
+    const levels = fittingApiLevels(
+      profile,
+      images.filter((image) => !isAtdImage(image)),
+    );
     const apiLevel = request.osVersion ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, request.osVersion);
@@ -149,6 +152,13 @@ export class Catalog {
     ]);
     const { customModels, modelAliases, modelClasses, models } = catalog;
     const runtimes = installedApiLevels(images);
+    const tagOnlyRuntimes = Object.fromEntries(
+      models.flatMap((model) => {
+        const profile = modelProfiles.get(model);
+        const levels = profile === undefined ? [] : tagOnlyApiLevels(profile, images);
+        return levels.length === 0 ? [] : [[model, levels]];
+      }),
+    );
     return {
       ...(customModels.length === 0 ? {} : { customModels: [...customModels] }),
       defaultRuntime: runtimes.at(-1),
@@ -172,6 +182,7 @@ export class Catalog {
       ),
       models: [...models],
       runtimes,
+      ...(Object.keys(tagOnlyRuntimes).length === 0 ? {} : { tagOnlyRuntimes }),
     };
   }
 
@@ -238,6 +249,14 @@ function modelDetail(
 
 function fittingApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {
   return installedApiLevels(images.filter((image) => fits(profile, image)));
+}
+
+/** why: the levels where every image that fits the profile is an automated test device image, which a lease naming no tag never takes (ADR 0118). */
+function tagOnlyApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {
+  const fitting = images.filter((image) => fits(profile, image));
+  return installedApiLevels(fitting).filter((level) =>
+    fitting.filter((image) => image.apiLevel === level).every(isAtdImage),
+  );
 }
 
 function compareCatalogImages(left: DriverCatalogImage, right: DriverCatalogImage): number {

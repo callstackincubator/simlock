@@ -94,7 +94,10 @@ export type FakeDriverBackend = {
   readonly id: string;
   /** why: false for a backend that takes no image tag, as Redroid; the default is a backend that does. */
   readonly imageTags?: boolean;
-} & Pick<FakeDriverOptions, "availableOsVersions" | "knownModels" | "modelRuntimes">;
+} & Pick<
+  FakeDriverOptions,
+  "availableOsVersions" | "knownModels" | "modelRuntimes" | "servesNothing" | "tagOnlyRuntimes"
+>;
 
 export interface FakeDriverOptions {
   readonly availableOsVersions?: readonly string[];
@@ -125,6 +128,10 @@ export interface FakeDriverOptions {
   readonly saveRefusal?: (device: VirtualDriverDevice) => string | undefined;
   readonly knownModels?: readonly string[];
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
+  /** why: the levels the fake's catalog lists as tag-only per model (ADR 0118), which its resolve and a lease's level pick leave out for a request naming no tag. */
+  readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
+  /** why: a backend that serves no request, as Redroid's `resolveSpec` for one it cannot take: it refuses each with a `RuntimeMissingError` that names no component. */
+  readonly servesNothing?: boolean;
   readonly modelAliases?: Readonly<Record<string, readonly string[]>>;
   readonly defaultModels?: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly modelClasses?: Readonly<Record<string, DeviceClass>>;
@@ -233,6 +240,8 @@ export class FakeDriver implements Driver {
   #nextSourceNumber = 1;
   readonly #knownModels: Set<string> | undefined;
   readonly #modelRuntimes: FakeDriverOptions["modelRuntimes"];
+  readonly #tagOnlyRuntimes: FakeDriverOptions["tagOnlyRuntimes"];
+  readonly #servesNothing: boolean;
   readonly #modelAliases: FakeDriverOptions["modelAliases"];
   readonly #modelClasses: FakeDriverOptions["modelClasses"];
   readonly #images: FakeDriverOptions["images"];
@@ -283,6 +292,8 @@ export class FakeDriver implements Driver {
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
     this.#knownModels = setOf(options.knownModels);
     this.#modelRuntimes = options.modelRuntimes;
+    this.#tagOnlyRuntimes = options.tagOnlyRuntimes;
+    this.#servesNothing = options.servesNothing === true;
     this.#modelAliases = options.modelAliases;
     this.#modelClasses = options.modelClasses;
     this.#defaultModels = options.defaultModels;
@@ -363,19 +374,11 @@ export class FakeDriver implements Driver {
     const backendFake = this.#backendFor(request.backend);
     if (backendFake !== undefined) return backendFake.resolveSpec(request);
     this.#assertMatchingPlatform(request.platform);
-
-    if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
-      throw new UnknownModelError(this.platform, request.model);
-    }
-    this.#assertTaggedFits(request);
-    const unknownCategory = request.except?.find((name) => !this.#slimCategories?.has(name));
-    if (this.#slimCategories !== undefined && unknownCategory !== undefined) {
-      throw new BadDeviceRequestError(`unknown slim category "${unknownCategory}"`);
-    }
+    this.#assertResolvable(request);
 
     const osVersion =
       request.imageTag === undefined
-        ? this.#resolveOsVersion(request.osVersion)
+        ? this.#resolveUntaggedOsVersion(request)
         : this.#resolveTaggedOsVersion(request.osVersion, request.imageTag);
 
     return {
@@ -397,6 +400,18 @@ export class FakeDriver implements Driver {
     };
   }
 
+  #assertResolvable(request: ExactDeviceRequest): void {
+    if (this.#servesNothing) throw new RuntimeMissingError(this.platform, "unserved");
+    if (this.#knownModels !== undefined && !this.#knownModels.has(request.model)) {
+      throw new UnknownModelError(this.platform, request.model);
+    }
+    this.#assertTaggedFits(request);
+    const unknownCategory = request.except?.find((name) => !this.#slimCategories?.has(name));
+    if (this.#slimCategories !== undefined && unknownCategory !== undefined) {
+      throw new BadDeviceRequestError(`unknown slim category "${unknownCategory}"`);
+    }
+  }
+
   #assertTaggedFits(request: ExactDeviceRequest): void {
     if (request.imageTag !== undefined && this.#taggedRefusals.has(request.model)) {
       throw new RuntimeMissingError(this.platform, request.osVersion ?? "default");
@@ -412,6 +427,35 @@ export class FakeDriver implements Driver {
       throw new RuntimeMissingError(this.platform, osVersion, { component: osVersion });
     }
     return osVersion;
+  }
+
+  /** why: ADR 0118: a request naming no tag never takes a level its catalog lists as tag-only for the model: no level is a refusal naming no component, an exact one a refusal a download of that level fixes; both carry the real driver's words (`system-images.ts`), so a caller of the fake sees the tag named. */
+  #resolveUntaggedOsVersion(request: ExactDeviceRequest): string {
+    const tagOnly = Object.hasOwn(this.#tagOnlyRuntimes ?? {}, request.model)
+      ? (this.#tagOnlyRuntimes?.[request.model] ?? [])
+      : [];
+    const refuse = (error: RuntimeMissingError, where: string): RuntimeMissingError => {
+      error.message = `No installed system image fits ${request.model}${where}: only automated test device images do; name one with --image-tag`;
+      return error;
+    };
+    if (request.osVersion !== undefined) {
+      if (tagOnly.includes(request.osVersion)) {
+        throw refuse(
+          new RuntimeMissingError(this.platform, request.osVersion, {
+            component: request.osVersion,
+          }),
+          ` at Android ${request.osVersion}`,
+        );
+      }
+      return this.#resolveOsVersion(request.osVersion);
+    }
+    const usable = newestVersion(
+      new Set([...this.#availableOsVersions].filter((level) => !tagOnly.includes(level))),
+    );
+    if (usable === undefined && tagOnly.length > 0) {
+      throw refuse(new RuntimeMissingError(this.platform, "default"), "");
+    }
+    return this.#resolveOsVersion(usable);
   }
 
   #resolveTaggedOsVersion(requested: string | undefined, imageTag: string): string {
@@ -856,6 +900,9 @@ export class FakeDriver implements Driver {
       ...(this.#customModels === undefined ? {} : { customModels: [...this.#customModels] }),
       ...(this.#modelDetails === undefined ? {} : { modelDetails: { ...this.#modelDetails } }),
       ...(this.#slimCategories === undefined ? {} : { slimCategories: [...this.#slimCategories] }),
+      ...(this.#tagOnlyRuntimes === undefined
+        ? {}
+        : { tagOnlyRuntimes: { ...this.#tagOnlyRuntimes } }),
       modelAliases: { ...this.#modelAliases },
       modelClasses: { ...this.#modelClasses },
       modelRuntimes: Object.fromEntries(

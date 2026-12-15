@@ -330,10 +330,8 @@ export async function waitForAgentDevice(env: SharedTestEnv, token: string): Pro
           headers: { authorization: `Bearer ${token}` },
         });
         const text = await response.text();
-        if (response.status < 200 || response.status > 299) {
-          last = `HTTP ${response.status}: ${text}`;
-          return false;
-        }
+        last = `HTTP ${response.status}: ${text}`;
+        if (response.status < 200 || response.status > 299) return false;
         return (JSON.parse(text) as { ok?: unknown }).ok === true;
       } catch {
         return false;
