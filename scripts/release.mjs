@@ -18,6 +18,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/u;
+const RECORD_SUBJECT = "chore(release): record ";
 const BUMPS = ["auto", "feature", "patch"];
 // why: a `!` before the colon marks a break on any type, not only `feat`, so a line of any type
 // with it is a feature too.
@@ -71,7 +72,11 @@ function plan(args) {
   const at = args.indexOf("--bump");
   const bump = at === -1 ? undefined : args[at + 1];
   if (!BUMPS.includes(bump)) throw new Error(`plan needs --bump ${BUMPS.join("|")}`);
-  const messages = readFileSync(0, "utf8");
+  // why: a record commit changes only last-release.ts, so a main with nothing else since the tag has nothing to release.
+  const messages = readFileSync(0, "utf8")
+    .split("\n")
+    .filter((line) => !line.startsWith(RECORD_SUBJECT))
+    .join("\n");
   if (messages.trim() === "") {
     throw new Error("no commit since the last release: nothing to release");
   }
