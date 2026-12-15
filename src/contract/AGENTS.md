@@ -6,12 +6,12 @@ Does: the one typed daemon contract — operations, schemas, roles, errors, push
 
 Families:
 
-- Each family folder has an `index.ts`; the contract index does not re-export it. A file imports only the family it needs, through that index. A change to a family reruns only the tests that load it.
+- Each family folder has an `index.ts`; the contract index does not re-export it. A file imports only the family it needs, through that index.
 - A file of the contract imports a family through its index too, and a family file imports its siblings in the contract directly, never the contract index: only a family's tests do.
 
 Shapes:
 
-- Public types are `z.infer`red from these schemas, never written a second time.
+- Public types are `z.infer`red from these schemas.
 - The daemon parses every handler result through the output schema; a core field the schema does not declare is stripped, never sent.
 - `config.get` carries a driver's own keys under `ios` and `android`, and a module's under `capabilities`, as sent: a new one is no shape change.
 - `lease.request` holds `except` (a slim iOS simulator lease keeping slim categories running, ADR 0066) to one object-level refinement with no path (`exceptRefusal`, `operations-lease-request.ts`), so every transport answers `BAD_REQUEST` with the message as written: 1 to 16 names matching `EXCEPT_NAME_PATTERN`, none twice, never with `physical`, a platform but iOS or `mode: full`. The worker's default mode and a baseline's mode are checked in leasing.
@@ -40,8 +40,8 @@ Protocol version:
 
 - `PROTOCOL_VERSION_RANGE` in `protocol/protocol.ts` holds it, and nothing else writes the number. `DAEMON_PROTOCOL_VERSION` (`src/daemon-protocol/`) is its `max`.
 - Every change to a contract shape bumps it by one in the same PR. Move `min` too, unless a compatibility path stays side by side.
-- A change to a call the gateway sends to workers keeps the last release's worker working (the `fleet-window` CI job runs one scenario against it), or carries `Fleet-window: broken (<reason>)` and closes the window in `protocol/last-release.ts`; the bump check accepts the trailer and the closed record only together.
-- `.agents/scripts/protocol-bump-check.mjs` (push and CI) counts every file under `src/contract/` as a shape except tests, `index.ts` files and its `NOT_SHAPES` helpers, and reads the protocol at `PROTOCOL_PATHS`; a helper with no wire shape joins `NOT_SHAPES`.
+- A call the gateway sends to workers keeps the last release's worker working, or a commit carries `Fleet-window: broken (<reason>)`.
+- `.agents/scripts/protocol-bump-check.mjs` (push and CI) counts every file under `src/contract/` a shape except tests, `index.ts` files and its `NOT_SHAPES` helpers; a helper with no wire shape joins them.
 - `daemon.stop` and `daemon.update` are accepted at any version, so the upgrade path exists. Their input and answer never change shape; `operations/operations.test.ts` pins `daemon.update`'s JSON schemas.
 
 Errors and views:
