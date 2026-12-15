@@ -36,6 +36,10 @@ is the reason the work stopped), the PR's `### Status` (after `Gate:` is
 why it was not merged), a `## Decision taken`. Open code only to say what
 a user of the tool would see for each option.
 
+A PR from a fork is not asked here: run
+`node .agents/scripts/screen-pr.mjs <n> --ask`, which writes that Ask
+from the diff in a fixed form, and report its first line.
+
 ## 3. Choose the options
 
 Two to four, each a different outcome, with the one you would take as A.
