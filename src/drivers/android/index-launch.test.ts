@@ -106,10 +106,11 @@ describe("AndroidDriver", () => {
       }
     });
 
-    it("passes dnsServer as -dns-server <servers> on every launch, and passes nothing when unset", async () => {
+    it("passes android.dnsServers as -dns-server <servers> on every launch, and passes nothing when unset", async () => {
       const harness = await provisionedHarness({
-        emulator: { ...defaults, dnsServer: "10.0.0.53,10.0.1.53" },
-        emulatorFlags: ["-dns-server", "10.0.0.53,10.0.1.53"],
+        emulator: defaults,
+        dnsServers: "10.0.0.53,fd00::53",
+        emulatorFlags: ["-dns-server", "10.0.0.53,fd00::53"],
       });
       await harness.driver.makeReady(harness.device);
       const launches = emulatorLaunchArgs(harness.runner);
@@ -118,7 +119,7 @@ describe("AndroidDriver", () => {
         expect(args.slice(0, seedLaunch.length + 2)).toEqual([
           ...seedLaunch,
           "-dns-server",
-          "10.0.0.53,10.0.1.53",
+          "10.0.0.53,fd00::53",
         ]);
       }
 

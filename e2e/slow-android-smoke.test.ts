@@ -661,7 +661,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
       },
     );
     it(
-      "android.emulator.dnsServer: a Pixel 9 lease's emulator is started with -dns-server and the configured servers, and the guest resolves no name when they answer nothing",
+      "android.dnsServers: a Pixel 9 lease's emulator is started with -dns-server and the configured servers, and the guest resolves no name when they answer nothing",
       { timeout: 600_000 },
       async () => {
         // why: TEST-NET-1 addresses nothing answers, so the case needs no VPN or network and a name the host's DNS resolves fails in the guest only if the guest asks these servers.
@@ -669,7 +669,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
         const env = await withDaemon({
           driver: "real",
           configOverrides: {
-            android: { emulator: { headless: true, dnsServer: servers } },
+            android: { dnsServers: servers, emulator: { headless: true } },
             idle: { shutdownAfterMs: 300 },
             warmPool: { learn: false },
           },

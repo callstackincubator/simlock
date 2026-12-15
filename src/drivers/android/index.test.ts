@@ -627,4 +627,15 @@ describe("AndroidDriver redroidBackendOptions", () => {
     expect(options.tunnels).toBeDefined();
     expect(driver.redroidBackendOptions().tunnels).toBe(options.tunnels);
   });
+  it("carries android.dnsServers as the list of servers, and none when unset", async () => {
+    const withServers = await createDriver(
+      await androidFilesystem(),
+      new EmulatorExitingRunner([]),
+      { dnsServers: "10.0.0.53,fd00::53" },
+    );
+    const unset = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    expect(withServers.redroidBackendOptions().dnsServers).toStrictEqual(["10.0.0.53", "fd00::53"]);
+    expect("dnsServers" in unset.redroidBackendOptions()).toBe(false);
+  });
 });

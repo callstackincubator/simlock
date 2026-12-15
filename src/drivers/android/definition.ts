@@ -1,7 +1,9 @@
+import { isIP } from "node:net";
 import { join } from "node:path";
 
 import {
   booleanValue,
+  invalidValue,
   nonEmptyString,
   objectValidator,
   positiveInteger,
@@ -23,16 +25,17 @@ export interface AndroidEmulatorLaunchOptions {
   readonly bootAnimation: boolean;
   /** why: the CPU cores of every emulator made from now on; unset leaves the profile's own count. */
   readonly cores?: number;
-  /**
-   * why: the emulator does not follow the host's split DNS (a VPN that resolves internal hosts only through its own
-   * servers), so an app in it cannot reach those hosts; `-dns-server` gives it the servers. Unset leaves the host's.
-   */
-  readonly dnsServer?: string;
 }
 
 export interface AndroidDriverConfig {
   /** why: an emulator boot may take this long, counted from its spawn, before it is given up. */
   readonly bootTimeoutMs: number;
+  /**
+   * why: neither an emulator nor a Redroid container follows the host's split DNS (a VPN that resolves internal hosts
+   * only through its own servers), so an app in one cannot reach those hosts. The servers as validated: 1 to 4 IP
+   * addresses joined by commas, since Redroid takes only addresses. Unset leaves each backend's own DNS.
+   */
+  readonly dnsServers?: string;
   readonly emulator: AndroidEmulatorLaunchOptions;
   /** why: ADR 0080 §1: a worker's opt-in to enrol, list and reconnect phones its adb server reaches over the network. */
   readonly networkDevices: boolean;
@@ -49,6 +52,24 @@ export const DEFAULT_ADB_SERVER_PORT = 5038;
 
 export function defaultAndroidDeviceRoot(simlockHome: string): string {
   return join(simlockHome, "devices", "android");
+}
+
+const MAX_DNS_SERVERS = 4;
+
+// why: the emulator's `-dns-server` takes at most four servers, and Redroid writes each into a static IP config, which takes only an address.
+function dnsServerAddresses(value: unknown, path: string): string {
+  const expected = `1 to ${MAX_DNS_SERVERS} IPv4 or IPv6 addresses, separated by commas`;
+  if (typeof value !== "string") throw invalidValue(path, expected);
+  const servers = value.split(",").map((server) => server.trim());
+  if (servers.length > MAX_DNS_SERVERS || servers.some((server) => isIP(server) === 0)) {
+    throw invalidValue(path, expected);
+  }
+  return servers.join(",");
+}
+
+/** why: the servers of a validated `android.dnsServers`, in the order the operator gave them. */
+export function dnsServerList(dnsServers: string | undefined): readonly string[] | undefined {
+  return dnsServers === undefined ? undefined : dnsServers.split(",");
 }
 
 export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
@@ -70,8 +91,8 @@ export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
       audio: booleanValue,
       bootAnimation: booleanValue,
       cores: positiveInteger,
-      dnsServer: nonEmptyString,
     }),
+    dnsServers: dnsServerAddresses,
     networkDevices: booleanValue,
   },
 };

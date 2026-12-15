@@ -74,16 +74,39 @@ describe("the Android driver's keys of the android config section", () => {
     expect("cores" in (await load({})).section.emulator).toBe(false);
   });
 
-  it("take android.emulator.dnsServer as a non-empty string, refuse an empty or non-string value naming the key, and load with no dnsServer when unset", async () => {
-    const set = await load({ android: { emulator: { dnsServer: "10.0.0.53,10.0.1.53" } } });
-    expect(set.section.emulator.dnsServer).toBe("10.0.0.53,10.0.1.53");
-    expect(set.warn).not.toHaveBeenCalled();
-    for (const dnsServer of ["", 53, true, ["10.0.0.53"]]) {
-      await expect(load({ android: { emulator: { dnsServer } } })).rejects.toThrow(
-        'Invalid config value for "android.emulator.dnsServer"',
+  it("take android.dnsServers as 1 to 4 comma-separated IPv4 or IPv6 addresses, refuse anything else naming the key, and load with no dnsServers when unset", async () => {
+    const taken = async (dnsServers: string) => {
+      const { section, warn } = await load({ android: { dnsServers } });
+      expect(warn).not.toHaveBeenCalled();
+      return section.dnsServers;
+    };
+    expect(await taken("10.0.0.53")).toBe("10.0.0.53");
+    expect(await taken("10.0.0.53, fd00::53")).toBe("10.0.0.53,fd00::53");
+    expect(await taken("1.1.1.1,8.8.8.8,9.9.9.9,::1")).toBe("1.1.1.1,8.8.8.8,9.9.9.9,::1");
+    for (const dnsServers of [
+      "",
+      " ",
+      "dns.corp.example",
+      "10.0.0.53,",
+      "10.0.0.256",
+      "1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4,5.5.5.5",
+      53,
+      true,
+      ["10.0.0.53"],
+    ]) {
+      await expect(load({ android: { dnsServers } })).rejects.toThrow(
+        'Invalid config value for "android.dnsServers"',
       );
     }
-    expect("dnsServer" in (await load({})).section.emulator).toBe(false);
+    expect("dnsServers" in (await load({})).section).toBe(false);
+  });
+
+  it("warn about android.emulator.dnsServer as an unknown key and drop it, since the servers are set by android.dnsServers", async () => {
+    const { section, warn } = await load({ android: { emulator: { dnsServer: "10.0.0.53" } } });
+
+    expect(warn).toHaveBeenCalledWith('Unknown config key: "android.emulator.dnsServer"');
+    expect(section.emulator).toEqual(defaults);
+    expect("dnsServers" in section).toBe(false);
   });
 
   it.each([0, -1, "300000"])(

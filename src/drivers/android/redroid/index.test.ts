@@ -508,6 +508,27 @@ describe("an agent leases Redroid: simlock takes a free port of the range, creat
     await takesAPortNothingHolds();
     await removesWhatItCreated();
   });
+
+  it("passes android.dnsServers as the redroid_net_ndns count and one redroid_net_dns<n> boot argument per server after the screen's, and none when unset", async () => {
+    const createdWith = async (channels: Partial<RedroidBackendOptions>): Promise<string> => {
+      const runner = new AnsweringRunner((call) =>
+        call.startsWith("docker inspect") ? { stdout: "created 0 sha256:bb" } : {},
+      );
+      await backendOver(runner, new FakeTcpProbe(), channels).provision(spec);
+      return createdCall(runner);
+    };
+    const screen =
+      "androidboot.redroid_width=1080 androidboot.redroid_height=2400 androidboot.redroid_dpi=420";
+
+    expect(await createdWith({ dnsServers: ["10.0.0.53", "fd00::53"] })).toMatch(
+      new RegExp(
+        `${screen} androidboot.redroid_net_ndns=2 androidboot.redroid_net_dns1=10.0.0.53 androidboot.redroid_net_dns2=fd00::53$`,
+      ),
+    );
+    const unset = await createdWith({});
+    expect(unset).toMatch(new RegExp(`${screen}$`));
+    expect(unset).not.toContain("redroid_net_");
+  });
 });
 
 describe("every Redroid engine and probe call carries the bound of I7", () => {

@@ -143,6 +143,7 @@ Each change needs a daemon restart, but `idle.shutdownAfterMs` and `idle.deleteA
 | Choose which model a class such as `phone` gets | `ios.defaultModels`, `android.defaultModels` | [Below](#choose-default-models) |
 | Run Android emulators without a window | `android.emulator.headless` | [Below](#run-android-emulators-without-a-window) |
 | Give new Android emulators fewer CPU cores | `android.emulator.cores` | [Below](#give-android-emulators-fewer-cores) |
+| Reach hosts only your VPN's DNS resolves from Android devices | `android.dnsServers` | [Below](#give-android-devices-your-dns-servers) |
 | Put Simlock's simulators in Xcode's own list | `drivers.ios.deviceSet` | [Below](#switch-the-ios-device-set) |
 | Watch iOS simulators in a window | `ios.simulator.headless`, `drivers.ios.deviceSet` | [Below](#watch-ios-simulators-in-a-window) |
 | Change how long a lease lasts | `lease.defaultTtlMs`, `lease.maxTtlMs` | [Leases and requesters](/simlock/docs/concepts/leases) |
@@ -195,6 +196,23 @@ simlock config set android.emulator.cores 2
 ```
 
 Emulators made from then on get that many CPU cores. Unset, each gets its device profile's own count.
+
+### Give Android devices your DNS servers
+
+Neither an Android emulator nor a Redroid device follows your Mac's or PC's split DNS. Behind a VPN that resolves internal hosts only through its own servers, an app on the device cannot reach those hosts. Give the devices the VPN's servers:
+
+```sh
+simlock config set android.dnsServers 10.0.0.53,10.0.1.53
+```
+
+List 1 to 4 IPv4 or IPv6 addresses, separated by commas. Host names are refused.
+
+- **Emulators** get the servers at each boot after the restart, an existing emulator included.
+- **Redroid devices** get them when they are created, so devices made after the restart. Android in the container may sort the servers instead of keeping your order.
+
+Unset, an emulator uses the host's DNS and a Redroid device uses `8.8.8.8`.
+
+**Check:** after a restart, a leased device resolves an internal host name: `simlock adb -s <serial> shell ping -c 1 <internal host>` prints the host's address.
 
 ### Watch iOS simulators in a window
 

@@ -62,6 +62,7 @@ import {
   type AndroidDriverConfig,
   DEFAULT_ADB_SERVER_PORT,
   defaultAndroidDeviceRoot,
+  dnsServerList,
 } from "./definition.js";
 import { ADB_DEVICES_TIMEOUT_MS, AVDMANAGER_TIMEOUT_MS, AdbTools } from "./adb-tools.js";
 import { ANDROID_DEFAULT_MODELS, Catalog } from "./catalog.js";
@@ -414,6 +415,7 @@ export class AndroidDriver implements Driver {
       deviceRoot,
       emulator: sdk.emulator,
       emulatorLaunch: options.config?.emulator,
+      dnsServers: dnsServerList(options.config?.dnsServers),
       filesystem: options.filesystem,
       hostGpu: this.#hostGpu,
       onDiagnostic: options.onDiagnostic,
@@ -603,6 +605,7 @@ export class AndroidDriver implements Driver {
   redroidBackendOptions(): RedroidBackendOptions {
     const options = this.#options;
     const { context, cpus, host, memoryMiB } = options.redroid ?? {};
+    const dnsServers = dnsServerList(options.config?.dnsServers);
     return {
       adb: this.#adbPath,
       adbServerPort: this.#adbServerPort,
@@ -619,6 +622,7 @@ export class AndroidDriver implements Driver {
       idGenerator: idGeneratorFor(options),
       instanceId: options.instanceId,
       limits: { cpus, memoryMiB },
+      ...(dnsServers === undefined ? {} : { dnsServers }),
       processRunner: options.processRunner,
       tcpProbe: options.tcpProbe,
       tunnels: this.#redroidTunnels,
