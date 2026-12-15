@@ -79,6 +79,8 @@ describe("scripts/release.mjs plan", () => {
 });
 
 describe("scripts/release.mjs bump", () => {
+  const closedRecord = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
+
   it("writes the version into package.json and every packages/*/package.json and changes nothing else, keeping the formatting", () => {
     const manifest = (name: string) =>
       `${JSON.stringify({ name, version: "0.3.0", private: true }, null, 2)}\n`;
@@ -86,15 +88,38 @@ describe("scripts/release.mjs bump", () => {
     const cwd = scratch({
       [packages[0] as string]: manifest("@simlock/e2e"),
       [packages[1] as string]: manifest("@simlock/other"),
+      [RECORD_PATH]: closedRecord,
     });
     const before = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map((path) =>
       readFileSync(path, "utf8"),
     );
     expect(run(cwd, ["bump", "0.4.0"]).status).toBe(0);
-    const after = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map((path) =>
-      readFileSync(path, "utf8"),
+    const [root, ...rest] = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map(
+      (path) => readFileSync(path, "utf8"),
     );
-    expect(after).toEqual(before.map((text) => text.replace('"0.3.0"', '"0.4.0"')));
+    const { simlock: _written, ...published } = JSON.parse(root as string) as Record<
+      string,
+      unknown
+    >;
+    expect([`${JSON.stringify(published, null, 2)}\n`, ...rest]).toEqual(
+      before.map((text) => text.replace('"0.3.0"', '"0.4.0"')),
+    );
+  });
+
+  it("writes simlock.oldestWorker into package.json: the record's oldest release when it is open, the release when it is closed", () => {
+    const cases = [
+      { record: openRecord("0.11.0", "0.11.0", 121, 121), oldestWorker: "0.11.0" },
+      { record: closedRecord, oldestWorker: "0.12.0" },
+    ];
+    for (const { record, oldestWorker } of cases) {
+      const cwd = scratch({ [RECORD_PATH]: record });
+      expect(run(cwd, ["bump", "0.12.0"]).status).toBe(0);
+      const written = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
+        simlock?: { oldestWorker?: string };
+      };
+      expect(written.simlock?.oldestWorker).toBe(oldestWorker);
+      rmSync(cwd, { force: true, recursive: true });
+    }
   });
 
   it("refuses a version that is not three numbers", () => {
