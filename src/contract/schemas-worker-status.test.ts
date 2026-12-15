@@ -330,6 +330,7 @@ describe("waitingRequestSchema's workers", () => {
     "full",
     "no-free-physical",
     "not-chosen",
+    "worker-too-old",
   ] as const;
   const queued = {
     createdAt: 1,

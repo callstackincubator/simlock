@@ -28,16 +28,36 @@ const CANNOT_SERVE_REASONS: Readonly<Record<string, WorkerReason["reason"]>> = {
 export interface FleetRefusalsOptions {
   readonly routing: Pick<RoutingPolicy, "explain">;
   readonly views: Pick<FleetViews, "views">;
+  /** why: the version a worker's live session negotiated, or undefined while it has none; a too-old memo ends when it changes. */
+  readonly sessionVersion: (workerId: string) => number | undefined;
+}
+
+interface TooOld {
+  readonly refusal: DispatchError;
+  readonly version: number;
 }
 
 export class FleetRefusals {
   readonly #refusals = new WeakMap<FleetWaiter, Map<string, Refusal>>();
   readonly #cannotServe = new WeakMap<FleetWaiter, Map<string, DispatchError>>();
+  readonly #tooOld = new WeakMap<FleetWaiter, Map<string, TooOld>>();
 
   constructor(private readonly options: FleetRefusalsOptions) {}
 
   cannotServe(waiter: FleetWaiter): ReadonlyMap<string, DispatchError> | undefined {
     return this.#cannotServe.get(waiter);
+  }
+
+  /** why: ADR 0126 §4: the workers whose session version still is the one that refused this request as bad, in the order they refused; none when no such refusal holds. */
+  tooOld(waiter: FleetWaiter): ReadonlyMap<string, DispatchError> | undefined {
+    const held = this.#tooOld.get(waiter);
+    if (held === undefined) return undefined;
+    const current = new Map<string, DispatchError>();
+    for (const [workerId, memo] of held) {
+      const version = this.options.sessionVersion(workerId);
+      if (version === undefined || version === memo.version) current.set(workerId, memo.refusal);
+    }
+    return current.size === 0 ? undefined : current;
   }
 
   refusals(waiter: FleetWaiter): ReadonlyMap<string, Refusal> | undefined {
@@ -74,6 +94,7 @@ export class FleetRefusals {
     const claimed = options.claimed?.(view.id) === true;
     return (
       this.#cannotServeReason(waiter, view.id) ??
+      this.#tooOldReason(waiter, view.id) ??
       this.#refusedReason(waiter, view, entry?.zero) ??
       passedOver(claimed, entry?.zero)
     );
@@ -83,6 +104,10 @@ export class FleetRefusals {
     const code = this.#cannotServe.get(waiter)?.get(workerId)?.code;
     const reason = code === undefined ? undefined : CANNOT_SERVE_REASONS[code];
     return reason === undefined ? undefined : { reason };
+  }
+
+  #tooOldReason(waiter: FleetWaiter, workerId: string): WorkerReason | undefined {
+    return this.tooOld(waiter)?.has(workerId) === true ? { reason: "worker-too-old" } : undefined;
   }
 
   #refusedReason(
@@ -102,6 +127,19 @@ export class FleetRefusals {
     const refusals = this.#cannotServe.get(waiter) ?? new Map<string, DispatchError>();
     refusals.set(workerId, refusal);
     this.#cannotServe.set(waiter, refusals);
+  }
+
+  rememberTooOld(
+    waiter: FleetWaiter,
+    workerId: string,
+    version: number,
+    refusal: DispatchError,
+  ): void {
+    const held = this.#tooOld.get(waiter) ?? new Map<string, TooOld>();
+    // why: delete first so the map's order is the order the workers refused in; the last refusal ends a request that will not wait.
+    held.delete(workerId);
+    held.set(workerId, { refusal, version });
+    this.#tooOld.set(waiter, held);
   }
 
   rememberRefusal(
