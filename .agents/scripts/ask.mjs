@@ -253,12 +253,17 @@ function answerBody(option, note) {
   ].join("\n");
 }
 
+// why: as in `standing`, a newer Ask replaces an older one nobody answered; the older is not
+// counted as asked or as open.
 function pairs(comments) {
   const found = [];
   for (const comment of comments) {
-    if (ASK.test(comment.body ?? "")) found.push({ ask: comment, answer: null });
-    else if (ANSWER.test(comment.body ?? "") && found.length > 0 && found.at(-1).answer === null) {
-      found.at(-1).answer = comment;
+    const last = found.at(-1);
+    if (ASK.test(comment.body ?? "")) {
+      if (last !== undefined && last.answer === null) found.pop();
+      found.push({ ask: comment, answer: null });
+    } else if (ANSWER.test(comment.body ?? "") && last !== undefined && last.answer === null) {
+      last.answer = comment;
     }
   }
   return found;
@@ -506,7 +511,7 @@ const COMMANDS = {
   answer: (source, values, rest) => answer(source, rest, values),
   counts(source, values) {
     const days = Number(values.days ?? 7);
-    if (!Number.isFinite(days) || days <= 0) usage("--days takes a number of days above 0");
+    if (!Number.isInteger(days) || days < 1 || days > 365) usage("--days takes 1 to 365");
     console.log(counts(source.recent(days), source.now, days));
   },
 };

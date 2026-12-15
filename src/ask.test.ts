@@ -257,7 +257,7 @@ describe("ask.mjs", () => {
     expect(answer("1", "D")).toBe("1: ask: the Ask on #7 has no option D.");
   });
 
-  it("counts the week's Asks: how many were answered, how many as recommended, the median hours to an answer over an even number of them, and what each answer's option started; and refuses a window that is no number of days", () => {
+  it("counts the week's Asks: how many were answered, how many as recommended, the median hours to an answer over an even number of them, and what each answer's option started, an Ask a newer one replaced counted nowhere; and refuses a window that is not 1 to 365 days", () => {
     const ask = (id: number, at: string) => comment(id, GOOD, at);
     const answered = (id: number, letter: string, then: string, at: string) =>
       comment(id, `## Answer\n\n**${letter}** — x → ${then}`, at);
@@ -273,6 +273,11 @@ describe("ask.mjs", () => {
         comment(11, "## Answer\n\n**B** — x → close\n\n> not → wait", "2026-12-12T12:00:00Z"),
       ]),
       item(4, [ask(7, "2026-12-14T09:00:00Z")]),
+      item(7, [
+        ask(12, "2026-12-14T07:00:00Z"),
+        ask(13, "2026-12-14T07:00:01Z"),
+        answered(14, "A", "continue", "2026-12-14T09:00:01Z"),
+      ]),
       item(5, [
         ask(8, "2026-12-01T08:00:00Z"),
         answered(9, "A", "continue", "2026-12-14T10:00:00Z"),
@@ -280,14 +285,14 @@ describe("ask.mjs", () => {
     ]);
 
     expect(run(["counts", "--world", "world.json"], files).said).toBe(
-      "0: Asks, last 7 days: 5 asked, 4 answered (1 as recommended), 1 open. Median 17 h to an answer.\n" +
-        "Answers started: continue 1, close 2, wait 1, adopt 0.",
+      "0: Asks, last 7 days: 6 asked, 5 answered (2 as recommended), 1 open. Median 10 h to an answer.\n" +
+        "Answers started: continue 2, close 2, wait 1, adopt 0.",
     );
     expect(run(["counts", "--world", "world.json", "--days", "1"], world([])).said).toBe(
       "0: Asks, last 1 days: 0 asked, 0 answered (0 as recommended), 0 open.\n" +
         "Answers started: continue 0, close 0, wait 0, adopt 0.",
     );
-    for (const days of ["soon", "0"]) {
+    for (const days of ["soon", "0", "1.5", "1e20"]) {
       expect(run(["counts", "--world", "world.json", "--days", days], files).said, days).toBe(
         "2: ",
       );
