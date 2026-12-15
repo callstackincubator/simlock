@@ -508,6 +508,16 @@ is open, done means closed as completed.
     say which fact, leave what is built on its branch, and sort the work
     again. A change is never trimmed, split or worded to keep its lane.
 
+20. **An agent never lifts its own budget.** The budget guard
+    (`.agents/scripts/budget-guard.mjs`, its header) stops a session at
+    its time and token limits. Lifting those limits for one session
+    lifts a cost limit, so only the maintainer grants it, by typing
+    `--exempt <session-id>` in their own terminal. An agent never grants
+    an exemption, to itself or to another session, never writes the
+    exemption file, and never changes a `CLAUDE_BUDGET_*` limit. An agent
+    that reaches its limit posts its handoff and stops, as the block
+    message says.
+
 ## Procedures
 
 **Claiming work.** Find it, claim it, branch, and finish with a PR that
