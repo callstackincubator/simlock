@@ -106,6 +106,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
+import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
 import { parsed } from "./transcripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -114,10 +115,6 @@ const USAGE =
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-const CAP = 2;
-const HIGH_RISK = 2;
-const CLOSE_OUT = "close-out";
-const EXTERNAL = "external";
 const REVIEW_KEYS = [
   "Assessment",
   "Risk",
@@ -655,16 +652,6 @@ function missing(state, env) {
   return env.shas.head.startsWith(partial.commit) ? [`missing: ${partial.missing}`] : [];
 }
 
-// why: what makes this check unlike the others, for the reviewer: the close-out it makes alone,
-// the external findings it answers, or the last check a lens gets on this PR.
-function kindOf(state, round, trigger) {
-  if (trigger === CLOSE_OUT) return ["close-out: true"];
-  if (trigger === EXTERNAL) return ["external: true"];
-  const counted = round === "2" || (round === "fix-check" && trigger === "review");
-  const last = counted && laterChecks(state) - state.capFrom + 1 >= allowed(state);
-  return last ? ["last: true"] : [];
-}
-
 function reviewer(state, env, round, trigger) {
   const later = round !== "1";
   const moved = later && state.checkedBase !== null && state.checkedBase !== env.shas.base;
@@ -758,40 +745,6 @@ function afterReviewPass(state, env) {
     return finish(state, env);
   if (state.noHardware) return finish(state, env, "needs-hardware: the run has the slow lane off");
   return verifier(state);
-}
-
-// why: the checks the cap counts are the targeted ones on review findings: round 2 and each
-// fix-check a review's findings started, not one a merge, CI, the lane, the gate or a close-out did.
-const laterChecks = (state) =>
-  state.rounds.filter((r) => /^(?:2|fix-check:review):/.test(r)).length;
-const allowed = (state) => (state.oneMore ? 1 : CAP + (state.highRisk ? HIGH_RISK : 0));
-const closedOut = (state) =>
-  state.rounds.length > state.lifted && state.rounds.at(-1).startsWith(`fix-check:${CLOSE_OUT}:`);
-const answeredExternal = (state) => state.rounds.at(-1)?.startsWith(`fix-check:${EXTERNAL}:`);
-
-// why: the cap (REVIEW.md, "Synthesis and convergence"). Over 172 PRs the first two checks after
-// round 1 found 0.63 and 0.74 findings each and the 112 past them 0.4, so past the cap the last
-// findings are fixed and that fix is read by the coordinator alone; a finding whose fix did not
-// hold is a design problem, and parks.
-function afterFixes(state) {
-  const used = laterChecks(state) - state.capFrom;
-  const check = { round: "fix-check", trigger: "review" };
-  const open = `${state.fixes.length + state.specNeeds.length} blocking findings open after the last check`;
-  if (closedOut(state)) return { park: `${open}, the close-out` };
-  if (answeredExternal(state)) return { round: "fix-check", trigger: CLOSE_OUT };
-  if (used === 0) return check;
-  if (state.specNeeds.length > 0) return { park: open };
-  if (used < allowed(state)) return check;
-  if (state.again.length > 0)
-    return { park: `${state.again.join(", ")} still open after its fix, past the cap` };
-  return { round: "fix-check", trigger: CLOSE_OUT };
-}
-
-function checkAfterFixes(state) {
-  if (state.round === "1")
-    return { round: state.rerun === "round 2" ? "2" : "fix-check", trigger: "review" };
-  if (state.round === "2") return { round: "fix-check", trigger: "review" };
-  return afterFixes(state);
 }
 
 // why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
