@@ -120,13 +120,30 @@ function protocolRange() {
   return { min: Number(match[1]), max: Number(match[2]) };
 }
 
+const RECORD_MARKER = "export const LAST_RELEASE: LastRelease =";
+
+// why: an open record names its oldest release and range; a closed one holds neither.
+function openRecord(text) {
+  const match = /oldest: "([^"]+)",\s*protocol: \{ min: (\d+), max: (\d+) \}/u.exec(
+    text.slice(text.indexOf(RECORD_MARKER)),
+  );
+  return match === null
+    ? undefined
+    : { oldest: match[1], min: Number(match[2]), max: Number(match[3]) };
+}
+
 // why: the tag job installs no dependencies, so the file's text is written here in the form oxfmt gives it.
 function recordRelease([version]) {
   const { min, max } = protocolRange();
-  const marker = "export const LAST_RELEASE: LastRelease =";
+  const marker = RECORD_MARKER;
   const text = readFileSync(RECORD_PATH, "utf8");
   const head = text.slice(0, text.indexOf(marker));
-  const record = `{\n  version: "${version}",\n  oldest: "${version}",\n  protocol: { min: ${min}, max: ${max} },\n}`;
+  const previous = openRecord(text);
+  const oldest =
+    previous !== undefined && previous.min === min && previous.max === max
+      ? previous.oldest
+      : version;
+  const record = `{\n  version: "${version}",\n  oldest: "${oldest}",\n  protocol: { min: ${min}, max: ${max} },\n}`;
   writeFileSync(RECORD_PATH, `${head}${marker} ${record};\n`);
 }
 
