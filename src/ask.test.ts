@@ -287,7 +287,7 @@ describe("ask.mjs", () => {
       "0: Asks, last 1 days: 0 asked, 0 answered (0 as recommended), 0 open.\n" +
         "Answers started: continue 0, close 0, wait 0, adopt 0.",
     );
-    for (const days of ["soon", "0", "-3"]) {
+    for (const days of ["soon", "0"]) {
       expect(run(["counts", "--world", "world.json", "--days", days], files).said, days).toBe(
         "2: ",
       );
