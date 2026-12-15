@@ -54,6 +54,27 @@ function routedChannels(
   };
 }
 
+type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "needsSeedMake">;
+
+/** why: the seed verbs of the emulator backend, bound to it, each only when it has one. */
+function seedVerbsOf(emulator: AndroidBackend | undefined): SeedVerbs {
+  if (emulator === undefined) return {};
+  const { ensureSeed, needsSeedMake, settleSeed } = emulator;
+  return {
+    ...(ensureSeed === undefined ? {} : { ensureSeed: ensureSeed.bind(emulator) }),
+    ...(settleSeed === undefined ? {} : { settleSeed: settleSeed.bind(emulator) }),
+    ...(needsSeedMake === undefined
+      ? {}
+      : {
+          // why: a Redroid container is made fresh and has no seed, so only the emulator's own specs are asked about.
+          needsSeedMake: async (spec: VirtualSpec) =>
+            spec.backend === undefined || spec.backend === AVD_BACKEND
+              ? needsSeedMake.call(emulator, spec)
+              : false,
+        }),
+  };
+}
+
 /**
  * why: the Android platform driver (ADR 0102 §1) names every verb of `Driver` and says for each one where it goes: the device's own backend, the `avd` backend (seeds, their settles and their sources), or the phone part. A verb is never reached by a lookup of its name, so a virtual verb nobody routed is a compile error here, not a silent call to the emulator.
  */
@@ -77,6 +98,7 @@ class AndroidPlatformDriver implements Driver {
   readonly deviceTcp: Driver["deviceTcp"];
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
+  readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
     const { phones } = options;
@@ -98,8 +120,7 @@ class AndroidPlatformDriver implements Driver {
     this.appFiles = phones.appFiles;
     const emulator = this.#runningBackend(AVD_BACKEND);
     // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
-    if (emulator?.ensureSeed !== undefined) this.ensureSeed = emulator.ensureSeed.bind(emulator);
-    if (emulator?.settleSeed !== undefined) this.settleSeed = emulator.settleSeed.bind(emulator);
+    Object.assign(this, seedVerbsOf(emulator));
     const channels = routedChannels(
       [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),
