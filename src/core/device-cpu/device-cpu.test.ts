@@ -542,6 +542,7 @@ describe("createDeviceCpu", () => {
       osVersion: "18.4",
       platform: "ios",
     });
+    const device = await reads.register("phone-0");
     const idle = reads.clock.now();
     await advanceUntil(reads.clock, () => reads.clock.now() >= idle + 60_000, {
       stepMs: 5_000,
@@ -549,7 +550,6 @@ describe("createDeviceCpu", () => {
     });
     expect(reads.table.reads).toBe(0);
 
-    const device = await reads.register("phone-0");
     reads.table.set([root("phone-0", 10)]);
     await reads.ready(device.id);
     await flush();
