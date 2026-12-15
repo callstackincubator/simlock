@@ -178,7 +178,7 @@ Other slim settings:
 
 ## Settle a seed before the first lease
 
-A seed is the simulator or emulator Simlock copies to make each device a lease gets. The first lease of a kind makes a quick seed, and Simlock settles it in the background: it boots the seed until it goes idle, then saves it, so later copies do less work. Until then, copies are more costly. To pay that cost before anyone leases the kind, settle it yourself.
+A seed is the simulator or emulator Simlock copies to make each device a lease gets. The first lease of a kind makes a quick seed, and Simlock settles it in the background: it boots the seed until it goes idle, then saves it, so later copies do less work. On Android that starts soon after the first lease is granted, even when the worker stays busy, and saves after at most 5 minutes. On iOS it starts when the worker is quiet. No settle starts while a request for an emulator or simulator is waiting. Until then, copies are more costly. To pay that cost before anyone leases the kind, settle it yourself.
 
 <Steps>
 

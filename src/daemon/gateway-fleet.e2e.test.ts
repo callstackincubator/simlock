@@ -145,6 +145,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
   async function startGateway(
     alerts: {
       admission?: readonly string[];
+      downloads?: { readonly policy: "never" | "workers" };
       destinations?: readonly AlertDestination[];
       poster?: FakeWebhookPoster;
     } = {},
@@ -157,7 +158,9 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
         hostLoadProbe: null,
         configOverrides: {
           http: { enabled: true, host: "127.0.0.1", port },
-          ...(alerts.destinations === undefined && alerts.admission === undefined
+          ...(alerts.destinations === undefined &&
+          alerts.admission === undefined &&
+          alerts.downloads === undefined
             ? {}
             : {
                 gateway: {
@@ -167,6 +170,7 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
                   ...(alerts.admission === undefined
                     ? {}
                     : { admission: { command: alerts.admission } }),
+                  ...(alerts.downloads === undefined ? {} : { downloads: alerts.downloads }),
                 },
               }),
         },
@@ -409,6 +413,42 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
       ),
     ).rejects.toMatchObject({ code: "ADMISSION_DENIED" });
     expect(runner.calls).toHaveLength(1);
+  });
+
+  it("a gateway refuses a lease that asks to download a runtime, naming the policy, unless gateway.downloads is workers", async () => {
+    const request = {
+      allowDownload: true,
+      model: "Pixel-A",
+      osVersion: "99",
+      platform: "android",
+    } as const;
+    const refusedByPolicy = {
+      code: "RUNTIME_MISSING",
+      details: { reason: "gateway-policy" },
+      message: expect.stringContaining("this gateway does not let lease requests start installs"),
+    };
+    const outcomes = [];
+    for (const downloads of [undefined, { policy: "workers" } as const]) {
+      const gateway = await startGateway(downloads === undefined ? {} : { downloads });
+      const { secret: token } = await gateway.dispatch(
+        "token.create",
+        { role: "worker", label: "worker-a" },
+        adminSession(),
+      );
+      await startWorker({ label: "worker-a", model: "Pixel-A", token, stdout: "" });
+      await vi.waitFor(async () => {
+        const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+        expect(workerServes(workers, "Pixel-A")).toBe(true);
+      });
+      outcomes.push(
+        await gateway
+          .dispatch("lease.request", { ...request, noWait: true }, agentSession())
+          .catch((caught: unknown) => caught),
+      );
+    }
+
+    expect(outcomes[0]).toMatchObject(refusedByPolicy);
+    expect(outcomes[1]).toMatchObject({ code: "RUNTIME_MISSING", details: { reason: "no-wait" } });
   });
 
   it("emits queue.changed once when the gateway has started, with depth 0, and no capacity.changed of its own", async () => {

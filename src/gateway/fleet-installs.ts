@@ -1,0 +1,288 @@
+import { findCatalogModel } from "../contract/catalog/index.js";
+import type { ComponentProgress } from "../contract/relay/index.js";
+import type { Clock } from "../ports/clock/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
+import { relayComponentInstall } from "./component-relay.js";
+import type { FleetOutcomes } from "./fleet-facts.js";
+import type { FleetViews, WorkerDirectory } from "./fleet-ports.js";
+import type { FleetQueue, FleetWaiter } from "./queue.js";
+import {
+  hasCapabilities,
+  hasPlatform,
+  keepsExcept,
+  listsModel,
+  servesMode,
+} from "./routing/index.js";
+import type { RoutableRequest } from "./routing/index.js";
+import type { WorkerView } from "./worker-registry.js";
+
+type WorkerResult = Awaited<ReturnType<typeof relayComponentInstall>>["results"][number];
+
+/** why: ADR 0115 §3: what the gateway remembers of one request's install, in memory for the request's life. */
+interface InstallRecord {
+  readonly version: string;
+  readonly platform: RoutableRequest["platform"];
+  /** why: the model as the last worker asked names it, for the message of a request no worker pairs it for. */
+  model: string | undefined;
+  /** why: the worker and its message of the latest failed ask, for the request that runs out of workers. */
+  lastFailure: { readonly workerId: string; readonly message: string } | undefined;
+  /** why: set once an install finished: the worker that installed it and the exact version it answered. */
+  finished: { readonly workerId: string; readonly version: string } | undefined;
+  /** why: the worker whose `component.install` is running for this request now. */
+  asking: string | undefined;
+  readonly asked: Set<string>;
+}
+
+export interface FleetInstallsOptions {
+  readonly clock: Clock;
+  readonly directory: WorkerDirectory;
+  readonly views: Pick<FleetViews, "view" | "views">;
+  readonly queue: FleetQueue;
+  readonly outcomes: FleetOutcomes;
+  /** why: the namespaced form a worker already records for a gateway's leases (ADR 0115 §4). */
+  readonly requesterPrefix: string;
+  /** why: an install ended, so the walk reads the refreshed views again. */
+  readonly onSettled: () => void;
+}
+
+/**
+ * why: ADR 0115 §1: a request whose runtime is missing waits in the gateway's queue while one worker
+ * installs it. This asks the worker; the walk skips the request while the install runs and routes
+ * it as any waiting request once it ends.
+ */
+export class FleetInstalls {
+  readonly #records = new WeakMap<FleetWaiter, InstallRecord>();
+
+  constructor(private readonly options: FleetInstallsOptions) {}
+
+  /** why: the worker asked now, or `undefined` when no install of this request is running. */
+  asking(waiter: FleetWaiter): string | undefined {
+    return this.#records.get(waiter)?.asking;
+  }
+
+  /** why: a request gets at most one install start (ADR 0115 §3); a waiter with a record never starts a second. */
+  has(waiter: FleetWaiter): boolean {
+    return this.#records.has(waiter);
+  }
+
+  start(waiter: FleetWaiter, version: string, request: RoutableRequest): void {
+    const record: InstallRecord = {
+      asked: new Set(),
+      asking: undefined,
+      finished: undefined,
+      lastFailure: undefined,
+      model: undefined,
+      platform: request.platform,
+      version,
+    };
+    this.#records.set(waiter, record);
+    // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity.
+    this.options.outcomes.holdQueued(waiter);
+    this.#askNext(waiter, record, request);
+  }
+
+  #askNext(waiter: FleetWaiter, record: InstallRecord, request: RoutableRequest): void {
+    const view = this.options.views
+      .views()
+      .filter((candidate) => this.#askable(candidate, request, record))
+      .sort((left, right) => this.#compare(left, right, record))[0];
+    if (view === undefined) {
+      this.#fail(waiter, record);
+      return;
+    }
+    record.asking = view.id;
+    record.asked.add(view.id);
+    const model = this.#modelOf(view, request);
+    record.model = model;
+    void relayComponentInstall(
+      {
+        clock: this.options.clock,
+        directory: this.options.directory,
+        views: this.options.views,
+      },
+      {
+        platform: request.platform,
+        version: record.version,
+        workers: [view.id],
+        requesterId: `${this.options.requesterPrefix}${waiter.options.requesterId}`,
+        ...(model === undefined ? {} : { model }),
+      },
+      { onProgress: (progress) => this.#progress(waiter, record, progress) },
+    ).then(
+      ({ results }) => this.#answered(waiter, record, request, results[0]),
+      (error: unknown) =>
+        this.#answered(waiter, record, request, {
+          error: {
+            code: error instanceof DispatchError ? error.code : "INTERNAL",
+            message: errorMessage(error),
+          },
+          outcome: "failed",
+          workerId: view.id,
+        }),
+    );
+  }
+
+  /**
+   * why: ADR 0115 §3, §5: an install that finished sends the request back to the walk; a worker that
+   * says the model cannot run the version ends it at once, because every worker runs the same
+   * range check; any other failure moves on to the next worker.
+   */
+  #answered(
+    waiter: FleetWaiter,
+    record: InstallRecord,
+    request: RoutableRequest,
+    result: WorkerResult | undefined,
+  ): void {
+    record.asking = undefined;
+    // why: ADR 0115 §1: the worker's install carries on after its request ended, and its late answer ends or grants nothing.
+    if (result === undefined || waiter.state === "granted" || waiter.state === "rejected") return;
+    if (result.outcome === "installed" || result.outcome === "already-installed") {
+      record.finished = { version: result.version ?? record.version, workerId: result.workerId };
+      this.options.onSettled();
+      this.#announceWaiting(waiter);
+      return;
+    }
+    this.#failed(waiter, record, request, result);
+  }
+
+  #failed(
+    waiter: FleetWaiter,
+    record: InstallRecord,
+    request: RoutableRequest,
+    result: WorkerResult,
+  ): void {
+    const message = result.error?.message ?? `worker ${result.workerId} did not install it`;
+    if (result.error?.code === "RUNTIME_MISSING" || result.error?.code === "UNKNOWN_MODEL") {
+      this.#reject(
+        waiter,
+        record,
+        "not-served",
+        `worker ${result.workerId} cannot run ${record.model ?? request.model ?? "the model"} on it: ${message}`,
+      );
+      return;
+    }
+    record.lastFailure = { message, workerId: result.workerId };
+    this.#askNext(waiter, record, request);
+  }
+
+  // why: ADR 0115 §1: the install ended and the walk did not hand the request to a worker, so it waits as any queued request and its caller hears where it stands.
+  #announceWaiting(waiter: FleetWaiter): void {
+    if (waiter.state !== "queued") return;
+    this.options.outcomes.enqueue(waiter);
+  }
+
+  #fail(waiter: FleetWaiter, record: InstallRecord): void {
+    const failure = record.lastFailure;
+    this.#reject(
+      waiter,
+      record,
+      "install-failed",
+      failure === undefined
+        ? "no worker that could serve this request can take the install"
+        : `the install on worker ${failure.workerId} failed: ${failure.message}`,
+    );
+  }
+
+  #reject(
+    waiter: FleetWaiter,
+    record: InstallRecord,
+    reason: "install-failed" | "not-served",
+    detail: string,
+  ): void {
+    this.options.outcomes.reject(
+      waiter,
+      new DispatchError(
+        "RUNTIME_MISSING",
+        `Runtime missing for ${record.platform} ${record.version}: ${detail}`,
+        { downloadable: false, osVersion: record.version, platform: record.platform, reason },
+      ),
+      "unresolvable-spec",
+    );
+  }
+
+  /**
+   * why: ADR 0115 §3: a request gets one finished install. While the installing worker's catalog does
+   * not list the version the request keeps waiting; once it lists it and the walk still finds the
+   * runtime missing, no worker pairs the model with it.
+   */
+  recheck(waiter: FleetWaiter): void {
+    const record = this.#records.get(waiter);
+    if (record?.finished === undefined) return;
+    const { version, workerId } = record.finished;
+    const listed = this.options.views
+      .view(workerId)
+      ?.catalog?.find((entry) => entry.platform === record.platform)
+      ?.runtimes.includes(version);
+    if (listed !== true) return;
+    this.#reject(
+      waiter,
+      record,
+      "not-served",
+      `worker ${workerId} installed it, but no worker pairs ${record.model ?? "the model"} with it`,
+    );
+  }
+
+  #askable(view: WorkerView, request: RoutableRequest, record: InstallRecord): boolean {
+    return (
+      view.connection === "connected" &&
+      !view.drained &&
+      view.downloads?.timeoutMs !== undefined &&
+      !record.asked.has(view.id) &&
+      this.#fits(view, request)
+    );
+  }
+
+  // why: ADR 0115 §3: the checks routing makes of a worker that do not need a free device, because the install needs none.
+  #fits(view: WorkerView, request: RoutableRequest): boolean {
+    return (
+      hasPlatform(view, request) &&
+      listsModel(view, request) &&
+      servesMode(view, request) &&
+      hasCapabilities.check(view, request) === undefined &&
+      keepsExcept.check(view, request) === undefined
+    );
+  }
+
+  /**
+   * why: ADR 0115 §3: a worker already installing this component first, so its waiters share one
+   * download; then the most free disk (a worker with no reading last); then the lower id.
+   */
+  #compare(left: WorkerView, right: WorkerView, record: InstallRecord): number {
+    const installing = (view: WorkerView): number =>
+      view.installs?.some(
+        (entry) => entry.platform === record.platform && entry.component === record.version,
+      ) === true
+        ? 0
+        : 1;
+    const free = (view: WorkerView): number => view.load?.disk?.freeBytes ?? -1;
+    return (
+      installing(left) - installing(right) ||
+      free(right) - free(left) ||
+      left.id.localeCompare(right.id)
+    );
+  }
+
+  // why: ADR 0115 §1: the worker's own name for the model, as its catalog lists it, so the worker finds it.
+  #modelOf(view: WorkerView, request: RoutableRequest): string | undefined {
+    if (request.model === undefined) return undefined;
+    const entry = view.catalog?.find((listed) => listed.platform === request.platform);
+    return entry === undefined ? undefined : findCatalogModel(entry, request.model);
+  }
+
+  #progress(waiter: FleetWaiter, record: InstallRecord, progress: ComponentProgress): void {
+    this.options.queue.notifyProgress(
+      waiter,
+      progress.stage === "waiting"
+        ? { component: record.version, stage: "downloading", waiting: true }
+        : {
+            component: record.version,
+            stage: "downloading",
+            waiting: false,
+            ...(progress.fraction === undefined
+              ? {}
+              : { percent: Math.round(progress.fraction * 100) }),
+          },
+    );
+  }
+}

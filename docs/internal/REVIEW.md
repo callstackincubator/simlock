@@ -141,13 +141,15 @@ with the ledger tag line (`toolchain.md`, "Review measurement"), and
 tagged run's model, start, finish, tokens and cost from Claude Code's
 transcripts. Unknown values print as unknown, never zero.
 
-The coordinator keeps one findings file per PR, `{"findings": [...]}`, one
+The coordinator keeps one findings file per PR (a delivery's is the copy
+`deliver-step.mjs` makes in the clone's git directory), `{"findings": [...]}`, one
 entry per canonical finding: `id`, `role`, `class` (the `[class]` the lens
 gave, a rule like `testing 2` or at most 8 words), `outcome`, `path` as `path:line`,
 `round` (the check that raised it: `1`, `2` or `fix-check`), `fix` (the
 fix commit, once fixed) and `canonicalId` for a duplicate. Before the gate,
-`node .agents/scripts/review-ledger.mjs <M> --issue <N> --findings <file>
---round <r>:<commit> [--round ...]` posts or updates the PR comment headed
+`node .agents/scripts/review-ledger.mjs <M> [--issue <N>] --findings <file>
+--round <r>:<commit> [--round ...]` (no `--issue` for a PR that closes
+none) posts or updates the PR comment headed
 `## Review ledger` (one `Round` line per check in order, a fix-check's with
 its trigger; the output of `review-metrics.mjs`; the findings file) and
 runs `pr-body-check.mjs <M>`; nobody writes the comment by hand. The round

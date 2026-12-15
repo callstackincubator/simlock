@@ -7,6 +7,7 @@ import {
 } from "../ports/link/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { MemoryDrainStore } from "./drain-store.js";
+import type { RelayCursors } from "./relay-cursors.js";
 import { GatewayService } from "./service.js";
 import { gatewayUplinkSession } from "../daemon/gateway-uplink-session.js";
 import { ScriptedWorkerClient } from "./test-support.js";
@@ -22,7 +23,10 @@ export class RecordingLogger implements Logger {
   readonly warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
 
   debug(): void {}
-  info(): void {}
+  readonly infos: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  info(message: string, fields?: Record<string, unknown>): void {
+    this.infos.push(fields === undefined ? { message } : { fields, message });
+  }
   warn(message: string, fields?: Record<string, unknown>): void {
     this.warnings.push(fields === undefined ? { message } : { fields, message });
   }
@@ -44,6 +48,7 @@ export function fleet(
     readonly leaseMaxTtlMs?: number;
     readonly logger?: Logger;
     readonly refreshIntervalMs?: number;
+    readonly relayCursors?: RelayCursors;
     /** why: leaves `connect` unset so the gateway builds its real client over the uplink. */
     readonly realConnect?: boolean;
     /** why: a test that watches how the gateway builds its uplink hands in its own session; no `connect` is scripted then. */
@@ -82,6 +87,7 @@ export function fleet(
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     principal: "gw:instance-1",
     refreshIntervalMs: options.refreshIntervalMs ?? REFRESH_MS,
+    ...(options.relayCursors === undefined ? {} : { relayCursors: options.relayCursors }),
     retentionMs: RETENTION_MS,
     uplinks: transport,
   });

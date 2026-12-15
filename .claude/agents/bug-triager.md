@@ -162,9 +162,9 @@ Seen on: <device | tool output | fakes: where the bug showed, not where your tes
 
 ## Fast track
 
-- Defect: yes
 - Fix tried: yes
-- Nothing public added or broken: yes
+- One component: yes
+- Nothing public broken: yes
 - No ADR or rule changed: yes
 - One fix: yes
 
@@ -175,7 +175,8 @@ Seen on: <device | tool output | fakes: where the bug showed, not where your tes
 _Written by an agent._
 ```
 
-The report serves one decision: `bug:ready` or not. Rule 12: 300 words
+The report serves one decision: `bug:ready` or not, and the fast track
+takes it without the maintainer unless a line says `no`. Rule 12: 300 words
 outside code blocks and Fast track, conclusion first, evidence in code
 blocks. Root cause is one paragraph.
 
@@ -183,7 +184,10 @@ Fast track is five facts (rule 17 defines each), in that order, each `yes`
 or `no — <why in a few words>`. A script reads them and may send the bug
 straight to a fix that merges with no person reading your report first.
 Answer what you checked, not what you expect: a fact you did not check is
-`no`. A gap or a decision is `Defect: no`.
+`no`. A decision is `No ADR or rule changed: no`. A gap passes as a
+defect does when its five facts hold; one that needs more than one PR is
+`One component: no`. For One component, list the source files the fix
+you tried changed: tests and docs do not count.
 
 ```bash
 gh issue edit <N> --remove-assignee @me

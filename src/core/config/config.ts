@@ -15,6 +15,7 @@ import {
 import { asObject, mergeConfig } from "./config-helpers.js";
 import {
   normalizeLayer,
+  requireDownloadsAllowlist,
   requireGatewayHttp,
   resolveStrategyName,
   runDriverChecks,
@@ -117,6 +118,7 @@ export function configFromLayers(
   fromFile: unknown,
   {
     authConfigs = authStrategyConfigs,
+    backends = [],
     driverSections = [],
     hostPlatform,
     modules = [],
@@ -138,7 +140,7 @@ export function configFromLayers(
       throw new ConfigError(MODE_KEY_REMOVED);
     }
   }
-  const validators = configValidators(strategy, modules, authConfigs, driverSections);
+  const validators = configValidators(strategy, modules, authConfigs, driverSections, backends);
 
   const fileConfig = normalizeLayer(
     validateConfigLayer(fromFile, "", warn, validators),
@@ -203,6 +205,7 @@ export function configFromLayers(
   if (role === "gateway") {
     warnWorkerOnlyKeys([fromFile, fromOverrides], warn, modules);
     requireGatewayHttp(merged);
+    requireDownloadsAllowlist(merged);
   } else {
     // why: Worker-side only: a gateway ignores these keys entirely (it dials nobody), so pairing
     // them there would fail a start over a value nothing reads.

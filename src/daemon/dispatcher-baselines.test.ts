@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 describe("Dispatcher: baseline.remove while a copy is reclaiming", () => {
@@ -105,5 +106,53 @@ describe("Dispatcher: baseline.remove while a copy is being made", () => {
       details: { id: making?.id, reason: "busy" },
     });
     await finish(copyRequest);
+  });
+});
+
+describe("Dispatcher: baseline.save on a device its driver refuses to save", () => {
+  it("answers BAD_REQUEST with the driver's words and leaves the lease held, and saves a device the driver does not refuse", async () => {
+    const refused = new Set<string>();
+    const { dispatcher, registry } = await buildDispatcher({
+      driverOptions: {
+        saveRefusal: (device) =>
+          refused.has(device.deviceId)
+            ? "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one"
+            : undefined,
+      },
+    });
+    const admin = session({ role: "admin" });
+    const lease = async (principal: string) =>
+      await dispatcher.dispatch(
+        "lease.request",
+        { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" },
+        session({ principal }),
+      );
+    const refusedLease = await lease("tok_one");
+    refused.add(
+      registry.snapshot.virtualDevices.find((device) => device.id === refusedLease.device.id)!
+        .driverDeviceId,
+    );
+    const savedLease = await lease("tok_two");
+
+    const refusal = await dispatcher
+      .dispatch("baseline.save", { leaseId: refusedLease.lease.id, name: "checkout" }, admin)
+      .then(
+        () => undefined,
+        (rejected: unknown) => rejected,
+      );
+
+    expect(classifyError(refusal)).toBe("BAD_REQUEST");
+    expect(refusal).toMatchObject({
+      message:
+        "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one",
+    });
+    expect(registry.snapshot.leases.map((held) => held.id)).toContain(refusedLease.lease.id);
+    await expect(
+      dispatcher.dispatch(
+        "baseline.save",
+        { leaseId: savedLease.lease.id, name: "checkout" },
+        admin,
+      ),
+    ).resolves.toMatchObject({ baseline: { name: "checkout", version: 1 } });
   });
 });

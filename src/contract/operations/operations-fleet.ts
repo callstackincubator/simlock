@@ -4,11 +4,12 @@ import { daemonUpdate } from "./operations-admin.js";
 import { componentVersionSchema, leaseIdSchema } from "../operations-lease-request.js";
 import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "../relay/index.js";
 import { ROLES } from "../roles.js";
-import { deviceTagsSchema } from "../schema-parts.js";
+import { CATALOG_NAME_MAX, deviceTagsSchema } from "../schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,
   platformSchema,
+  requesterIdSchema,
   updateRequestedVersionSchema,
   workerViewSchema,
 } from "../schemas.js";
@@ -90,7 +91,12 @@ export const componentInstall = defineOperation({
   name: "component.install",
   role: "admin",
   effect: "write",
-  input: z.object({ platform: platformSchema, version: componentVersionSchema }),
+  input: z.object({
+    platform: platformSchema,
+    version: componentVersionSchema,
+    requesterId: requesterIdSchema.optional(),
+    model: z.string().min(1).max(CATALOG_NAME_MAX).optional(),
+  }),
   output: z.object({
     platform: platformSchema,
     component: z.string(),

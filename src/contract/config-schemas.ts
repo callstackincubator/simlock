@@ -191,6 +191,15 @@ export const configSchema = z.object({
       command: z.array(z.string().max(4096)).max(64).optional(),
       timeoutMs: z.number(),
     }),
+    // why: optional, since a worker from before ADR 0115 sends none; each allowed OS constraint is held to the OS grammar's 64 characters.
+    downloads: z
+      .object({
+        policy: z.enum(["never", "allowlist", "workers"]),
+        allow: z
+          .object({ ios: z.string().max(64).optional(), android: z.string().max(64).optional() })
+          .optional(),
+      })
+      .optional(),
     /**
      * why: `format` and `events` are re-declared, not imported from core; a test checks `format` against core's list. `secret` is optional so a `slack` destination parses.
      */

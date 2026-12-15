@@ -204,6 +204,7 @@ describe("LeaseAcquisitionCoordinator: a worker's default image tag", () => {
     });
     await seedReady(harness, {
       ...pixel9,
+      backend: "avd",
       baseline: { name: "checkout", version: 1 },
       osVersion: "37",
     });

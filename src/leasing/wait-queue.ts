@@ -257,7 +257,12 @@ export class WaitQueue {
     return waiter;
   }
 
-  enqueue(waiter: Waiter, reason?: WaitingReason): boolean {
+  /** why: `announce: false` keeps the `queued` frame back, for a waiter that is queued for a reason of its own (a gateway's install) and sends the frame when it truly waits. */
+  enqueue(
+    waiter: Waiter,
+    reason?: WaitingReason,
+    options: { readonly announce?: boolean } = {},
+  ): boolean {
     const mutable = this.#mutable(waiter);
     if (isTerminal(mutable.state)) return false;
 
@@ -268,7 +273,9 @@ export class WaitQueue {
       this.#insert(mutable);
       const line = lineOf(mutable.request);
       this.options.onDepthChange?.(this.#line(line).length, line);
-      this.notifyProgress(mutable, { queuePosition: this.positionOf(mutable), stage: "queued" });
+      if (options.announce !== false) {
+        this.notifyProgress(mutable, { queuePosition: this.positionOf(mutable), stage: "queued" });
+      }
     }
     mutable.state = "queued";
     this.#armTimeout(mutable);

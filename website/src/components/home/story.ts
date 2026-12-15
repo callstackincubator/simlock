@@ -9,9 +9,10 @@
 // POST /v1/lease-requests. A worker listens on 4701 and a gateway on 4700 (http.port).
 //
 // why: routing follows gateway.routing on the docs' routing page (a worker with a ready device
-// first, then the most free capacity): claude code gets your-mac's ready iPhone; codex's iPhone
-// goes to mac-studio, which then has the most free slots; the Pixel goes to linux-box, which has
-// the most after that. A slot that is "free" has no device running.
+// first, then the fewest devices starting, then the most free capacity): claude code gets your-mac's
+// ready iPhone; codex's iPhone goes to mac-studio, which starts no device and has the most free
+// slots; the Pixel goes to linux-box, because mac-studio is by then starting codex's iPhone. A slot
+// that is "free" has no device running.
 
 export const gatewayUrl = "gw.example";
 

@@ -1,0 +1,137 @@
+---
+title: Run Redroid devices on Linux or Colima
+description: Set up a Docker engine with binder on Linux or on a Mac with Colima, turn the Redroid backend on, install its images, and fix what simlock doctor reports.
+sidebar:
+  order: 12
+  label: "Set up Redroid"
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+**Result:** agents can lease Android devices that run as containers on your Docker engine with `simlock lease --platform android --requires redroid`.
+
+Simlock pulls the Redroid image from Docker Hub when you ask it to, and ships none. You set up the engine and its kernel.
+
+## Before you start
+
+- A Docker engine that runs Linux containers: Docker on a Linux worker, or Colima on a Mac. Docker Desktop, OrbStack and Windows hosts are not supported.
+- A kernel with binder, Android's IPC feature. On Ubuntu it is the `binder_linux` module from `linux-modules-extra`.
+- The user that runs the daemon can run `docker` without `sudo`.
+- `adb`, from Android's platform-tools, on the daemon's `PATH` or in an Android SDK. Simlock talks to every Redroid device through it. The rest of the SDK, the emulator and the command-line tools, is not needed.
+- Free disk on the engine: about 2 GB for each API level you install (a pull downloads about 650 MB), plus each container's data.
+
+<Aside type="caution">
+Anyone in the `docker` group is root on the machine: a container can mount the host's disk. Redroid containers run privileged. Put only users you trust with root in the group, and run Redroid only on a worker whose agents you would trust with it.
+</Aside>
+
+## Set up a Linux engine
+
+<Steps>
+
+1. Install Docker and let your user run it:
+
+   ```sh
+   sudo usermod -aG docker "$USER"
+   ```
+
+   Log in again so the group applies.
+
+2. Load binder:
+
+   ```sh
+   sudo apt-get install -y linux-modules-extra-$(uname -r)
+   sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+   ```
+
+3. Keep binder across a reboot:
+
+   ```sh
+   echo binder_linux | sudo tee /etc/modules-load.d/binder.conf
+   echo 'options binder_linux devices=binder,hwbinder,vndbinder' | sudo tee /etc/modprobe.d/binder.conf
+   ```
+
+</Steps>
+
+## Set up Colima on a Mac
+
+<Steps>
+
+1. Install Colima and the Docker command, and start the VM:
+
+   ```sh
+   brew install colima docker
+   colima start
+   ```
+
+2. Load binder in the VM. The quotes make the VM's shell, not your Mac's, read `uname -r`:
+
+   ```sh
+   colima ssh -- sudo sh -c 'apt-get install -y linux-modules-extra-$(uname -r)'
+   colima ssh -- sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+   ```
+
+3. Keep binder across a restart of the VM. A restart loads a fresh kernel, so the module is gone until it is loaded again. Open the VM's settings:
+
+   ```sh
+   colima start --edit
+   ```
+
+   Add a provision hook, which Colima runs as root on every start:
+
+   ```yaml
+   provision:
+     - mode: system
+       script: |
+         apt-get install -y linux-modules-extra-$(uname -r)
+         modprobe binder_linux devices=binder,hwbinder,vndbinder
+   ```
+
+   Save and close the editor. Colima restarts the VM.
+
+</Steps>
+
+## Turn the backend on
+
+Name Redroid in `android.virtualDevices`, and the engine when it is not the one `docker` reaches by default:
+
+```sh
+simlock config set android.virtualDevices '["avd","redroid"]'
+simlock config set android.redroid.context colima
+simlock daemon stop
+simlock daemon start
+```
+
+The order of the list is the order a lease with no `--requires` tries the backends. `--requires redroid` leases only Redroid. The other settings are in [Configuration](/simlock/docs/reference/configuration).
+
+## Install the images
+
+Redroid has one image for each API level: 31, 33, 34 and 35. Install each as the component `redroid-<API level>`:
+
+```sh
+simlock component install android redroid-34
+```
+
+```text
+{"stage":"downloading","fraction":1}
+{"platform":"android","component":"redroid-34","outcome":"installed","version":"redroid-34"}
+```
+
+Progress follows the layers of the image. Each image is one layer, so it reports once, when the pull finishes. An image the engine already has is `already-installed` and gets no record, so `component remove` refuses it with `COMPONENT_NOT_OWNED`. `simlock component list` shows each image on the engine with its size, and `simlock component remove android redroid-34` runs `docker image rm`. Remove refuses an image a device uses with `COMPONENT_IN_USE`.
+
+A lease that names an API level whose image is missing pulls it when downloads are allowed, as for an emulator image: see [Install runtimes and images](/simlock/docs/worker/runtimes-and-images). Otherwise it fails with `RUNTIME_MISSING` naming `redroid-<API level>`. The pull does not check the engine's free disk: watch it yourself.
+
+## Fix what `simlock doctor` reports
+
+`simlock doctor` checks the engine only when the worker lists `redroid`. Each finding names its fix:
+
+| Finding | What it means | Fix |
+| --- | --- | --- |
+| `android-platform-tools` | `adb` is in no Android SDK Simlock searched and not on the `PATH`. A worker that does not list `avd` needs only `adb`. | Install Android's platform-tools and put `adb` on the `PATH`, or set `ANDROID_HOME` to an SDK that holds `platform-tools/adb`. |
+| `redroid-docker-missing` | `docker` is not on the `PATH`. | Install Docker, or `brew install colima docker` on a Mac. |
+| `redroid-context-missing` | `android.redroid.context` names a context `docker context ls` does not list. | Name a listed context, or remove the setting. |
+| `redroid-engine-unreachable` | The engine does not answer. | `colima start` on a Mac, `sudo systemctl start docker` on Linux. |
+| `redroid-engine-not-linux` | The engine runs something other than Linux. | Point `android.redroid.context` at a Linux engine such as Colima's. |
+| `redroid-binder-missing` | The engine's kernel has no binder. | The two commands above for your engine. |
+| `redroid-binder-unknown` | The binder check did not finish: it runs `docker run --rm alpine:3.20 grep -w binder /proc/filesystems`, which pulls `alpine:3.20` (about 4 MB) once and gets 120 seconds. | Run that command yourself and read what it prints. An engine with no route to Docker Hub fails here. |
+
+**Check:** `simlock doctor` prints no `redroid-` finding, and `simlock lease --platform android --requires redroid --detach` grants a device at `127.0.0.1:<port>`.

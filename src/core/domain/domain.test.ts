@@ -189,6 +189,17 @@ describe("sameSpec", () => {
     expect(sameSpec(tagged, { ...tagged })).toBe(true);
   });
 
+  it("keeps a spec of one backend apart from a spec of another and from one with none, and matches two of the same backend", () => {
+    const android: VirtualSpec = { ...spec, osVersion: "36", platform: "android" };
+    const avd: VirtualSpec = { ...android, backend: "avd" };
+
+    expect(sameSpec(avd, { ...avd })).toBe(true);
+    expect(sameSpec(spec, { ...spec })).toBe(true);
+    expect(sameSpec(avd, { ...android, backend: "redroid" })).toBe(false);
+    expect(sameSpec(avd, android)).toBe(false);
+    expect(sameSpec(android, avd)).toBe(false);
+  });
+
   it("still compares platform, model, and osVersion", () => {
     expect(sameSpec(spec, { ...spec, model: "iPhone 15" })).toBe(false);
     expect(sameSpec(spec, { ...spec, osVersion: "26.4" })).toBe(false);

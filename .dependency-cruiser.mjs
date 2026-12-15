@@ -25,7 +25,7 @@ const components = findComponents("src")
 
 const entryFiles = "index|testing|definition";
 
-// why: a child component's own index and testing file are as open to a file outside its parent as the parent's entries are, so a family index (`contract/operations`) is entered directly (ADR 0018 §3); nothing else of the child or the parent is.
+// why: a child component's own index, testing and definition file are as open to a file outside its parent as the parent's entries are, so a family index (`contract/operations`) is entered directly (ADR 0018 §3); nothing else of the child or the parent is.
 const pastIndex = components.map((component) => ({
   name: "past-index",
   comment: `${component} is entered through its index, or through a child component's index`,
@@ -37,7 +37,7 @@ const pastIndex = components.map((component) => ({
       `^${escape(component)}/(${entryFiles})\\.(ts|js)$`,
       ...components
         .filter((child) => child.startsWith(`${component}/`))
-        .map((child) => `^${escape(child)}/(index|testing)\\.(ts|js)$`),
+        .map((child) => `^${escape(child)}/(${entryFiles})\\.(ts|js)$`),
     ],
   },
 }));

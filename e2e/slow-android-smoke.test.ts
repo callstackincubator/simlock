@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,7 +29,7 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
 }
 
 /**
- * why: the daemon's "fell back to a cold boot" warning is a timing guess (a copy ready after more than 12 s), and two copies booting at once on a busy host pass it with their snapshot loaded (1.6 s in the emulator's log, a 14 s ready); the emulator's own log line is the evidence that the snapshot loaded.
+ * why: the daemon's "fell back to a cold boot" warning is raised unless the emulator's log holds this line, so the same line is the evidence here that the snapshot loaded, however long the boot took.
  */
 async function bootedFromSnapshot(deviceRoot: string, driverDeviceId: string): Promise<boolean> {
   const log = await readFile(
@@ -37,6 +37,63 @@ async function bootedFromSnapshot(deviceRoot: string, driverDeviceId: string): P
     "utf8",
   );
   return log.includes("Successfully loaded snapshot 'simlock_boot'");
+}
+
+// why: the emulator rewrites `config.ini` with spaces around `=` (`simlock.gpu = auto`), and Simlock reads either form (`avd-config.ts` `iniValues`).
+const autoRecord = /^simlock\.gpu\s*=\s*auto\s*$/m;
+
+/** why: I3 names these as software renderers; the check reads the emulator's own log, never the mode line, which says `host` under `-gpu host` also when the emulator draws in software. */
+const SOFTWARE_ADAPTERS = [
+  "swiftshader",
+  "llvmpipe",
+  "lavapipe",
+  "softpipe",
+  "microsoft basic render",
+  "software renderer",
+];
+
+/** why: I3: the first whole `Graphics Adapter <name>` line of an emulator log (the `Vendor` line before it is skipped); `undefined` when there is none. */
+function adapterNamed(log: string): string | undefined {
+  return /^.*?Graphics Adapter(?:[ \t]+(?!Vendor\b)(.*?))?[ \t]*\r?\n/m.exec(log)?.[1]?.trim();
+}
+
+/** why: B14: a copy draws on the host GPU when its log names an adapter that is a name and no software renderer (I3), whatever its mode line says. */
+function expectHostAdapter(log: string): void {
+  const adapter = adapterNamed(log);
+  expect(adapter, "the copy's log names a graphics adapter").toBeDefined();
+  expect(adapter, "a copy draws on the host GPU, not a software renderer").not.toBe("");
+  for (const software of [...SOFTWARE_ADAPTERS, "n/a"]) {
+    expect((adapter ?? "").toLowerCase()).not.toContain(software);
+  }
+}
+
+/** why: B7 on a real emulator needs the emulator to draw in software while the worker asks for `-gpu host`, as it does on a host with no usable GPU. This is that host, imitated: an SDK folder of links to the real one, whose `emulator` launcher runs the real launcher with `-gpu host` replaced by `swiftshader_indirect`. Nothing in the real SDK folder changes. */
+async function softwareDrawingSdk(realRoot: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "simlock-software-sdk-"));
+  for (const entry of await readdir(realRoot)) {
+    if (entry !== "emulator") await symlink(join(realRoot, entry), join(root, entry));
+  }
+  await mkdir(join(root, "emulator"));
+  for (const entry of await readdir(join(realRoot, "emulator"))) {
+    if (entry !== "emulator") {
+      await symlink(join(realRoot, "emulator", entry), join(root, "emulator", entry));
+    }
+  }
+  const launcher = join(root, "emulator", "emulator");
+  await writeFile(
+    launcher,
+    `#!/bin/sh
+previous=
+for argument in "$@"; do
+  shift
+  if [ "$previous:$argument" = "-gpu:host" ]; then set -- "$@" swiftshader_indirect; else set -- "$@" "$argument"; fi
+  previous="$argument"
+done
+exec '${join(realRoot, "emulator", "emulator")}' "$@"
+`,
+  );
+  await chmod(launcher, 0o755);
+  return root;
 }
 
 /**
@@ -196,7 +253,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           );
           expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
           const grant = lease.json as {
-            device: { driverDeviceId: string };
+            device: { address: string; driverDeviceId: string };
             environment: Record<string, string>;
             lease: { id: string };
           };
@@ -208,6 +265,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           // cannot see a Simlock emulator at all (ADR 0001, decision 7).
           expect(grant.environment).toEqual({
             ANDROID_ADB_SERVER_PORT: String(adbServerPort),
+            ANDROID_SERIAL: grant.device.address,
           });
 
           // why: `simlock adb` is the same scoping, made for the caller, and the refusals are
@@ -216,9 +274,16 @@ describe.skipIf(ANDROID_SDK === undefined)(
           expect(wrapped.code, `simlock adb failed: ${wrapped.stderr}`).toBe(0);
           expect(wrapped.stdout).toContain("emulator-");
 
-          const size = await env.cli(["adb", "shell", "wm", "size"]);
+          const size = await env.cli(["adb", "-s", grant.device.address, "shell", "wm", "size"]);
           expect(size.stdout).toContain("Physical size: 1080x2424");
-          const density = await env.cli(["adb", "shell", "wm", "density"]);
+          const density = await env.cli([
+            "adb",
+            "-s",
+            grant.device.address,
+            "shell",
+            "wm",
+            "density",
+          ]);
           expect(density.stdout).toContain("Physical density: 420");
 
           // why: the lease is up, so no dialog blocked the boot, and the launch must have left the user's shared crash database alone.
@@ -327,7 +392,12 @@ describe.skipIf(ANDROID_SDK === undefined)(
       async () => {
         const env = await withDaemon({
           driver: "real",
-          configOverrides: { idle: { shutdownAfterMs: 300 }, warmPool: { learn: false } },
+          // why: B14: `gpu` stays unset and `headless` is true; a window makes `auto` draw on the host too, so only the trial's answer is proved.
+          configOverrides: {
+            android: { emulator: { headless: true } },
+            idle: { shutdownAfterMs: 300 },
+            warmPool: { learn: false },
+          },
         });
         try {
           const root = join(env.home, "devices", "android");
@@ -357,10 +427,14 @@ describe.skipIf(ANDROID_SDK === undefined)(
 
           const [first, second] = await Promise.all([lease("seed-one"), lease("seed-two")]);
 
-          expect(
-            (await readdir(join(root, "sources"))).filter((entry) => entry.startsWith("seed_")),
-            "one seed serves both leases",
-          ).toHaveLength(1);
+          // why: a settle that runs beside the leases has a `seed_*` folder of its own under `sources/`, so the ready seeds are counted through `doctor`.
+          const readySeeds = async () =>
+            (
+              (await env.cli(["doctor"])).json as {
+                sources: { kind: string; platform: string }[];
+              }
+            ).sources.filter((source) => source.platform === "android" && source.kind === "seed");
+          expect(await readySeeds(), "one seed serves both leases").toHaveLength(1);
           for (const grant of [first, second]) {
             expect(existsSync(join(root, grant.device.driverDeviceId, "simlock.avd"))).toBe(true);
           }
@@ -369,6 +443,16 @@ describe.skipIf(ANDROID_SDK === undefined)(
               await bootedFromSnapshot(root, grant.device.driverDeviceId),
               "a copy boots from the seed's snapshot",
             ).toBe(true);
+          }
+          // why: B14: with `android.emulator.gpu` unset and `headless` true the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
+          if (process.platform === "darwin") {
+            for (const grant of [first, second]) {
+              const log = await readFile(
+                join(root, grant.device.driverDeviceId, "simlock.avd", "emulator.log"),
+                "utf8",
+              );
+              expectHostAdapter(log);
+            }
           }
           const touched = await adbOn(first, "shell", "touch", "/data/local/tmp/t2");
           expect(touched.code, touched.stderr).toBe(0);
@@ -415,6 +499,81 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await env
             .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })
             .catch(() => undefined);
+        }
+      },
+    );
+    // why: B7 on a real emulator, on a Mac like B14 (the trial's answer for an emulator that draws in software is the claim, and only a Mac was measured).
+    it.skipIf(process.platform !== "darwin")(
+      "a worker whose emulator draws in software says so, and serves the lease from a seed made under auto",
+      { timeout: 900_000 },
+      async () => {
+        const softwareSdk = await softwareDrawingSdk(requireAndroidSdk().root);
+        const env = await withDaemon({
+          driver: "real",
+          // why: B14's settings, with an SDK whose launcher swaps `-gpu host` for a software mode.
+          configOverrides: {
+            android: { emulator: { headless: true } },
+            idle: { shutdownAfterMs: 300 },
+            warmPool: { learn: false },
+          },
+          extraEnv: { ANDROID_HOME: softwareSdk, ANDROID_SDK_ROOT: softwareSdk },
+        });
+        try {
+          const root = join(env.home, "devices", "android");
+          const granted = await env.cli(
+            [
+              "lease",
+              "--platform",
+              "android",
+              "--device",
+              "Pixel 9",
+              "--agent-id",
+              "software-check",
+              "--detach",
+            ],
+            // why: the seed takes three starts (the trial under `host`, stopped at its adapter line within seconds, then the two boots of a seed under `auto`) and the lease's copy a fourth: the whole boots are those of any first lease, `DEVICE_READY_MS`, plus a minute for the trial.
+            { timeout: DEVICE_READY_MS + 60_000 },
+          );
+          expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
+          const grant = granted.json as {
+            device: { driverDeviceId: string };
+            lease: { id: string };
+          };
+
+          const seeds = await readdir(join(root, "sources"));
+          const made = [];
+          for (const seed of seeds) {
+            const config = join(root, "sources", seed, "simlock.avd", "config.ini");
+            if (existsSync(config)) made.push(await readFile(config, "utf8"));
+          }
+          expect(made, "one seed").toHaveLength(1);
+          expect(made[0], "the seed was made under auto").toMatch(autoRecord);
+
+          expect(await bootedFromSnapshot(root, grant.device.driverDeviceId)).toBe(true);
+          expect(
+            await readFile(
+              join(root, grant.device.driverDeviceId, "simlock.avd", "config.ini"),
+              "utf8",
+            ),
+            "the copy starts under auto",
+          ).toMatch(autoRecord);
+
+          const log = await readFile(env.logPath, "utf8");
+          expect(log, "the daemon log says the check found software").toMatch(
+            /Android host GPU check: not usable.*the emulator drew with .*SwiftShader/i,
+          );
+          const doctor = await env.cli(["doctor"], { timeout: 60_000 });
+          const codes = (doctor.json as { findings: { code?: string }[] }).findings.map(
+            (finding) => finding.code,
+          );
+          expect(codes, "doctor lists the advisory").toContain("host-gpu-not-usable");
+
+          await env.cli(["release", grant.lease.id]);
+        } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })
+            .catch(() => undefined);
+          await rm(softwareSdk, { recursive: true, force: true });
         }
       },
     );
@@ -501,7 +660,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
         }
       },
     );
-    // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts only after the worker has been quiet 5 minutes and is checked every 5 (ADR 0090 §2), so the case waits for it.
+    // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts soon after the first lease is granted (ADR 0119), so the case waits for it.
     it(
       "a lease of a kind whose seed was settled has a default network in dumpsys connectivity when simlock lease returns",
       { timeout: 2_400_000 },
@@ -543,7 +702,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await waitFor(async () => (await settledSeeds()) === 1, {
             timeout: 1_800_000,
             interval: 15_000,
-            label: "the quiet worker settled its Android seed",
+            label: "the worker settled its Android seed",
           });
 
           const second = await lease("settle-second");

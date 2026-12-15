@@ -27,7 +27,11 @@ import {
   baselinesOwner,
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
-import { driversWithDefaults, driverConfigEntries } from "../driver-registry/index.js";
+import {
+  backendDefinitions,
+  driversWithDefaults,
+  driverConfigEntries,
+} from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
@@ -94,6 +98,10 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  historyRelayCursor,
+  isGatewayOwnEventName,
+  relayCursorsOwner,
+  stateRelayCursors,
 } from "../gateway/index.js";
 import {
   createUpgradeRouter,
@@ -192,7 +200,7 @@ export function stateOwners(
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
-    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner]
+    ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
     : [
         registryOwner,
         warmPoolOwner,
@@ -239,6 +247,7 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
+    backends: backendDefinitions,
     driverSections: driverConfigEntries,
     hostPlatform: process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
@@ -469,6 +478,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     leaseMaxTtlMs: config.lease.maxTtlMs,
     logger: logger.child("gateway"),
     principal: `gw:${instanceId}`,
+    relayCursors: stateRelayCursors({
+      database: state.database,
+      fallback: historyRelayCursor(eventHistory),
+      historyWriting: () => eventHistory.status().writing,
+      logger: logger.child("gateway"),
+    }),
     retentionMs: config.gateway.disconnectedRetentionMs,
     uplinkSession: gatewayUplinkSession,
     uplinks,
@@ -486,6 +501,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         }),
     clock,
     directory: gatewayService,
+    downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({
       clock,
       database: state.database,
@@ -744,6 +760,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       idGenerator,
       logger: logger.child("alerts"),
       poster: options.webhookPoster ?? new FetchWebhookPoster(),
+      isRelayedName: (name) => !isGatewayOwnEventName(name),
       version: options.version,
       workerLabel: (workerId) => gatewayService.workers.view(workerId)?.label,
     });

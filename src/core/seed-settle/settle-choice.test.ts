@@ -217,4 +217,43 @@ describe("seed settler: which seed it settles and when", () => {
     await hangs.advance(5 * minute);
     expectSettled(hangs, ["seed"], "the next check");
   });
+
+  it("lists each driver's seeds once every 5 minutes on a quiet worker with no seed to settle, though memory is read every 15 seconds", async () => {
+    const rig = await settlerRig();
+    rig.ios.sources = [quick("iphone-seed", 3, { settled: true })];
+    rig.android.sources = [quick("pixel-seed", 3, { settled: true })];
+    await rig.started();
+    const listingsAfterEachReading: { android: number; ios: number }[] = [];
+    for (let reading = 0; reading < 40; reading += 1) {
+      await rig.advance(15_000);
+      rig.pressure.reading(none);
+      await flush();
+      listingsAfterEachReading.push({ android: rig.android.listCalls, ios: rig.ios.listCalls });
+    }
+    // why: the first listing comes at the first reading, so the reading at 300 s (285 s on) must not list and the one at 315 s (300 s on) must.
+    expect(listingsAfterEachReading).toEqual([
+      ...Array.from({ length: 20 }, () => ({ android: 1, ios: 1 })),
+      ...Array.from({ length: 20 }, () => ({ android: 2, ios: 2 })),
+    ]);
+  });
+
+  it("lists again when a settle of a kept seed ends because the seed is gone, before the 5 minutes are over", async () => {
+    const rig = await settlerRig();
+    rig.ios.sources = [quick("iphone-seed", 3)];
+    rig.ios.settleSeed = async () => {
+      rig.ios.sources = [quick("other-seed", 2)];
+      throw new Error("the seed is gone");
+    };
+    await rig.started();
+    await rig.advance(5 * minute);
+    expect(
+      rig.ios.settles.map((call) => call.sourceId),
+      "the kept seed is tried",
+    ).toEqual(["iphone-seed"]);
+    const listed = rig.ios.listCalls;
+    await rig.advance(minute);
+    rig.pressure.reading(none);
+    await flush();
+    expect(rig.ios.listCalls - listed, "a reading a minute later, 1 minute into the 5").toBe(1);
+  });
 });

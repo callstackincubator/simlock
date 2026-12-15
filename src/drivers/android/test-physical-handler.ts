@@ -14,6 +14,7 @@ import type {
 } from "../../ports/process/index.js";
 import type { AndroidDriverConfig } from "./definition.js";
 import { AndroidDriver } from "./index.js";
+import { autoGpuLaunch } from "./test-driver-harness.js";
 import { binaries, installedImage, memoryAndroidSourceDatabase } from "./testing.js";
 
 export const sdk = "/android-sdk";
@@ -230,7 +231,7 @@ export async function world(
     clock: new FakeClock(),
     database: await memoryAndroidSourceDatabase(),
     driverConfig: {},
-    ...(options.config === undefined ? {} : { config: options.config }),
+    config: { emulator: autoGpuLaunch, ...options.config },
     env: { ANDROID_HOME: sdk, ...options.env },
     filesystem,
     homeDirectory: home,

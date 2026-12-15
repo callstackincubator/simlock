@@ -185,7 +185,7 @@ describe("warm pool learned kinds", () => {
     ).toEqual([false, false, true, false]);
   });
 
-  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform and version, and forgets it on its third failed creation in a row", async () => {
+  it("warms a learned baseline kind as the baseline's newest version: its model, OS, mode, image tag, platform, backend and version, and forgets it on its third failed creation in a row", async () => {
     const stored = { ...device("d1", "ready", 0).spec, baseline: { name: "checkout", version: 1 } };
     const storedAndroid = {
       ...device("d2", "ready", 0, "android").spec,
@@ -222,6 +222,7 @@ describe("warm pool learned kinds", () => {
     };
     const warmed = (rig: Awaited<ReturnType<typeof run>>) =>
       rig.provisionCalls.map((call) => ({
+        backend: call.spec.backend,
         baseline: call.spec.baseline,
         imageTag: call.spec.imageTag,
         mode: call.spec.mode,
@@ -261,6 +262,7 @@ describe("warm pool learned kinds", () => {
       warmed(await run(storedAndroid, { ...pixel, imageTag: "google_apis_playstore", version: 2 })),
     ).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis_playstore",
         model: "Pixel 8",
@@ -270,6 +272,7 @@ describe("warm pool learned kinds", () => {
     ]);
     expect(warmed(await run(stored, { ...pixel, imageTag: "google_apis", version: 2 }))).toEqual([
       {
+        backend: "avd",
         baseline: { name: "checkout", version: 2 },
         imageTag: "google_apis",
         model: "Pixel 8",
@@ -302,6 +305,51 @@ describe("warm pool learned kinds", () => {
       failing.clock.advance(10 * minute);
     }
     expect(new LearnedKinds(state).kinds(failing.clock.now())).toEqual([]);
+  });
+
+  it("warms a plain learned Android kind on the platform's first running backend, whichever that is now, and the first that takes image tags for a tagged kind, and a baseline kind on the backend that saved its baseline", async () => {
+    const androidListing: PlatformCatalog = {
+      ...iosListing,
+      modelRuntimes: { "Pixel 8": ["35"] },
+      models: ["Pixel 8"],
+      platform: "android",
+      runtimes: ["35"],
+    };
+    const plain = { ...device("d2", "ready", 0, "android").spec, backend: "avd" };
+    const based = { ...plain, baseline: { name: "checkout", version: 1 } };
+    const run = async (
+      learnedAs: VirtualSpec,
+      backends: readonly string[],
+      tagless: readonly string[] = [],
+    ) => {
+      const state = await openMemoryState([warmPoolOwner]);
+      new LearnedKinds(state).learn(learnedAs, "l1", now - minute);
+      const rig = harness([], {
+        backends,
+        tagless,
+        baselines: {
+          checkout: {
+            backend: "avd",
+            model: "Pixel 8",
+            osVersion: "35",
+            platform: "android",
+            version: 2,
+          },
+        },
+        catalog: async () => [androidListing],
+        state,
+      });
+      await rig.pool.pass();
+      await rig.pool.settle();
+      return rig.provisionCalls.map((call) => call.spec.backend);
+    };
+
+    expect(await run(plain, ["redroid", "avd"])).toEqual(["redroid"]);
+    expect(await run(plain, ["avd", "redroid"])).toEqual(["avd"]);
+    expect(await run(based, ["redroid", "avd"])).toEqual(["avd"]);
+    const { backend: _stored, ...unplaced } = plain;
+    const tagged = { ...unplaced, imageTag: "google_apis" };
+    expect(await run(tagged, ["redroid", "avd"], ["redroid"])).toEqual(["avd"]);
   });
 
   it("closes at start() the lease rows the registry no longer holds, and the first pass boots the recorded kinds", async () => {

@@ -26,7 +26,7 @@ describe("the website's remote binary output pages", () => {
     expect({
       runCommandsCaveat: /corrupt/i.test(runCommands),
       buildAndRunCaveat: /worker's own machine only/.test(buildAndRun),
-      androidRedirect: check.includes("simlock adb exec-out screencap -p > home.png"),
+      androidRedirect: check.includes('simlock adb -s "$SERIAL" exec-out screencap -p > home.png'),
       iosRedirect: check.includes('simlock simctl io "$UDID" screenshot - > home.png'),
       httpApiOutput: httpApi.includes('"output": "bytes"'),
       httpApiEncoding: httpApi.includes('"encoding": "base64"'),

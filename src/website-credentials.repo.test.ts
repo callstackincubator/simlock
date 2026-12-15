@@ -17,8 +17,8 @@ function section(text: string, heading: string): string {
 }
 
 describe("website pages send each credential where the product reads it (#2117)", () => {
-  // why: agent-device 0.21.43's `connect` has no --daemon-auth-token; it parses the flag, saves
-  // no token, and every later call goes out with no Authorization header (`Missing bearer
+  // why: agent-device 0.22.4 parses --daemon-auth-token but its client does not record it (the flag's
+  // `recorded: false`), so every later call goes out with no Authorization header (`Missing bearer
   // token`). The token reaches the proxy only through AGENT_DEVICE_DAEMON_AUTH_TOKEN.
   it("using-devices/agent-device: the handed-over lease's connect takes the secret from AGENT_DEVICE_DAEMON_AUTH_TOKEN, and no command on the page passes --daemon-auth-token", () => {
     const text = page("using-devices/agent-device.mdx");

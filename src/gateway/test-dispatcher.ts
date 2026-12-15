@@ -1,7 +1,7 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/config/index.js";
+import type { AlertDestination, GatewayDownloads } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
@@ -11,6 +11,7 @@ import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";
 import { FakeWebhookPoster } from "../ports/http/testing.js";
 import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
+import { isGatewayOwnEventName } from "./worker-link.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
@@ -159,6 +160,7 @@ class ScriptedUpdate {
 export function harness(
   options: {
     readonly admission?: AdmissionOptions;
+    readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
     readonly tokenRecords?: readonly { id: string; label?: string }[];
@@ -189,6 +191,7 @@ export function harness(
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     ...(options.admission === undefined ? {} : { admission: options.admission }),
+    ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
     endedLeaseIds: new MemoryEndedLeaseIds({ clock: clock, retentionMs: 86_400_000 }),
     directory,
@@ -222,6 +225,7 @@ export function harness(
           idGenerator: { generate: () => "sample-id" },
           logger: new JsonLinesLogger({ clock, module: "alerts", sink: logSink }),
           poster: options.webhookPoster ?? poster,
+          isRelayedName: (name) => !isGatewayOwnEventName(name),
           version: "9.9.9",
           workerLabel: () => undefined,
         });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
@@ -53,6 +53,7 @@ import type {
   ScriptedObservedDevice,
   ScriptedProcessEntry,
 } from "./types.js";
+import { writeScriptFile } from "./write-script-file.js";
 
 type VirtualDriverDevice = DriverDevice & { readonly physical: false };
 
@@ -243,7 +244,7 @@ export class OutOfProcessFakeDriver implements Driver {
   readonly deviceRoot: string;
   readonly passthroughTools: readonly string[];
   readonly screenCapture: ScreenCapture;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  readonly #componentFootprint: { readonly path: string; readonly bytes: number };
   readonly #clock: FakeDriverClock;
   /** Versions `installComponent` put in place, with each one's receipt. */
   readonly #installed = new Map<string, Readonly<Record<string, string>>>();
@@ -266,7 +267,7 @@ export class OutOfProcessFakeDriver implements Driver {
     this.deviceRoot = `/fake/${options.platform}`;
     this.passthroughTools = PASSTHROUGH_TOOLS[options.platform];
     // A real directory: the installer measures its free space before every install.
-    this.componentFootprint = { bytes: 0, path: tmpdir() };
+    this.#componentFootprint = { bytes: 0, path: tmpdir() };
     this.#clock = options.clock;
     this.#logPath = options.logPath;
     this.#scriptPath = options.scriptPath;
@@ -390,6 +391,10 @@ export class OutOfProcessFakeDriver implements Driver {
     ];
   }
 
+  componentFootprint(): { readonly path: string; readonly bytes: number } {
+    return this.#componentFootprint;
+  }
+
   async findComponent(component: string): Promise<InstalledComponent | undefined> {
     const script = await this.#beforeCall("findComponent", [component]);
     return this.#find(component, script);
@@ -413,7 +418,7 @@ export class OutOfProcessFakeDriver implements Driver {
     this.#installCount += 1;
     const receipt = { install: String(this.#installCount) };
     this.#installed.set(component, receipt);
-    return { outcome: "installed", receipt, version: component };
+    return { outcome: "installed", receipt, serves: { osVersion: component }, version: component };
   }
 
   /**
@@ -467,6 +472,7 @@ export class OutOfProcessFakeDriver implements Driver {
     if (!this.#available(script).includes(component)) return undefined;
     return {
       receipt: this.#installed.get(component) ?? { preinstalled: component },
+      serves: { osVersion: component },
       version: component,
     };
   }
@@ -583,7 +589,7 @@ export class OutOfProcessFakeDriver implements Driver {
       ...parsed,
       [this.platform]: { ...platformScript, physicalDevices },
     };
-    await writeFile(this.#scriptPath, JSON.stringify(next, null, 2), "utf8");
+    await writeScriptFile(this.#scriptPath, JSON.stringify(next, null, 2));
   }
 
   reclaimStrategy(
@@ -679,7 +685,6 @@ export class OutOfProcessFakeDriver implements Driver {
   }
 
   /** Not through `#beforeCall`, so a test's call log holds only what the test caused. */
-  // fallow-ignore-next-line unused-class-member -- called through the Driver interface, and by its tests through a test-* harness.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return (await this.#readScript()).toolVersions ?? [];
   }

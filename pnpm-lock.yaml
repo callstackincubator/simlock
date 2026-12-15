@@ -173,8 +173,8 @@ importers:
   .:
     dependencies:
       '@agent-device/proxy':
-        specifier: 0.21.43
-        version: 0.21.43
+        specifier: 0.22.4
+        version: 0.22.4
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.22)
@@ -190,6 +190,9 @@ importers:
       jose:
         specifier: 6.2.18
         version: 6.2.18
+      tar-stream:
+        specifier: 3.1.7
+        version: 3.1.7
       ws:
         specifier: 8.23.0
         version: 8.23.0
@@ -254,6 +257,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.3.0
         version: 19.3.0(@types/react@19.3.3)
+      '@types/tar-stream':
+        specifier: ^3.1.5
+        version: 3.1.5
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
@@ -318,8 +324,8 @@ importers:
         specifier: 0.12.9
         version: 0.12.9(@e2e-dev/core@0.25.0)(e2e@0.25.0)
       agent-device:
-        specifier: 0.21.43
-        version: 0.21.43
+        specifier: 0.22.4
+        version: 0.22.4
       e2e:
         specifier: 0.25.0
         version: 0.25.0
@@ -329,8 +335,8 @@ packages:
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
 
-  '@agent-device/proxy@0.21.43':
-    resolution: {integrity: sha512-JImC0gWCluIl40JbENYJDR9Beft+6yLzjtfEvvU7w074jqSZWBdyncqivQD+72bNdmepcnZCWjI2BcyrCjO1sQ==}
+  '@agent-device/proxy@0.22.4':
+    resolution: {integrity: sha512-+/bdM/17QJm+S7N/3IwX0ybos12RyxxrlbfG1BzZQykDajD3m3iX5U06ovPnKjJm4Pa9fiM/KIDWwzkZomtUnw==}
     engines: {node: '>=22.12'}
 
   '@ai-sdk/provider@4.0.39':
@@ -1876,6 +1882,9 @@ packages:
   '@types/react@19.3.3':
     resolution: {integrity: sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==}
 
+  '@types/tar-stream@3.1.5':
+    resolution: {integrity: sha512-zCUA6CSDw0t2cpQiZixpyzfubpeuVZmBr5wztvuCG4bhy7reX/9wGXdZxEzz2CjMFLQ32UPR/01jzUUSRJeCeQ==}
+
   '@types/use-sync-external-store@0.0.6':
     resolution: {integrity: sha512-zFDAD+tlpf2r4asuHEj0XH6pY6i0g5NeAHPn+15wk3BV6JA69eERFXC1gyGThDkVa1zCyKr5jox1+2LbV/AMLg==}
 
@@ -2169,8 +2178,8 @@ packages:
       ai:
         optional: true
 
-  agent-device@0.21.43:
-    resolution: {integrity: sha512-DrypBuG5+HnbL9E8sRoeq/QWphQA7u9pBF6L0cE7oxBprORz7ySnYo2RemxPvLLmD2AOwHsZxKv871cITdc83w==}
+  agent-device@0.22.4:
+    resolution: {integrity: sha512-TL5XZPUqoVAQRAcOoMXaGPFPrImNVVlPtx69BaOBUs/YU5lCDCqDkCA48apMUYRK4671E7ylA7JVQqzg3U3b/w==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -4038,6 +4047,9 @@ packages:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
 
+  tar-stream@3.1.7:
+    resolution: {integrity: sha512-qJj60CXt7IU1Ffyc3NJMjh6EkuCFej46zUqJ4J7pqYlThyd9bO0XBTmcOIhSzZJVWfsLks0+nle/j538YAW9RQ==}
+
   tar-stream@3.2.0:
     resolution: {integrity: sha512-ojzvCvVaNp6aOTFmG7jaRD0meowIAuPc3cMMhSgKiVWws1GyHbGd/xvnyuRKcKlMpt3qvxx6r0hreCNITP9hIg==}
 
@@ -4407,7 +4419,7 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@agent-device/proxy@0.21.43': {}
+  '@agent-device/proxy@0.22.4': {}
 
   '@ai-sdk/provider@4.0.39':
     dependencies:
@@ -5634,6 +5646,10 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
+  '@types/tar-stream@3.1.5':
+    dependencies:
+      '@types/node': 26.6.11
+
   '@types/use-sync-external-store@0.0.6': {}
 
   '@types/whatwg-mimetype@3.0.2': {}
@@ -5940,7 +5956,7 @@ snapshots:
 
   agent-device@0.21.42: {}
 
-  agent-device@0.21.43: {}
+  agent-device@0.22.4: {}
 
   ajv-draft-04@1.0.0(ajv@8.20.0):
     optionalDependencies:
@@ -7791,6 +7807,15 @@ snapshots:
   tagged-tag@1.0.0: {}
 
   tapable@2.3.3: {}
+
+  tar-stream@3.1.7:
+    dependencies:
+      b4a: 1.9.0
+      fast-fifo: 1.3.2
+      streamx: 2.28.1
+    transitivePeerDependencies:
+      - bare-abort-controller
+      - react-native-b4a
 
   tar-stream@3.2.0:
     dependencies:

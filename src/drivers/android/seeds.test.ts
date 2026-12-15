@@ -162,7 +162,9 @@ describe("Seeds", () => {
 
       await harness.provision("Pixel 5");
 
-      await expect(harness.filesystem.readFile(harness.configPath)).resolves.toBe(seeded);
+      await expect(harness.filesystem.readFile(harness.configPath)).resolves.toBe(
+        `${seeded}simlock.headless=false\nsimlock.gpu=auto\n`,
+      );
     });
 
     it("rejects a hardware-property value with an embedded line break, defense in depth beyond the devices.xml parser", async () => {
@@ -227,6 +229,8 @@ describe("Seeds", () => {
         "hw.seedOnly",
         "image.sysdir.1",
         "showDeviceFrame",
+        "simlock.gpu",
+        "simlock.headless",
         "skin.name",
         "skin.path",
         "tag.id",

@@ -1,3 +1,4 @@
+import type { BackendStartSink } from "./backend-start-sink.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -5,6 +6,8 @@ import { EventBus } from "../bus/index.js";
 import { type Config } from "../core/config/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
+  AVD_BACKEND,
+  type BackendRejection,
   type DeviceDataTable,
   type Driver,
   type DriverRejection,
@@ -21,7 +24,14 @@ import {
   type AndroidDriverDiagnostic,
   type AndroidDriverConfig,
   androidDeviceDataTable,
+  androidBackendFactories,
   androidPrerequisites,
+  BackendSupervisor,
+  createAndroidPlatformDriver,
+  type AndroidBackendFactory,
+  type BackendStarter,
+  type RedroidPrerequisitesOptions,
+  type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
@@ -98,10 +108,22 @@ export interface DriverDiscoveryContext {
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidDriverConfig;
+  /** why: the `android.redroid` section, which names the Docker engine the Redroid backend talks to. */
+  readonly redroidSettings?: RedroidSettings;
+  /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
+  readonly androidVirtualDevices?: boolean | readonly string[];
+  /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
+  readonly recordedBackends?: ReadonlyMap<Platform, readonly string[]>;
+  /** why: how each backend id starts; production lists `avd` and `redroid` (`androidBackendFactories`), and a test names a backend of its own. */
+  readonly androidBackendFactories?: readonly AndroidBackendFactory[];
+  /** why: ADR 0102 §7: where a backend that starts after the daemon began is reported, for core to take its devices up again. */
+  readonly backendStartSink?: BackendStartSink;
 }
 
 export interface DriverDiscovery {
   readonly drivers: readonly Driver[];
+  /** why: each listed backend that did not start, once; the platform and its other backends run. */
+  readonly backendRejections: readonly BackendRejection[];
   readonly prerequisiteChecks: readonly PrerequisiteCheck[];
   readonly rejections: readonly DriverRejection[];
   /** why: nuke --delete-devices reaches the seeds and simulators of a set whose driver refused to start, so the operator need not switch the setting back first (#2118). */
@@ -146,6 +168,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     // refuse on its behalf.
     return {
       ...(await loadDriversModule(driversModule, options, logger)),
+      backendRejections: [],
       cleanupDrivers: [],
       rejections: [],
     };
@@ -163,9 +186,23 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
   const android = await discoverAndroidDriver(options, logger);
   if (android.driver !== undefined) drivers.push(android.driver);
   if (android.rejection !== undefined) rejections.push(android.rejection);
+  const backendRejections = android.backendRejections ?? [];
   return {
+    backendRejections,
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
+      redroid: listedAndroidBackends(options.androidVirtualDevices).includes("redroid")
+        ? {
+            baseEnv: process.env,
+            docker: {
+              context: options.redroidSettings?.context,
+              host: options.redroidSettings?.host,
+            },
+            hostPlatform: options.hostPlatform,
+            processRunner: options.processRunner,
+          }
+        : undefined,
+      emulators: listedAndroidBackends(options.androidVirtualDevices).includes(AVD_BACKEND),
       env: process.env,
       filesystem: options.filesystem,
       homeDirectory: homedir(),
@@ -180,9 +217,11 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
 function platformPrerequisiteChecks(options: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
+  readonly emulators: boolean;
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
+  readonly redroid: RedroidPrerequisitesOptions | undefined;
 }): readonly PrerequisiteCheck[] {
   const checks: PrerequisiteCheck[] = [];
   if (options.hostPlatform === "darwin") {
@@ -190,10 +229,12 @@ function platformPrerequisiteChecks(options: {
   }
   checks.push(
     androidPrerequisites({
+      emulators: options.emulators,
       env: options.env,
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
       processRunner: options.processRunner,
+      ...(options.redroid === undefined ? {} : { redroid: options.redroid }),
     }),
   );
   return checks;
@@ -348,6 +389,13 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
     });
     return;
   }
+  if (diagnostic.kind === "host-gpu-checked") {
+    const { detail, emulatorVersion, output, usable } = diagnostic;
+    const fields = { detail, emulatorVersion, usable, ...(output === undefined ? {} : { output }) };
+    if (usable) logger.info("Android host GPU check: usable", fields);
+    else logger.warn("Android host GPU check: not usable", fields);
+    return;
+  }
   logger.warn("Android device profile source could not be read", {
     path: diagnostic.path,
     reason: diagnostic.reason,
@@ -363,14 +411,19 @@ export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDi
 async function discoverAndroidDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
-): Promise<{ readonly driver?: Driver; readonly rejection?: DriverRejection }> {
+): Promise<{
+  readonly driver?: Driver;
+  readonly rejection?: DriverRejection;
+  readonly backendRejections?: readonly BackendRejection[];
+}> {
   try {
-    const driver = await AndroidDriver.create({
+    const phones = await AndroidDriver.create({
       acceptAndroidLicenses: options.acceptAndroidLicenses ?? false,
       clock: options.clock,
       database: options.database,
       driverConfig: options.driversConfig["android"] ?? {},
       config: options.androidConfig,
+      redroid: options.redroidSettings,
       ...(options.androidDefaultImageTag === undefined
         ? {}
         : { defaultImageTag: options.androidDefaultImageTag }),
@@ -395,8 +448,18 @@ async function discoverAndroidDriver(
       ...(process.getuid === undefined ? {} : { uid: process.getuid() }),
       pid: process.pid,
     });
+    const started = await startAndroidBackends(phones, options, logger);
     logger.info("Discovered driver", { platform: "android" });
-    return { driver };
+    return {
+      backendRejections: started.rejections,
+      driver: createAndroidPlatformDriver({
+        backends: [],
+        drainedNotRunning: started.unknownDrained,
+        logger: logger.child("android"),
+        phones,
+        supervisor: started.supervisor,
+      }),
+    };
   } catch (error: unknown) {
     if (error instanceof SdkMissingError) {
       logger.warn("Skipped Android driver: SDK missing", { reason: error.message });
@@ -421,6 +484,91 @@ async function discoverAndroidDriver(
 
     throw error;
   }
+}
+
+/** why: `android.virtualDevices` as the ids it lists in routing order: `true` is `["avd"]`, `false` none. */
+export function listedAndroidBackends(
+  virtualDevices: boolean | readonly string[] = true,
+): readonly string[] {
+  if (typeof virtualDevices === "boolean") return virtualDevices ? [AVD_BACKEND] : [];
+  return virtualDevices;
+}
+
+/** why: ADR 0102 §1 and §7: each listed backend starts in list order under a supervisor, so one that cannot start (or whose engine stops) costs only itself, is tried again every 30 s, and says when it starts again (`driver.backend-started` and the sink core resumes from). */
+async function startAndroidBackends(
+  phones: AndroidDriver,
+  options: DriverDiscoveryContext,
+  logger: Logger,
+): Promise<{
+  readonly supervisor: BackendSupervisor;
+  readonly rejections: readonly BackendRejection[];
+  readonly unknownDrained: readonly string[];
+}> {
+  const factories = options.androidBackendFactories ?? androidBackendFactories;
+  const starters = listedAndroidBackends(options.androidVirtualDevices).map((id) => {
+    const factory = factories.find((candidate) => candidate.id === id);
+    if (factory === undefined) throw new Error(`No Android backend is registered as "${id}"`);
+    return {
+      id,
+      imageTags: factory.imageTags === true,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => factory.start(phones),
+    };
+  });
+  const { starters: drainedStarters, unknown: unknownDrained } = drainedStartersOf(
+    factories,
+    phones,
+    listedAndroidBackends(options.androidVirtualDevices),
+    options.recordedBackends?.get("android") ?? [],
+  );
+  const supervisor = new BackendSupervisor({
+    clock: options.clock,
+    // why: ADR 0102 §4: a drained backend whose engine comes back finishes the cleanups it waited for, and is no event: it is not a backend the operator listed.
+    onDrainedStarted: (backend) => options.backendStartSink?.start("android", backend),
+    onRejected: (payload) =>
+      options.eventBus.emit("driver.backend-rejected", payload, "driver-diagnostics"),
+    onStarted: (backend) => {
+      options.eventBus.emit(
+        "driver.backend-started",
+        { backend, platform: "android" },
+        "driver-diagnostics",
+      );
+      options.backendStartSink?.start("android", backend);
+    },
+    starters: [...starters, ...drainedStarters],
+  });
+  const rejections = await supervisor.start();
+  for (const { payload } of rejections) {
+    logger.warn("Skipped Android backend", { backend: payload.backend, reason: payload.reason });
+  }
+  return { rejections, supervisor, unknownDrained };
+}
+
+/** why: ADR 0102 §4: a backend the records name and the list no longer does is loaded for cleanup only under the supervisor, so one whose engine is down is unreadable until it answers and says nothing; an id no backend is registered under is unreadable for good. */
+function drainedStartersOf(
+  factories: readonly AndroidBackendFactory[],
+  phones: AndroidDriver,
+  listed: readonly string[],
+  recorded: readonly string[],
+): { readonly starters: readonly BackendStarter[]; readonly unknown: readonly string[] } {
+  const starters: BackendStarter[] = [];
+  const unknown: string[] = [];
+  for (const id of recorded) {
+    if (listed.includes(id)) continue;
+    const factory = factories.find((candidate) => candidate.id === id);
+    if (factory === undefined) {
+      unknown.push(id);
+      continue;
+    }
+    starters.push({
+      drained: true,
+      id,
+      imageTags: false,
+      ...(factory.saveRefusal === undefined ? {} : { saveRefusal: factory.saveRefusal }),
+      start: async () => (factory.startDrained ?? factory.start).call(factory, phones),
+    });
+  }
+  return { starters, unknown };
 }
 
 function adbServerRejection(error: AdbServerUnavailableError): DriverRejection {
@@ -472,7 +620,7 @@ async function loadDriversModule(
   modulePath: string,
   context: DriverDiscoveryContext,
   logger: Logger,
-): Promise<Omit<DriverDiscovery, "cleanupDrivers" | "rejections">> {
+): Promise<Omit<DriverDiscovery, "backendRejections" | "cleanupDrivers" | "rejections">> {
   logger.info("Substituting driver discovery via SIMLOCK_DRIVERS_MODULE", {
     module: modulePath,
   });

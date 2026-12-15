@@ -206,6 +206,15 @@ export function makingTheSeed(
   ];
 }
 
+/** why: a make after another in one driver run: the emulator's version was read by the first, and is kept while the launcher file stays the same. */
+export function makingTheSeedAgain(
+  home = defaultSeedHome,
+  emulatorVersion = "Android emulator version 36.1.9",
+  flags: readonly string[] = [],
+): ScriptedProcessExpectation[] {
+  return makingTheSeed(home, emulatorVersion, flags).slice(1);
+}
+
 export async function writeSeedFiles(
   filesystem: MemoryFilesystem,
   home: string,
@@ -578,4 +587,14 @@ export async function taggedHarness(
   ]);
   const driver = await build(filesystem, runner, { hostAbi, ids: ["one", "two"] });
   return { driver, filesystem, runner };
+}
+
+/** why: the hash a version before the record stored: FNV-1a over the parts it took, because no public surface writes an old hash. */
+export function legacyHash(parts: readonly string[]): string {
+  let hash = 0x811c9dc5;
+  for (const character of parts.join("\u0000")) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }

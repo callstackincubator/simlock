@@ -44,7 +44,7 @@ Runs the command on the machine that owns the device and streams its output back
    (resolved in step 4) as `cwd`. `stdin` (at most 8 MiB of characters, refused
    `BAD_REQUEST` by the contract before any dispatcher forwards or spawns) is written
    once, then closed. `stdinFile` instead names a file of that folder, opened first
-   (`UNKNOWN_FILE` before anything starts) and piped as `inputStream`; both together
+   (`UNKNOWN_FILE`, or `NOT_A_FILE` for a folder, before anything starts) and piped as `inputStream`; both together
    are `BAD_REQUEST`, checked by the worker's dispatcher. A read failure rejects the
    handle's `inputFailed`: the command is stopped as a timeout stops it and the
    stream ends with `STDIN_FILE_FAILED`. A gateway forwards `stdinFile` unchanged.

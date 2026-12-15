@@ -149,7 +149,7 @@ Select a lease and the pane shows it instead: the holder, a ring and countdown a
 
 Every request waiting for a device, as `simlock list --requests` shows. Above the list, **Wait p95** for the last hour.
 
-Each row: the request's place in its queue, who asked, how long it has waited, the device asked for, and its stage: `queued` while it waits its turn, `starting` while the daemon finds, creates, boots or downloads a device for it. A request leaves the list once it gets a device, fails or is cancelled.
+Each row: the request's place in its queue, who asked, how long it has waited, the device asked for, and its stage: `queued` while it waits its turn, `starting` while the daemon finds, creates, boots or downloads a device for it, `installing` while the gateway has a worker install the OS the request asked for (the row names that worker). A request leaves the list once it gets a device, fails or is cancelled.
 
 Select a request for when it was made, its place, its stage, **Cancel request**, and for a `queued` one why it isn't placed yet:
 

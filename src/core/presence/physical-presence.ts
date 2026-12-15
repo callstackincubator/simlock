@@ -21,6 +21,11 @@ export function latestPresence(driverDeviceId: string): LatestPresence | undefin
   return latest.get(driverDeviceId);
 }
 
+/** why: an enrollment has just read the phone and found it attached, so what an earlier daemon in this process, or an earlier enrollment, left under its ID no longer describes it. No read yet counts as present. */
+export function forgetPresence(driverDeviceId: string): void {
+  latest.delete(driverDeviceId);
+}
+
 function remember(answer: ReadonlyMap<string, PhysicalRead>): void {
   for (const [id, read] of answer) {
     latest.set(id, read.present ? { present: true } : { present: false, reason: read.reason });

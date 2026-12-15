@@ -1,6 +1,6 @@
 # 0091. An operator names a worker's tags, and a lease may require them
 
-- **Status:** Accepted
+- **Status:** Accepted. §2 is narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md): a tag equal to a backend id names that backend.
 - **Date:** 2026-11-25
 - **Feature:** #1832 (request #1541). The key's bounds, the messages and
   the stored column are in the feature's design tables.

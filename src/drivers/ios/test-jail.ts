@@ -2,11 +2,8 @@ import { resolve, join } from "node:path";
 
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem, type Filesystem } from "../../ports/filesystem/index.js";
-import { type ProcessResult } from "../../ports/process/index.js";
-import {
-  ScriptedProcessRunner,
-  type ScriptedProcessExpectation,
-} from "../../ports/process/testing.js";
+import { type ProcessResult, type ProcessRunner } from "../../ports/process/index.js";
+import { type ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
 import { memorySourceDatabase } from "./testing.js";
@@ -61,7 +58,7 @@ export const sandboxedConfig = { sandbox: { enabled: true, reversePorts: [8081, 
 
 /** why: starts the driver the way the daemon does, with the sandbox on unless a test says otherwise. */
 export async function startSandboxed(
-  runner: ScriptedProcessRunner,
+  runner: ProcessRunner,
   extra: Partial<IosSimctlDriverOptions> = {},
   filesystem: Filesystem = new MemoryFilesystem(),
 ): Promise<IosSimctlDriver> {

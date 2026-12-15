@@ -250,7 +250,7 @@ describe("Dispatcher: device.exec", () => {
     }
   });
 
-  it("answers UNKNOWN_LEASE for a lease that ended or a folder that vanished before the spawn, and UNKNOWN_FILE for a stdinFile deleted before the open", async () => {
+  it("answers UNKNOWN_LEASE for a lease that ended or a folder that vanished before the spawn, UNKNOWN_FILE for a stdinFile deleted before the open, and NOT_A_FILE for a stdinFile that names a folder", async () => {
     const ended = () =>
       Promise.reject(new LeaseFilesError("UNKNOWN_LEASE", "Unknown lease: x", { leaseId: "x" }));
     const cases: readonly [string, LeaseFilesOverride, boolean, string][] = [
@@ -277,6 +277,20 @@ describe("Dispatcher: device.exec", () => {
         },
         true,
         "UNKNOWN_FILE",
+      ],
+      [
+        "open of a name that holds a folder",
+        {
+          folderOf: () => Promise.resolve("/lease-folder"),
+          openFile: () =>
+            Promise.reject(
+              new LeaseFilesError("NOT_A_FILE", "fixture.tar is a folder, not a file", {
+                name: "fixture.tar",
+              }),
+            ),
+        },
+        true,
+        "NOT_A_FILE",
       ],
     ];
     for (const [title, leaseFiles, withFile, code] of cases) {

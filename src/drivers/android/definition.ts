@@ -7,7 +7,7 @@ import {
   positiveInteger,
   positiveNumber,
 } from "../../shared/validation/index.js";
-import { type DriverConfigEntry } from "../../core/config/index.js";
+import { type BackendDefinition, type DriverConfigEntry } from "../../core/config/index.js";
 
 /**
  * why: How this machine's emulators are launched (`android.emulator` in config). Operator-only: it
@@ -17,7 +17,7 @@ import { type DriverConfigEntry } from "../../core/config/index.js";
  */
 export interface AndroidEmulatorLaunchOptions {
   readonly headless: boolean;
-  /** why: an emulator GPU mode; `"auto"` leaves the emulator's own default. */
+  /** why: an emulator GPU mode; `"auto"` leaves the emulator's own default, and `"host-if-usable"` (the default) is Simlock's own and is never passed to the emulator (ADR 0120 §4). */
   readonly gpu: string;
   readonly audio: boolean;
   readonly bootAnimation: boolean;
@@ -38,6 +38,13 @@ export interface AndroidDriverConfig {
   readonly networkDevices: boolean;
 }
 
+// why: the emulator backend's light half (ADR 0102 §1): the one backend that takes an image tag.
+export const avdBackendDefinition: BackendDefinition = {
+  id: "avd",
+  imageTags: true,
+  platform: "android",
+};
+
 export const DEFAULT_ADB_SERVER_PORT = 5038;
 
 export function defaultAndroidDeviceRoot(simlockHome: string): string {
@@ -52,7 +59,7 @@ export const androidDriverConfig: DriverConfigEntry<AndroidDriverConfig> = {
   }),
   defaults: {
     bootTimeoutMs: 300_000,
-    emulator: { headless: false, gpu: "auto", audio: true, bootAnimation: true },
+    emulator: { headless: false, gpu: "host-if-usable", audio: true, bootAnimation: true },
     networkDevices: false,
   },
   validators: {

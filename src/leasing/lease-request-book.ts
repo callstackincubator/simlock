@@ -76,7 +76,7 @@ export interface WaitingRequest {
   readonly requesterId: string;
   readonly spec: Omit<DeviceRequest, "physical"> & { readonly physical?: true };
   readonly createdAt: number;
-  readonly stage: "queued" | "starting";
+  readonly stage: "queued" | "starting" | "installing";
   readonly queuePosition?: number;
   readonly reason?: WaitingReason;
 }

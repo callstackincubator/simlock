@@ -1,4 +1,5 @@
 import {
+  AVD_BACKEND,
   DriverCrashError,
   type DriverCatalogEntry,
   type DriverCatalogImage,
@@ -115,6 +116,7 @@ export class Catalog {
       );
       this.#resolvedProfiles.set(profile.name.toLocaleLowerCase(), profile);
       return {
+        backend: AVD_BACKEND,
         imageTag: request.imageTag,
         model: profile.name,
         osVersion: apiLevel,
@@ -130,7 +132,13 @@ export class Catalog {
     }
 
     this.#resolvedProfiles.set(profile.name.toLocaleLowerCase(), profile);
-    return { model: profile.name, osVersion: apiLevel, physical: false, platform: "android" };
+    return {
+      backend: AVD_BACKEND,
+      model: profile.name,
+      osVersion: apiLevel,
+      physical: false,
+      platform: "android",
+    };
   }
 
   async listCatalog(): Promise<DriverCatalogEntry> {

@@ -3,7 +3,8 @@
 // user, the one way an agent assigns an issue (delivery rule 2; the tool guard refuses `gh
 // issue edit --add-assignee`). It refuses, exit 1 with one `claim: #<n> ...` line saying why, an
 // issue that is closed, has an assignee, or carries no label an agent may act on (delivery rule
-// 1): `bug:new` with `--triage` and only then, `bug:ready`, `task:ready`, `refactor:ready`. A `task:ready` task
+// 1): `bug:new` with `--triage` and only then, `bug:ready`, `task:ready`, `refactor:ready`, and a
+// `request:new` that also carries `fast-track` (a small change, delivery rule 19). A `task:ready` task
 // also needs every issue its `## Depends on` names closed, or a sub-issue of the same feature
 // whose PR (from `<kind>/<m>`) is open and not a draft. Then it assigns the user, and prints
 // `claim: #<n> assigned to <login>`; when someone else got the issue at the same moment it
@@ -43,13 +44,16 @@ const assignees = issue.assignees.map((a) => a.login);
 if (issue.state !== "open") refuse("is closed");
 if (assignees.length > 0) refuse(`is assigned to ${assignees.join(", ")}; it is theirs`);
 const work = triage ? ["bug:new"] : ["bug:ready", "task:ready", "refactor:ready"];
-const label = labels.find((l) => work.includes(l));
+// why: a request is work only once the fast track, or the maintainer by hand, marked it a small
+// change an unattended run may build (delivery rule 19).
+const small = !triage && labels.includes("request:new") && labels.includes("fast-track");
+const label = labels.find((l) => work.includes(l)) ?? (small ? "request:new" : undefined);
 if (label === undefined) {
   refuse(
     `carries ${labels.filter((l) => /^\w+:/.test(l)).join(", ") || "no state label"}; ` +
       (triage
         ? "triage takes a bug:new issue"
-        : "an agent acts on bug:ready, task:ready and refactor:ready (with --triage, bug:new)"),
+        : "an agent acts on bug:ready, task:ready, refactor:ready and a request:new labelled fast-track (with --triage, bug:new)"),
   );
 }
 if (label === "task:ready") {

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -244,10 +245,12 @@ describe("NodeProcessSupervisor, a Windows tree kill through the real process ru
       // why: only the tree-kill run is the real runner's; the two command-line reads answer from a script, the wrapper's before the kill and the pid's after it.
       const real = new NodeProcessRunner();
       const reads = ["conhost.exe --headless adb", now];
+      const readBounds: number[] = [];
       const processRunner: ProcessRunner = {
         run: (command, args, options) =>
           args.includes("-Command")
-            ? Promise.resolve({ code: 0, stderr: "", stdout: `${reads.shift() ?? ""}\r\n` })
+            ? (readBounds.push(options.timeoutMs),
+              Promise.resolve({ code: 0, stderr: "", stdout: `${reads.shift() ?? ""}\r\n` }))
             : real.run(command, args, options),
         spawn: (command, args, options) => real.spawn(command, args, options),
         spawnStreaming: (command, args, options) => real.spawnStreaming(command, args, options),
@@ -258,12 +261,17 @@ describe("NodeProcessSupervisor, a Windows tree kill through the real process ru
       });
 
       expect(vi.mocked(spawn).mock.lastCall?.[0]).toBe("powershell.exe");
+      // why: the wrapper's read, started with the kill, may not answer after 5 s, the bound it had before the Windows read became 15 s, so a pid reused later is not matched by it.
+      expect(readBounds).toEqual([5_000]);
       await vi.advanceTimersByTimeAsync(9_999);
       expect(sent).toEqual([]);
       await vi.advanceTimersByTimeAsync(1);
       expect(sent).toEqual(
         signalled ? ["PowerShell ended", `${signal} to ${String(wrapper)}`] : ["PowerShell ended"],
       );
+      expect(readBounds, "the pid's later read keeps the 15 s PowerShell bound").toEqual([
+        5_000, 15_000,
+      ]);
       // why: past the runner's own SIGKILL grace, nothing is sent twice.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(sent).toHaveLength(signalled ? 2 : 1);
@@ -293,6 +301,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
   it.each([
     {
       args: posixRead,
+      boundMs: 5000,
       command: "ps",
       line: "/opt/node/bin/node /opt/ad/daemon.js --simlock-home=/home/a b/.simlock",
       platform: "linux",
@@ -300,6 +309,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: posixRead,
+      boundMs: 5000,
       command: "ps",
       line: "/sdk/platform-tools/adb -P 5038 nodaemon server",
       platform: "darwin",
@@ -307,6 +317,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\Program Files\nodejs\node.exe C:\ad\daemon.js --simlock-home=C:\Users\John Smith\.simlock`,
       platform: "win32",
@@ -316,6 +327,7 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\Sdk/platform-tools/adb.exe -P 5038 nodaemon server`,
       platform: "win32",
@@ -323,19 +335,20 @@ describe("NodeProcessSupervisor.commandLine", () => {
     },
     {
       args: windowsRead,
+      boundMs: 15000,
       command: "powershell.exe",
       line: String.raw`C:\x.exe a"b c\ d\e  f`,
       platform: "win32",
       stdout: String.raw`C:\x.exe "a\"b" "c\\" d\e "" f` + "\r\n",
     },
   ] as const)(
-    "reads a $platform pid's arguments through $command, bounded at 5 s, and answers them unquoted, joined by single spaces: $line",
-    async ({ args, command, line, platform, stdout }) => {
+    "reads a $platform pid's arguments through $command, bounded at $boundMs ms, and answers them unquoted, joined by single spaces: $line",
+    async ({ args, boundMs, command, line, platform, stdout }) => {
       const runner = answering(command, args, { stdout });
       const supervisor = new NodeProcessSupervisor({ platform, processRunner: runner });
 
       await expect(supervisor.commandLine(4242)).resolves.toBe(line);
-      expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([5_000]);
+      expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([boundMs]);
     },
   );
 
@@ -392,6 +405,87 @@ describe("NodeProcessSupervisor.commandLine", () => {
       expect(runner.calls).toEqual([]);
     },
   );
+});
+
+/**
+ * why: the bound is the real runner's timer, which `ScriptedProcessRunner` never runs, so this is
+ * the supervisor over the real runner; only the child is a fake, a PowerShell that answers when
+ * the test says, on a fake clock. The Windows unit job's real reads took 3.1 s to 4.1 s when they
+ * passed and were ended at 5 s when they did not (#2342).
+ */
+describe("NodeProcessSupervisor.commandLine on win32, through the real process runner", () => {
+  const line = String.raw`"C:\Program Files\nodejs\node.exe" C:\ad\daemon.js` + "\r\n";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function fakePowerShell(): { readonly answer: () => void; readonly ended: () => boolean } {
+    let killed = false;
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      kill: (): true => end(),
+      pid: 778,
+      signalCode: null as NodeJS.Signals | null,
+      stderr: new PassThrough(),
+      stdin: null,
+      stdout: new PassThrough(),
+    });
+    const exit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      child.stdout.end();
+      child.stderr.end();
+      child.exitCode = code;
+      child.signalCode = signal;
+      child.emit("exit", code, signal);
+      child.emit("close", code, signal);
+    };
+    const end = (): true => {
+      killed = true;
+      exit(null, "SIGTERM");
+      return true;
+    };
+    vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
+    // why: the runner ends a child by its process group off Windows and by its handle on it.
+    vi.spyOn(process, "kill").mockImplementation((pid) => (pid === -778 ? end() : true));
+    return {
+      answer: () => {
+        child.stdout.write(line);
+        exit(0, null);
+      },
+      ended: () => killed,
+    };
+  }
+
+  it("waits 15 s for PowerShell: an answer at 14,999 ms gives the line, and a PowerShell still silent at 15 s is ended then and gives undefined", async () => {
+    const supervisor = new NodeProcessSupervisor({
+      platform: "win32",
+      processRunner: new NodeProcessRunner(),
+    });
+
+    const late = fakePowerShell();
+    const answered = supervisor.commandLine(4242);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(late.ended(), "a PowerShell slower than 5 s is not ended before it answers").toBe(false);
+    late.answer();
+    await expect(answered).resolves.toBe(
+      String.raw`C:\Program Files\nodejs\node.exe C:\ad\daemon.js`,
+    );
+
+    const silent = fakePowerShell();
+    let settled = false;
+    const unanswered = supervisor.commandLine(4242).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect({ ended: silent.ended(), settled }).toEqual({ ended: false, settled: false });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(silent.ended()).toBe(true);
+    await expect(unanswered).resolves.toBeUndefined();
+  });
 });
 
 describe.runIf(process.platform === "win32")("NodeProcessSupervisor on a Windows host", () => {
