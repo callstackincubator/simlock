@@ -115,6 +115,12 @@ False, and what fails is a bound or an expectation of the spec: no fix
 reaches it; that is a `spec needs`, with the row, the expected value and
 what was measured.
 
+A measurement that takes more than four minutes runs as one script that
+writes its result to a file, started in the background where the harness
+allows it (`run_in_background`), so the turn ends and you are woken to
+read the file. Never sit in a loop of short waits: each wake after five
+idle minutes sends the whole conversation again, uncached.
+
 A number from a spike, a prototype or steps run by hand sets no bound: a
 spec row then states the direction only, and the test that proves it
 records the figures (`.claude/skills/spec-session/design.md`).

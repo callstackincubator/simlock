@@ -1292,4 +1292,89 @@ describe("tool-guard.mjs", () => {
       expect(bash("command gh issue comment 9 --body Done.", null)).toEqual(OK);
     },
   );
+
+  describe("a read of more than 400 lines of one code file", () => {
+    const repo = checkout("main");
+    const lines = (count: number) => "const a = 1;\n".repeat(count);
+    for (const dir of ["src", "docs", ".agents/scripts"])
+      mkdirSync(join(repo, dir), { recursive: true });
+    const files: Record<string, number> = {
+      "src/big.ts": 401,
+      "src/edge.ts": 400,
+      "src/small.ts": 100,
+      "src/big.json": 401,
+      "docs/big.md": 401,
+      "top.ts": 401,
+      ".agents/scripts/big.mjs": 401,
+    };
+    for (const [name, count] of Object.entries(files))
+      writeFileSync(join(repo, name), lines(count));
+    execFileSync("git", ["-C", repo, "add", "."]);
+    writeFileSync(join(repo, "src/untracked.ts"), lines(401));
+    const outside = slashed(mkdtempSync(join(tmpdir(), "tool-guard-plain-")));
+    writeFileSync(join(outside, "big.ts"), lines(401));
+    const read = (command: string, agentId: string | null = null, agentType = "spec-explorer") =>
+      bash(command, agentId, agentType, { cwd: repo });
+
+    it.each([
+      ["cat src/big.ts", "src/big.ts"],
+      ["cat -n src/big.ts 2>/dev/null", "src/big.ts"],
+      ["cat src/small.ts src/big.ts", "src/big.ts"],
+      ["git status; cat src/big.ts && echo done", "src/big.ts"],
+      ["cd src && cat big.ts", "big.ts"],
+      [`cat ${repo}/src/big.ts`, `${repo}/src/big.ts`],
+      ["sed -n '1,500p' src/big.ts", "src/big.ts"],
+      ["sed -n '1,$p' src/big.ts", "src/big.ts"],
+      ["sed -n 1,401p src/big.ts", "src/big.ts"],
+      ["head -n 500 src/big.ts", "src/big.ts"],
+      ["head -401 src/big.ts", "src/big.ts"],
+      ["cat .agents/scripts/big.mjs", ".agents/scripts/big.mjs"],
+    ])("is refused with the outline command: %s", (command, name) => {
+      for (const result of [
+        read(command),
+        read(command, "a1"),
+        read(command, "a1", "spec-checker"),
+      ]) {
+        expect(result.status).toBe(2);
+        expect(result.stderr).toBe(
+          `Refused: this prints more than 400 lines of \`${name}\` (401 lines) into your context ` +
+            `in one go. Outline it first: \`pnpm exec ast-grep outline ${name}\`. Then read the ` +
+            `range you need, at most 400 lines at a time: \`sed -n '<from>,<to>p' ${name}\`.\n`,
+        );
+      }
+    });
+
+    it.each([
+      "sed -n '1,400p' src/big.ts",
+      "sed -n '2,401p' src/big.ts",
+      "head -n 400 src/big.ts",
+      "head src/big.ts",
+      "cat src/big.ts | head -50",
+      "cat src/big.ts | grep -n const",
+      "cat src/big.ts > /tmp/copy.ts",
+      "wc -l $(cat src/big.ts)",
+      "cat <<'EOF' > notes.txt\ncat src/big.ts\nEOF",
+      "echo 'cat src/big.ts'",
+      "cat src/edge.ts",
+      "cat src/small.ts",
+      "cat docs/big.md",
+      "cat src/big.json",
+      "cat top.ts",
+      "cat src/untracked.ts",
+      "cat src/missing.ts",
+      `cat ${outside}/big.ts`,
+    ])("leaves a read that is cut, short or of another kind of file alone: %s", (command) => {
+      expect(read(command)).toEqual(OK);
+      expect(read(command, "a1")).toEqual(OK);
+    });
+
+    it.each(["implementer", "reviewer", "code-reviewer", "bug-triager"])(
+      "leaves a whole-file read by the %s alone",
+      (agentType) => {
+        expect(read("cat src/big.ts", "a1").status).toBe(2);
+
+        expect(read("cat src/big.ts", "a1", agentType)).toEqual(OK);
+      },
+    );
+  });
 });

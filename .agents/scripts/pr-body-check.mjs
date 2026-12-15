@@ -67,7 +67,7 @@ import { option, repository } from "./cli-args.mjs";
 import { localPaths, withoutLocalPaths } from "./local-paths.mjs";
 
 const BUDGET = 200;
-const AUTOMATIC_EXTENSIONS = 4;
+const AUTOMATIC_EXTENSIONS = 3;
 const STATUS_PATHS_FAIL_FROM = "2026-12-16T00:00:00Z";
 const HERE = dirname(fileURLToPath(import.meta.url));
 // why: the check catches a line the PR never walked, not paraphrase; half the words is enough.
@@ -271,7 +271,7 @@ function checkLedger(text) {
   const extension = Number(/^extension: (\d+)\s*$/m.exec(text)?.[1] ?? 0);
   if (extension > AUTOMATIC_EXTENSIONS) {
     warnings.push(
-      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic, a maintainer or claims-only findings allow the rest (REVIEW.md, the cap)`,
+      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic and only after a Risk line said high, a restart by the maintainer allows the rest (REVIEW.md, the cap)`,
     );
   }
 }
@@ -292,7 +292,7 @@ function ledgerRounds(text) {
   const rounds = [];
   for (const l of text.split("\n").filter((l) => l.startsWith("Round "))) {
     const round =
-      /^Round (?:(1|2): ([0-9a-f]{40})|(fix-check): ([0-9a-f]{40})(?: (ci|merge|review|hardware))?)\s*$/.exec(
+      /^Round (?:(1|2): ([0-9a-f]{40})|(fix-check): ([0-9a-f]{40})(?: (ci|merge|review|hardware|close-out|external))?)\s*$/.exec(
         l,
       );
     if (round === null) {

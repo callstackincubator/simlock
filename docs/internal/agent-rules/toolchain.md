@@ -53,6 +53,11 @@ ast-grep`. Claude Code also loads ast-grep's two skills, from the plugin
 | A file's structure, before reading it     | `pnpm exec ast-grep outline <file>`                            |
 | How ast-grep read a pattern               | add `--debug-query=pattern`, or `=ast` for the code's tree     |
 
+The tool guard refuses the main session, a `spec-checker` and a
+`spec-explorer` a read of more than 400 lines of one code file in one go,
+and its refusal names the outline command (the header of
+`.agents/scripts/tool-guard.mjs`, "whole file").
+
 A zero result proves nothing until the same pattern or rule matches a
 sample file that holds the shape, and a count is trusted only after a
 broader search (the bare call, or grep) shows what it left out. Traps,

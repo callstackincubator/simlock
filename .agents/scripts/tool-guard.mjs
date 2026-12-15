@@ -48,6 +48,16 @@
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
 //              for anything but `status` (delivery rule 16).
+//   whole file the main session, a `spec-checker` or a `spec-explorer` prints more than 400
+//              lines of one code file in one go: `cat <file>`, `sed -n '<a>,<b>p' <file>` or
+//              `head -n <N> <file>` (file-reads.mjs says what counts as a read; a pipe that cuts
+//              the output does not). Only a file git tracks under `src/`, `ui/`, `e2e/`,
+//              `scripts/` or `.agents/scripts/` that ends in `.ts`, `.tsx`, `.mjs`, `.js`, `.sh`,
+//              `.swift` or `.kt`: never a doc, a skill, a rule file or JSON. The refusal names
+//              the outline command (toolchain.md, "Code search"). The agents that explore are
+//              covered, where whole-file reads carried most tokens; an implementer rewrites the
+//              file it reads and a review lens judges a changed file whole, so for them a
+//              refusal costs a turn and the file is read anyway.
 //
 //   repair     not a refusal: the guard makes the one known fix, returns the call as
 //              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
@@ -73,6 +83,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
@@ -136,6 +147,10 @@ const SLOW_LANE_SCRIPTS = new Set([
   "test:e2e:physical",
   "test:e2e:physical-manual",
 ]);
+const READ_LINES = 400;
+const RANGE_READERS = new Set(["spec-checker", "spec-explorer"]);
+const CODE_FILE = /\.(?:ts|tsx|mjs|js|sh|swift|kt)$/;
+const CODE_DIRS = /^(?:src|ui|e2e|scripts|\.agents\/scripts)\//;
 const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
 const PUSH_VALUE_FLAGS = new Set(["--repo", "--receive-pack", "--exec", "-o", "--push-option"]);
 // why: the projects `pnpm typecheck` compiles (package.json); any other is not its to check.
@@ -472,12 +487,44 @@ function commandRules(raw) {
   const commands = parseShell(raw);
   shimRules(raw, commands);
   if (REVIEWERS.has(input.agent_type ?? "")) checkoutRules(commands);
+  if (!subAgent || RANGE_READERS.has(input.agent_type ?? "")) wholeFileRules(raw);
   const state = { dir: cwd };
   for (const cmd of commands) {
     const { words, dynamic } = commandWords(cmd);
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
       commandStep(state, words, dynamic);
   }
+}
+
+function wholeFileRules(raw) {
+  for (const { name, file, from, to } of fileReads(raw, cwd)) {
+    if (to - from < READ_LINES || !CODE_FILE.test(file)) continue;
+    const lines = lineCount(file);
+    if (Math.min(to, lines) - from < READ_LINES || !isTrackedCode(file)) continue;
+    refuse(
+      `Refused: this prints more than ${READ_LINES} lines of \`${name}\` (${lines} lines) into ` +
+        `your context in one go. Outline it first: \`pnpm exec ast-grep outline ${name}\`. Then ` +
+        `read the range you need, at most ${READ_LINES} lines at a time: ` +
+        `\`sed -n '<from>,<to>p' ${name}\`.`,
+    );
+  }
+}
+
+function lineCount(file) {
+  const text = readOrNull(file) ?? "";
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+// why: git names a tracked file from its checkout's top folder, and nothing for any other file.
+function isTrackedCode(file) {
+  const tracked = gitOutput(path.dirname(file), [
+    "ls-files",
+    "--full-name",
+    "--error-unmatch",
+    "--",
+    path.basename(file),
+  ]);
+  return CODE_DIRS.test(tracked);
 }
 
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
@@ -1196,16 +1243,6 @@ function hasTypecheck(dir) {
 
 // why: `code` without moving anything: a heredoc body and a quoted string keep their length, so
 // a match's index is its index in the command.
-function blanked(command) {
-  const fill = (text) => text.replace(/[^\n]/g, "_");
-  return command
-    .replace(
-      /(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?\n\s*\3)(?=\n|$)/g,
-      (_all, head, _quote, _word, body) => head + fill(body),
-    )
-    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, fill);
-}
-
 function code(command) {
   // why: a heredoc body is data (a script fed to python or cat), not commands the shell runs.
   // why: so is a quoted string (a commit message, a PR title, a sed script).

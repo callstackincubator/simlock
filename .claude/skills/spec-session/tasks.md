@@ -14,6 +14,8 @@ One body per task, in dependency order, started from the task skeleton
 - Facts: only what no row of the parent holds. A command, flag, output
   shape or fixture a Tests line uses is run on `main`, or checked to
   exist, and cited.
+- Modules touched: every file the PR will change, as a backticked path;
+  the overlap check in Check step 1 reads them.
 - Depends on: add a task, of this feature or another, that changes the
   same function or lines, or trips the same project check in
   `toolchain.md`, with `because: <symbol or file>`. Tasks that only add
@@ -43,10 +45,16 @@ post it with a `Spec updated: ...` comment.
 
 ## Check
 
-1. `node .agents/scripts/spec-lint.mjs <n>` on each task and
+1. `node .agents/scripts/spec-lint.mjs <n>` and
+   `node .agents/scripts/task-overlap.mjs <n>` on each task, and
    `node .agents/scripts/spec-lint.mjs <feature> --feature`. Fix every `B`
-   line.
-2. One `spec-checker` with `#<feature> tasks`. Fix each blocking finding
+   line. An overlap line names a file another open task, of any feature,
+   also changes: put one task under the other's Depends on with
+   `because: <file>`, or, when the two only add to the file in different
+   places, leave the line and name it in the post of Set ready.
+2. Three tasks or more, or an overlap line left standing: one
+   `spec-checker` with `#<feature> tasks`. Fewer, with a clean lint: no
+   checker, the lint is the check. Fix each blocking finding
    in the body it names; a design detail goes into the parent's row. Send
    the diff back as `recheck`, once more after a second fix.
 3. A finding marked `Decision: yes`, or one still open after two fixes,
@@ -54,8 +62,8 @@ post it with a `Spec updated: ...` comment.
 
 ## Set ready
 
-When the lint is clean and the check says `Verdict: ready` or the
-maintainer accepted what is left (never start `deliver`):
+When the lint is clean and the check, when one ran, says `Verdict: ready`
+or the maintainer accepted what is left (never start `deliver`):
 
 ```bash
 gh issue edit <task> --add-label task:ready --remove-label task:draft

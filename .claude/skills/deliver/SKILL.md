@@ -62,7 +62,8 @@ changes, and at the end. Tool missing or declined: carry on without it.
 dependency order (step 3), not a count of merged tasks.
 
 Every time a stage starts or ends, print one status line and nothing else
-around it:
+around it, in the same turn as the tool call it belongs to, never in a turn
+of its own:
 
 ```
 HH:MM #<task> (X/Z) <stage> → <started | outcome in a few words>
@@ -79,6 +80,11 @@ Asked how it is going: answer from the PR's `### Status` and the status
 lines so far; for a running slow lane, from the lane script's `status`
 (`toolchain.md`). To look inside a running agent, ask it with
 SendMessage.
+
+**One issue, one session.** A run delivers one issue or one feature.
+Asked for several unrelated issues, deliver the first and name the others
+for sessions of their own: a second delivery here pays for the first one's
+whole conversation at every turn.
 
 **Never stop to ask.** Post PR bodies and comments directly, merge every
 PR the gate accepts. Never ask with a dialog: it stops every task in
@@ -136,8 +142,13 @@ about 15 s for each one. Its notification needs no action, whatever it
 prints or exits with.
 
 ```bash
-gh issue view <N> --json number,title,labels,assignees,body
+gh issue view <N> --json number,title,labels,assignees
 ```
+
+Never read the issue's body here: the stage agents and `deliver-step.mjs`
+read it themselves, and every line you read is sent again with each later
+turn. Read an issue or a PR once in a run, and never to see a state
+`deliver-step.mjs` already printed.
 
 - `task:ready` whose Depends on allow (delivery rule 1), `bug:ready`,
   `refactor:ready`: one issue; go to step 2. Several bugs the maintainer
@@ -188,7 +199,7 @@ when they need no slow-lane test, pass `--hardware none` once.
      pre-existing and unrelated.
    - Keep every Notes and Rejected line of the reports, for item 2.
 2. **Finish the PR body**, when it prints `finish:`. Walk every Done when
-   line: a ticked checklist line that keeps the issue's words and adds `—
+   line, read now from the PR body's checklist: a ticked checklist line that keeps the issue's words and adds `—
    <how it was checked>`; for the last open sub-issue of a feature, the
    parent's Completion conditions too (rule 9). A line nothing proves gets
    `--fix`. Keep `## Assumptions` as it is. Add to its `review-ledger.mjs`

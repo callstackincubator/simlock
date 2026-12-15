@@ -250,7 +250,9 @@ ADRs to _Accepted_ (delivery rule 10) is yours too, unless delivery did it.
 with the one action it needs: triage reports to read, blockers, PRs to
 review or merge, issues with no state label, work that starts in a
 session (a request to sort, a spec to finish), work an agent may start
-(`deliver`, or `make-change` on a request labelled `fast-track`),
+(`deliver`, or `make-change` on a request labelled `fast-track`; label
+one `queued` and the next Inbox run starts it on a free machine), claimed
+work whose run died (`stalled`: `go #<n>` restarts it),
 and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 
@@ -261,6 +263,10 @@ with numbers to start them. **Start ready work** runs `deliver` on each new
 while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
 `deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
 oldest untriaged `bug:new`, one bug at a time.
+
+No session coordinates the others: a standing one pays for its whole
+conversation at every turn. The `desk` skill answers from the inbox for
+one conversation, starts work as threads of its own and keeps nothing.
 
 ## Watching the pipeline
 

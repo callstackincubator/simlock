@@ -10,8 +10,9 @@
 //   --decision <text>  the choice taken on the `decide:` it printed for this report; the next
 //                      prompt carries it as a `decision:` line. Repeat it per choice.
 //   --restart          the maintainer resolved the park it printed: the budgets that ended it
-//                      (fix runs in a row, fix-checks, the gate's red runs and fix, lane
-//                      failures, incomplete reviews, builds with no cycle) start again; an
+//                      (fix runs in a row, the gate's red runs and fix, lane failures,
+//                      incomplete reviews, builds with no cycle) start again, and the review
+//                      gets one more check, never a new cap; an
 //                      incomplete review runs again, and a delivery with no PR builds again.
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
@@ -44,9 +45,11 @@
 // The path it walks (delivery rules 14 to 16, REVIEW.md "Synthesis and convergence"): build,
 // again while its report lists `remaining` and built a cycle since the last; audit; review round
 // 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
-// 2, one fix-check and, when no `Spec needs` is open, one more. Past that cap it goes on for three
-// more fix-checks while no finding but a claims one stays open from one check to the next, and for
-// two more again while every open finding is a claims one; the slow lane when the
+// 2 and fix-checks, two checks after round 1 in all (round 2 is one of them; four when a review's
+// `Risk:` said `high`; one once a `Spec needs` is open). Findings still open at that cap get one
+// last fix run and a close-out: a fix-check with `close-out: true`, which the coordinator makes
+// alone, with no lens, and which the cap does not count. A finding open at two checks in a row at
+// the cap, or anything open after the close-out, parks; the slow lane when the
 // audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
 // `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
 // the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
@@ -55,7 +58,8 @@
 // failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
 // the next fix run, or get one of their own. A check that reports `Assessment: incomplete` runs
 // once more: for what it left out (`missing:`) when a lens ran and the head has not moved, else
-// whole. An implementer report that says it is incomplete, a spec need, or a build that built no
+// whole. A gate that refuses for external findings nobody answered (merge-pr.sh) gets one
+// fix-check with `external: true`, whose findings get a fix run and the close-out. An implementer report that says it is incomplete, a spec need, or a build that built no
 // cycle since its last run is a `decide:`; one that counts none built one when it lists fewer lines. It parks on the second such build in a row, a check
 // incomplete twice, findings open past the cap, a lane that cannot run or gave up, and at
 // the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
@@ -102,6 +106,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
+import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
 import { parsed } from "./transcripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -110,9 +115,6 @@ const USAGE =
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-const CAP = 2;
-const PAST_CAP = 3;
-const PAST_CAP_CLAIMS = 2;
 const REVIEW_KEYS = [
   "Assessment",
   "Risk",
@@ -243,6 +245,7 @@ const REPORTS = [
         ledger: s.Ledger,
         specNeeds: s["Spec needs"],
         rerun: /^(round 2|fix-check)/.exec(s.Rerun[0] ?? "")?.[1] ?? "none",
+        highRisk: /^(?:Risk:\s*)?high\b/i.test(s.Risk[0] ?? ""),
         findings: s["Findings file"][0] ?? null,
       };
     },
@@ -349,6 +352,9 @@ const EMPTY = {
   ids: [],
   again: [],
   capFrom: 0,
+  oneMore: false,
+  lifted: 0,
+  highRisk: false,
   specNeeds: [],
   findings: null,
   next: null,
@@ -460,7 +466,6 @@ function leftBy(state, r, lenses) {
 const FINDING = /(?:^|[.;]\s+)\(?(R\d+)(?::?\s+\(?(spec|code|claims)\b|:)/g;
 const found = (line) => [...line.matchAll(FINDING)].map(([, id, role]) => ({ id, role }));
 const keptLines = (lines, before) => (lines.length > 0 ? lines : before);
-const isClaims = (line) => found(line).length > 0 && found(line).every((f) => f.role === "claims");
 // why: a claims finding open again never parks, so only the others are compared.
 const idsOf = (lines) => [
   ...new Set(lines.flatMap((l) => found(l).flatMap((f) => (f.role === "claims" ? [] : [f.id])))),
@@ -508,6 +513,8 @@ const ABSORB = {
       commit: r.commit,
       checkedBase: state.reviewBase ?? shas.base,
       rerun: r.rerun,
+      // why: one check that saw ownership, destruction or a trust boundary keeps the PR high risk.
+      highRisk: state.highRisk || r.highRisk === true,
       fixes: r.fixes,
       ledger: r.ledger,
       ids: idsOf(r.fixes),
@@ -616,7 +623,12 @@ function implementer(state, env, mode, extra, summary) {
 }
 
 function fixRun(state, env, fixes, next) {
-  const after = next.round === "1" ? "review round 1" : roundName(next.round);
+  const after =
+    next.trigger === CLOSE_OUT
+      ? "the close-out"
+      : next.round === "1"
+        ? "review round 1"
+        : roundName(next.round);
   const answer = implementer(
     state,
     env,
@@ -654,6 +666,7 @@ function reviewer(state, env, round, trigger) {
       `round: ${round}`,
       ...shaLines(env.shas),
       ...(later ? optional("previous", state.commit) : []),
+      ...kindOf(state, round, trigger),
       ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
       ...missing(state, env),
       ...(carries ? optional("findings", env.findingsAt(state.findings)) : []),
@@ -734,34 +747,11 @@ function afterReviewPass(state, env) {
   return verifier(state);
 }
 
-const fixChecks = (state) => state.rounds.filter((r) => r.startsWith("fix-check:review:")).length;
-
-// why: the cap (REVIEW.md, "Synthesis and convergence"): null when another check is allowed, else
-// the park's reason. Of 11 deliveries parked at the cap of two, 9 had only findings no check had
-// seen before and passed within three more; a finding whose fix did not hold is a design problem.
-function pastCap(state) {
-  const owed = fixChecks(state) - state.capFrom + 1;
-  const open = `${state.fixes.length + state.specNeeds.length} blocking findings open after the last check`;
-  if (owed <= 1) return null;
-  if (state.specNeeds.length > 0) return open;
-  if (owed <= CAP) return null;
-  const claims = state.fixes.every(isClaims);
-  if (owed > CAP + PAST_CAP + (claims ? PAST_CAP_CLAIMS : 0)) return open;
-  if (state.again.length === 0) return null;
-  return `${state.again.join(", ")} still open after its fix, past the cap`;
-}
-
-function checkAfterFixes(state) {
-  if (state.round === "1") return state.rerun === "round 2" ? "2" : "fix-check";
-  if (state.round === "2") return "fix-check";
-  return pastCap(state) === null ? "fix-check" : null;
-}
-
 // why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
 function checkOwed(state, trigger = "review") {
   if (state.next !== null) return state.next;
   if (state.commit === null) return { round: "1", trigger };
-  return { round: checkAfterFixes(state) ?? "fix-check", trigger };
+  return { round: checkAfterFixes(state).round ?? "fix-check", trigger };
 }
 
 function afterIncompleteReview(state, env) {
@@ -860,10 +850,10 @@ const PLAN = {
       return decide(state.specNeeds.join("; "));
     const open = [...state.fixes, ...decided(state, state.specNeeds)];
     if (open.length === 0) return afterReviewPass(state, env);
-    const round = checkAfterFixes(state);
-    if (round === null) return park(pastCap(state));
+    const next = checkAfterFixes(state);
+    if (next.park !== undefined) return park(next.park);
     const fixes = [...open, ...ciFixes(state, env).lines];
-    return fixRun(state, env, fixes, { round, trigger: "review" });
+    return fixRun(state, env, fixes, next);
   },
   hardware(state, env) {
     const hw = state.hw;
@@ -883,6 +873,11 @@ const PLAN = {
       return { type: "done", text: state.gate.merged, summary: "nothing" };
     const refusal = state.gate.refusal ?? "the gate printed no result";
     if (/CI not green/.test(refusal)) return afterRedGate(state, env, refusal);
+    if (/nobody answered/.test(refusal) && (state.gate.external ?? 0) === 0) {
+      const answer = reviewer(state, env, "fix-check", EXTERNAL);
+      const gate = { ...state.gate, external: 1 };
+      return { ...answer, state: { ...answer.state, gate }, summary: "the external findings" };
+    }
     if (/not mergeable/.test(refusal) && state.gate.fixes === 0)
       return gateFix(state, env, [`stack: merge origin/${env.shas.baseRef}`], "merge");
     return park(refusal);
@@ -930,8 +925,9 @@ function afterRedGate(state, env, refusal) {
 }
 
 // why: a park the maintainer resolved starts the budgets that ended it again: the fix runs in a
-// row, the fix-checks past the cap, the gate's red runs and fix, the lane's failures, the
-// incomplete reviews, the builds with no cycle.
+// row, the gate's red runs and fix, the lane's failures, the incomplete reviews, the builds with
+// no cycle. The review gets one more check, not a new cap: twelve checks on one PR came from a
+// cap each restart started again.
 function restarted(state) {
   return {
     ...state,
@@ -939,8 +935,10 @@ function restarted(state) {
     progress: true,
     stuck: 0,
     incomplete: {},
-    capFrom: fixChecks(state),
-    gate: { ...state.gate, red: 0, fixes: 0 },
+    capFrom: laterChecks(state),
+    oneMore: true,
+    lifted: state.rounds.length,
+    gate: { ...state.gate, red: 0, fixes: 0, external: 0 },
     lane: { ...state.lane, fails: 0 },
   };
 }
