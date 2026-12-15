@@ -68,28 +68,31 @@ const SECTIONS = new Set(["decide", "prs", "sort", "stalled"]);
 
 const words = (text) => text.split(/\s+/).filter(Boolean).length;
 
+// why: a field or an option may wrap; `into` is where a line that starts nothing new belongs.
+function take(ask, line, into) {
+  const field = /^\*\*([^*]+):\*\*\s*(.*)$/.exec(line);
+  if (field !== null && FIELDS.includes(field[1])) {
+    if (field[1] in ask.fields) ask.repeated.push(field[1]);
+    ask.fields[field[1]] = field[2];
+    return (text) => (ask.fields[field[1]] += ` ${text}`);
+  }
+  const option = /^- \*\*([A-Z])\*\* — (.*)$/.exec(line);
+  if (option !== null) {
+    const entry = { letter: option[1], text: option[2] };
+    ask.options.push(entry);
+    return (text) => (entry.text += ` ${text}`);
+  }
+  const text = line.trim();
+  if (text === "" || text === FOOTER) return null;
+  into?.(text);
+  return into;
+}
+
 function parseAsk(body) {
   const lines = body.replaceAll("\r", "").split("\n");
   const ask = { heading: ASK.test(lines[0] ?? ""), fields: {}, options: [], repeated: [] };
   let into = null;
-  for (const line of lines.slice(1)) {
-    const field = /^\*\*([^*]+):\*\*\s*(.*)$/.exec(line);
-    const option = /^- \*\*([A-Z])\*\* — (.*)$/.exec(line);
-    if (field !== null && FIELDS.includes(field[1])) {
-      if (field[1] in ask.fields) ask.repeated.push(field[1]);
-      ask.fields[field[1]] = field[2];
-      into = { field: field[1] };
-    } else if (option !== null) {
-      ask.options.push({ letter: option[1], text: option[2] });
-      into = { option: ask.options.length - 1 };
-    } else if (line.trim() === "" || line.trim() === FOOTER) {
-      into = null;
-    } else if (into?.field !== undefined) {
-      ask.fields[into.field] += ` ${line.trim()}`;
-    } else if (into?.option !== undefined) {
-      ask.options[into.option].text += ` ${line.trim()}`;
-    }
-  }
+  for (const line of lines.slice(1)) into = take(ask, line, into);
   for (const option of ask.options) {
     const then = /^(.*?)\s*→\s*(.+)$/.exec(option.text);
     option.choice = (then?.[1] ?? option.text).trim();
@@ -98,49 +101,54 @@ function parseAsk(body) {
   return ask;
 }
 
-function problems(body) {
-  const ask = parseAsk(body);
-  const found = [];
-  if (!ask.heading) found.push("the first line is `## Ask`");
-  for (const name of FIELDS) {
-    if ((ask.fields[name] ?? "").trim() === "") found.push(`**${name}:** is missing or empty`);
-  }
-  for (const name of ask.repeated) found.push(`**${name}:** is there twice`);
-  const what = words(ask.fields["What happened"] ?? "");
+const fieldText = (ask, name) => (ask.fields[name] ?? "").trim();
+
+function fieldProblems(ask) {
+  const found = FIELDS.filter((name) => fieldText(ask, name) === "").map(
+    (name) => `**${name}:** is missing or empty`,
+  );
+  found.push(...ask.repeated.map((name) => `**${name}:** is there twice`));
+  const what = words(fieldText(ask, "What happened"));
   if (what > WHAT_WORDS) found.push(`What happened is ${what} words; at most ${WHAT_WORDS}`);
-  const question = (ask.fields.Question ?? "").trim();
-  if (question !== "" && (!question.endsWith("?") || question.split("?").length !== 2)) {
-    found.push("Question is one question and ends with `?`");
-  }
-  found.push(...optionProblems(ask));
-  const total = words(body);
-  if (total > ASK_WORDS) found.push(`the Ask is ${total} words; at most ${ASK_WORDS}`);
+  const question = fieldText(ask, "Question");
+  const one = question.endsWith("?") && question.split("?").length === 2;
+  if (question !== "" && !one) found.push("Question is one question and ends with `?`");
   return found;
 }
 
 function optionProblems(ask) {
   const found = [];
   const letters = ask.options.map((o) => o.letter).join("");
-  if (ask.options.length < 2 || ask.options.length > 4 || !"ABCD".startsWith(letters)) {
+  if (letters.length < 2 || !"ABCD".startsWith(letters)) {
     found.push(`two to four options, lettered A, B, C, D in order; found "${letters}"`);
   }
   for (const option of ask.options) {
-    for (const part of ["Effect:", "Undo:"]) {
-      if (!option.choice.includes(part)) found.push(`option ${option.letter} has no ${part}`);
-    }
-    if (option.starts === null || !THEN.test(option.starts)) {
+    const missing = ["Effect:", "Undo:"].filter((part) => !option.choice.includes(part));
+    found.push(...missing.map((part) => `option ${option.letter} has no ${part}`));
+    if (!THEN.test(option.starts ?? "")) {
       found.push(
         `option ${option.letter} ends with → continue, → close, → wait or → adopt <full commit>`,
       );
     }
   }
-  const pick = /^([A-Z])\b/.exec((ask.fields.Recommended ?? "").trim())?.[1];
-  if (pick !== undefined && !letters.includes(pick)) {
-    found.push(`Recommended names ${pick}, which is no option`);
-  }
-  if (pick === undefined && (ask.fields.Recommended ?? "").trim() !== "") {
-    found.push("Recommended starts with an option's letter");
-  }
+  return found;
+}
+
+function recommendedProblems(ask) {
+  const said = fieldText(ask, "Recommended");
+  if (said === "") return [];
+  const pick = /^([A-Z])\b/.exec(said)?.[1];
+  if (pick === undefined) return ["Recommended starts with an option's letter"];
+  const known = ask.options.some((o) => o.letter === pick);
+  return known ? [] : [`Recommended names ${pick}, which is no option`];
+}
+
+function problems(body) {
+  const ask = parseAsk(body);
+  const found = ask.heading ? [] : ["the first line is `## Ask`"];
+  found.push(...fieldProblems(ask), ...optionProblems(ask), ...recommendedProblems(ask));
+  const total = words(body);
+  if (total > ASK_WORDS) found.push(`the Ask is ${total} words; at most ${ASK_WORDS}`);
   return found;
 }
 
@@ -376,19 +384,19 @@ function missing(source, values) {
 
 function answer(source, [ref, letter], values) {
   if (ref === undefined || !/^([A-D]|go)$/.test(letter ?? "")) usage("answer <ref> <letter>|go");
+  if (ref === "all" && letter !== "go") usage("answer all go");
   const shown = readState(stateFile(values.state)).shown;
-  if (ref === "all") {
-    if (letter !== "go") usage("answer all go");
-    for (const { number } of shown) answerOne(source, number, letter, values.note);
-    if (shown.length === 0) console.log("ask: the last list showed no Ask.");
-    return;
-  }
+  const numbers = ref === "all" ? shown.map((s) => s.number) : [numbered(ref, shown)];
+  if (numbers.length === 0) console.log("ask: the last list showed no Ask.");
+  const failed = numbers.filter((number) => !answerOne(source, number, letter, values.note));
+  if (failed.length > 0) process.exit(1);
+}
+
+function numbered(ref, shown) {
   const number = ref.startsWith("#") ? Number(ref.slice(1)) : shown[Number(ref) - 1]?.number;
-  if (!Number.isInteger(number)) {
-    console.log(`ask: no Ask numbered ${ref} in the last list. Name it as #<n>.`);
-    process.exit(1);
-  }
-  if (!answerOne(source, number, letter, values.note)) process.exit(1);
+  if (Number.isInteger(number)) return number;
+  console.log(`ask: no Ask numbered ${ref} in the last list. Name it as #<n>.`);
+  return process.exit(1);
 }
 
 function answerOne(source, number, letter, note) {
