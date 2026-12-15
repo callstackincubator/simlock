@@ -321,7 +321,10 @@ describe("budget-guard session exemption", () => {
 });
 
 function cli(guard: { dir: string; script: string }, args: readonly string[], tty = false) {
-  const { dir, script } = guard;
+  const { script } = guard;
+  // why: run from a directory outside the guard's repository, so a grant that lands in its .git
+  // proves the commands find the file from the script, not from the working directory.
+  const outside = mkdtempSync(join(tmpdir(), "budget-guard-outside-"));
   // why: `script` gives the command a terminal, which --exempt requires; BSD and util-linux
   // spell it differently.
   const command = !tty
@@ -330,7 +333,7 @@ function cli(guard: { dir: string; script: string }, args: readonly string[], tt
       ? ["script", "-q", "/dev/null", process.execPath, script, ...args]
       : ["script", "-qec", [process.execPath, script, ...args].join(" "), "/dev/null"];
   const result = spawnSync(command[0]!, command.slice(1), {
-    cwd: dir,
+    cwd: outside,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -355,6 +358,9 @@ describe("budget-guard exemption commands", () => {
       const guard = repoWithGuard();
       expect(cli(guard, ["--exempt", "not-a-uuid"], true).out).toContain("usage:");
       expect(cli(guard, ["--exempt", ID], true).status).toBe(0);
+      expect(readFileSync(join(guard.dir, ".git", "claude-budget-exempt.json"), "utf8")).toContain(
+        ID,
+      );
       const listed = cli(guard, ["--exemptions"]);
       expect(listed.out).toMatch(new RegExp(`${ID}\\s+granted \\d{4}-\\d\\d-\\d\\dT`));
       expect(cli(guard, ["--unexempt", ID]).status).toBe(0);
