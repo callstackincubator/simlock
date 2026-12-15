@@ -74,13 +74,17 @@ function readsOf(tool, args) {
   if (tool === "Bash" && typeof args.command === "string")
     return fileReads(args.command, typeof input.cwd === "string" ? input.cwd : process.cwd());
   if (tool !== "Read" || typeof args.file_path !== "string") return [];
-  // why: the Read tool cuts a long file short, and its answer says which lines it returned.
+  return [{ name: args.file_path, file: path.resolve(args.file_path), ...linesOf(args) }];
+}
+
+// why: the Read tool cuts a long file short, and its answer says which lines it returned.
+function linesOf(args) {
   const got = input.tool_response?.file ?? {};
-  const from =
-    got.startLine > 0 ? got.startLine : Number(args.offset) > 0 ? Number(args.offset) : 1;
-  const count = got.numLines > 0 ? got.numLines : Number(args.limit);
-  const to = count > 0 && from + count - 1 < (got.totalLines ?? WHOLE) ? from + count - 1 : WHOLE;
-  return [{ name: args.file_path, file: path.resolve(args.file_path), from, to }];
+  const positive = (...values) => values.map(Number).find((n) => n > 0);
+  const from = positive(got.startLine, args.offset) ?? 1;
+  const count = positive(got.numLines, args.limit);
+  const end = count === undefined ? WHOLE : from + count - 1;
+  return { from, to: end < (got.totalLines ?? WHOLE) ? end : WHOLE };
 }
 
 function spanOf({ from, to }) {
@@ -100,20 +104,7 @@ function transcriptOf({ transcript_path: file, agent_id: agent }) {
 
 // why: a transcript only grows, so each call reads the whole lines added since the last one.
 function scanTranscript(file, s) {
-  let added = "";
-  try {
-    const size = fs.statSync(file).size;
-    if (size < s.offset) Object.assign(s, { offset: 0, turns: 0, lastId: null, files: {} });
-    const fd = fs.openSync(file, "r");
-    const buf = Buffer.alloc(size - s.offset);
-    fs.readSync(fd, buf, 0, buf.length, s.offset);
-    fs.closeSync(fd);
-    added = buf.subarray(0, buf.lastIndexOf(10) + 1);
-    s.offset += added.length;
-  } catch {
-    return;
-  }
-  for (const line of added.toString("utf8").split("\n")) {
+  for (const line of addedTo(file, s).split("\n")) {
     const compacted = line.includes('"subtype":"compact_boundary"');
     if (!compacted && !line.includes('"type":"assistant"')) continue;
     let rec;
@@ -129,5 +120,21 @@ function scanTranscript(file, s) {
       s.lastId = id;
       s.turns += 1;
     }
+  }
+}
+
+function addedTo(file, s) {
+  try {
+    const size = fs.statSync(file).size;
+    if (size < s.offset) Object.assign(s, { offset: 0, turns: 0, lastId: null, files: {} });
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(size - s.offset);
+    fs.readSync(fd, buf, 0, buf.length, s.offset);
+    fs.closeSync(fd);
+    const added = buf.subarray(0, buf.lastIndexOf(10) + 1);
+    s.offset += added.length;
+    return added.toString("utf8");
+  } catch {
+    return "";
   }
 }

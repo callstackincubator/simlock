@@ -39,13 +39,9 @@ export function fileReads(command, cwd) {
   let dir = cwd;
   let at = 0;
   for (const part of blanked(command).split(SEPARATORS)) {
-    const text = command.slice(at, at + part.length);
+    const words = wordsOf(part, command.slice(at, at + part.length));
     at += part.length;
-    if (!READERS.test(part) || part.includes("|") || keepsOutput(part)) continue;
-    const commands = parseShell(text);
-    if (commands.length !== 1) continue;
-    const { words, dynamic } = commandWords(commands[0]);
-    if (dynamic.some(Boolean)) continue;
+    if (words === null) continue;
     if (words[0] === "cd") {
       dir = path.resolve(dir, (words[1] ?? "").replace(/^~(?=\/|$)/, os.homedir()));
       continue;
@@ -55,6 +51,16 @@ export function fileReads(command, cwd) {
       reads.push({ name, file: path.resolve(dir, name), from: range.from, to: range.to });
   }
   return reads;
+}
+
+// why: the words of one part of the call when it is a `cd` or a read whose whole output the
+// agent gets, with no word the shell works out.
+function wordsOf(part, text) {
+  if (!READERS.test(part) || part.includes("|") || keepsOutput(part)) return null;
+  const commands = parseShell(text);
+  if (commands.length !== 1) return null;
+  const { words, dynamic } = commandWords(commands[0]);
+  return dynamic.some(Boolean) ? null : words;
 }
 
 // why: `2>/dev/null` and `2>&1` leave stdout where it was.
