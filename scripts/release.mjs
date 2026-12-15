@@ -109,7 +109,26 @@ function changelog([version, previousTag = "", notesFile]) {
   writeFileSync("CHANGELOG.md", updated);
 }
 
-function recordRelease() {}
+const RECORD_PATH = "src/contract/protocol/last-release.ts";
+const PROTOCOL_PATH = "src/contract/protocol/protocol.ts";
+
+function protocolRange() {
+  const match = /PROTOCOL_VERSION_RANGE: ProtocolRange = \{ min: (\d+), max: (\d+) \}/u.exec(
+    readFileSync(PROTOCOL_PATH, "utf8"),
+  );
+  if (match === null) throw new Error(`${PROTOCOL_PATH} holds no PROTOCOL_VERSION_RANGE`);
+  return { min: Number(match[1]), max: Number(match[2]) };
+}
+
+// why: the tag job installs no dependencies, so the file's text is written here in the form oxfmt gives it.
+function recordRelease([version]) {
+  const { min, max } = protocolRange();
+  const marker = "export const LAST_RELEASE: LastRelease =";
+  const text = readFileSync(RECORD_PATH, "utf8");
+  const head = text.slice(0, text.indexOf(marker));
+  const record = `{\n  version: "${version}",\n  oldest: "${version}",\n  protocol: { min: ${min}, max: ${max} },\n}`;
+  writeFileSync(RECORD_PATH, `${head}${marker} ${record};\n`);
+}
 
 const commands = { plan, bump, changelog, "record-release": recordRelease };
 const [command, ...rest] = process.argv.slice(2);
