@@ -152,11 +152,15 @@ describe("startDaemon wires core and leasing together", () => {
   it("starts a device.exec child from the allowlisted keys of the daemon's environment plus the command's own env, without a secret the daemon inherited", async () => {
     const clock = new FakeClock(1_000);
     const runner = new ScriptedProcessRunner([
-      // why: the leased device's CPU is read from the process list as soon as it runs, before the command.
-      {
-        match: { args: ["-axo", "pid=,ppid=,time=,command="], command: "ps" },
-        result: { code: 0, stderr: "", stdout: "" },
-      },
+      // why: the leased device's CPU is read from the process list as soon as it runs, before the command; Windows keeps no process table, so it reads none.
+      ...(process.platform === "win32"
+        ? []
+        : [
+            {
+              match: { args: ["-axo", "pid=,ppid=,time=,command="], command: "ps" },
+              result: { code: 0, stderr: "", stdout: "" },
+            },
+          ]),
       { match: { args: ["list", "devices"], command: "fake-simctl" } },
     ]);
     const driver = new FakeDriver({
