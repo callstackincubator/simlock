@@ -27,6 +27,7 @@ Leases:
 - The lease index is rebuilt from the views' leases. An entry goes only when consecutive snapshots lack it; it survives a disconnect and goes with the view.
 - A lease the worker answered released or `UNKNOWN_LEASE` is not added back by a later snapshot that lists it; `UNKNOWN_LEASE` also drops the entry.
 - A refusal is remembered against the worker's `viewLoadKey` until its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`.
+- A gateway offers its workers `workerProtocolRange` (the last release's range, widened to its own max while `LAST_RELEASE` is open), and a request a worker whose session negotiated an older version refuses as `BAD_REQUEST` is remembered as too old, not as a cannot-serve code: it goes to another worker, or waits with the per-worker reason `worker-too-old` (a `noWait` request ends with the refusal), and the memo ends once that worker's new session is read on another version.
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.

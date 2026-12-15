@@ -31,7 +31,7 @@ simlock --gateway worker list
 | Part | Shows |
 | --- | --- |
 | Id and `(label)` | The worker's id, which the commands take, and its label. |
-| State | `connected`, `disconnected` or `incompatible`, plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
+| State | `connected`, `disconnected` or `incompatible` (the gateway doesn't serve that worker's release), plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
 | `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the limit per platform, and leases held. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
 | `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
@@ -106,6 +106,8 @@ The worker waits for its leases to end, installs the update and restarts, as `si
 - A worker already on the newest release answers `mac-studio-2 (3f81a2c4) is already on the latest (0.4.0)`.
 - An update doesn't end a drain.
 - You can update a worker shown as `incompatible`: that is how it comes back into the fleet.
+- Update the gateway first, then its workers one at a time. A gateway serves the workers of its own release and, when its release says so, of the release before it: `npm view simlock@<version> simlock.oldestWorker` names the oldest worker release a gateway of that version serves. A release can say it serves only its own, and then a worker on another release is `incompatible` until it is updated.
+- A request an older worker can't understand goes to another worker, or waits in the queue; `simlock list` shows that worker as `on an older release; waits for an updated worker`. It goes to the worker once the worker is updated.
 - In the console, the worker's **⋯** menu offers **Update…**, and **Update now** while it waits for leases. See [Web console](/simlock/docs/reference/console#update-a-worker).
 
 To update the gateway itself, run `simlock update --gateway` on its machine. It installs and restarts at once, with no wait; requests waiting in the fleet queue are lost, as in any gateway restart.
