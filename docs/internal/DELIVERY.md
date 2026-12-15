@@ -262,7 +262,8 @@ with numbers to start them. **Start ready work** runs `deliver` on each new
 `feature:planned`, `*:ready`, and **Start sweep** hourly on what it held,
 while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
 `deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
-oldest untriaged `bug:new`, one bug at a time.
+oldest untriaged `bug:new`, one bug at a time. Setting up another machine:
+[toolchain.md](agent-rules/toolchain.md), "A machine that runs agents".
 
 No session coordinates the others: a standing one pays for its whole
 conversation at every turn. The `desk` skill answers from the inbox for
