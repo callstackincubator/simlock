@@ -8,6 +8,8 @@ import type { Registry } from "../registry.js";
 const FIRST_MINUTE_MS = 60_000;
 const BEAT_MS = 15_000;
 const MIN_SPAN_MS = 10_000;
+const OPENING_LATE_MS = 5_000;
+const CLOSING_LATE_MS = 75_000;
 
 export interface DeviceCpuOptions {
   readonly clock: Clock;
@@ -29,7 +31,9 @@ export interface DeviceCpu {
 }
 
 interface Watched {
-  readonly peaks: PeakCpu;
+  peaks: PeakCpu;
+  readonly readyAt: number;
+  rootPid?: number;
   opening?: { readonly at: number; readonly seconds: number };
   reported: boolean;
   readings: { readonly at: number; readonly seconds: number }[];
@@ -52,6 +56,13 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       const root = driver?.cpuRoot?.(toDriverDevice(device), processes);
       const rootEntry = processes.find((entry) => entry.pid === root);
       if (rootEntry === undefined) continue;
+      if (state.rootPid !== undefined && state.rootPid !== rootEntry.pid) {
+        // why: another process is the root now (a reboot): the sums start again and the minute under way cannot be seen whole.
+        state.peaks = new PeakCpu();
+        state.readings = [];
+        state.reported = true;
+      }
+      state.rootPid = rootEntry.pid;
       state.peaks.add(descendants(rootEntry, processes));
       const seconds = state.peaks.total();
       state.readings.push({ at, seconds });
@@ -60,12 +71,25 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       if (baseline > 0) state.readings = state.readings.slice(baseline);
       if (state.reported) continue;
       if (state.opening === undefined) {
-        state.opening = { at, seconds };
+        if (at - state.readyAt > OPENING_LATE_MS) state.reported = true;
+        else state.opening = { at, seconds };
       } else if (at - state.opening.at >= FIRST_MINUTE_MS) {
+        if (at - state.opening.at > CLOSING_LATE_MS) {
+          state.reported = true;
+          continue;
+        }
         state.firstMinuteSeconds = Math.round((seconds - state.opening.seconds) * 10) / 10;
         report(device, state.firstMinuteSeconds, at - state.opening.at);
         state.reported = true;
       }
+    }
+  }
+
+  async function tick(): Promise<void> {
+    try {
+      await read();
+    } catch {
+      // why: a failed read is no reading; the next beat reads again.
     }
   }
 
@@ -91,7 +115,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     if (beat !== undefined || watched.size === 0) return;
     beat = options.clock.setTimer(BEAT_MS, () => {
       beat = undefined;
-      void read();
+      void tick();
       arm();
     });
   }
@@ -105,9 +129,14 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     }
     for (const device of running) {
       if (watched.has(device.id)) continue;
-      watched.set(device.id, { peaks: new PeakCpu(), readings: [], reported: known });
-      void read();
-      if (!known) options.clock.setTimer(FIRST_MINUTE_MS, () => void read());
+      watched.set(device.id, {
+        peaks: new PeakCpu(),
+        readings: [],
+        readyAt: options.clock.now(),
+        reported: known,
+      });
+      void tick();
+      if (!known) options.clock.setTimer(FIRST_MINUTE_MS, () => void tick());
     }
     arm();
   }
