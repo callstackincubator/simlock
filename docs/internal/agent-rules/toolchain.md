@@ -379,6 +379,38 @@ what waits on the maintainer: the `dispatch` skill, "The task on a
 machine". Threads T3 Code archived leave their worktrees on disk;
 `.agents/scripts/worktree-gc.mjs` removes them with delivery's own.
 
+## Codex
+
+A Codex session works in this repository. Nothing routes work to one yet:
+the `dispatch` skill starts every thread on the model it runs on.
+
+- **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
+  through `.agents/skills`, a link to `.claude/skills`. It reads a skill's
+  `name` and `description`; `model` and `effort` mean nothing to it.
+- **Tool names.** The skills name Claude Code's tools. On Codex,
+  `AskUserQuestion` is a question in the chat with the recommendation
+  first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
+  `spawn_agent`.
+- **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
+  whose header says which script runs on which event: the refusal of an
+  edit in a shared main checkout, the rules and skills of a path with its
+  first edit, the module manuals, the tool guard. The commit and push
+  hooks are git's and run under any tool.
+- **Once per machine.** Codex runs a project's hooks only after it was
+  shown them: in the main checkout start `codex`, accept the trust
+  prompt, type `/hooks` and trust the handlers that name
+  `codex-hook.mjs`; again whenever `.codex/hooks.json` changes. In a
+  worktree Codex reads the main checkout's `.codex/hooks.json`, never the
+  worktree's (measured on 0.177.1), so a change to the hooks takes effect
+  once `main` has it.
+- **Not on Codex yet.** The stage agents under `.claude/agents/`: a step
+  that starts `reviewer`, `implementer` or another of them stops there
+  and says so, which leaves `deliver`, `review` and the ending of
+  `make-change` to Claude Code. The budget guard, the usage counts and
+  the review ledger read Claude Code's transcripts only. The `gh` shim
+  and `ensure-pnpm.sh` are not started, because `session-env.sh` reaches
+  the shell through Claude Code's environment file.
+
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,
