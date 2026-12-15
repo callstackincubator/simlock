@@ -346,12 +346,15 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         ...(supervisor === undefined ? {} : { supervisor }),
       });
       const deleted: string[] = [];
+      const bus = new EventBus(clock);
+      const removedEvents: unknown[] = [];
+      bus.subscribe("component.removed", (envelope) => removedEvents.push(envelope.payload));
       const installer = new ComponentInstaller({
         clock,
         decisions: new SerializedDecision(),
         diskSpace: new DiskSpaceGuard(),
         drivers: new DriverCatalog([driver]),
-        eventBus: new EventBus(clock),
+        eventBus: bus,
         filesystem: new MemoryFilesystem(),
         registry: {
           deleteComponent: (_platform: string, version: string) => {
@@ -377,7 +380,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         },
         timeoutMs,
       });
-      return { deleted, installer, runner, supervisor };
+      return { deleted, installer, removedEvents, runner, supervisor };
     }
     const removal = (version = "redroid-34") =>
       ({ platform: "android", requesterId: "tok_admin", version }) as const;
@@ -651,12 +654,13 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       },
     );
 
-    it("a close of the installer while docker image rm is running leaves that call running, so the close and the removal wait for it", async () => {
+    it("a close of the installer while docker image rm is running lets that call finish, so the image's record is deleted, component.removed is said and the close settles after the removal", async () => {
       let stop = (): void => undefined;
-      const { installer, runner } = await installerWith("running", [
+      const { deleted, installer, removedEvents, runner } = await installerWith("running", [
         ...HELD,
         ...HELD,
-        { ...REMOVE_IMAGE, hangs: true, onSpawn: () => stop() },
+        { ...REMOVE_IMAGE, onSpawn: () => stop() },
+        ...inspectAll({}),
       ]);
       let closed: PromiseState | undefined;
       stop = () => {
@@ -667,14 +671,15 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       await vi.dynamicImportSettled();
 
       expect(runner.calls.filter((call) => call.args.includes("rm"))).toHaveLength(1);
-      expect(closed?.state).toBe("pending");
-      expect(removed.state).toBe("pending");
-
-      // why: a real `docker image rm` that finishes on its own is modelled by ending the hanging child.
-      runner.handles.at(-1)?.kill();
-      await vi.dynamicImportSettled();
+      expect(deleted).toEqual(["redroid-34"]);
+      expect(removedEvents).toHaveLength(1);
+      expect(removed.state).toBe("fulfilled");
       expect(closed?.state).toBe("fulfilled");
-      expect(removed.state).toBe("rejected");
+      // why: a scripted call that is not hanging ignores an aborted signal, so the re-listing after the delete is proved by the options it ran with: none of the calls from `docker image rm` on may carry the stop's signal.
+      const rm = runner.calls.findIndex((call) => call.args.includes("rm"));
+      expect(runner.calls.slice(rm).map((call) => call.options.signal)).toEqual(
+        runner.calls.slice(rm).map(() => undefined),
+      );
     });
 
     it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {

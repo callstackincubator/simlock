@@ -137,15 +137,18 @@ export function createRedroidComponents(options: {
       return { ...componentOf(level, after), outcome: "installed" };
     },
     listComponents: async () => listComponents(),
-    removeComponent: async (receipt, { signal }) =>
-      removeListedComponent({
-        list: async () => listComponents(signal),
+    removeComponent: async (receipt, { signal }) => {
+      // why: the listing that follows a delete that ran decides whether the image is gone, so a stop does not end it: the record of a gone image is deleted.
+      let deleting = false;
+      return removeListedComponent({
+        list: async () => listComponents(deleting ? undefined : signal),
         platform: "android",
         receipt,
         remove: async ({ version }) => {
           const name = imageOf(levelOf(version));
           // why: a daemon that is stopping starts no delete, and one already running finishes, the stop waiting for it, since ending `docker image rm` midway leaves the engine's image store half deleted.
           signal.throwIfAborted();
+          deleting = true;
           const removed = await docker.run(["image", "rm", name]);
           if (removed.endedBy === "timeout") {
             throw new DriverTimeoutError(`docker image rm ${name} timed out`);
@@ -160,6 +163,7 @@ export function createRedroidComponents(options: {
           }
           return {};
         },
-      }),
+      });
+    },
   };
 }
