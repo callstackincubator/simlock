@@ -398,6 +398,7 @@ export function createCore(options: CoreOptions): Core {
     ...(options.diskPath === undefined ? {} : { diskPath: options.diskPath }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     memoryPressure,
+    notifyAvailability,
     registry,
   });
   const nuke = new NukeService({

@@ -130,7 +130,7 @@ describe("AndroidDriver", () => {
       platform: "android",
     } as const;
 
-    expect(driver.estimate({ operation: "provision" }, spec)).toBe(150_000);
+    expect(driver.estimate({ operation: "provision" }, spec)).toBe(240_000);
     expect(driver.estimate({ operation: "boot" }, spec)).toBe(70_000);
   });
 

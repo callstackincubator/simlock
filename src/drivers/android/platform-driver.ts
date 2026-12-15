@@ -54,16 +54,25 @@ function routedChannels(
   };
 }
 
-// why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
-function seedVerbsOf(
-  emulator: AndroidBackend | undefined,
-): Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly"> {
+type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly" | "needsSeedMake">;
+
+/** why: the seed verbs of the emulator backend, bound to it, each only when it has one. */
+function seedVerbsOf(emulator: AndroidBackend | undefined): SeedVerbs {
+  if (emulator === undefined) return {};
+  const { ensureSeed, needsSeedMake, settleSeed, settlesSeedsEarly } = emulator;
   return {
-    ...(emulator?.ensureSeed !== undefined && { ensureSeed: emulator.ensureSeed.bind(emulator) }),
-    ...(emulator?.settleSeed !== undefined && { settleSeed: emulator.settleSeed.bind(emulator) }),
-    ...(emulator?.settlesSeedsEarly !== undefined && {
-      settlesSeedsEarly: emulator.settlesSeedsEarly,
-    }),
+    ...(ensureSeed === undefined ? {} : { ensureSeed: ensureSeed.bind(emulator) }),
+    ...(settleSeed === undefined ? {} : { settleSeed: settleSeed.bind(emulator) }),
+    ...(settlesSeedsEarly === undefined ? {} : { settlesSeedsEarly }),
+    ...(needsSeedMake === undefined
+      ? {}
+      : {
+          // why: a Redroid container is made fresh and has no seed, so only the emulator's own specs are asked about.
+          needsSeedMake: async (spec: VirtualSpec) =>
+            spec.backend === undefined || spec.backend === AVD_BACKEND
+              ? needsSeedMake.call(emulator, spec)
+              : false,
+        }),
   };
 }
 
@@ -91,6 +100,7 @@ class AndroidPlatformDriver implements Driver {
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
   readonly settlesSeedsEarly?: NonNullable<Driver["settlesSeedsEarly"]>;
+  readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
     const { phones } = options;
@@ -110,7 +120,9 @@ class AndroidPlatformDriver implements Driver {
     this.slimTurnsOff = phones.slimTurnsOff;
     this.passthroughTools = phones.passthroughTools;
     this.appFiles = phones.appFiles;
-    Object.assign(this, seedVerbsOf(this.#runningBackend(AVD_BACKEND)));
+    const emulator = this.#runningBackend(AVD_BACKEND);
+    // why: ADR 0102 §3: seeds, their settles and their sources are the emulator's whatever the order; without that backend a platform has none.
+    Object.assign(this, seedVerbsOf(emulator));
     const channels = routedChannels(
       [phones, ...[...this.#entries(), ...this.#drainedEntries()].map((entry) => entry.backend)],
       (device) => this.#ownerOf(device),

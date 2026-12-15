@@ -27,8 +27,8 @@ import type {
   SettlerDriver,
 } from "./types.js";
 
-/** why: a driver's `listSources` can walk a whole sources folder; a check that waits longer ends and the next one tries again. */
-const LIST_SOURCES_BOUND_MS = 60_000;
+/** why: a driver's `listSources` can walk a whole sources folder, and its `needsSeedMake` reads the same listing; a call that waits longer ends and the next one tries again. */
+const BOUND_MS = 60_000;
 
 /** why: a seed that cannot settle must not boot a device at every check (ADR 0090 §2). */
 const RETRY_AFTER_FAILURE_MS = 60 * 60_000;
@@ -46,7 +46,14 @@ class ListSourcesTimeout extends Error {
   }
 }
 
-type AbortReason = "memory-pressure" | "daemon-stopping" | "nuke";
+class NeedsSeedMakeTimeout extends Error {
+  constructor() {
+    super("the driver's answer took longer than 60 s");
+    this.name = "NeedsSeedMakeTimeout";
+  }
+}
+
+type AbortReason = "memory-pressure" | "daemon-stopping" | "nuke" | "seed-make";
 
 /** why: an operator's `simlock seed` call waiting for its kind's seed to be settled. */
 interface OperatorEntry {
@@ -79,7 +86,11 @@ interface Target {
 interface Running {
   readonly platform: Platform;
   readonly controller: AbortController;
+  /** why: an operator's settle is never stopped for a seed make (ADR 0123 §2). */
+  readonly operator: boolean;
   abortReason?: AbortReason;
+  /** why: ADR 0123 §1: the kinds the driver was asked about during this settle; one question per kind. */
+  readonly asked: Set<string>;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
   done: Promise<void>;
@@ -100,6 +111,8 @@ class SeedSettlerImpl implements SeedSettler {
   #stopped = false;
   #stopping = false;
   #holds = 0;
+  /** why: a settle ended while a hold was on and its wake to the leasing queue waits for the last hold to end. */
+  #wakeOwed = false;
   #checking = false;
   #again = false;
   #underWay = 0;
@@ -110,6 +123,8 @@ class SeedSettlerImpl implements SeedSettler {
   readonly #bootedAt = new Map<string, number>();
   #running: Running | undefined;
   readonly #operators: OperatorEntry[] = [];
+  /** why: an operator's call whose listing has not ended is in no line yet, and still keeps a background settle running (ADR 0123 §2). */
+  #admitting = 0;
   readonly #failedUntil = new Map<string, number>();
   /** why: ADR 0119: the seeds the last listing found (the early drivers' only while the worker was not quiet); between listings the settler decides on them. */
   #kept: readonly (SettleCandidate & { readonly target: Target })[] = [];
@@ -177,8 +192,68 @@ class SeedSettlerImpl implements SeedSettler {
       this.#listHolds += 1;
       this.#kept = [];
       this.#marks += 1;
-      if (this.#holds === 0) this.#requestCheck();
+      if (this.#holds === 0) {
+        this.#requestCheck();
+        if (this.#wakeOwed) {
+          this.#wakeOwed = false;
+          this.options.notifyAvailability();
+        }
+      }
     }
+  }
+
+  leaseNeedsDevice(spec: VirtualSpec): void {
+    const running = this.#running;
+    if (!this.#stoppable(running) || spec.baseline !== undefined) return;
+    const driver = this.#driverOf(spec.platform);
+    if (driver?.needsSeedMake === undefined) return;
+    // why: the backend is part of the kind: a Redroid answer says nothing about an avd lease of the same model and version.
+    const kind = [
+      spec.platform,
+      spec.backend ?? "",
+      spec.model,
+      spec.osVersion,
+      spec.imageTag ?? "",
+    ].join("|");
+    if (running.asked.has(kind)) return;
+    running.asked.add(kind);
+    void this.#askSeedMake(driver.needsSeedMake.bind(driver), spec, running, kind);
+  }
+
+  /** why: ADR 0123 §1: a question that fails or has no answer says nothing about a missing seed, so the settle goes on and the next need asks again. `leaseNeedsDevice` runs inside the decision lock, so the driver is asked only after the lock has been taken and let go once more (no driver I/O in it). */
+  async #askSeedMake(
+    ask: (spec: VirtualSpec) => Promise<boolean>,
+    spec: VirtualSpec,
+    running: Running,
+    kind: string,
+  ): Promise<void> {
+    let makes: boolean;
+    try {
+      makes = await this.#bounded(
+        this.options.decisions.run(() => undefined).then(() => ask(spec)),
+        () => new NeedsSeedMakeTimeout(),
+      );
+    } catch (error: unknown) {
+      running.asked.delete(kind);
+      this.#logger.warn("could not tell whether a lease makes a new seed", {
+        error: stableError(error),
+      });
+      return;
+    }
+    if (makes && this.#running === running && this.#stoppable(running)) {
+      this.#abort("seed-make");
+    }
+  }
+
+  /** why: ADR 0123 §2: a background settle with no operator's call in line or being admitted; it is read again after the driver answers. */
+  #stoppable(running: Running | undefined): running is Running {
+    return (
+      running !== undefined &&
+      !running.operator &&
+      running.abortReason === undefined &&
+      this.#operators.length === 0 &&
+      this.#admitting === 0
+    );
   }
 
   settle(
@@ -213,16 +288,21 @@ class SeedSettlerImpl implements SeedSettler {
         spec,
         specKey: [spec.platform, spec.model, spec.osVersion, spec.imageTag ?? ""].join("|"),
       };
-      this.#admit(entry).catch((error: unknown) => {
-        reject(
-          new SeedSettleFailedError(
-            spec.platform,
-            spec.model,
-            "failed",
-            `seed ${spec.model} could not be settled: ${errorMessage(error)}`,
-          ),
-        );
-      });
+      this.#admitting += 1;
+      this.#admit(entry)
+        .catch((error: unknown) => {
+          reject(
+            new SeedSettleFailedError(
+              spec.platform,
+              spec.model,
+              "failed",
+              `seed ${spec.model} could not be settled: ${errorMessage(error)}`,
+            ),
+          );
+        })
+        .finally(() => {
+          this.#admitting -= 1;
+        });
     });
   }
 
@@ -531,14 +611,16 @@ class SeedSettlerImpl implements SeedSettler {
   }
 
   #listBounded(driver: SettlerDriver): Promise<readonly DriverSource[]> {
+    return this.#bounded(driver.listSources(), () => new ListSourcesTimeout());
+  }
+
+  #bounded<Value>(work: Promise<Value>, timedOut: () => Error): Promise<Value> {
     return new Promise((resolve, reject) => {
-      const timer = this.options.clock.setTimer(LIST_SOURCES_BOUND_MS, () =>
-        reject(new ListSourcesTimeout()),
-      );
-      driver.listSources().then(
-        (sources) => {
+      const timer = this.options.clock.setTimer(BOUND_MS, () => reject(timedOut()));
+      work.then(
+        (value) => {
           this.options.clock.cancel(timer);
-          resolve(sources);
+          resolve(value);
         },
         (error: unknown) => {
           this.options.clock.cancel(timer);
@@ -587,6 +669,8 @@ class SeedSettlerImpl implements SeedSettler {
     }
     const running: Running = {
       platform: target.platform,
+      operator: target.operator !== undefined,
+      asked: new Set(),
       controller: new AbortController(),
       done: Promise.resolve(),
     };
@@ -605,6 +689,9 @@ class SeedSettlerImpl implements SeedSettler {
       held.release();
       this.#running = undefined;
       this.#marks += 1;
+      // why: a nuke's work closes the queue after the settle it aborted has ended, so a wake now would let a waiting lease start a creation first; the wake comes when the last hold ends.
+      if (this.#holds > 0) this.#wakeOwed = true;
+      else this.options.notifyAvailability();
       this.#requestCheck();
     }
   }

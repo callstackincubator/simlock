@@ -120,7 +120,9 @@ export interface Leasing extends LeaseCommands, QueueControl, DeviceModeReader, 
 export function createLeasing(options: LeasingOptions): Leasing {
   const { core } = options;
   const { decisions, registry } = core;
-  const planner = new AcquisitionPlanner(core.capacity, core.claims);
+  const planner = new AcquisitionPlanner(core.capacity, core.claims, (spec) =>
+    core.seedSettler.leaseNeedsDevice(spec),
+  );
   const expiry = new LeaseExpiryScheduler(
     options.clock,
     async (leaseId, expectedDeadline) => {
