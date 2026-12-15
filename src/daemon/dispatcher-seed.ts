@@ -7,7 +7,7 @@ import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 /** why: what `seed.make` needs of the worker: the lease's resolution of a kind, and the settler that makes and settles its seed (ADR 0090 §4). */
 export interface SeedMaking {
-  readonly settler: Pick<SeedSettler, "settle">;
+  readonly settler: Pick<SeedSettler, "settle" | "setDrained">;
   resolveSeedSpec(request: {
     readonly platform: "ios" | "android";
     readonly model: string;

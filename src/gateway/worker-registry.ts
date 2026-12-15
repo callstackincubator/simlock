@@ -201,7 +201,6 @@ export class WorkerRegistry {
    * or any other listener: this registry's own correctness must never depend on what a
    * subscriber does with the notification.
    */
-  // fallow-ignore-next-line unused-class-member -- called through the gateway's views port, and by its tests through the test-* harness.
   onViewsChanged(listener: () => void): () => void {
     this.#viewsChangedListeners.add(listener);
     return () => {

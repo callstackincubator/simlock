@@ -133,6 +133,23 @@ export class FleetHandlers {
     };
   };
 
+  /** why: ADR 0122 §1: only the gateway's own uplink may tell a worker it is drained; the worker stores nothing and its own `worker.list` still says `drained: false`. */
+  #drainedBy(operation: "worker.drain" | "worker.undrain", session: DispatchSession): void {
+    if (session.isGatewayUplink !== true) throwUnsupportedOnWorker(operation);
+  }
+
+  readonly workerDrain: Handler<"worker.drain"> = (input, session) => {
+    this.#drainedBy("worker.drain", session);
+    this.options.seeds?.settler.setDrained(true);
+    return { drained: true, workerId: input.workerId };
+  };
+
+  readonly workerUndrain: Handler<"worker.undrain"> = (input, session) => {
+    this.#drainedBy("worker.undrain", session);
+    this.options.seeds?.settler.setDrained(false);
+    return { drained: false, workerId: input.workerId };
+  };
+
   #relays(session: DispatchSession): SessionRelays {
     if (session.isGatewayUplink !== true) {
       throw new DispatchError("FORBIDDEN", "Only the gateway's own uplink session may relay");
@@ -168,7 +185,12 @@ export function unsupportedOnWorker(
   operation: OperationName,
   message = `${operation} acts on a gateway's workers, and this daemon is not a gateway`,
 ): ErasedHandler {
-  return () => {
-    throw new DispatchError("UNSUPPORTED_IN_WORKER_MODE", message, { operation });
-  };
+  return () => throwUnsupportedOnWorker(operation, message);
+}
+
+function throwUnsupportedOnWorker(
+  operation: OperationName,
+  message = `${operation} acts on a gateway's workers, and this daemon is not a gateway`,
+): never {
+  throw new DispatchError("UNSUPPORTED_IN_WORKER_MODE", message, { operation });
 }

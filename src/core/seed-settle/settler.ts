@@ -129,6 +129,7 @@ class SeedSettlerImpl implements SeedSettler {
   /** why: ADR 0119: the seeds the last listing found (the early drivers' only while the worker was not quiet); between listings the settler decides on them. */
   #kept: readonly (SettleCandidate & { readonly target: Target })[] = [];
   #wasWaiting = false;
+  #drained = false;
   #listedAt = 0;
   #keptEarlyOnly = false;
   /** why: a mark counts a change that can make a candidate; a listing records the count it began under, so a mark made while it ran still shows. */
@@ -200,6 +201,12 @@ class SeedSettlerImpl implements SeedSettler {
         }
       }
     }
+  }
+
+  setDrained(drained: boolean): void {
+    if (this.#drained === drained) return;
+    this.#drained = drained;
+    if (!drained) this.#requestCheck();
   }
 
   leaseNeedsDevice(spec: VirtualSpec): void {
@@ -539,6 +546,7 @@ class SeedSettlerImpl implements SeedSettler {
         ...(sourceId === undefined ? {} : { sourceId }),
       })),
       leaseWaiting: this.#leaseWaiting(),
+      drained: this.#drained,
       pressure: this.#pressureStep(),
       running: this.#running !== undefined,
       underWay: this.#underWay,
@@ -632,7 +640,8 @@ class SeedSettlerImpl implements SeedSettler {
 
   async #begin(target: Target): Promise<boolean> {
     const held = await this.options.decisions.run((): Held | undefined => {
-      if (target.operator === undefined && this.#leaseWaiting()) return undefined;
+      if (target.operator === undefined && (this.#leaseWaiting() || this.#drained))
+        return undefined;
       let releaseClaim: () => void;
       try {
         // why: seeds and settles stay with the `avd` backend (ADR 0102), so the claim names it: a removal of the API level's component matches claims by backend and version.

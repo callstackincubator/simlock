@@ -49,6 +49,10 @@ export interface WorkerDispatchTarget {
    * relay answers whenever that refresh succeeds.
    */
   refresh(options?: { readonly includeCatalog?: boolean }): Promise<void>;
+  /**
+   * why: ADR 0122 §3: tells the worker the registry's current drain answer, unless it confirmed that one on this connection. Never rejects; ends when the worker was told, refused or failed the call, or the connection closed. Each call is given up 10 s after it was sent, and a link that is closed or `incompatible` sends nothing.
+   */
+  tellDrained(): Promise<void>;
 }
 
 export function liveClient(

@@ -83,7 +83,13 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     const directory: WorkerDirectory = {
       target: (workerId) =>
         workerId === WORKER_ID
-          ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
+          ? {
+              client: () => client,
+              reachable: true,
+              refresh: async () => undefined,
+              tellDrained: async () => undefined,
+              workerId,
+            }
           : undefined,
     };
     const makeRelay = (

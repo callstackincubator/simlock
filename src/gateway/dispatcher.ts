@@ -221,6 +221,8 @@ function alertTestError(
 }
 
 const UPDATE_UPLINK_BOUND_MS = 90_000;
+/** why: ADR 0122 §3: below the console's 10 s give-up on a request, so a hung worker costs the operator a few seconds. */
+const DRAIN_TELL_BOUND_MS = 5_000;
 
 export class GatewayDispatcher {
   readonly #logger: Logger;
@@ -510,14 +512,28 @@ export class GatewayDispatcher {
   #workerList: Handler<"worker.list"> = () => ({ workers: this.options.workers.views() });
 
   #workerDrain: Handler<"worker.drain"> = async (input) => {
-    await this.options.workers.setDrained(input.workerId, true);
+    await this.#setDrainedAndTell(input.workerId, true);
     return { drained: true, workerId: input.workerId };
   };
 
   #workerUndrain: Handler<"worker.undrain"> = async (input) => {
-    await this.options.workers.setDrained(input.workerId, false);
+    await this.#setDrainedAndTell(input.workerId, false);
     return { drained: false, workerId: input.workerId };
   };
+
+  // why: ADR 0122 §3: the answer comes after the worker's, so a settle check right after it finds the worker told; the wait ends 5 s after the record changed and never fails the command, since the drain already holds here.
+  async #setDrainedAndTell(workerId: string, drained: boolean): Promise<void> {
+    await this.options.workers.setDrained(workerId, drained);
+    const told = this.options.directory.target(workerId)?.tellDrained();
+    if (told === undefined) return;
+    await new Promise<void>((resolve) => {
+      const timer = this.options.clock.setTimer(DRAIN_TELL_BOUND_MS, resolve);
+      void told.then(() => {
+        this.options.clock.cancel(timer);
+        resolve();
+      });
+    });
+  }
 
   #daemonRestart: Handler<"daemon.restart"> = async () => {
     await this.options.update.restart();
