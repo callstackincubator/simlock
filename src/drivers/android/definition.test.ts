@@ -74,6 +74,18 @@ describe("the Android driver's keys of the android config section", () => {
     expect("cores" in (await load({})).section.emulator).toBe(false);
   });
 
+  it("take android.emulator.dnsServer as a non-empty string, refuse an empty or non-string value naming the key, and load with no dnsServer when unset", async () => {
+    const set = await load({ android: { emulator: { dnsServer: "10.0.0.53,10.0.1.53" } } });
+    expect(set.section.emulator.dnsServer).toBe("10.0.0.53,10.0.1.53");
+    expect(set.warn).not.toHaveBeenCalled();
+    for (const dnsServer of ["", 53, true, ["10.0.0.53"]]) {
+      await expect(load({ android: { emulator: { dnsServer } } })).rejects.toThrow(
+        'Invalid config value for "android.emulator.dnsServer"',
+      );
+    }
+    expect("dnsServer" in (await load({})).section.emulator).toBe(false);
+  });
+
   it.each([0, -1, "300000"])(
     "refuse a bad android.bootTimeoutMs, naming the key: %j",
     async (bootTimeoutMs) => {
