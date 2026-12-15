@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../../../bus/index.js";
 import { ComponentInstaller, DriverCatalog } from "../../../core/index.js";
-import { ComponentInstallTimeoutError } from "../../../core/errors/index.js";
+import {
+  ComponentInstallerClosedError,
+  ComponentInstallTimeoutError,
+} from "../../../core/errors/index.js";
 import { SerializedDecision } from "../../../core/domain/index.js";
 import {
   BackendNotRunningError,
@@ -23,6 +26,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
+import { promiseState, type PromiseState } from "../../../test-support/promise-state.js";
 import { createRedroidBackend } from "./index.js";
 
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
@@ -310,11 +314,11 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       goneAt?: number,
     ) {
       const clock = new FakeClock(1_000);
-      const backend = backendOver(
+      const runner =
         goneAt === undefined
           ? new ScriptedProcessRunner([...script])
-          : new DockerGoneAt(script, goneAt),
-      );
+          : new DockerGoneAt(script, goneAt);
+      const backend = backendOver(runner);
       const starter = (drained: boolean) => ({
         drained,
         id: "redroid",
@@ -373,7 +377,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         },
         timeoutMs,
       });
-      return { deleted, installer, supervisor };
+      return { deleted, installer, runner, supervisor };
     }
     const removal = (version = "redroid-34") =>
       ({ platform: "android", requesterId: "tok_admin", version }) as const;
@@ -615,6 +619,35 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
           expect(deleted).toEqual([]);
         }
         supervisor?.stop();
+      },
+    );
+
+    it.each([
+      { inflight: "hangs", answer: { hangs: true } },
+      { inflight: "answers", answer: { result: ABSENT } },
+    ])(
+      "a close of the installer during a redroid-34 removal, while the removal's docker call $inflight, settles without waiting for that call, starts no docker image rm, ends the removal as closed and keeps the record",
+      async ({ answer }) => {
+        let stop = (): void => undefined;
+        // why: the dispatch's listing runs before the removal holds its signal; the stop arrives during the last call of the driver's own listing, before its `docker image rm`.
+        const { deleted, installer, runner } = await installerWith("running", [
+          ...HELD,
+          ...HELD.slice(0, 3),
+          { match: HELD[3]!.match, onSpawn: () => stop(), ...answer },
+        ]);
+        let closed: PromiseState | undefined;
+        stop = () => {
+          closed = promiseState(installer.close());
+        };
+        const removing = installer.remove(removal());
+        const removed = promiseState(removing);
+        await vi.dynamicImportSettled();
+
+        expect(closed?.state).toBe("fulfilled");
+        expect(runner.calls.filter((call) => call.args.includes("rm"))).toEqual([]);
+        expect(removed.state).toBe("rejected");
+        await expect(removing).rejects.toBeInstanceOf(ComponentInstallerClosedError);
+        expect(deleted).toEqual([]);
       },
     );
 
