@@ -41,30 +41,39 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     waiting.clients["wrk_a"]!.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
     connectWorker(waiting.workers, "wrk_a");
     await tick();
-    await expect(outcome).resolves.toBeDefined();
     expect(state.state).toBe("fulfilled");
+    await expect(outcome).resolves.toBeDefined();
 
     const mixed = fleetOf({ wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max });
     mixed.clients["wrk_b"]!.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
-    const granted = await mixed.coordinator.request(REQUEST, requestOptions());
+    const mixedOutcome = mixed.coordinator.request(REQUEST, requestOptions());
+    const mixedState = promiseState(mixedOutcome);
+    mixedOutcome.catch(() => undefined);
+    await tick();
+    expect(mixedState.state).toBe("fulfilled");
+    const granted = await mixedOutcome;
     expect(granted.lease.id).toBeDefined();
     expect(
       mixed.clients["wrk_b"]!.calls.filter((call) => call.startsWith("lease.request")),
     ).toHaveLength(1);
 
     const noWait = fleetOf({ wrk_a: OLDER_VERSION });
-    await expect(
-      noWait.coordinator.request(REQUEST, requestOptions({ noWait: true })),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
+    const noWaitOutcome = noWait.coordinator.request(REQUEST, requestOptions({ noWait: true }));
+    const noWaitState = promiseState(noWaitOutcome);
+    noWaitOutcome.catch(() => undefined);
+    await tick();
+    expect(noWaitState.state).toBe("rejected");
+    await expect(noWaitOutcome).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(
       noWait.eventBus.replay().find((event) => event.event === "lease.rejected")?.payload,
     ).toMatchObject({ reason: "worker-failed" });
 
     const current = fleetOf({ wrk_a: PROTOCOL_VERSION_RANGE.max });
-    await expect(current.coordinator.request(REQUEST, requestOptions())).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
+    const currentOutcome = current.coordinator.request(REQUEST, requestOptions());
+    const currentState = promiseState(currentOutcome);
+    currentOutcome.catch(() => undefined);
+    await tick();
+    expect(currentState.state).toBe("rejected");
+    await expect(currentOutcome).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
