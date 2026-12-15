@@ -10,7 +10,8 @@ name: Release
 #             capture programs (Linux cannot build them); their two tarballs are the artifacts
 #             every later job ships
 #   tag       the release commit (both package.json files, CHANGELOG.md) and the tag v0.X.Y,
-#             pushed to main
+#             then a second commit recording the release for the fleet window
+#             (src/contract/protocol/last-release.ts), all pushed to main in one push
 #   publish   both tarballs to npm, @simlock/e2e first, through trusted publishing (OIDC, no
 #             stored token), with provenance
 #   release   the GitHub release, with the same notes as CHANGELOG.md and both tarballs attached

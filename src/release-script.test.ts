@@ -157,11 +157,13 @@ describe("scripts/release.mjs record-release", () => {
     );
   });
 
-  it("keeps the oldest release while the protocol range is unchanged, and takes the release when the record is closed", () => {
+  it("keeps the oldest release while the protocol range is unchanged, and takes the release when the record is closed or either end of the range moved", () => {
     const closed = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
     const cases = [
       { record: openRecord("0.12.0", "0.12.0", 130, 130), version: "0.12.1", oldest: "0.12.0" },
       { record: closed, version: "0.13.0", oldest: "0.13.0" },
+      { record: openRecord("0.12.0", "0.11.0", 129, 130), version: "0.12.1", oldest: "0.12.1" },
+      { record: openRecord("0.12.0", "0.11.0", 130, 131), version: "0.12.1", oldest: "0.12.1" },
     ];
     for (const { record, version, oldest } of cases) {
       const cwd = scratch(
