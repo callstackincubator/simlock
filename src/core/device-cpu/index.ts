@@ -17,8 +17,14 @@ export interface DeviceCpuOptions {
   readonly registry: Registry;
 }
 
+export interface DeviceCpuFigures {
+  readonly cores?: number;
+  readonly firstMinuteSeconds?: number;
+}
+
 export interface DeviceCpu {
   start(): void;
+  current(deviceId: string): DeviceCpuFigures | undefined;
 }
 
 interface Watched {
@@ -98,6 +104,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
   }
 
   return {
+    current: () => undefined,
     start() {
       options.registry.onCommit(sync);
     },

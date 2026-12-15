@@ -4,7 +4,7 @@ import { NoopLogger } from "../../ports/logging/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { businessEvent } from "../../test-support/events.js";
-import { createHarness } from "../test-component-installer.js";
+import { createHarness, flush } from "../test-component-installer.js";
 import { createDeviceCpu } from "./index.js";
 
 /** why: a process of a simulator as the fake driver names it: the root's command carries the driver's device id, a child's does not. */
@@ -21,7 +21,7 @@ const child = (pid: number, cpuSeconds: number, parent = 100): ProcessEntry => (
   ppid: parent,
 });
 
-async function rig() {
+async function rig({ start = true } = {}) {
   const harness = await createHarness();
   const table = new FakeProcessTable();
   const measured: { readonly deviceId: string; readonly cpuSeconds: number }[] = [];
@@ -36,7 +36,7 @@ async function rig() {
     processTable: table,
     registry: harness.registry,
   });
-  cpu.start();
+  if (start) cpu.start();
   const { registry } = harness;
   return {
     ...harness,
@@ -199,5 +199,49 @@ describe("createDeviceCpu", () => {
         })),
       );
     }
+  });
+
+  it("answers each running device's CPU now: what its process tree added between the two newest readings at least 10 s apart, per second", async () => {
+    const { clock, cpu, ready, register, shutdown, table } = await rig();
+    const device = await register("phone-0");
+    table.set([root("phone-0", 10)]);
+    await ready(device.id);
+    await flush();
+    expect(cpu.current(device.id)).toBeUndefined();
+
+    table.set([root("phone-0", 29.5)]);
+    const opened = clock.now();
+    await advanceUntil(clock, () => clock.now() >= opened + 15_000, {
+      stepMs: 1_000,
+      withinMs: 15_000,
+    });
+    expect(cpu.current(device.id)).toEqual({ cores: 1.3 });
+
+    await shutdown(device.id);
+    expect(cpu.current(device.id)).toBeUndefined();
+  });
+
+  it("answers a device that was already running at start() from its second reading, and never a first minute", async () => {
+    const { clock, cpu, measured, ready, register, table } = await rig({ start: false });
+    const device = await register("phone-0");
+    table.set([root("phone-0", 10)]);
+    await ready(device.id);
+    cpu.start();
+    const started = clock.now();
+    await flush();
+    expect(cpu.current(device.id)).toBeUndefined();
+
+    table.set([root("phone-0", 25)]);
+    await advanceUntil(clock, () => clock.now() >= started + 15_000, {
+      stepMs: 1_000,
+      withinMs: 15_000,
+    });
+    expect(cpu.current(device.id)).toEqual({ cores: 1 });
+
+    await advanceUntil(clock, () => clock.now() >= started + 90_000, {
+      stepMs: 1_000,
+      withinMs: 75_000,
+    });
+    expect(measured).toEqual([]);
   });
 });
