@@ -10,6 +10,7 @@ const view = (over: Partial<SettleView> = {}): SettleView => ({
   diskFreeBytes: 10,
   freeBytesThreshold: 10,
   leaseWaiting: false,
+  drained: false,
   now: 10 * minute,
   operator: [],
   pressure: "none",

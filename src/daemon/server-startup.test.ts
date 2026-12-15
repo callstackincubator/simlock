@@ -436,7 +436,13 @@ describe("DaemonServer relays during startup", () => {
     const directory: WorkerDirectory = {
       target: (workerId) =>
         workerId === "wrk_a"
-          ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
+          ? {
+              client: () => client,
+              reachable: true,
+              refresh: async () => undefined,
+              tellDrained: async () => undefined,
+              workerId,
+            }
           : undefined,
     };
     return new GatewayRelay({ directory, uplinkSession: gatewayUplinkSession });

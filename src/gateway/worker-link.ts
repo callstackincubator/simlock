@@ -144,6 +144,11 @@ export class WorkerLink {
   #consecutiveRefreshTimeouts = 0;
   // why: an incompatible worker is asked only the frozen `daemon.update` (ADR 0005 §31, ADR 0042 §1), so its refresh is that query.
   #incompatible = false;
+  /** why: ADR 0122 §1: the answer the worker last confirmed on this connection; a call that failed or was given up clears it, since the worker may still handle it late. */
+  #toldDrained: boolean | undefined;
+  /** why: ADR 0122 §1: a worker that refused the call is not asked again on this connection. */
+  #drainRefused = false;
+  #telling: Promise<void> | undefined;
 
   constructor(private readonly options: WorkerLinkOptions) {
     this.workerId = options.uplink.workerId;
@@ -464,6 +469,49 @@ export class WorkerLink {
       if (queued !== undefined) {
         if (this.#closed) queued.resolve();
         else void this.refresh(queued.options).then(queued.resolve);
+      }
+    }
+  }
+
+  /**
+   * why: ADR 0122 §3: tells the worker the registry's current drain answer unless it confirmed that
+   * one on this connection. One call at a time; an answer that changes during a call is sent after
+   * it. Never rejects: it ends when the worker was told, refused or failed the call, or the
+   * connection closed.
+   */
+  tellDrained(): Promise<void> {
+    this.#telling ??= this.#tellUntilCurrent().finally(() => {
+      this.#telling = undefined;
+    });
+    return this.#telling;
+  }
+
+  async #tellUntilCurrent(): Promise<void> {
+    for (;;) {
+      const client = this.#client;
+      const view = this.options.registry.view(this.workerId);
+      if (
+        client === undefined ||
+        this.#superseded() ||
+        this.#incompatible ||
+        this.#drainRefused ||
+        view?.connection !== "connected" ||
+        view.drained === this.#toldDrained
+      ) {
+        return;
+      }
+      const drained = view.drained;
+      const input = { workerId: this.workerId };
+      try {
+        await this.#withTimeout<unknown>(
+          drained ? client.drainWorker(input) : client.undrainWorker(input),
+          drained ? "worker.drain" : "worker.undrain",
+        );
+        this.#toldDrained = drained;
+      } catch (error: unknown) {
+        this.#toldDrained = undefined;
+        this.#drainRefused = isSimlockError(error) && error.code === "UNSUPPORTED_IN_WORKER_MODE";
+        return;
       }
     }
   }

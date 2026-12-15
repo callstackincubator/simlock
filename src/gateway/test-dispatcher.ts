@@ -126,6 +126,7 @@ class FakeDirectory implements WorkerDirectory {
     return {
       client: () => client.asClient(),
       reachable: true,
+      tellDrained: async () => undefined,
       refresh: async (options) => {
         this.refreshCalls.push(workerId);
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);
