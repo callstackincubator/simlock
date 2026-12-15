@@ -199,7 +199,7 @@ describe("ask.mjs", () => {
     );
   });
 
-  it("records an answer by its number in the last list or by issue, or the recommended option on go, removes the label, closes on a close option, and says what the answer starts", () => {
+  it("records an answer by its number in the last list or by issue, or the recommended option on go even when the recommendation starts on the next line, removes the label, closes on a close option, and says what the answer starts", () => {
     const files = {
       ...world([
         item(7, [comment(1, GOOD, "2026-12-12T10:00:00Z")]),
@@ -238,6 +238,15 @@ describe("ask.mjs", () => {
       "then: close #9",
     ]);
     expect(answer("#9", "go").split("\n").slice(-1)).toEqual(["then: continue #9"]);
+    const wrapped = GOOD.replace("**Recommended:** A — the", "**Recommended:**\nB — the");
+    expect(
+      run(
+        ["answer", "#7", "go", "--world", "world.json", "--state", "state.json"],
+        world([item(7, [comment(1, wrapped, "2026-12-12T10:00:00Z")])]),
+      )
+        .said.split("\n")
+        .slice(-2),
+    ).toEqual(["would: close #7", "then: close #7"]);
     expect(
       answer("all", "go")
         .split("\n")

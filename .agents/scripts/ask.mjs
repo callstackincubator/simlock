@@ -74,7 +74,7 @@ function take(ask, line, into) {
   if (field !== null && FIELDS.includes(field[1])) {
     if (field[1] in ask.fields) ask.repeated.push(field[1]);
     ask.fields[field[1]] = field[2];
-    return (text) => (ask.fields[field[1]] += ` ${text}`);
+    return (text) => (ask.fields[field[1]] = `${ask.fields[field[1]]} ${text}`.trim());
   }
   const option = /^- \*\*([A-Z])\*\* — (.*)$/.exec(line);
   if (option !== null) {
