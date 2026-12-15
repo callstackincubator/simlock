@@ -103,6 +103,8 @@ simlock daemon start
 
 The order of the list is the order a lease with no `--requires` tries the backends. `--requires redroid` leases only Redroid. The other settings are in [Configuration](/simlock/docs/reference/configuration).
 
+A Redroid device resolves names through `8.8.8.8`, not through your engine's or your host's DNS. Behind a VPN with its own DNS servers, set `android.dnsServers` to their addresses: see [Give Android devices your DNS servers](/simlock/docs/worker/change-a-setting#give-android-devices-your-dns-servers).
+
 ## Install the images
 
 Redroid has one image for each API level: 31, 33, 34 and 35. Install each as the component `redroid-<API level>`:

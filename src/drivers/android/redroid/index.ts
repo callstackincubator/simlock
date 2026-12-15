@@ -107,12 +107,23 @@ export interface RedroidBackendOptions {
   readonly filesystem?: Filesystem;
   readonly scrcpyServerPath?: string;
   readonly tcpStreamConnector?: TcpStreamConnector;
+  /** why: the worker's `android.dnsServers`; Android in a Redroid container takes its DNS only from boot arguments, never from the container's own resolver. */
+  readonly dnsServers?: readonly string[];
   /** why: I9: the operator's `android.redroid.cpus` and `memoryMiB`, passed to `docker create` when set. */
   readonly limits?: { readonly cpus?: number | undefined; readonly memoryMiB?: number | undefined };
   /** why: tunnels listen on the worker's loopback, so the backend offers them only with a listener factory. */
   readonly tcpListener?: TcpListenerFactory;
   /** why: the holder every start of this backend shares, so the first start builds the tunnels' owner and a later one takes it. */
   readonly tunnels?: RedroidTunnels;
+}
+
+/** why: Redroid's `ipconfigstore` reads `redroid_net_ndns` servers from `redroid_net_dns1..n` and falls back to 8.8.8.8 when the count is 0. */
+function dnsBootArgs(servers: readonly string[] | undefined): string[] {
+  if (servers === undefined) return [];
+  return [
+    `androidboot.redroid_net_ndns=${servers.length}`,
+    ...servers.map((server, index) => `androidboot.redroid_net_dns${index + 1}=${server}`),
+  ];
 }
 
 /** why: I10: the answer to `baseline save` for a Redroid device, which the platform driver gives even while the engine is down. */
@@ -266,6 +277,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
         `androidboot.redroid_width=${screen.width}`,
         `androidboot.redroid_height=${screen.height}`,
         `androidboot.redroid_dpi=${screen.dpi}`,
+        ...dnsBootArgs(options.dnsServers),
       ]);
       return { created: result, port: taken };
     });

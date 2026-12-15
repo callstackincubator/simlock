@@ -465,5 +465,63 @@ describe.skipIf(ANDROID_SDK === undefined || !ENGINE_LINUX)(
         }
       },
     );
+
+    it(
+      "android.dnsServers: a Redroid lease's container boots with redroid_net_ndns and one redroid_net_dns<n> per server, and its guest resolves no name when they answer nothing",
+      { timeout: 900_000 },
+      async () => {
+        // why: TEST-NET-1 addresses nothing answers, so the case needs no VPN or network; Redroid sorts the servers, so the two are given in sorted order.
+        const servers = ["192.0.2.1", "192.0.2.2"];
+        const { env } = await withHttpDaemon((httpPort) => ({
+          configOverrides: {
+            android: {
+              dnsServers: servers.join(","),
+              redroid: { context: CONTEXT },
+              virtualDevices: ["avd", "redroid"],
+            },
+            http: { enabled: true, host: "127.0.0.1", port: httpPort },
+            warmPool: { learn: false },
+          },
+          driver: "real",
+        }));
+        try {
+          const level = "34";
+          await installImage(env, level);
+          const granted = await lease(env, "redroid", level);
+          const container = await containersOf(env);
+          expect(container, "one container of this instance").toMatch(/^\S+$/);
+
+          const args = JSON.parse(
+            await docker(["inspect", "--format", "{{json .Args}}", container]),
+          ) as string[];
+          expect(args).toEqual(
+            expect.arrayContaining([
+              "androidboot.redroid_net_ndns=2",
+              "androidboot.redroid_net_dns1=192.0.2.1",
+              "androidboot.redroid_net_dns2=192.0.2.2",
+            ]),
+          );
+          const ndns = await env.cli([
+            "adb",
+            "-s",
+            granted.serial,
+            "shell",
+            "getprop",
+            "ro.boot.redroid_net_ndns",
+          ]);
+          expect(ndns.stdout.trim()).toBe("2");
+          const lookup = await env.cli(
+            ["adb", "-s", granted.serial, "shell", "ping", "-c", "1", "-W", "3", "example.com"],
+            { timeout: 60_000 },
+          );
+          expect(`${lookup.stdout}${lookup.stderr}`).toMatch(/unknown host/i);
+          expect((await env.cli(["release", granted.leaseId])).code).toBe(0);
+        } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 180_000 })
+            .catch(() => undefined);
+        }
+      },
+    );
   },
 );

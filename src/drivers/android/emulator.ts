@@ -72,6 +72,8 @@ export interface EmulatorOptions {
   readonly deviceRoot: string;
   readonly emulator: string;
   readonly emulatorLaunch: AndroidEmulatorLaunchOptions | undefined;
+  /** why: the worker's `android.dnsServers`, passed as `-dns-server` on every launch. */
+  readonly dnsServers?: readonly string[] | undefined;
   readonly filesystem: Filesystem;
   readonly hostGpu: HostGpu;
   readonly onDiagnostic: ((diagnostic: SnapshotColdBootDiagnostic) => void) | undefined;
@@ -482,6 +484,9 @@ export class Emulator {
         "-grpc-use-token",
         ...crashReportFlags,
         ...emulatorLaunchFlags(this.#options.emulatorLaunch, graphics),
+        ...(this.#options.dnsServers === undefined
+          ? []
+          : ["-dns-server", this.#options.dnsServers.join(",")]),
         ...launchArgs,
       ],
       // why: on Windows a kill otherwise ends `emulator.exe` alone, and its qemu child keeps

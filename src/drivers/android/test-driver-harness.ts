@@ -89,6 +89,8 @@ export async function provisionedHarness(
   options: {
     readonly bootCompleted?: string;
     readonly config?: string;
+    /** why: the worker's `android.dnsServers`, unset unless a test says otherwise. */
+    readonly dnsServers?: string;
     readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly filesystem?: MemoryFilesystem;
     readonly emulatorFlags?: readonly string[];
@@ -120,6 +122,7 @@ export async function provisionedHarness(
   const runner = new EmulatorExitingRunner(expectations);
   const driver = await createDriver(filesystem, runner, {
     clock,
+    ...(options.dnsServers === undefined ? {} : { dnsServers: options.dnsServers }),
     ...(options.emulator === undefined ? {} : { emulator: options.emulator }),
     ids,
     ...(options.tcpListener === undefined ? {} : { tcpListener: options.tcpListener }),
@@ -150,6 +153,7 @@ export async function createDriver(
     readonly defaultImageTag?: string;
     readonly deviceProfileSources?: readonly DeviceProfileSource[];
     readonly driverConfig?: Readonly<Record<string, string | number | boolean>>;
+    readonly dnsServers?: string;
     readonly emulator?: AndroidEmulatorLaunchOptions;
     readonly extraEnv?: Readonly<Record<string, string>>;
     /** why: the ABI this host runs natively; `arm64-v8a` unless a test says otherwise. */
@@ -207,6 +211,7 @@ function onlyProvided(options: {
   readonly acceptAndroidLicenses?: boolean;
   readonly defaultImageTag?: string;
   readonly deviceProfileSources?: readonly DeviceProfileSource[];
+  readonly dnsServers?: string;
   readonly emulator?: AndroidEmulatorLaunchOptions;
   readonly logger?: Logger;
   readonly onDiagnostic?: (diagnostic: AndroidDriverDiagnostic) => void;
@@ -235,6 +240,7 @@ function onlyProvided(options: {
     config: omitUndefined({
       emulator: options.emulator ?? autoGpuLaunch,
       bootTimeoutMs: options.bootTimeoutMs,
+      dnsServers: options.dnsServers,
     }),
   };
 }
