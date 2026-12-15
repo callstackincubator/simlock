@@ -202,6 +202,46 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     await expect(outcome).resolves.toBeDefined();
   });
 
+  it("never asks to install on an older worker that refused the request as bad after the install ran out of workers", async () => {
+    const { clients, coordinator, directory, workers } = fleetOf(
+      { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },
+      { runtimes: { wrk_a: ["26.0", "16.4"], wrk_b: ["26.0"] } },
+    );
+    clients["wrk_b"]!.installComponentHandler = async () => {
+      throw new SimlockError("INTERNAL", "domain", "disk full", {});
+    };
+    const joined = new ScriptedWorkerClient();
+    joined.protocolVersion = OLDER_VERSION;
+    joined.requestLeaseDefault = {
+      error: new SimlockError("BAD_REQUEST", "domain", "a field this worker does not know", {}),
+      kind: "error",
+    };
+    const installs: string[] = [];
+    joined.installComponentHandler = async (input) => {
+      installs.push(input.version);
+      throw new SimlockError("INTERNAL", "domain", "must not be asked", {});
+    };
+    directory.add("wrk_d", joined);
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, {
+        downloadsTimeoutMs: 600_000,
+        runtimes: workerId === "wrk_b" ? ["26.0"] : ["26.0", "16.4"],
+      });
+
+    const outcome = coordinator.request(
+      { ...REQUEST, osVersion: "16.4" },
+      requestOptions({ allowDownload: true }),
+    );
+    const state = promiseState(outcome);
+    outcome.catch(() => undefined);
+    await tick(200);
+    connectWorker(workers, "wrk_d", { downloadsTimeoutMs: 600_000, runtimes: ["26.0", "16.4"] });
+    await tick(200);
+    expect(joined.calls.filter((call) => call.startsWith("lease.request"))).toHaveLength(1);
+    expect(installs).toEqual([]);
+    expect(state.state).toBe("pending");
+  });
+
   it("waits for the older worker to update when the install finished on it before it refused the request as bad", async () => {
     const { clients, coordinator, directory, workers } = fleetOf(
       { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },

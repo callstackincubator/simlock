@@ -308,7 +308,8 @@ export class FleetDispatch {
     if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
     this.#installs.dropFinishedOn(waiter, tooOld);
     if (this.#installs.has(waiter)) {
-      if (this.#installs.exhausted(waiter)) return this.#installs.reopen(waiter, request);
+      if (this.#installs.exhausted(waiter))
+        return this.#installs.reopen(waiter, request, new Set(tooOld?.keys()));
       this.#installs.recheck(waiter);
       return true;
     }

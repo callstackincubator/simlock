@@ -110,9 +110,16 @@ export class FleetInstalls {
   }
 
   /** why: ADR 0126 §4: a request that waited for an update asks again once a worker it has not asked can take the install, such as a current worker that joined after; it never asks a worker twice. */
-  reopen(waiter: FleetWaiter, request: RoutableRequest): boolean {
+  reopen(
+    waiter: FleetWaiter,
+    request: RoutableRequest,
+    skip: ReadonlySet<string> = new Set(),
+  ): boolean {
     const record = this.#records.get(waiter);
-    if (record?.exhausted !== true || this.#pick(request, record) === undefined) return false;
+    if (record === undefined) return false;
+    // why: a worker that refused the request as bad after the install began joins the skip set, and it must not be asked either.
+    for (const id of skip) record.asked.add(id);
+    if (!record.exhausted || this.#pick(request, record) === undefined) return false;
     record.exhausted = false;
     this.#askNext(waiter, record, request);
     return true;
