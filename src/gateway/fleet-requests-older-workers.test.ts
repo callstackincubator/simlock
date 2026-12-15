@@ -9,8 +9,13 @@ const OLDER_VERSION = PROTOCOL_VERSION_RANGE.max - 1;
 
 // why: the walk's memo of a worker that refused a request as bad is what these cases cross; a worker is "older" when its session negotiated a version below the gateway's own max.
 describe("FleetLeaseCoordinator and a worker an older release refuses the request as bad (ADR 0126 §4)", () => {
-  function fleetOf(versions: Readonly<Record<string, number>>) {
-    const harness = buildFleet();
+  function fleetOf(
+    versions: Readonly<Record<string, number>>,
+    options: { readonly runtimes?: Readonly<Record<string, readonly string[]>> } = {},
+  ) {
+    const harness = buildFleet(
+      options.runtimes === undefined ? {} : { downloads: { policy: "workers" } },
+    );
     const clients: Record<string, ScriptedWorkerClient> = {};
     for (const [id, version] of Object.entries(versions)) {
       const client = new ScriptedWorkerClient();
@@ -21,7 +26,13 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
       };
       clients[id] = client;
       harness.directory.add(id, client);
-      connectWorker(harness.workers, id);
+      connectWorker(
+        harness.workers,
+        id,
+        options.runtimes?.[id] === undefined
+          ? {}
+          : { downloadsTimeoutMs: 600_000, runtimes: options.runtimes[id] },
+      );
     }
     return { ...harness, clients };
   }
@@ -75,5 +86,35 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     await tick();
     expect(currentState.state).toBe("rejected");
     await expect(currentOutcome).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("installs the missing runtime on a current worker while an older worker that refused the request is left out", async () => {
+    const { clients, coordinator, directory, workers } = fleetOf(
+      { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },
+      { runtimes: { wrk_a: ["26.0", "16.4"], wrk_b: ["26.0"] } },
+    );
+    const installs: string[] = [];
+    clients["wrk_b"]!.installComponentHandler = async (input) => {
+      installs.push(input.version);
+      return {
+        component: input.version,
+        outcome: "installed",
+        platform: input.platform,
+        version: input.version,
+      };
+    };
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, { downloadsTimeoutMs: 600_000, runtimes: ["26.0", "16.4"] });
+    clients["wrk_b"]!.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+
+    const outcome = coordinator.request(
+      { ...REQUEST, osVersion: "16.4" },
+      requestOptions({ allowDownload: true }),
+    );
+    outcome.catch(() => undefined);
+    await tick();
+
+    expect(installs).toEqual(["16.4"]);
+    await expect(outcome).resolves.toBeDefined();
   });
 });

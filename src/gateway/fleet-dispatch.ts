@@ -240,6 +240,8 @@ export class FleetDispatch {
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
       if (tooOld !== undefined && refusals === undefined) {
+        // why: ADR 0126 §4 keeps ADR 0115 §1: a missing runtime the policy allows is installed on a current worker, not waited for.
+        if (this.#startsInstall(waiter, verdict, refusals, request, tooOld)) return false;
         this.#waitForUpdatedWorker(waiter, tooOld, () => {
           const reasons = this.#refusals.reasonsFor(waiter, request, allViews, {
             claimed: (workerId) => claimedThisPass.has(claimKey(workerId)),
@@ -301,6 +303,7 @@ export class FleetDispatch {
     verdict: Rejection,
     refusals: ReadonlyMap<string, DispatchError> | undefined,
     request: RoutableRequest,
+    tooOld?: ReadonlyMap<string, DispatchError>,
   ): boolean {
     if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
     if (this.#installs.has(waiter)) {
@@ -309,7 +312,7 @@ export class FleetDispatch {
     }
     const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
     if (version === undefined) return false;
-    this.#installs.start(waiter, version, request);
+    this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
     return true;
   }
 

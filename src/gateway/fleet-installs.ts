@@ -66,9 +66,15 @@ export class FleetInstalls {
     return this.#records.has(waiter);
   }
 
-  start(waiter: FleetWaiter, version: string, request: RoutableRequest): void {
+  /** why: `skip` holds workers that must not be asked, such as one an older release that refused this request as bad (ADR 0126 §4): installing there would not let the request route. */
+  start(
+    waiter: FleetWaiter,
+    version: string,
+    request: RoutableRequest,
+    skip: ReadonlySet<string> = new Set(),
+  ): void {
     const record: InstallRecord = {
-      asked: new Set(),
+      asked: new Set(skip),
       asking: undefined,
       finished: undefined,
       lastFailure: undefined,
