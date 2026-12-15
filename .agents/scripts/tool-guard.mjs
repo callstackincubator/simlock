@@ -83,6 +83,11 @@
 // so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
 // test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
 // shows a hook no agent's prompt (the header of codex-hook.mjs).
+//
+// On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
+// timeout to set: one that outlasts its wait goes on in the background and Antigravity tells the
+// agent when it ends. So a test run is left as it is, and the `waiting` refusals say that in
+// place of naming a timeout. The other repairs are made.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -186,6 +191,10 @@ const TSC_RUN =
 const TIMEOUT_NOTE =
   "The tool guard set `timeout: 600000` on this Bash call: a test run under the default 120 s " +
   "moves to the background.";
+const FOREGROUND = "Run the command in the foreground with `timeout: 600000` on the Bash call.";
+const OWN_WAIT =
+  "Antigravity moves a command that outlasts its wait to the background and tells you when it " +
+  "ends: there is nothing to poll.";
 const TYPECHECK_NOTE =
   "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
   'check agents run (toolchain.md, "Tests agents run").';
@@ -1137,7 +1146,7 @@ function stageCall(raw) {
   const command = fixed.command ?? "";
   const shell = code(command);
   if (!/slow-e2e\.sh|\.exit\b/.test(command)) {
-    if (!codex && TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
+    if (!codex && !antigravity && TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
       fixed.timeout = 600000;
       notes.push(TIMEOUT_NOTE);
     }
@@ -1160,13 +1169,16 @@ function waitingRules(raw, shell) {
     refuse(
       "Refused: nothing runs in the background in a delivery stage. A background job holds " +
         "your report until it ends or hits its 30-minute cap, and polling it costs the turn. " +
-        "Run the command in the foreground with `timeout: 600000` on the Bash call.",
+        (antigravity ? `Run the command itself, with no \`&\`. ${OWN_WAIT}` : FOREGROUND),
     );
   }
   if (SLEEP_LOOP.test(shell)) {
     refuse(
-      "Refused: no loop that sleeps. Nothing you started runs in the background, so there is " +
-        "nothing to wait for: run the command itself in the foreground with `timeout: 600000`.",
+      antigravity
+        ? `Refused: no loop that sleeps. Run the command itself. ${OWN_WAIT}`
+        : "Refused: no loop that sleeps. Nothing you started runs in the background, so there " +
+            "is nothing to wait for: run the command itself in the foreground with " +
+            "`timeout: 600000`.",
     );
   }
   if (BARE_CAT.test(raw)) {
@@ -1318,6 +1330,7 @@ const tool = input.tool_name;
 const args = input.tool_input ?? {};
 const subAgent = typeof input.agent_id === "string";
 const codex = process.env.SIMLOCK_HARNESS === "codex";
+const antigravity = process.env.SIMLOCK_HARNESS === "antigravity";
 const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 
 if (tool === "Agent" || tool === "Task") agentRules();

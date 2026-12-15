@@ -425,6 +425,48 @@ the `dispatch` skill starts every thread on the model it runs on.
 - **Not tried.** A whole delivery on Codex. Each piece above was measured
   alone, on Codex 0.177.1.
 
+## Antigravity
+
+An Antigravity session (the `agy` CLI, the IDE, a T3 Code thread) works
+in this repository. Nothing routes work to one yet.
+
+- **Instructions.** Antigravity reads the root `AGENTS.md` and finds the
+  skills through `.agents/skills`. It reads a skill's `name` and
+  `description`; `model` and `effort` mean nothing to it. It never reads
+  a module's `AGENTS.md` on its own: the manual hook sends it, after a
+  read with the file tool too.
+- **Tool names.** The skills name Claude Code's tools. On Antigravity
+  `Bash` is `run_command`, `Read` is `read_file`, `Write` and `Edit` are
+  `write_file` and `edit_file`, `AskUserQuestion` is `ask_question`, and
+  the `Agent` tool is `invoke_subagent`, whose agent always runs in the
+  background and messages its parent. Loading a skill is opening its
+  `SKILL.md`. A command has no timeout: one that outlasts its wait, 10 s
+  at most, goes on in the background, and Antigravity tells the agent
+  when it ends.
+- **Guards.** `.agents/hooks.json` runs `.agents/scripts/agy-hook.mjs`,
+  whose header says which script runs on which event and how each answer
+  is put in Antigravity's form: the refusal of an edit in a shared main
+  checkout, the rules and skills of a path with its first edit, the
+  module manuals, the tool guard and its repairs, and the `gh` shim, put
+  on PATH in each command that names `gh` or a kit script. A hook's text
+  reaches the model before its next call, not with the tool's result.
+  The commit and push hooks are git's and run under any tool.
+- **No trust step.** Antigravity runs the hooks of the checkout it works
+  in, a worktree's own included, without asking (measured on 1.5.31). So
+  a branch's change to `.agents/hooks.json` binds in its worktree at
+  once, and a pull request from outside that changes it is read before
+  any Antigravity session opens its branch (`screen-pr.mjs` lists a
+  change under `.agents/`). A hook that fails lets the call through: a
+  guard there refuses mistakes, and the merge gate is what holds.
+- **Not on Antigravity.** The stage agents of `.claude/agents/`, the
+  checks of a stage agent's prompt and its brief, the report guard and
+  the budget guard do not run yet. `ensure-pnpm.sh` is not started. The
+  review ledger, `instruction-reads.mjs`, `delivery-counters.mjs` and
+  `usage.mjs` read no Antigravity conversation. A main session that runs
+  `deliver` gets the module manuals it would not get on Claude Code.
+- **Not tried.** A whole delivery on Antigravity. Each piece above was
+  measured alone, on Antigravity CLI 1.5.31.
+
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,
