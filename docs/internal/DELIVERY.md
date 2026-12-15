@@ -276,6 +276,15 @@ An answer is recorded on the issue as `## Answer` and starts the thread
 that takes the work up. Setting up a machine and the task:
 [toolchain.md](agent-rules/toolchain.md), "A machine that runs agents".
 
+**A pull request from outside** (its branch is in a fork) runs on no
+machine until you call its commit safe (delivery rule 22). The dispatch
+run screens it through GitHub alone (`screen-pr.mjs`) and its Ask tells
+you what it touches, what in it needs a careful read, and links the diff
+at that commit. Answer A and that exact commit is copied to `adopt/<pr>`
+here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
+on top of the author's commits and takes it to the merge gate. A push
+after your answer is asked about again.
+
 No session coordinates the others: a standing one pays for its whole
 conversation at every turn. The `desk` skill answers from the inbox for
 one conversation, starts work as threads of its own and keeps nothing.

@@ -116,12 +116,17 @@ function inputs(
   head = "bug/12",
   threads: readonly object[] | null = [],
   replay: NodeJS.ProcessEnv = {},
+  repos: object = {},
 ) {
   const file = join(mkdtempSync(join(root, "gh-")), "github.json");
   writeFileSync(
     file,
     JSON.stringify({
-      "repos/o/r/pulls/7": { head: { ref: head }, base: { ref: base }, body: null },
+      "repos/o/r/pulls/7": {
+        head: { ref: head, ...("head" in repos ? { repo: repos.head } : {}) },
+        base: { ref: base, ...("base" in repos ? { repo: repos.base } : {}) },
+        body: null,
+      },
       "repos/o/r/issues/12": issue,
       "repos/o/r/issues/12/comments": comments,
       "repos/o/r/issues/5": { body: "Feature\r\nfive." },
@@ -161,6 +166,18 @@ const FEATURE = {
 const BUG = { body: "The bug.", labels: [{ name: "bug:ready" }], parent_issue_url: null };
 
 describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
+  it("builds inputs for a PR from this repository's own branch, and refuses one from a fork or from a fork that is gone", () => {
+    const ours = { full_name: "o/r" };
+    const from = (head: object | null) =>
+      inputs(BUG, [], undefined, "main", "bug/12", [], {}, { head, base: ours });
+
+    expect(from(ours).read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(() => from({ full_name: "guest/r" })).toThrow(
+      /PR 7 comes from guest\/r: no review runs on an outside commit/,
+    );
+    expect(() => from(null)).toThrow(/PR 7 comes from a deleted fork/);
+  });
+
   it("writes the issue the branch names, and its parent from parent_issue_url", () => {
     const parented = { ...BUG, parent_issue_url: "https://api.github.com/repos/o/r/issues/5" };
     const result = inputs(parented, []);
