@@ -415,6 +415,10 @@ describe("createDeviceCpu", () => {
     harness.table.set([root("phone-0", 16, 300)]);
     await apply(harness, ids, { after: 15 });
     expect(cpu.current(phone)).toEqual({ cores: 1, firstMinuteSeconds: 30 });
+
+    harness.table.failNext(new Error("ps timed out"));
+    await apply(harness, ids, { after: 15 });
+    expect(cpu.current(phone)).toEqual({ firstMinuteSeconds: 30 });
   });
 
   it("answers each running device's CPU now: what its process tree added between the two newest readings at least 10 s apart, per second", async () => {
@@ -450,6 +454,59 @@ describe("createDeviceCpu", () => {
     await shutdown(device.id);
     expect(cpu.current(device.id)).toBeUndefined();
   });
+
+  it.each([
+    {
+      title: "the root is gone from the process list",
+      broken: [root("phone-1", 70, 200)],
+      throws: false,
+    },
+    {
+      title: "two processes fit its root",
+      broken: [root("phone-0", 40), root("phone-0", 40, 101), root("phone-1", 70, 200)],
+      throws: false,
+    },
+    {
+      title: "its driver's cpuRoot throws",
+      broken: [root("phone-0", 40), root("phone-1", 70, 200)],
+      throws: true,
+    },
+  ])(
+    "gives a device no CPU now, and logs nothing, when $title, while another device keeps its figure",
+    async ({ broken, throws }) => {
+      const sink = new MemoryLogSink();
+      const rigged = await rig({ logger: new JsonLinesLogger({ clock: new FakeClock(0), sink }) });
+      const { clock, cpu, ios, ready, register, table } = rigged;
+      const first = await register("phone-0");
+      const second = await register("phone-1");
+      table.set([root("phone-0", 10), root("phone-1", 10, 200)]);
+      await ready(first.id);
+      await ready(second.id);
+      const step = async (seconds: number) => {
+        const until = clock.now() + seconds * 1_000;
+        await advanceUntil(clock, () => clock.now() >= until, {
+          stepMs: 1_000,
+          withinMs: seconds * 1_000,
+        });
+      };
+      table.set([root("phone-0", 40), root("phone-1", 40, 200)]);
+      await step(15);
+      expect(cpu.current(first.id)).toEqual({ cores: 2 });
+      expect(cpu.current(second.id)).toEqual({ cores: 2 });
+
+      table.set(broken);
+      if (throws) {
+        ios.cpuRoot = (device) => {
+          if (device.deviceId === "phone-0") throw new Error("no root");
+          return 200;
+        };
+      }
+      await step(15);
+      expect(cpu.current(first.id)).toBeUndefined();
+      expect(cpu.current(second.id)).toEqual({ cores: 2 });
+      expect(sink.records).toEqual([]);
+    },
+  );
 
   it("answers a device that was already running at start() from its second reading, and never a first minute", async () => {
     const { clock, cpu, measured, ready, register, table } = await rig({ start: false });

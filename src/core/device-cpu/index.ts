@@ -120,6 +120,19 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     return true;
   }
 
+  /** why: the driver's `cpuRoot` throwing is read as no root (its contract), never as a failed process-list read. */
+  function rootOf(
+    driver: Driver | undefined,
+    device: VirtualDevice,
+    processes: readonly ProcessEntry[],
+  ): number | undefined {
+    try {
+      return driver?.cpuRoot?.(toDriverDevice(device), processes);
+    } catch {
+      return undefined;
+    }
+  }
+
   async function readOnce(): Promise<void> {
     const at = options.clock.now();
     const processes = await options.processTable.list();
@@ -130,9 +143,13 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       const driver = options.drivers.find(
         (candidate) => candidate.platform === device.spec.platform,
       );
-      const root = driver?.cpuRoot?.(toDriverDevice(device), processes);
+      const root = rootOf(driver, device, processes);
       const rootEntry = processes.find((entry) => entry.pid === root);
-      if (rootEntry === undefined) continue;
+      if (rootEntry === undefined) {
+        // why: no root now means no "CPU now": the readings of an earlier root must not stand for it.
+        state.readings = [];
+        continue;
+      }
       const seconds = track(state, rootEntry, processes, at);
       const minute = firstMinute(state, seconds, at);
       if (minute !== undefined) report(device, minute.seconds, minute.windowMs);
@@ -213,11 +230,14 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     },
     current(deviceId) {
       const state = watched.get(deviceId);
-      const latest = state?.readings.at(-1);
-      if (state === undefined || latest === undefined) return undefined;
-      const base = state.readings.findLast((reading) => latest.at - reading.at >= MIN_SPAN_MS);
+      if (state === undefined) return undefined;
+      const latest = state.readings.at(-1);
+      const base =
+        latest === undefined
+          ? undefined
+          : state.readings.findLast((reading) => latest.at - reading.at >= MIN_SPAN_MS);
       const figures: { cores?: number; firstMinuteSeconds?: number } = {};
-      if (base !== undefined) {
+      if (latest !== undefined && base !== undefined) {
         const cores = (latest.seconds - base.seconds) / ((latest.at - base.at) / 1000);
         figures.cores = Math.round(cores * 100) / 100;
       }
