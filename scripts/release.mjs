@@ -134,6 +134,10 @@ function openRecord(text) {
 
 // why: the tag job installs no dependencies, so the file's text is written here in the form oxfmt gives it.
 function recordRelease([version]) {
+  const released = readPackage().version;
+  if (version !== released) {
+    throw new Error(`record-release: ${version} is not package.json's version ${released}`);
+  }
   const { min, max } = protocolRange();
   const marker = RECORD_MARKER;
   const text = readFileSync(RECORD_PATH, "utf8");
