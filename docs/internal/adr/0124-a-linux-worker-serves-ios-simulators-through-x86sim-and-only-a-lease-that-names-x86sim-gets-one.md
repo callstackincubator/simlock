@@ -38,9 +38,13 @@ chance.
 A Linux worker that finds `x86sim` on its PATH builds an iOS driver whose
 one backend is `x86sim`. It never runs beside the `simctl` driver: x86Sim
 runs only on Linux, `simctl` only on macOS, so one host has at most one
-iOS driver, as core requires. `ios.virtualDevices: false` turns it off.
-Simlock refuses an x86Sim older than 0.16.0, a host that is not x86-64,
-and `ios.sandbox.enabled: true`, and says why. No public driver API is
+iOS driver, as core requires. `ios.virtualDevices: false` makes iOS
+phones-only there, as on any worker. Simlock refuses an x86Sim older than
+0.16.0, one built from source (it ignores the data folder Simlock sets), a
+host that is not x86-64, and `ios.sandbox.enabled: true`, and says why.
+What `x86sim check` reports is a `doctor` finding and never turns iOS off,
+so a worker with no runtime yet can still download one. An x86Sim worker
+serves full mode only. No public driver API is
 added; `SIMLOCK_DRIVERS_MODULE` stays a test seam.
 
 ### 2. A requires-only backend is reached only by naming it
@@ -53,6 +57,12 @@ backend of a platform is requires-only says so in its catalog, and a
 gateway never routes a plain lease of that platform to it, refusing it
 `UNKNOWN_MODEL` when no other worker serves it. The warm pool never warms
 a requires-only backend.
+
+A baseline records the backend that saved it and is restored only on that
+backend. A lease naming an x86Sim baseline counts as naming `x86sim`, on
+the worker and in a gateway, so it needs no `--requires`. In a gateway, a
+plain lease's model, runtime and capacity checks leave out the workers it
+cannot reach, so it is refused at once rather than queued.
 
 ```mermaid
 flowchart TD
@@ -78,6 +88,12 @@ throwaway to its home screen and saves it as the kind's seed; later
 devices skip the first boot's work. A seed is never settled in the
 background, and a seed or baseline saved under another x86Sim version is
 stale. The warm pool never warms a requires-only backend.
+
+A baseline records the backend that saved it and is restored only on that
+backend. A lease naming an x86Sim baseline counts as naming `x86sim`, on
+the worker and in a gateway, so it needs no `--requires`. In a gateway, a
+plain lease's model, runtime and capacity checks leave out the workers it
+cannot reach, so it is refused at once rather than queued.
 
 ### 4. An x86Sim lease has one command: `simlock x86sim`
 
