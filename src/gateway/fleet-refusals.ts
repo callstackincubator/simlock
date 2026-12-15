@@ -55,7 +55,13 @@ export class FleetRefusals {
     const current = new Map<string, DispatchError>();
     for (const [workerId, memo] of held) {
       const version = this.options.sessionVersion(workerId);
-      if (version === undefined || version === memo.version) current.set(workerId, memo.refusal);
+      // why: a new session has been read once `catalogReadAt` is set again; until then the worker is not ready to take the request, and ending the memo would end the request for lack of a worker.
+      const readThisSession =
+        this.options.views.views().find((view) => view.id === workerId)?.catalogReadAt !==
+        undefined;
+      if (version === undefined || version === memo.version || !readThisSession) {
+        current.set(workerId, memo.refusal);
+      }
     }
     return current.size === 0 ? undefined : current;
   }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SimlockError } from "../contract/errors/index.js";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { promiseState } from "../test-support/promise-state.js";
-import { ScriptedWorkerClient } from "./test-support.js";
+import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
 import { buildFleet, connectWorker, REQUEST, requestOptions, tick } from "./test-fleet.js";
 
 const OLDER_VERSION = PROTOCOL_VERSION_RANGE.max - 1;
@@ -36,5 +36,12 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     expect(waiting.coordinator.waitingRequests()[0]).toMatchObject({
       workers: [{ reason: "worker-too-old", workerId: "wrk_a" }],
     });
+
+    waiting.clients["wrk_a"]!.protocolVersion = PROTOCOL_VERSION_RANGE.max;
+    waiting.clients["wrk_a"]!.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    connectWorker(waiting.workers, "wrk_a");
+    await tick();
+    await expect(outcome).resolves.toBeDefined();
+    expect(state.state).toBe("fulfilled");
   });
 });
