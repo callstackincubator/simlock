@@ -157,7 +157,9 @@ function recordRelease([version]) {
   const { min, max } = protocolRange();
   const marker = RECORD_MARKER;
   const text = readFileSync(RECORD_PATH, "utf8");
-  const head = text.slice(0, text.indexOf(marker));
+  const at = text.indexOf(marker);
+  if (at === -1) throw new Error(`record-release: ${RECORD_PATH} holds no LAST_RELEASE`);
+  const head = text.slice(0, at);
   const previous = openRecord(text);
   const oldest =
     previous !== undefined && previous.min === min && previous.max === max

@@ -196,16 +196,30 @@ describe("scripts/release.mjs record-release", () => {
     expect(checked.status).toBe(0);
   });
 
-  it("refuses a version unlike package.json's and writes nothing", () => {
-    const record = openRecord("0.11.0", "0.11.0", 121, 121);
-    const cwd = scratch(
-      { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
-      "0.12.0",
-    );
-    const result = run(cwd, ["record-release", "0.12.1"]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("record-release: 0.12.1 is not package.json's version 0.12.0");
-    expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(record);
+  it("refuses a version unlike package.json's, and a record file without the LAST_RELEASE marker, and writes nothing", () => {
+    const cases = [
+      {
+        record: openRecord("0.11.0", "0.11.0", 121, 121),
+        version: "0.12.1",
+        message: "record-release: 0.12.1 is not package.json's version 0.12.0",
+      },
+      {
+        record: `${LAST_RELEASE_HEAD}export const OTHER = 1;\n`,
+        version: "0.12.0",
+        message: "record-release: " + RECORD_PATH + " holds no LAST_RELEASE",
+      },
+    ];
+    for (const { record, version, message } of cases) {
+      const cwd = scratch(
+        { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+        "0.12.0",
+      );
+      const result = run(cwd, ["record-release", version]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(record);
+      rmSync(cwd, { force: true, recursive: true });
+    }
   });
 });
 
