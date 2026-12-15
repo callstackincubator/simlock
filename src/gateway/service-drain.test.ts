@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { SimlockError } from "../admin/index.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { fleet } from "./test-service.js";
 import { protocolMismatchError, ScriptedWorkerClient } from "./test-support.js";
 
@@ -130,14 +131,11 @@ describe("GatewayService: telling a worker its drain", () => {
     });
     const waiting = silent.link().tellDrained();
     silent.harness.clock.advance(9_999);
-    let ended = false;
-    void waiting.then(() => {
-      ended = true;
-    });
-    await Promise.resolve();
-    expect(ended, "given up only 10 s after it was sent").toBe(false);
+    const waitingState = promiseState(waiting);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(waitingState.state, "given up only 10 s after it was sent").toBe("pending");
     silent.harness.clock.advance(1);
-    await expect(waiting).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(waitingState.state).toBe("fulfilled"));
     await silent.refresh();
     await vi.waitFor(() =>
       expect(drainCalls(silent.worker), "a call never answered").toEqual([
