@@ -1,5 +1,12 @@
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -192,4 +199,172 @@ describe("budget-guard turn cap and stall check", () => {
     const differ = [turn("m1", "ls"), result("m1", "a"), turn("m2", "ls"), result("m2", "b")];
     expect((await callOnTranscript(differ, "ls")).status).toBe(0);
   });
+});
+
+/**
+ * why: The exemption file sits in the git common dir of the clone the script is in, so each test
+ * runs a copy of the guard inside a fresh repository and never reads or writes this clone's file.
+ */
+function repoWithGuard() {
+  const dir = mkdtempSync(join(tmpdir(), "budget-guard-"));
+  spawnSync("git", ["init", "-q", dir]);
+  const scripts = join(dir, ".agents", "scripts");
+  mkdirSync(scripts, { recursive: true });
+  for (const name of ["budget-guard.mjs", "usage.mjs", "awake.mjs"])
+    copyFileSync(join(dirname(SCRIPT), name), join(scripts, name));
+  return { dir, script: join(scripts, "budget-guard.mjs") };
+}
+
+/**
+ * why: Runs the hook once in a fresh git repository, whose common dir holds the exemptions, for a
+ * session that is past its one-hour time limit by `overMs`. `exempt` lists the session ids the
+ * exemption file names; `agent` makes the call a sub-agent's, with 2,000 tokens used against an
+ * agent limit of 1,000.
+ */
+async function callPastLimit(opts: {
+  exempt: readonly string[];
+  overMs: number;
+  agent?: boolean;
+  tool?: string;
+  command?: string;
+  mainLines?: readonly string[];
+  cwd?: string;
+}) {
+  const { dir, script } = repoWithGuard();
+  if (opts.exempt.length > 0)
+    writeFileSync(
+      join(dir, ".git", "claude-budget-exempt.json"),
+      JSON.stringify(
+        Object.fromEntries(opts.exempt.map((id) => [id, { grantedAt: "2026-12-15T09:00:00Z" }])),
+      ),
+    );
+  const transcript = join(dir, "session.jsonl");
+  writeFileSync(transcript, (opts.mainLines ?? []).map((l) => l + "\n").join(""));
+  mkdirSync(join(dir, "session", "subagents"), { recursive: true });
+  writeFileSync(
+    join(dir, "session", "subagents", "agent-a1.jsonl"),
+    JSON.stringify({ message: { id: "m1", usage: { input_tokens: 2_000 } } }) + "\n",
+  );
+  writeFileSync(
+    join(dir, "claude-budget-s1.json"),
+    JSON.stringify({ activeMs: HOUR + opts.overMs, lastSeen: Date.now(), files: {} }),
+  );
+  const cwd = opts.cwd ?? dir;
+  const child = spawn(BASH, ["-c", '"$0" "$1"; exit $?', process.execPath, script], {
+    cwd,
+    detached: true,
+    env: {
+      ...process.env,
+      TMPDIR: dir,
+      TEMP: dir,
+      TMP: dir,
+      CLAUDE_BUDGET_TOKENS: "0",
+      CLAUDE_BUDGET_HOURS: "1",
+      CLAUDE_BUDGET_AGENT_TOKENS: "1000",
+    },
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+  child.stdin.end(
+    JSON.stringify({
+      transcript_path: transcript,
+      session_id: "s1",
+      cwd,
+      tool_name: opts.tool ?? "Read",
+      ...(opts.agent === true ? { agent_id: "a1" } : {}),
+      ...(opts.command === undefined ? {} : { tool_input: { command: opts.command } }),
+    }),
+  );
+  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  return { status, stderr };
+}
+
+describe("budget-guard session exemption", () => {
+  it("lets an exempt session's main transcript run past the soft and the hard time limit", async () => {
+    expect(await callPastLimit({ exempt: ["s1"], overMs: 1_000 })).toEqual({
+      status: 0,
+      stderr: "",
+    });
+    expect((await callPastLimit({ exempt: ["s1"], overMs: 2 * HOUR })).status).toBe(0);
+  });
+
+  it("finds the grant from the guard's own clone when the tool call runs outside it", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "budget-guard-outside-"));
+    const result = await callPastLimit({ exempt: ["s1"], overMs: 2 * HOUR, cwd: outside });
+    expect(result).toEqual({ status: 0, stderr: "" });
+  });
+
+  it("still blocks a session the file does not name, without mentioning the exemption", async () => {
+    const result = await callPastLimit({ exempt: ["other"], overMs: 1_000 });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Budget limit reached: this session");
+    expect(result.stderr).not.toMatch(/exempt/i);
+  });
+
+  it("keeps a sub-agent of an exempt session to its own agent limit", async () => {
+    const result = await callPastLimit({ exempt: ["s1"], overMs: 2 * HOUR, agent: true });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("this agent used");
+  });
+
+  it("keeps the stall check in an exempt session", async () => {
+    const stalled = await callPastLimit({
+      exempt: ["s1"],
+      overMs: 1_000,
+      tool: "Bash",
+      command: "pwd",
+      mainLines: [turn("m1", "pwd"), result("m1", "/w"), turn("m2", "pwd"), result("m2", "/w")],
+    });
+    expect(stalled.status).toBe(2);
+    expect(stalled.stderr).toContain("Stall");
+  });
+});
+
+function cli(guard: { dir: string; script: string }, args: readonly string[], tty = false) {
+  const { script } = guard;
+  // why: run from a directory outside the guard's repository, so a grant that lands in its .git
+  // proves the commands find the file from the script, not from the working directory.
+  const outside = mkdtempSync(join(tmpdir(), "budget-guard-outside-"));
+  // why: `script` gives the command a terminal, which --exempt requires; BSD and util-linux
+  // spell it differently.
+  const command = !tty
+    ? [process.execPath, script, ...args]
+    : process.platform === "darwin"
+      ? ["script", "-q", "/dev/null", process.execPath, script, ...args]
+      : ["script", "-qec", [process.execPath, script, ...args].join(" "), "/dev/null"];
+  const result = spawnSync(command[0]!, command.slice(1), {
+    cwd: outside,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { status: result.status, out: result.stdout + result.stderr };
+}
+
+describe("budget-guard exemption commands", () => {
+  const ID = "1f698e4d-2fa8-428f-b096-f8f827a1d627";
+
+  it("refuses --exempt from a shell with no terminal, such as a plain Bash call of an agent", () => {
+    const guard = repoWithGuard();
+    const { dir } = guard;
+    const result = cli(guard, ["--exempt", ID]);
+    expect(result.status).toBe(2);
+    expect(result.out).toContain("own terminal");
+    expect(existsSync(join(dir, ".git", "claude-budget-exempt.json"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "grants from a terminal, lists the grant with its time, and removes it",
+    () => {
+      const guard = repoWithGuard();
+      expect(cli(guard, ["--exempt", "not-a-uuid"], true).out).toContain("usage:");
+      expect(cli(guard, ["--exempt", ID], true).status).toBe(0);
+      expect(readFileSync(join(guard.dir, ".git", "claude-budget-exempt.json"), "utf8")).toContain(
+        ID,
+      );
+      const listed = cli(guard, ["--exemptions"]);
+      expect(listed.out).toMatch(new RegExp(`${ID}\\s+granted \\d{4}-\\d\\d-\\d\\dT`));
+      expect(cli(guard, ["--unexempt", ID]).status).toBe(0);
+      expect(cli(guard, ["--exemptions"]).out).not.toContain(ID);
+    },
+  );
 });

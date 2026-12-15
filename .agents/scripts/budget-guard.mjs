@@ -25,10 +25,26 @@
 //   CLAUDE_BUDGET_AGENT_TURNS   default 300        (0 disables the agent turn limit)
 //   CLAUDE_BUDGET_TOKENS        default 120000000  (0 disables the session token limit)
 //   CLAUDE_BUDGET_HOURS         default 10         (0 disables the time limit)
+//
+// Session exemption: the maintainer may lift the session time and token limits, soft and hard,
+// for one session by its id, such as a long-running coordinating session. It lifts a cost limit,
+// so only the maintainer grants it, in their own terminal. --exempt refuses when stdin is not a
+// terminal, so an agent's plain Bash call fails; that stops a slip, not an agent set on it (a
+// pseudo-terminal, or writing the file, gets past it). What forbids it is delivery rule 20: an
+// agent never grants one, to itself or to another session, and never writes the file. In an exempt session the stall check
+// still runs, and each sub-agent keeps its own agent limits. The exemption is lost when the
+// session id changes (/clear, or a resume that forks the session).
+//   node .agents/scripts/budget-guard.mjs --exempt <session-id>    grant (from a terminal)
+//   node .agents/scripts/budget-guard.mjs --exemptions             list, with when each was granted
+//   node .agents/scripts/budget-guard.mjs --unexempt <session-id>  remove
+// Grants are kept in claude-budget-exempt.json in the git common dir of the clone this script is
+// in, shared by its worktrees and never tracked, whatever directory a tool call runs in; the hook
+// reads it only once a session limit is reached.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { awakeMs } from "./awake.mjs";
 import { emptyState, scan, sessionFiles } from "./usage.mjs";
 
@@ -40,6 +56,92 @@ const HARD_FACTOR = 1.2;
 const HARD_GRACE_MS = 30 * 60 * 1000;
 const IDLE_GAP_MS = 30 * 60 * 1000;
 const STALL_REPEATS = 2;
+const EXEMPT_FILE = "claude-budget-exempt.json";
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// why: found from this script, not from a tool call's cwd, so a call made outside the clone still
+// finds the grant instead of being killed at the hard limit.
+function exemptFile() {
+  const cwd = path.dirname(fileURLToPath(import.meta.url));
+  try {
+    const common = execFileSync("git", ["rev-parse", "--git-common-dir"], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .toString()
+      .trim();
+    return path.join(path.resolve(cwd, common), EXEMPT_FILE);
+  } catch {
+    return null;
+  }
+}
+
+function readExempt(file) {
+  try {
+    const grants = JSON.parse(fs.readFileSync(file, "utf8"));
+    return grants !== null && typeof grants === "object" ? grants : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeExempt(file, grants) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(grants, null, 2) + "\n");
+  fs.renameSync(tmp, file);
+}
+
+function listGrants(file) {
+  const grants = readExempt(file);
+  const ids = Object.keys(grants);
+  if (ids.length === 0) process.stdout.write("no exempt sessions\n");
+  for (const key of ids)
+    process.stdout.write(`${key}  granted ${grants[key]?.grantedAt ?? "at an unknown time"}\n`);
+  return 0;
+}
+
+function removeGrant(file, id) {
+  const grants = readExempt(file);
+  delete grants[id];
+  writeExempt(file, grants);
+  process.stdout.write(`${id} is no longer exempt\n`);
+  return 0;
+}
+
+function grant(file, id) {
+  if (!process.stdin.isTTY) {
+    process.stderr.write(
+      "budget-guard: --exempt lifts a session's cost limit, so only the maintainer grants it, in their own terminal; it refuses to run without one.\n",
+    );
+    return 2;
+  }
+  const grants = readExempt(file);
+  grants[id] = { grantedAt: new Date().toISOString() };
+  writeExempt(file, grants);
+  process.stdout.write(`${id} is exempt from the session time and token limits\n`);
+  return 0;
+}
+
+const COMMANDS = { "--exempt": grant, "--unexempt": removeGrant };
+
+function exemptCommand(flag, id) {
+  const file = exemptFile();
+  if (file === null) {
+    process.stderr.write("budget-guard: this script is not inside a git checkout.\n");
+    return 1;
+  }
+  if (flag === "--exemptions") return listGrants(file);
+  const command = Object.hasOwn(COMMANDS, flag) ? COMMANDS[flag] : null;
+  if (command === null || !SESSION_ID.test(id ?? "")) {
+    process.stderr.write(
+      "usage: budget-guard.mjs --exempt <session-id> | --unexempt <session-id> | --exemptions\n",
+    );
+    return 1;
+  }
+  return command(file, id);
+}
+
+if (process.argv.length > 2) process.exit(exemptCommand(process.argv[2], process.argv[3]));
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 if (!input.transcript_path || !input.session_id) process.exit(0);
@@ -99,8 +201,12 @@ const elapsedMs = state.activeMs ?? 0;
 const limitMs = LIMIT_HOURS * 3600 * 1000;
 const overTokens = LIMIT_TOKENS > 0 && used >= LIMIT_TOKENS;
 const overTime = LIMIT_HOURS > 0 && elapsedMs >= limitMs;
+// why: the session total and the hard kill cover sub-agents too, so an exemption that skipped
+// only the main transcript's calls would still let a sub-agent's call stop the whole session.
+const exempt =
+  (overTokens || overTime) && Object.hasOwn(readExempt(exemptFile() ?? ""), input.session_id);
 
-if (!overTokens && !overTime) {
+if ((!overTokens && !overTime) || exempt) {
   if (agentFile === null) process.exit(0);
   const overAgentTokens = LIMIT_AGENT_TOKENS > 0 && me.total >= LIMIT_AGENT_TOKENS;
   const overAgentTurns = LIMIT_AGENT_TURNS > 0 && me.turns >= LIMIT_AGENT_TURNS;
