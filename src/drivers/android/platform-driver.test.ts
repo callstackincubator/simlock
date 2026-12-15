@@ -346,7 +346,7 @@ describe("the Android platform driver", () => {
     });
   });
 
-  it("keeps seeds, sources and their settles with the avd backend whatever the order, and offers none without it", async () => {
+  it("keeps seeds, sources, their settles and the question whether a lease makes a seed with the avd backend whatever the order, and offers none without it", async () => {
     const { avd, other, operations } = await rig();
     const phones = new FakeDriver({ clock: new FakeClock(), platform: "android" });
     const platform = (...order: readonly ("avd" | "fake")[]) =>
@@ -358,12 +358,25 @@ describe("the Android platform driver", () => {
     const seeded: string[] = [];
     Object.assign(avd, {
       ensureSeed: async () => void seeded.push("ensureSeed"),
+      needsSeedMake: async () => {
+        seeded.push("needsSeedMake");
+        return true;
+      },
       settleSeed: async () => void seeded.push("settleSeed"),
     });
     const reversed = platform("fake", "avd");
     await reversed.ensureSeed!({} as never);
     await reversed.settleSeed!({} as never, {} as never);
     expect(seeded).toEqual(["ensureSeed", "settleSeed"]);
+    await expect(
+      reversed.needsSeedMake!(spec("avd")),
+      "an avd spec: the emulator backend's answer",
+    ).resolves.toBe(true);
+    await expect(
+      reversed.needsSeedMake!(spec("redroid")),
+      "a redroid spec: no, and the emulator is not asked",
+    ).resolves.toBe(false);
+    expect(seeded.slice(2)).toEqual(["needsSeedMake"]);
     await reversed.listSources();
     await reversed.destroySource("seed-1");
     expect(operations(avd)).toEqual(["listSources", "destroySource"]);
@@ -374,6 +387,7 @@ describe("the Android platform driver", () => {
     expect(await without.listSources()).toEqual([]);
     expect(without.settleSeed).toBeUndefined();
     expect(without.ensureSeed).toBeUndefined();
+    expect(without.needsSeedMake).toBeUndefined();
     expect(operations(other)).toEqual([]);
 
     const drainedSupervisor = new BackendSupervisor({

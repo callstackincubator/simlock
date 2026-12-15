@@ -80,17 +80,17 @@ describe("AndroidDriver image fit", () => {
       return { driver, runner };
     }
 
-    it("quotes a provision at 1 s with a fresh seed and 150 s without one, and a prepare boot at 4 s for a copy and 70 s otherwise", async () => {
+    it("quotes a provision at 1 s with a fresh seed and 240 s without one, and a prepare boot at 4 s for a copy and 70 s otherwise", async () => {
       const harness = await seedHarness(makingTheSeed());
       const spec = { ...harness.spec, physical: false } as const;
       const provision = { operation: "provision" } as const;
-      expect(harness.driver.estimate(provision, spec)).toBe(150_000);
+      expect(harness.driver.estimate(provision, spec)).toBe(240_000);
 
       const copy = await harness.driver.provision(harness.spec);
 
       expect(harness.driver.estimate(provision, spec)).toBe(1_000);
-      expect(harness.driver.estimate(provision, { ...spec, model: "Pixel 9" })).toBe(150_000);
-      expect(harness.driver.estimate(provision, { ...spec, imageTag: "android-tv" })).toBe(150_000);
+      expect(harness.driver.estimate(provision, { ...spec, model: "Pixel 9" })).toBe(240_000);
+      expect(harness.driver.estimate(provision, { ...spec, imageTag: "android-tv" })).toBe(240_000);
       const prepare = { device: copy, operation: "boot", purpose: "prepare" } as const;
       const oldLayout = {
         address: "",
@@ -113,7 +113,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.emulator, ["-version"], "Android emulator version 36.2.0"),
       ]);
       await staled.driver.listSources();
-      expect(staled.driver.estimate(provision, spec)).toBe(150_000);
+      expect(staled.driver.estimate(provision, spec)).toBe(240_000);
     });
 
     it("destroys the seeds made from a system image when it is removed, and a seed it cannot destroy stays listed as stale", async () => {

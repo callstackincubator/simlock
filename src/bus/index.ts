@@ -278,7 +278,7 @@ export interface EventMap {
     readonly imageTag?: string;
     readonly sourceId: string;
     readonly outcome: "settled" | "cap" | "failed" | "aborted";
-    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke";
+    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke" | "seed-make";
     readonly message?: string;
     readonly newSourceId?: string;
     readonly sizeBytes?: number;

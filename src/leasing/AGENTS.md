@@ -19,19 +19,20 @@ The queue:
 
 - `LeaseRequestBook.admit` stores the request before it queues it.
 - Admit refuses a chosen lease id a live lease or a waiting request holds (`LEASE_ID_TAKEN`), then one whose lease ended within `lease.endedIdRetentionMs` (`LEASE_ENDED`, kept in the registry; ADR 0074 §4).
-- With `warmPool.enabled: false`, every queued virtual request plans, oldest first in the order they were admitted, each against the capacity the earlier ones left; a new request plans at once and joins the back only when refused. With the pool on, only the head of the virtual line plans (ADR 0038 §6), so the pool never sees a second device made for one request. A `noWait` request is refused `behind-earlier-request` while any virtual request waits, pool on or off. Every physical waiter plans.
+- With `warmPool.enabled: false`, every queued virtual request plans, oldest first, each against the capacity the earlier ones left; a new request plans at once and joins the back only when refused. With the pool on, only the head of the virtual line plans (ADR 0038 §6), so no second device is made for one request. A `noWait` request is refused `behind-earlier-request` while any virtual request waits, pool on or off. Every physical waiter plans.
+- A request that goes on to a new device is told to the seed settler (ADR 0123).
 - A request's queue timeout is fixed at its first enqueue.
 - A waiting reason is never stored: not in `state.db`, not in an event. The waiter keeps it in memory from its latest enqueue; `waitingRequests()` lists it on a `queued` entry, never on a `starting` one.
 - A first provisioning failure plans again at once; a second rejects the waiter with `ProvisionFailedError`, a probe included, and wakes the queue.
 - A boot failure destroys the device. A destroy that fails hands it to core's quarantine through a port leasing declares, and the waiter's slot is freed either way.
-- Cancelling a queued waiter wakes the queue; a physical one mid presence read wakes it after its claim is released.
-- A grant of a ready device wakes the queue, so the next waiter plans without another event.
+- Cancelling a queued waiter wakes the queue; a physical one mid presence read, after its claim goes.
+- A grant of a ready device wakes the queue.
 - A device made from an older baseline version is never granted: a copy that finishes after a save is deleted at the grant check, and its waiter plans again.
 - A request naming a baseline attempts no download.
 - A request with `except` (ADR 0066) boots with the list. A ready warm device is shut down and prepared again under its `boot` claim, with no capacity reservation (plan `reboot-ready`), except that at `new-devices-paused` the request waits `memory-pressure` instead; the grant is `booted`.
 - `needs` (ADR 0105) reach `makeReady` on a slim spec only; a ready device reboots only for `driver.slimTurnsOff(needs)`.
-- A labelled request on a driver with `nameForLease` (iOS) has a ready virtual device named under its `boot` claim before the grant (plan `name-ready`), with no boot or reservation; the grant stays `warm`. A failed rename is only logged; a device no longer `ready` is released and the request replans. `except` reboots instead, which names it.
-- A driver with `confirmReadyBeforeGrant` (Android, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again with no provision-failure count: only a failed reboot counts toward `PROVISION_FAILED`, and a confirmation that fails and leaves its device unretired (still `ready`) counts too, so the plans end.
+- A labelled request on a driver with `nameForLease` (iOS) has a ready virtual device named under its `boot` claim before the grant (plan `name-ready`), with no boot or reservation; the grant stays `warm`. A failed rename is only logged; a device no longer `ready` is released and the request replans. `except` reboots, which names it.
+- A driver with `confirmReadyBeforeGrant` (Android, #2112) has each ready virtual device confirmed under a `boot` claim before its grant: plan `confirm-ready`, `rebootForLease` with no shutdown, `makeReady` purpose `confirm`. The grant stays `warm`. A device that does not answer fails as a boot does (destroyed, or quarantined), and the request plans again with no provision-failure count: only a failed reboot counts toward `PROVISION_FAILED`, as does a confirmation that leaves its device `ready`, so the plans end.
 - A slim baseline's `except` names go to `driver.resolveSpec` too, so an unknown name is `BAD_REQUEST`; a full baseline refuses `except`.
 
 Ending a lease:
@@ -48,7 +49,7 @@ Ending a lease:
 Holds, stop and start:
 
 - `holdForUpdate()` is apart from `beginMaintenance`, so the warm pool and reclaim go on: nuke stops them, an update does not. It refuses every request not provisioning right now; one already provisioning is granted. Renew and release never go through admission.
-- `stopCreations()` runs in the daemon's stop before the warm pool drains and nothing clears it: from then on a plan to create a device or evict one is given back (its reservation or claim released) and starts nothing, while a plan that grants a ready device or boots a shut-down one runs as before. A creation already under way ends in a grant.
+- `stopCreations()` runs in the daemon's stop before the warm pool drains and nothing clears it: from then on a plan to create or evict is given back (reservation or claim released) and starts nothing; a plan that grants a ready device or boots a shut-down one runs as before. A creation under way ends in a grant.
 - `settleAcquisitions()` stops planning for good and waits for every request already provisioning or booting. The daemon calls it in `dispose` before any driver is disposed, so a stop never disposes a driver under a running boot (#1200).
 - A daemon start fails every request the previous process left open, as `daemon-restarted`.
 - The gateway forwards renews; it runs no timers of its own.
