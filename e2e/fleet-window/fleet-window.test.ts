@@ -136,11 +136,13 @@ describe("fleet window", () => {
       });
 
       await step("update query", async () => {
-        const wire = new SimlockWire(
-          await new NodeIpcTransport().connect(worker?.socketPath ?? ""),
-        );
+        if (worker === undefined) throw new Error("the old worker was not started");
+        const wire = new SimlockWire(await new NodeIpcTransport().connect(worker.socketPath));
         try {
-          await wire.hello({ principal: "fleet-window-agent" });
+          await wire.hello({
+            credential: await worker.adminToken(),
+            principal: "fleet-window-agent",
+          });
           const answer = await wire.call("daemon.update", { query: true });
           expect(OPERATIONS["daemon.update"].output.safeParse(answer).success).toBe(true);
         } finally {
