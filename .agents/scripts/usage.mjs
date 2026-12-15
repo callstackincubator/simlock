@@ -209,6 +209,9 @@ function codexUsage(u) {
   };
 }
 
+// why: Codex stamps a result with how long the command took and, when the model prints the whole
+// result, with a random chunk id; both differ between two runs of one command.
+const RUN_STAMPS = /^Wall time [\d.]+ seconds$|"chunk_id":"[^"]*"|"wall_time_seconds":[\d.e+-]+/gm;
 const CALLS = new Set(["custom_tool_call", "function_call"]);
 const CALL_OUTPUTS = new Set(["custom_tool_call_output", "function_call_output"]);
 
@@ -217,8 +220,7 @@ function noteRolloutItem(p, s) {
     s.pending[p.call_id] = commandsOf(p);
     forgetOldest(s);
   } else if (CALL_OUTPUTS.has(p.type) && p.call_id in s.pending) {
-    // why: Codex stamps a result with how long the command took, which differs run to run.
-    settle(s, p.call_id, textOf(p.output).replace(/^Wall time [\d.]+ seconds$/m, ""));
+    settle(s, p.call_id, textOf(p.output).replaceAll(RUN_STAMPS, ""));
   }
 }
 

@@ -289,11 +289,19 @@ describe("budget-guard on a Codex session", () => {
     expect((await callOnRollout("c2", used, "pnpm test:changed", limit)).status).toBe(0);
   });
 
-  it("blocks a Codex command that ran twice with the same result, whatever each run took, and not after different results", async () => {
+  it("blocks a Codex command that ran twice with the same result, whatever each run took and whatever chunk id it got, and not after different results", async () => {
     const same = [...shell("k1", "ls", "0.1", "a\nb"), ...shell("k2", "ls", "0.4", "a\nb")];
     const stalled = await callOnRollout("c1", same, "ls", {});
     expect(stalled.status).toBe(2);
     expect(stalled.stderr).toContain("Stall");
+
+    const whole = (chunk: string, seconds: number) =>
+      JSON.stringify({ chunk_id: chunk, wall_time_seconds: seconds, exit_code: 0, output: "a" });
+    const printed = [
+      ...shell("k1", "ls", "0.1", whole("21037b", 0.0000025)),
+      ...shell("k2", "ls", "0.1", whole("3af519", 2.6e-6)),
+    ];
+    expect((await callOnRollout("c1", printed, "ls", {})).status).toBe(2);
 
     const differ = [...shell("k1", "ls", "0.1", "a"), ...shell("k2", "ls", "0.1", "b")];
     expect((await callOnRollout("c1", differ, "ls", {})).status).toBe(0);
