@@ -10,7 +10,7 @@ Dispatch:
 - One `Dispatcher` instance serves the socket, the uplink and HTTP; HTTP calls `DaemonServer.dispatch` in process.
 - Handlers never see raw input and never check roles: `runDispatch` (`src/dispatch/dispatch.ts`) does both first.
 - The `authorize` hook lets an unknown lease id pass, so the handler answers `UNKNOWN_LEASE`, not `FORBIDDEN`.
-- `worker.drain` and `worker.undrain` are accepted from the gateway's uplink session only (ADR 0122) and tell the seed settler; any other session gets `UNSUPPORTED_IN_WORKER_MODE`. The worker stores nothing, and its own `worker.list` still says `drained: false`.
+- `worker.drain` and `worker.undrain` answer only the gateway's uplink session (ADR 0122) and tell the seed settler; the worker stores nothing and still lists itself `drained: false`.
 - On a joined worker with `gateway.localLeases: "deny"` (ADR 0097), `lease.request` from any session but the gateway's uplink is refused with `LOCAL_LEASES_DENIED` in the handler, from the session and never the role, unless the worker already stores that request under its idempotency key.
 - Lists filter in the handler, not in `authorize`: an `agent`'s `lease.list`, and `status.get`'s `leases` and `waiting`, hold only what its principal owns.
 
@@ -24,7 +24,6 @@ Start and stop:
 - `daemon.started` is emitted only after converge, and never after `daemon.stopping`. A stop during converge arms nothing.
 - `DaemonAlreadyRunningError` skips `settle` and `dispose`: the live daemon may share the drivers' adb server. The entry then exits at once (`process.exit`), since a start that lost the claim keeps its drivers' children.
 - A bind failure of the HTTP listener fails the start and stops the daemon (`http-start-failed`).
-- `daemon.stop` releases nothing; leases persist with their deadlines.
 - `dispose` stops the event history after the drivers are disposed, and closes `state.db` last.
 - A history file that fails costs only history. A start the history refuses (a newer stored projection version, a failed migration) stops the daemon (`history-refused`).
 - The Windows supervisor (`service-main.ts`, ADR 0086) imports only `ports/` and `shared/`.

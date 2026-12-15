@@ -16,7 +16,7 @@ Trust in a worker:
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
 - A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only a gateway sets them, on its own dispatch.
-- The gateway tells a worker its drain answer with `worker.drain` or `worker.undrain` at every connect and every change of the record (ADR 0122), through `WorkerLink.tellDrained`: one call at a time, each given up after 10 s, a failed or given-up call followed by the current answer at the next view refresh, a refusal never repeated on that connection, and nothing sent to a worker with no connected view. `worker drain` and `undrain` wait for it at most 5 s and never fail because of the worker.
+- A worker is told its drain with `worker.drain` or `worker.undrain` at every connect and change (`WorkerLink.tellDrained`, ADR 0122). The commands wait for it, bounded, and never fail for the worker.
 
 Leases:
 
@@ -30,7 +30,6 @@ Leases:
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
-- `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
 State and reads:
 
@@ -55,11 +54,8 @@ Relay:
 1. `GatewayDispatcher` fills and caps `ttlMs` from the gateway's own `lease` config.
 2. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
 3. It walks the open requests by priority, then oldest first, on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass or refused at their current view.
-4. No pick: a `noWait` request ends `NO_CAPACITY`; any other queues in the gateway (`lease.queued`).
-5. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
-6. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, `request.granted` emitted, and the worker's view re-read before any answer.
-7. Renew, release, exec, rotate and baseline save go to the worker the index names, or answer `WORKER_UNREACHABLE` with no live link.
-8. The worker's relayed `lease.expired` or `lease.released` removes the entry and pushes `lease-lost` to the owner.
+4. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
+5. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, `request.granted` emitted, and the worker's view re-read before any answer.
 
 ## Known gaps
 
