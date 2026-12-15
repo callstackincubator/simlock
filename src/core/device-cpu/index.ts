@@ -1,11 +1,12 @@
 import type { EventBus } from "../../bus/index.js";
-import type { Clock } from "../../ports/clock/index.js";
+import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { descendants, PeakCpu, type ProcessTable } from "../../ports/supervision/index.js";
 import { type Driver, toDriverDevice, type VirtualDevice } from "../../driver-api/index.js";
 import type { Registry } from "../registry.js";
 
 const FIRST_MINUTE_MS = 60_000;
+const BEAT_MS = 15_000;
 
 export interface DeviceCpuOptions {
   readonly clock: Clock;
@@ -23,6 +24,7 @@ export interface DeviceCpu {
 interface Watched {
   readonly peaks: PeakCpu;
   opening?: { readonly at: number; readonly seconds: number };
+  reported: boolean;
 }
 
 /** why: adds up the CPU of each ready or leased virtual device's process tree and reports the first minute once. */
@@ -45,9 +47,9 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       const seconds = state.peaks.total();
       if (state.opening === undefined) {
         state.opening = { at, seconds };
-      } else if (at - state.opening.at >= FIRST_MINUTE_MS) {
+      } else if (!state.reported && at - state.opening.at >= FIRST_MINUTE_MS) {
         report(device, seconds - state.opening.seconds, at - state.opening.at);
-        watched.delete(device.id);
+        state.reported = true;
       }
     }
   }
@@ -68,13 +70,31 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     );
   }
 
+  let beat: TimerHandle | undefined;
+
+  function arm(): void {
+    if (beat !== undefined || watched.size === 0) return;
+    beat = options.clock.setTimer(BEAT_MS, () => {
+      beat = undefined;
+      void read();
+      arm();
+    });
+  }
+
   function sync(): void {
-    for (const device of options.registry.snapshot.virtualDevices) {
-      if (device.state !== "ready" || watched.has(device.id)) continue;
-      watched.set(device.id, { peaks: new PeakCpu() });
+    const running = options.registry.snapshot.virtualDevices.filter(
+      (device) => device.state === "ready" || device.state === "leased",
+    );
+    for (const id of watched.keys()) {
+      if (!running.some((device) => device.id === id)) watched.delete(id);
+    }
+    for (const device of running) {
+      if (watched.has(device.id)) continue;
+      watched.set(device.id, { peaks: new PeakCpu(), reported: false });
       void read();
       options.clock.setTimer(FIRST_MINUTE_MS, () => void read());
     }
+    arm();
   }
 
   return {
