@@ -311,6 +311,21 @@ describe("AgentDeviceSupervisor spawning", () => {
     });
   });
 
+  it("passes AGENT_DEVICE_HOME from the base environment through while stripping other AGENT_DEVICE_ keys (#2392)", async () => {
+    const harness = await run({
+      baseEnvironment: {
+        AGENT_DEVICE_HOME: "/custom/agent-device-home",
+        AGENT_DEVICE_SESSION: "operator-session",
+        HOME: "/home/operator",
+        PATH: "/usr/local/bin:/usr/bin",
+      },
+    });
+
+    const env = harness.runner.calls[1]?.options.env;
+    expect(env?.["AGENT_DEVICE_HOME"]).toBe("/custom/agent-device-home");
+    expect(env?.["AGENT_DEVICE_SESSION"]).toBeUndefined();
+  });
+
   it.each([
     ["0", { iosRunnerIdleStopMs: 0 }, "0"],
     [

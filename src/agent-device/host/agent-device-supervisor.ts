@@ -567,7 +567,11 @@ export class AgentDeviceSupervisor {
     const phones = o.role === "phones";
     const env: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(o.baseEnvironment)) {
-      if (key.startsWith("AGENT_DEVICE_") || (phones && ADB_SELECTION_KEYS.has(key))) continue;
+      if (
+        (key.startsWith("AGENT_DEVICE_") && key !== "AGENT_DEVICE_HOME") ||
+        (phones && ADB_SELECTION_KEYS.has(key))
+      )
+        continue;
       env[key] = value;
     }
     Object.assign(
