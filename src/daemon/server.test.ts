@@ -109,7 +109,7 @@ describe("DaemonServer", () => {
       ) as Promise<Awaited<ReturnType<typeof connectSimlockClient>> & RelayClientMethods>;
 
     const inside = await connect({ min: worker.min, max: PROTOCOL_VERSION_RANGE.max });
-    await expect(inside.getStatus()).resolves.toMatchObject({ health: expect.any(String) });
+    await expect(inside.getStatus()).resolves.toMatchObject({ leases: [] });
     expect(inside.protocolVersion).toBe(worker.max);
     await inside.close();
 
