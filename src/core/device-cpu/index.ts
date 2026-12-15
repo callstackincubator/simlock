@@ -28,6 +28,7 @@ export interface DeviceCpuFigures {
 export interface DeviceCpu {
   start(): void;
   current(deviceId: string): DeviceCpuFigures | undefined;
+  dispose(): void;
 }
 
 interface Watched {
@@ -142,6 +143,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
   }
 
   return {
+    dispose() {},
     current(deviceId) {
       const state = watched.get(deviceId);
       const latest = state?.readings.at(-1);

@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { NoopLogger } from "../../ports/logging/index.js";
+import {
+  JsonLinesLogger,
+  MemoryLogSink,
+  type Logger,
+  NoopLogger,
+} from "../../ports/logging/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { businessEvent } from "../../test-support/events.js";
+import { FakeClock } from "../../ports/clock/index.js";
 import { createHarness, flush } from "../test-component-installer.js";
 import { createDeviceCpu } from "./index.js";
 
@@ -21,9 +27,29 @@ const child = (pid: number, cpuSeconds: number, parent = 100): ProcessEntry => (
   ppid: parent,
 });
 
-async function rig({ start = true } = {}) {
+/** why: a process table that counts its reads and can hold one, so a test sees whether a second read starts while the first runs. */
+class ProbeTable extends FakeProcessTable {
+  reads = 0;
+  #gate: Promise<void> = Promise.resolve();
+
+  hold(): () => void {
+    let release = (): void => undefined;
+    this.#gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
+  }
+
+  override async list() {
+    this.reads += 1;
+    await this.#gate;
+    return super.list();
+  }
+}
+
+async function rig({ start = true, logger = new NoopLogger() as Logger } = {}) {
   const harness = await createHarness();
-  const table = new FakeProcessTable();
+  const table = new ProbeTable();
   const measured: { readonly deviceId: string; readonly cpuSeconds: number }[] = [];
   harness.bus.subscribe("device.cpu-measured", (envelope) => {
     measured.push({ cpuSeconds: envelope.payload.cpuSeconds, deviceId: envelope.payload.deviceId });
@@ -32,7 +58,7 @@ async function rig({ start = true } = {}) {
     clock: harness.clock,
     drivers: harness.drivers,
     eventBus: harness.bus,
-    logger: new NoopLogger(),
+    logger,
     processTable: table,
     registry: harness.registry,
   });
@@ -351,6 +377,111 @@ describe("createDeviceCpu", () => {
       stepMs: 1_000,
       withinMs: 75_000,
     });
+    expect(measured).toEqual([]);
+  });
+
+  it("reads the process list only while a virtual device is ready or leased, one read at a time, and a failed read is no figure and no crash", async () => {
+    const reads = await rig();
+    await reads.registry.enrollPhysical({
+      apps: [],
+      class: "phone",
+      driverDeviceId: "phone-usb",
+      model: "iPhone 15 Pro",
+      osVersion: "18.4",
+      platform: "ios",
+    });
+    const idle = reads.clock.now();
+    await advanceUntil(reads.clock, () => reads.clock.now() >= idle + 60_000, {
+      stepMs: 5_000,
+      withinMs: 60_000,
+    });
+    expect(reads.table.reads).toBe(0);
+
+    const device = await reads.register("phone-0");
+    reads.table.set([root("phone-0", 10)]);
+    await reads.ready(device.id);
+    await flush();
+    expect(reads.table.reads).toBe(1);
+    const release = reads.table.hold();
+    const held = reads.clock.now();
+    await advanceUntil(reads.clock, () => reads.clock.now() >= held + 30_000, {
+      stepMs: 5_000,
+      withinMs: 30_000,
+      pending: () => false,
+    });
+    expect(reads.table.reads).toBe(2);
+    release();
+    await flush();
+    await advanceUntil(reads.clock, () => reads.clock.now() >= held + 45_000, {
+      stepMs: 5_000,
+      withinMs: 15_000,
+    });
+    expect(reads.table.reads).toBe(3);
+
+    await reads.shutdown(device.id);
+    const stopped = reads.clock.now();
+    await advanceUntil(reads.clock, () => reads.clock.now() >= stopped + 60_000, {
+      stepMs: 5_000,
+      withinMs: 60_000,
+    });
+    expect(reads.table.reads).toBe(3);
+  });
+
+  it("logs one warning for a run of failed reads and one line when it reads again, never a command line, and the CPU now goes until a good read", async () => {
+    const sink = new MemoryLogSink();
+    const { clock, cpu, ready, register, table } = await rig({
+      logger: new JsonLinesLogger({ clock: new FakeClock(0), sink }),
+    });
+    const device = await register("phone-0");
+    table.set([root("phone-0", 10)]);
+    await ready(device.id);
+    const step = async (seconds: number) => {
+      const until = clock.now() + seconds * 1_000;
+      await advanceUntil(clock, () => clock.now() >= until, {
+        stepMs: 1_000,
+        withinMs: seconds * 1_000,
+      });
+    };
+    table.set([root("phone-0", 40)]);
+    await step(15);
+    expect(cpu.current(device.id)).toEqual({ cores: 2 });
+    expect(sink.records).toEqual([]);
+
+    table.failNext(new Error("ps timed out"));
+    await step(45);
+    expect(cpu.current(device.id)).toBeUndefined();
+    expect(sink.records.map((record) => [record.level, record.message])).toEqual([
+      ["warn", "could not read the process list for device CPU"],
+    ]);
+    expect(sink.records[0]?.fields).toEqual({ error: "ps timed out" });
+
+    table.set([root("phone-0", 70)]);
+    await step(45);
+    expect(cpu.current(device.id)).toEqual({ cores: 0 });
+    expect(sink.records.map((record) => [record.level, record.message])).toEqual([
+      ["warn", "could not read the process list for device CPU"],
+      ["info", "device CPU is read again"],
+    ]);
+    expect(JSON.stringify(sink.records)).not.toContain("launchd_sim");
+  });
+
+  it("leaves no timer and sends no event after dispose()", async () => {
+    const { clock, cpu, measured, ready, register, table } = await rig();
+    const device = await register("phone-0");
+    table.set([root("phone-0", 10)]);
+    await ready(device.id);
+    const reads = table.reads;
+    cpu.dispose();
+    expect(clock.pendingTimerCount).toBe(0);
+
+    const second = await register("phone-1");
+    await ready(second.id);
+    const disposed = clock.now();
+    await advanceUntil(clock, () => clock.now() >= disposed + 120_000, {
+      stepMs: 10_000,
+      withinMs: 120_000,
+    });
+    expect(table.reads).toBe(reads);
     expect(measured).toEqual([]);
   });
 });
