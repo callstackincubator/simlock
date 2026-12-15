@@ -16,6 +16,7 @@ Trust in a worker:
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
 - A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only a gateway sets them, on its own dispatch.
+- A worker is told its drain at every connect and change (`WorkerLink.tellDrained`, ADR 0122); the commands wait for it, bounded, and never fail for it.
 
 Leases:
 
@@ -57,8 +58,6 @@ Relay:
 4. No pick: a `noWait` request ends `NO_CAPACITY`; any other queues in the gateway (`lease.queued`).
 5. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
 6. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, `request.granted` emitted, and the worker's view re-read before any answer.
-7. Renew, release, exec, rotate and baseline save go to the worker the index names, or answer `WORKER_UNREACHABLE` with no live link.
-8. The worker's relayed `lease.expired` or `lease.released` removes the entry and pushes `lease-lost` to the owner.
 
 ## Known gaps
 

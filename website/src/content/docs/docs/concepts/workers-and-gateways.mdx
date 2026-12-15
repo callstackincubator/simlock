@@ -101,7 +101,7 @@ A requester holds at most `lease.maxPerRequester` leases through the gateway (1 
 
 ## Drained workers
 
-A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices, unless the worker refuses local leases. A worker stays drained across a gateway restart.
+A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices, unless the worker refuses local leases. A worker stays drained across a gateway restart. A drain also stops the worker's background seed settles: a settle already running finishes, `simlock seed` still works, and a worker restarted without its gateway settles seeds again until the gateway is back.
 
 ## What changes on a joined worker
 
