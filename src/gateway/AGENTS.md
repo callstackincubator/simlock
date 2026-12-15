@@ -16,7 +16,6 @@ Trust in a worker:
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
 - A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only a gateway sets them, on its own dispatch.
-- A worker is told its drain with `worker.drain` or `worker.undrain` at every connect and change (`WorkerLink.tellDrained`, ADR 0122). The commands wait for it, bounded, and never fail for the worker.
 
 Leases:
 
