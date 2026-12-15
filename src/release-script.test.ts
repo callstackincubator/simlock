@@ -125,6 +125,26 @@ describe("scripts/release.mjs record-release", () => {
       openRecord("0.12.0", "0.12.0", 130, 130),
     );
   });
+
+  it("keeps the oldest release while the protocol range is unchanged, and takes the release when the record is closed", () => {
+    const closed = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
+    const cases = [
+      { record: openRecord("0.12.0", "0.12.0", 130, 130), version: "0.12.1", oldest: "0.12.0" },
+      { record: closed, version: "0.13.0", oldest: "0.13.0" },
+    ];
+    for (const { record, version, oldest } of cases) {
+      const cwd = scratch(
+        { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+        version,
+      );
+      const result = run(cwd, ["record-release", version]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(
+        openRecord(version, oldest, 130, 130),
+      );
+      rmSync(cwd, { force: true, recursive: true });
+    }
+  });
 });
 
 describe("the repository's manifests", () => {
