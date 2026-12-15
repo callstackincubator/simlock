@@ -44,7 +44,9 @@ function edit(
       tool_input: { file_path: file },
     }),
     encoding: "utf8",
-    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir },
+    // why: these cases are about what the hook sends, wherever the suite runs: in the main
+    // checkout of a clone that worktrees share, the hook would refuse the edit instead.
+    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, SIMLOCK_MAIN_CHECKOUT: "edit" },
   }).stdout;
   return out === "" ? "" : JSON.parse(out).hookSpecificOutput.additionalContext;
 }
@@ -72,6 +74,7 @@ function attempt(
   who: { agent_id?: string; agent_type?: string } = {},
 ): { status: number | null; stderr: string } {
   const dir = state();
+  const { SIMLOCK_MAIN_CHECKOUT: _ambient, ...clean } = process.env;
   const out = spawnSync("node", [SCRIPT], {
     input: JSON.stringify({
       session_id: "s1",
@@ -81,7 +84,7 @@ function attempt(
       tool_input: { file_path: file },
     }),
     encoding: "utf8",
-    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, ...env },
+    env: { ...clean, TMPDIR: dir, TEMP: dir, TMP: dir, ...env },
   });
   return { status: out.status, stderr: out.stderr };
 }

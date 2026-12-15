@@ -60,7 +60,9 @@ export function sharedMainCheckout(dir) {
   const [gitDir, commonDir, root] = found.split("\n");
   if (gitDir !== commonDir) return null;
   const listed = git(root, ["worktree", "list", "--porcelain"]) ?? "";
-  const worktrees = listed.split("\n").filter((line) => line.startsWith("worktree ")).length - 1;
+  // why: git keeps the entry of a worktree whose folder is gone until `git worktree prune`.
+  const live = listed.split(/\n\n+/).filter((entry) => !/^prunable\b/m.test(entry));
+  const worktrees = live.length - 1;
   return worktrees > 0 ? { root, worktrees } : null;
 }
 
@@ -77,7 +79,9 @@ export function refusal(what, { root, worktrees }) {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// why: started through a symlinked path, `argv[1]` is not the module's own path, and the check
+// would be skipped without a word.
+if (fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const shared = sharedMainCheckout(path.resolve(process.argv[2] ?? process.cwd()));
   if (shared !== null) {
     process.stderr.write(`${refusal("a commit", shared)}\n`);

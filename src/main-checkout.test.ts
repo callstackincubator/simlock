@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,17 +30,19 @@ function clone(): string {
   return root;
 }
 
+// why: a maintainer who exported the off switch would otherwise turn the refusal off here too.
 function check(cwd: string, env: NodeJS.ProcessEnv = {}): { status: number | null; said: string } {
+  const { SIMLOCK_MAIN_CHECKOUT: _ambient, ...clean } = process.env;
   const out = spawnSync("node", [SCRIPT], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: { ...clean, ...env },
   });
   return { status: out.status, said: out.stderr };
 }
 
 describe("main-checkout.mjs", () => {
-  it("passes a commit in a clone nobody shares, then fails it in the main checkout once a worktree exists, and passes it in that worktree", () => {
+  it("passes a commit in a clone nobody shares, fails it in the main checkout once a worktree exists, passes it in that worktree, and passes it again once the worktree's folder is gone", () => {
     const repo = clone();
     expect(check(repo)).toEqual({ status: 0, said: "" });
 
@@ -53,5 +55,8 @@ describe("main-checkout.mjs", () => {
     expect(refused.said).toContain("1 worktree");
     expect(check(tree)).toEqual({ status: 0, said: "" });
     expect(check(repo, { SIMLOCK_MAIN_CHECKOUT: "edit" })).toEqual({ status: 0, said: "" });
+
+    rmSync(tree, { recursive: true, force: true });
+    expect(check(repo)).toEqual({ status: 0, said: "" });
   });
 });
