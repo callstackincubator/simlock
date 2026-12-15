@@ -87,7 +87,10 @@
 // On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
 // timeout to set: one that outlasts its wait goes on in the background and Antigravity tells the
 // agent when it ends. So a test run is left as it is, and the `waiting` refusals say that in
-// place of naming a timeout. The other repairs are made.
+// place of naming a timeout. The other repairs are made. Of the `prompt` row, three things
+// differ: every agent there starts in the background and wakes its parent with a message, so a
+// sub-agent's helper is not refused; a stage agent's file pins no model, so any `Model` but
+// `inherit` is refused; and no model there is Opus, so a strict area routes no code review.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -243,18 +246,22 @@ const AGENT_RULES = [
   {
     when: (c) => Boolean(args.isolation) && STAGES.has(c.type),
     reason: (c) =>
-      `Refused: pass no \`isolation\` to the ${c.type}. Every stage of a task works in ` +
+      `Refused: pass no ${antigravity ? '`Workspace: "branch"`' : "`isolation`"} to the ` +
+      `${c.type}. Every stage of a task works in ` +
       "the task's one worktree (`.agents/scripts/worktree.sh <branch>`), one stage after " +
-      "another. Start the agent again without `isolation`.",
+      `another. Start the agent again without ${antigravity ? "`Workspace`" : "`isolation`"}.`,
   },
   {
     when: (c) => STAGES.has(c.type) && typeof args.model === "string" && args.model !== "",
     reason: (c) =>
-      `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter pins. ` +
-      "Start the agent again without `model`.",
+      antigravity
+        ? `Refused: pass no \`Model\` to the ${c.type}: it runs on the model of the session ` +
+          "that starts it. Start the agent again without `Model`."
+        : `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter ` +
+          "pins. Start the agent again without `model`.",
   },
   {
-    when: () => subAgent && args.run_in_background !== false,
+    when: () => subAgent && !antigravity && args.run_in_background !== false,
     reason:
       "Refused: a helper agent runs in the foreground: pass `run_in_background: false`. A " +
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
@@ -290,7 +297,7 @@ function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
   const tagged = taggedPrompt(ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  if (ctx.type === "code-reviewer" && !antigravity) strictAreaCheck(tagged.prompt);
   const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
   if (text === "" && tagged.note === undefined) return;
   const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;

@@ -46,7 +46,7 @@ beforeAll(() => {
 interface Answer {
   decision?: string;
   reason?: string;
-  overwrite?: { CommandLine?: string };
+  overwrite?: { CommandLine?: string; Prompt?: string };
   injectSteps?: { systemMessage: { systemMessage: string } }[];
 }
 
@@ -109,6 +109,42 @@ function subAgent(type: string | null) {
     );
   }
   return { conversationId: child, rootConversationId: root };
+}
+
+// why: a conversation as Antigravity logs it: the message that started the agent, then one model
+// step per tool call.
+function logged(conversationId: string, prompt: string, calls: [string, object][]) {
+  const dir = join(brain, conversationId, ".system_generated", "logs");
+  const system = (text: string) => ({
+    type: "SYSTEM_MESSAGE",
+    content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n${text}\n</SYSTEM_MESSAGE>`,
+  });
+  const steps = [
+    system("The following system message was injected by a SessionStart hook:\nA plug-in's word."),
+    system(
+      `[Message] timestamp=2026-12-15T16:40:07Z sender=p priority=MESSAGE_PRIORITY_HIGH content=${prompt}`,
+    ),
+    ...calls.map(([name, args]) => ({ type: "PLANNER_RESPONSE", tool_calls: [{ name, args }] })),
+    { type: "PLANNER_RESPONSE", content: "Done." },
+  ];
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "transcript_full.jsonl"),
+    steps.map((step, at) => JSON.stringify({ step_index: at, ...step })).join("\n"),
+  );
+}
+
+function stops(ids: Record<string, string>, more: Record<string, unknown> = {}) {
+  return hook({
+    cwd: worktree,
+    hookEventName: "Stop",
+    fullyIdle: true,
+    continuationActive: false,
+    executionNum: 0,
+    terminationReason: "NO_TOOL_CALL",
+    ...ids,
+    ...more,
+  });
 }
 
 describe("agy-hook.mjs", () => {
@@ -201,6 +237,90 @@ describe("agy-hook.mjs", () => {
       `${path}export SIMLOCK_GH_AGENT=reviewer\ngh pr view 5`,
     );
     expect(run("echo high")).toEqual({});
+  });
+
+  it("checks the agent an Antigravity call starts as the tool guard checks Claude Code's: a stage agent with a workspace of its own or a model is denied in Antigravity's words, an implementer's prompt gets its ledger tag and its brief, and a sub-agent's helper needs no foreground", () => {
+    const build = readFileSync(join(REPO, ".agents", "briefs", "implement-build.md"), "utf8");
+    const prompt = "issue: 966\nmode: build";
+    const start = (args: Record<string, unknown>, ids: Record<string, string> = {}) =>
+      tool("PreToolUse", "invoke_subagent", { Role: "Builder", Prompt: prompt, ...args }, ids);
+
+    const own = start({ TypeName: "implementer", Workspace: "branch" });
+    expect(own.decision).toBe("deny");
+    expect(own.reason).toContain('pass no `Workspace: "branch"` to the implementer');
+    const model = start({ TypeName: "implementer", Model: "pro" });
+    expect(model.decision).toBe("deny");
+    expect(model.reason).toContain("pass no `Model` to the implementer");
+
+    const conversationId = conversation();
+    const tag = "ledger: pr=- issue=966 stage=build round=- role=implementer lens=-";
+    expect(
+      start(
+        { TypeName: "implementer", Model: "inherit", Workspace: "inherit" },
+        { conversationId },
+      ),
+    ).toEqual({ overwrite: { Prompt: `${tag}\n${prompt}\nbrief:\n${build}` } });
+    expect(told(conversationId)).toContain("The tool guard set this prompt's first line");
+
+    expect(start({ TypeName: "research" }, subAgent("implementer"))).toEqual({});
+    expect(tool("PreToolUse", "invoke_subagent", { TypeName: "implementer" })).toEqual({});
+  });
+
+  it("sends a stage sub-agent back while the last message it sent its parent is not its report block, lets it stop once it is or while something it started still runs, and drops the refusals after eight for one agent", () => {
+    const verifier = subAgent("hardware-verifier");
+    const send = (Message: string): [string, object] => [
+      "send_message",
+      { Message, Recipient: "p" },
+    ];
+
+    logged(verifier.conversationId, "pr: 5", [
+      send("PR: #5  Hardware: pass"),
+      send("Anything else?"),
+    ]);
+    expect(stops(verifier, { fullyIdle: false })).toEqual({});
+    for (let refusal = 1; refusal <= 8; refusal += 1) {
+      const answer = stops(verifier, { continuationActive: refusal > 1 });
+      expect(answer.decision, `refusal ${refusal}`).toBe("continue");
+      expect(answer.reason).toContain("report block");
+      expect(answer.reason).toContain("`send_message`");
+    }
+    expect(stops(verifier)).toEqual({});
+
+    const reported = subAgent("hardware-verifier");
+    logged(reported.conversationId, "pr: 5", [send("On it."), send("PR: #5  Hardware: pass")]);
+    expect(stops(reported)).toEqual({});
+
+    const unsent = subAgent("hardware-verifier");
+    logged(unsent.conversationId, "pr: 5", [
+      ["run_command", { CommandLine: "echo PR: #5  Hardware: pass" }],
+    ]);
+    expect(stops(unsent).decision).toBe("continue");
+
+    const helper = subAgent("research");
+    logged(helper.conversationId, "find x", [send("Found.")]);
+    expect(stops(helper)).toEqual({});
+  });
+
+  it("reads a reviewer's own conversation for its round and the lens agents it started: a round 1 by its prompt that started none is sent back to start them, and one that started one may stop", () => {
+    writeFileSync(join(worktree, "findings.json"), '{"findings": []}');
+    const prompt =
+      "ledger: pr=65 issue=- stage=review round=1 role=reviewer lens=-\npr: 65\nround: 1";
+    // why: the report names another round than the prompt, so the round in the refusal is the prompt's.
+    const report = `PR: #65  Round: 2  Kind: full  Commit: 1596046\nAssessment: complete\nRisk: routine\nSpec review: 0 findings (0 blocking)  Code review: 0 findings (0 blocking)  Claims review: 1 findings (1 blocking)\nRerun: fix-check\nFindings file: findings.json`;
+    const send: [string, object] = ["send_message", { Message: report, Recipient: "p" }];
+
+    const alone = subAgent("reviewer");
+    logged(alone.conversationId, prompt, [send]);
+    const answer = stops(alone);
+    expect(answer.decision).toBe("continue");
+    expect(answer.reason).toContain("Round 1 ran no lens: spawn the lenses this round owes");
+
+    const led = subAgent("reviewer");
+    logged(led.conversationId, prompt, [
+      ["invoke_subagent", { TypeName: "claims-reviewer", Prompt: "inputs: /tmp/review-65" }],
+      send,
+    ]);
+    expect(stops(led)).toEqual({});
   });
 
   it("tells a session that starts in a checkout behind main so, in one injected message, and a sub-agent's start nothing", () => {

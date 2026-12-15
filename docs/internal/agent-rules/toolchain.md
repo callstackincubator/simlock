@@ -443,12 +443,20 @@ in this repository. Nothing routes work to one yet.
   `SKILL.md`. A command has no timeout: one that outlasts its wait, 10 s
   at most, goes on in the background, and Antigravity tells the agent
   when it ends.
+- **Stage agents.** `.agents/agents/<name>.md` is the Antigravity form
+  of `.claude/agents/<name>.md`. `node .agents/scripts/agy-agents.mjs`
+  writes them, and its header says which tools an Antigravity agent
+  gets; run it after a change to an agent file. An Antigravity agent
+  runs on the model of the session that starts it, and reports by
+  `send_message` to the agent that started it.
 - **Guards.** `.agents/hooks.json` runs `.agents/scripts/agy-hook.mjs`,
   whose header says which script runs on which event and how each answer
   is put in Antigravity's form: the refusal of an edit in a shared main
   checkout, the rules and skills of a path with its first edit, the
-  module manuals, the tool guard and its repairs, and the `gh` shim, put
-  on PATH in each command that names `gh` or a kit script. A hook's text
+  module manuals, the tool guard and its repairs, the `gh` shim, put on
+  PATH in each command that names `gh` or a kit script, the checks of a
+  stage agent's prompt with its ledger tag, brief, protocol and rule
+  text, and the report guard when a stage agent stops. A hook's text
   reaches the model before its next call, not with the tool's result.
   The commit and push hooks are git's and run under any tool.
 - **No trust step.** Antigravity runs the hooks of the checkout it works
@@ -458,12 +466,13 @@ in this repository. Nothing routes work to one yet.
   any Antigravity session opens its branch (`screen-pr.mjs` lists a
   change under `.agents/`). A hook that fails lets the call through: a
   guard there refuses mistakes, and the merge gate is what holds.
-- **Not on Antigravity.** The stage agents of `.claude/agents/`, the
-  checks of a stage agent's prompt and its brief, the report guard and
-  the budget guard do not run yet. `ensure-pnpm.sh` is not started. The
-  review ledger, `instruction-reads.mjs`, `delivery-counters.mjs` and
-  `usage.mjs` read no Antigravity conversation. A main session that runs
-  `deliver` gets the module manuals it would not get on Claude Code.
+- **Not on Antigravity.** The budget guard does not run yet, and
+  `ensure-pnpm.sh` is not started. The review ledger,
+  `instruction-reads.mjs`, `delivery-counters.mjs` and `usage.mjs` read
+  no Antigravity conversation. No model there is Opus, so a strict area
+  routes no code review (the tool guard's header). The `spec-reviewer`
+  has no search tool. A main session that runs `deliver` gets the module
+  manuals it would not get on Claude Code.
 - **Not tried.** A whole delivery on Antigravity. Each piece above was
   measured alone, on Antigravity CLI 1.5.31.
 
