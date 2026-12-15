@@ -663,13 +663,18 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         ...inspectAll({}),
       ]);
       let closed: PromiseState | undefined;
+      const settledOrder: string[] = [];
       stop = () => {
-        closed = promiseState(installer.close());
+        const closing = installer.close();
+        closed = promiseState(closing);
+        void closing.then(() => settledOrder.push("close"));
       };
       const removing = installer.remove(removal());
       const removed = promiseState(removing);
+      void removing.then(() => settledOrder.push("removal"));
       await vi.dynamicImportSettled();
 
+      expect(settledOrder).toEqual(["removal", "close"]);
       expect(runner.calls.filter((call) => call.args.includes("rm"))).toHaveLength(1);
       expect(deleted).toEqual(["redroid-34"]);
       expect(removedEvents).toHaveLength(1);
