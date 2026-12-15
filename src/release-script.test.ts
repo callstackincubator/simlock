@@ -162,6 +162,18 @@ describe("scripts/release.mjs record-release", () => {
     expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
     expect(checked.status).toBe(0);
   });
+
+  it("refuses a version unlike package.json's and writes nothing", () => {
+    const record = openRecord("0.11.0", "0.11.0", 121, 121);
+    const cwd = scratch(
+      { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+      "0.12.0",
+    );
+    const result = run(cwd, ["record-release", "0.12.1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("record-release: 0.12.1 is not package.json's version 0.12.0");
+    expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(record);
+  });
 });
 
 describe("the repository's manifests", () => {
