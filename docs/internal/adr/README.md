@@ -155,4 +155,4 @@ the status is stale.
 | [0120](0120-an-android-source-keeps-the-graphics-it-was-made-under-and-the-host-gpu-is-the-default-where-a-trial-boot-finds-it.md) | An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it | Accepted; narrows 0061 §3 |
 | [0121](0121-a-gateway-ranks-workers-by-boots-under-way-before-free-slots.md) | A gateway ranks workers by boots under way, before free slots | Accepted; narrows 0009 §2 |
 | [0123](0123-a-lease-that-makes-a-new-seed-stops-a-running-background-settle.md) | A lease that makes a new seed stops a running background settle | Accepted; narrows 0090 §2 |
-| [0125](0125-a-daemon-may-update-itself-and-a-gateway-rolls-its-fleet.md) | A daemon may update itself, and a gateway rolls its fleet | Proposed; supersedes 0042 §12's "never an automatic update", narrows 0042 §3 and §13 |
+| [0125](0125-a-daemon-may-update-itself-and-a-gateway-rolls-its-fleet.md) | A daemon may update itself, and a gateway rolls its fleet | Proposed; supersedes 0042 §12's "never an automatic update", narrows 0042 §3 and §13; rests on 0126 |
