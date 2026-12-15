@@ -22,6 +22,7 @@ import {
   Nuke,
   sweepWriteLeftovers,
 } from "../core/index.js";
+import { deviceCpuTable } from "./device-cpu-table.js";
 import { latestPresence } from "../core/presence/index.js";
 import { SerializedDecision } from "../core/domain/index.js";
 import {
@@ -316,6 +317,7 @@ export async function composeWorker(
     ...recordedBackends,
   ]);
   const core = createCore({
+    processTable: deviceCpuTable(process.platform, processRunner),
     backendTags: {
       backendIds: backendDefinitions.map((definition) => definition.id),
       lists: [
@@ -684,6 +686,7 @@ export async function composeWorker(
     execEnv: execBaseEnvironment(process.env),
     queue: leasing,
     presence: latestPresence,
+    deviceCpu: (deviceId) => core.deviceCpu?.current(deviceId),
     reaper,
     relayTargets: {
       ...moduleHost.relayTargets,

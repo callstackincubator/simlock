@@ -20,6 +20,7 @@ import type {
   WarmPoolReader,
 } from "../core/index.js";
 import type { Config } from "../core/config/index.js";
+import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
@@ -91,6 +92,8 @@ export interface DispatcherOptions {
   readonly execEnv?: NodeJS.ProcessEnv;
   readonly queue: QueueControl;
   readonly presence?: (driverDeviceId: string) => LatestPresence | undefined;
+  /** why: the CPU figures of a running virtual device, absent when it has none; a worker without a process table passes none. */
+  readonly deviceCpu?: (deviceId: string) => DeviceCpuFigures | undefined;
   readonly reaper: CleanupReaper;
   readonly registry: Registry;
   readonly stalls?: {

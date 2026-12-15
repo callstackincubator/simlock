@@ -44,7 +44,11 @@ import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
+import type {
+  ProcessEntry,
+  ProcessSupervisor,
+  ProcessTable,
+} from "../../ports/supervision/index.js";
 import type { SqliteDatabase } from "../../ports/storage/index.js";
 import type { TcpListenerFactory, TcpProbe, TcpStreamConnector } from "../../ports/tcp/index.js";
 import { createAndroidAppFiles } from "./app-files.js";
@@ -56,6 +60,8 @@ import {
   WIFI_PER_EMULATOR_FLAGS,
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
+import { isAndroidDriverData } from "./data.js";
+import { emulatorRootOnPort } from "./emulator-pids.js";
 import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
 import { AndroidHostGpuTable } from "./source-data.js";
 import {
@@ -586,6 +592,13 @@ export class AndroidDriver implements Driver {
   virtualLeaseEnvironment(): Readonly<Record<string, string>> {
     // why: without this their `adb` talks to the shared server, which cannot see the emulator.
     return { ANDROID_ADB_SERVER_PORT: String(this.#adbServerPort) };
+  }
+
+  /** why: an emulator's root is the process started for its console port; a phone and data that cannot be read have none. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    return isAndroidDriverData(device.driverData)
+      ? emulatorRootOnPort(processes, device.driverData.port)
+      : undefined;
   }
 
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {

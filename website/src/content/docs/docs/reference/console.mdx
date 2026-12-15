@@ -112,7 +112,7 @@ Under the tabs, **Events on this worker** lists its events, newest first; older 
 
 ### A device
 
-Select a device to open its drawer: model, runtime, state, the baseline and version it was copied from (if any), holder, lease, UDID, and **Watch**.
+Select a device to open its drawer: model, runtime, state, the baseline and version it was copied from (if any), holder, lease, UDID, and **Watch**. A running simulator or emulator also shows **CPU now**, the cores it uses, and **First minute**, the CPU-seconds it used in its first minute after it got ready; a figure it has not got yet is left out. They are lower bounds, as [See what the worker is doing](/simlock/docs/worker/monitoring#see-the-machine-now) explains.
 
 **Watch** opens the device's streaming page at `/fleet/<worker>/devices/<device>/`, so a pasted link or a reload opens it too. The live screen plays in a phone-shaped frame, leased or not. Two pills over it show `LIVE` with the frame rate, and the codec, picture size and bandwidth. Beside it: the **Holder** card (the agent, the lease id, the time left, the last renewal and use, and the idle countdown, with **Copy lease id**, **Lease details** and **Release**), the device's facts and its recent events. A device with no lease has no Holder card. When the lease ends for lack of use, the page says "The lease ended: its device was not used for the worker's idle limit." and does not reconnect. The page only watches: it sends no taps or keys.
 
