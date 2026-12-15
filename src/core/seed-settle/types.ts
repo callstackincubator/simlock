@@ -11,7 +11,7 @@ import type { LeaseRequestRecord, SerializedDecision } from "../domain/index.js"
 /** why: the verbs of a driver the settler calls; a driver without `settleSeed` is never listed. */
 export type SettlerDriver = Pick<
   Driver,
-  "platform" | "listSources" | "settleSeed" | "ensureSeed" | "settlesSeedsEarly"
+  "platform" | "listSources" | "settleSeed" | "ensureSeed" | "settlesSeedsEarly" | "needsSeedMake"
 >;
 
 export interface SeedSettlerOptions {
@@ -31,6 +31,8 @@ export interface SeedSettlerOptions {
   readonly diskPath?: string;
   readonly diskPressure: { readonly freeBytesThreshold: number };
   readonly clock: Clock;
+  /** why: a settle's end frees the slot it held; the leasing queue is woken so a request that waited for it plans again. */
+  readonly notifyAvailability: () => void;
   readonly logger?: Logger;
 }
 
@@ -56,6 +58,8 @@ export interface SeedSettler {
   stop(): Promise<void>;
   /** why: nuke runs inside it: a running settle of `platform` (any, when undefined) is aborted and awaited first, one of another platform goes on, and none starts until `work` ends. */
   holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result>;
+  /** why: ADR 0123: a request goes on to a new device. Told under the decision lock, so it does no I/O before it returns; a background settle is stopped when the spec's driver says a lease of it would make a seed. */
+  leaseNeedsDevice(spec: VirtualSpec): void;
   settle(
     spec: VirtualSpec,
     options: { readonly onProgress: (progress: SeedSettleProgress) => void },

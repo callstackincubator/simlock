@@ -181,6 +181,10 @@ describe("seed settler: nuke", () => {
       "seed seed deleted",
     ]);
     expect(rig.ios.sources, "no seed is left or made after the nuke deleted them").toEqual([]);
+    expect(
+      rig.wakes.count,
+      "the aborted settle's end wakes no waiting lease while the nuke holds",
+    ).toBe(0);
 
     rig.ios.sources = [quick("another", 4)];
     rig.ios.settleSeed = async (sourceId) => settledResult(sourceId);
@@ -194,6 +198,7 @@ describe("seed settler: nuke", () => {
     nuke.finish();
     await nuked;
     await flush();
+    expect(rig.wakes.count, "the wake comes when the nuke ends").toBeGreaterThan(0);
     await expect(asked, "then the operator's call goes on").resolves.toMatchObject({
       outcome: "settled",
       sourceId: "another-settled",
@@ -213,6 +218,44 @@ describe("seed settler: nuke", () => {
     expectSettled(racing, [], "a nuke began while the check listed seeds");
     raced.finish();
     await racedNuke;
+
+    for (const outcome of ["the work ends", "the work throws"] as const) {
+      const held = await settlerRig();
+      held.ios.sources = [quick("seed", 3)];
+      held.ios.settleSeed = (_id, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      await held.started();
+      await held.advance(5 * minute);
+      const work = deferred<void>();
+      const holding = held.settler.holdWhile(() => work.promise, "ios").catch(() => "work failed");
+      await flush();
+      expect(held.wakes.count, `${outcome}: no wake while the hold is on`).toBe(0);
+      if (outcome === "the work ends") work.resolve();
+      else work.reject(new Error("nuke failed"));
+      await holding;
+      expect(held.wakes.count, `${outcome}: one wake when the hold ends`).toBe(1);
+    }
+
+    const other = await settlerRig();
+    other.ios.sources = [quick("seed", 3)];
+    const end = deferred<ReturnType<typeof settledResult>>();
+    other.ios.settleSeed = () => end.promise;
+    await other.started();
+    await other.advance(5 * minute);
+    const work = deferred<void>();
+    const holding = other.settler.holdWhile(() => work.promise, "android");
+    await flush();
+    end.resolve(settledResult("seed"));
+    await flush();
+    expect(
+      other.wakes.count,
+      "a settle of the other platform ends under the hold: no wake yet",
+    ).toBe(0);
+    work.resolve();
+    await holding;
+    expect(other.wakes.count, "the wake comes when the hold ends").toBe(1);
 
     const idle = await settlerRig();
     const quiet: string[] = [];

@@ -236,7 +236,7 @@ export async function createHarness(
     lifecycle: options.lifecycle?.(lifecycle, { capacity, claims, registry }) ?? lifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     modelPreferences: options.preferences ?? {},
-    planner: new AcquisitionPlanner(capacity, claims),
+    planner: new AcquisitionPlanner(capacity, claims, () => undefined),
     provisioner,
     queue,
     quarantine,

@@ -26,7 +26,6 @@ import {
 } from "./adb-tools.js";
 import {
   assertLibraryProfileWritable,
-  iniValues,
   readRecordedGraphics,
   sameGraphics,
   type AvdConfig,
@@ -41,6 +40,7 @@ import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
 import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
 import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
+import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
 import { AndroidSourceTable, type SourceRow } from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
@@ -50,8 +50,8 @@ import { errorMessage } from "../../shared/error-message/index.js";
 // the console's other commands; past this the emulator's console is taken as hung (#1138).
 const SNAPSHOT_SAVE_TIMEOUT_MS = 60_000;
 export const PROVISION_ESTIMATE_MS = 1_000;
-// why: making a seed is two cold boots, a power-off and a snapshot save.
-export const SEED_MAKE_ESTIMATE_MS = 150_000;
+// why: making a seed is two cold boots, a power-off and a snapshot save; one machine took 195 to 243 s with nothing else running (#2403).
+export const SEED_MAKE_ESTIMATE_MS = 240_000;
 export const BOOT_SNAPSHOT = "simlock_boot";
 const SOURCES_DIRECTORY = "sources";
 const SEED_COPY_TIMEOUT_MS = 600_000;
@@ -77,28 +77,6 @@ interface SeedRecord {
   readonly configHash: string;
   readonly folder: string;
   readonly sourceId: string;
-}
-
-/** why: a device carries no spec, so a saved source's model, API level, image tag and package come from its AVD's config: `hw.device.name` names the model and `image.sysdir.1` the image. */
-function savedKindOf(config: string):
-  | {
-      readonly imageTag: string;
-      readonly model: string;
-      readonly osVersion: string;
-      readonly packageName: string;
-    }
-  | undefined {
-  const image = /^system-images\/android-([^/]+)\/([^/]+)\/([^/\s]+)\/?$/.exec(
-    iniValues(config, /^image\.sysdir\.1$/)[0] ?? "",
-  );
-  const [, osVersion, imageTag, abi] = image ?? [];
-  if (osVersion === undefined || imageTag === undefined || abi === undefined) return undefined;
-  return {
-    imageTag,
-    model: iniValues(config, /^hw\.device\.name$/)[0] ?? "unknown",
-    osVersion,
-    packageName: systemImagePackage(osVersion, imageTag, abi),
-  };
 }
 
 /** why: ADR 0120 §5: what a make does around its first boot: `trial` has the boot watched for the adapter its log names, `ready` runs once that boot is ready. */
@@ -836,10 +814,7 @@ export class Seeds {
     spec: VirtualSpec,
     signal?: AbortSignal,
   ): Promise<{ image: SystemImage; seed: SeedRecord }> {
-    const profile = await this.#catalog.profileFor(spec.model);
-    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
-    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
-    const specKey = `${spec.model}|${packageName}`;
+    const { image, packageName, profile, specKey } = await this.#seedKind(spec);
     if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) + 1);
     try {
       const seed = await this.#deviceTable.withLock(`seed:${specKey}`, async () => {
@@ -850,6 +825,28 @@ export class Seeds {
     } finally {
       if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) - 1);
     }
+  }
+
+  /** why: the image a spec resolves to and the key its seed is kept under, for a provision and for the question whether it would make one. */
+  async #seedKind(spec: VirtualSpec) {
+    const profile = await this.#catalog.profileFor(spec.model);
+    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
+    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
+    return { image, packageName, profile, specKey: `${spec.model}|${packageName}` };
+  }
+
+  /** why: ADR 0123: answers as `#findOrMakeSeed` would act, without its sweep, its removal of a stale seed or its make: a seed being made counts as none. */
+  async needsSeedMake(spec: VirtualSpec): Promise<boolean> {
+    this.#assertAndroidSpec(spec);
+    const { specKey } = await this.#seedKind(spec);
+    const ready = this.#sources.findReadySeed(specKey);
+    if (ready === undefined) return true;
+    const reason = await this.#staleReasonOf(
+      ready,
+      await this.#systemImages.installedImages(),
+      await this.#emulator.version(),
+    );
+    return reason !== undefined;
   }
 
   #unsignalledCount(specKey: string): number {
@@ -1386,15 +1383,4 @@ export class Seeds {
       throw new Error(`Android driver cannot provision ${spec.platform} devices`);
     }
   }
-}
-
-/** why: under `Active jobs:` a running job is a `Slot #` line naming its job, and none is `N/A`; the only two forms seen (API 35, API 36.1). */
-function activeJobs(stdout: string): "none" | "work" | undefined {
-  const lines = stdout.split("\n").map((line) => line.trim());
-  const header = lines.indexOf("Active jobs:");
-  if (header === -1) return undefined;
-  const first = lines.slice(header + 1).find((line) => line !== "" && line !== "--");
-  if (first === "N/A") return "none";
-  if (first !== undefined && /^Slot #\d+.*ID=/.test(first)) return "work";
-  return undefined;
 }
