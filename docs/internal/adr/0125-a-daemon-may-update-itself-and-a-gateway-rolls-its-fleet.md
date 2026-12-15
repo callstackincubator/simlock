@@ -38,6 +38,8 @@ release older. Two more facts shape the rest:
 
 1. **Opt-in, by config.** `update.auto` is `off`, `latest` or `patch`.
    Turning it off is the pin. It rides on the daily check (ADR 0042 §12).
+   In a fleet the gateway's setting decides; a drained worker is left
+   alone, so the drain pins one worker.
 2. **A release must be old enough and not withdrawn.** Only a release at
    least `update.minAgeMs` old (3 days by default) and not deprecated on
    npm is taken: the newest that qualifies. Deprecating a release on npm
@@ -45,19 +47,25 @@ release older. Two more facts shape the rest:
 3. **An optional daily window** in local time, `HH:MM-HH:MM`.
 4. **A lone worker updates only when idle**: no lease and no request
    waiting, in the window. It never refuses a lease to wait for that.
-5. **A joined worker never updates itself.** Its gateway decides.
+5. **A joined worker never updates itself.** Its gateway decides, and
+   always updates it to the gateway's own release.
 6. **The gateway goes first.** It updates itself only when every worker
-   runs its release, the new release still serves them (its published
-   oldest worker), and no fleet request waits.
-7. **Then a canary, then the rest.** The least used worker behind the
-   gateway is held out of routing, updated once idle, and must be back on
+   it counts (connected, undrained) is at its release or newer, the new
+   release still serves them (its published oldest worker), and no
+   fleet request waits.
+7. **Then a canary, then the rest.** The worker behind the gateway that
+   holds the fewest leases is held out of routing, updated once idle, and must be back on
    the new release, connected and running within 30 minutes, and stay so
    for 10. Then the rest, `update.maxUnavailable` at a time (1 by
-   default), least used first. A worker still busy 30 minutes after its
-   hold is released and skipped until the next window. The hold is apart
+   default), fewest leases first. A worker still busy 30 minutes after
+   its hold is released and skipped until the next window, or the next
+   day when there is none; a worker that refuses the update for its
+   install is skipped too, and either keeps the gateway on its release. The hold is apart
    from the drain set; a drained worker is left alone.
-8. **Any failure halts.** The rollout stops, holds are released, the
-   fleet serves on two releases, an event and an alert go out, and the
+8. **Any failure halts.** A worker or the gateway failing its update,
+   or a worker not healthy in time, stops the rollout: holds are
+   released, nothing more is sent, the gateway takes no newer release,
+   the fleet serves on two releases, an event and an alert go out, and the
    halt is kept until the operator resumes. There is no fleet-wide
    rollback: each machine's own rollback stays.
 9. **The window bounds starts, not finishes.** At its end nothing new is
@@ -65,11 +73,11 @@ release older. Two more facts shape the rest:
    the gateway is updated at once: it serves nothing until then.
 10. **One Mac, both roles.** When the gateway's turn comes and its worker
     runs on the same install, the gateway holds that worker until idle,
-    and one updater stops, installs, starts and if need be rolls back
-    both.
+    and one updater installs, stops both, starts both and if need be
+    rolls back both.
 11. **The operator sees and steers it.** `update status`, `pause`,
-    `resume` and `now` (start outside the window), on the CLI, HTTP and
-    the console. Skips, halts and the end are events that alerts can
+    `resume` and `now` (start outside the window), on the CLI and HTTP;
+    the console shows it and resumes a halt. Skips, halts and the end are events that alerts can
     carry.
 
 Shapes, messages, limits and stored state are in the feature's design
@@ -78,11 +86,11 @@ Shapes, messages, limits and stored state are in the feature's design
 ```mermaid
 sequenceDiagram
   participant G as gateway 0.11
-  participant A as worker A (least used)
+  participant A as worker A
   participant B as worker B
   Note over G: window open, 0.12.0 is 3 days old, every worker on 0.11
   G->>G: update itself to 0.12 (serves 0.11 workers)
-  G->>A: hold, wait for idle, daemon.update 0.12.0
+  G->>A: hold, wait for idle, daemon.update 0.12.0 (A has the fewest leases)
   A-->>G: back on 0.12.0, healthy 10 min
   G->>B: hold, wait for idle, daemon.update 0.12.0
   alt B fails
@@ -104,6 +112,10 @@ sequenceDiagram
 - **Wait for leases with no limit, or force at the window's end.** The
   first can refuse leases for hours; the second breaks held leases' calls
   for the length of the restart.
+- **Update the gateway only when no lease is held anywhere.** A busy
+  fleet would never update. Calls through the gateway to held leases
+  fail for the length of its restart, as for a manual gateway update;
+  the window is where an operator puts that.
 - **Roll the fleet back on a halt.** Each machine already rolls itself
   back; the fleet keeps serving on two releases, which ADR 0126 allows.
 - **A stored pin, or any semver range.** Turning the setting off and the
