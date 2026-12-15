@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // Codex hook dispatcher: the one command `.codex/hooks.json` runs, so a Codex session in this
 // repository meets the same guards a Claude Code session does. Codex sends hook events in
-// Claude Code's shape (`session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`), so
-// each event runs the scripts `.claude/settings.json` wires for it, on the same stdin:
+// Claude Code's shape (`session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`,
+// `agent_id` and `agent_type` inside a sub-agent), so each event runs the scripts
+// `.claude/settings.json` wires for it, on the same stdin, with `SIMLOCK_HARNESS=codex` set:
 //
 //   SessionStart              checkout-age.mjs, notes.mjs       their text is the session's context
 //   PreToolUse   Bash         tool-guard.mjs                    a refusal exits 2, the reason on stderr
 //   PreToolUse   apply_patch  edit-hook.mjs, once per file      refuses an edit in a shared main
 //                                                               checkout; sends the rules of the path
+//   PreToolUse   spawn_agent  no script: the rule below
 //   PostToolUse  Bash         clock.mjs, manual-hook.mjs
 //   PostToolUse  apply_patch  manual-hook.mjs                   the module manuals of the paths
+//   SubagentStop              report-guard.mjs                  its answer goes to Codex as it is
 //
 // Codex edits files with `apply_patch`, whose input is the patch text; each file it names
 // (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`) is handed to
@@ -17,7 +20,19 @@
 // A script that fails for any reason but a refusal is reported on stderr and skipped: a bug
 // here must never stop an agent.
 //
-// Measured on Codex 0.177.1: in a worktree Codex reads the hooks of the main checkout's
+// Starting an agent: Codex gives a new agent its parent's whole conversation unless the call
+// says `fork_turns: "none"`, so a call that starts an agent `.codex/agents/` defines without it
+// is refused. Those agents work from their own prompt, and a review lens that saw the
+// coordinator's conversation would not be blind (delivery rule 14). The agent's prompt reaches
+// a hook encrypted, so the tool guard's `prompt` and `inject` rows have nothing to read here.
+//
+// A sub-agent's stop: the report guard may send an agent back any number of times, and nothing
+// says Codex ends such a run on its own, so after 8 refusals of one agent the next is dropped.
+//
+// Measured on Codex 0.177.1: a hook's `additionalContext` reaches the agent, a sub-agent too; a
+// SubagentStop answer of `decision: block` gives the agent its reason and another turn; an
+// `updatedInput` is not applied; the tool that starts an agent is named
+// `collaborationspawn_agent`. In a worktree Codex reads the hooks of the main checkout's
 // `.codex/hooks.json`, never the worktree's own. So `.codex/hooks.json` reaches this file
 // through `git rev-parse --show-toplevel` and checks that it exists: the scripts that run are
 // the worktree's own, a checkout from before this file runs nothing, and a branch cannot add a
@@ -25,15 +40,22 @@
 // docs/internal/agent-rules/toolchain.md, "Codex".
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = {
   SessionStart: { "": ["checkout-age.mjs", "notes.mjs"] },
-  PreToolUse: { Bash: ["tool-guard.mjs"], apply_patch: ["edit-hook.mjs"] },
+  PreToolUse: {
+    Bash: ["tool-guard.mjs"],
+    apply_patch: ["edit-hook.mjs"],
+    collaborationspawn_agent: [],
+  },
   PostToolUse: { Bash: ["clock.mjs", "manual-hook.mjs"], apply_patch: ["manual-hook.mjs"] },
+  SubagentStop: { "": ["report-guard.mjs"] },
 };
+const STOP_REFUSALS = 8;
 // why: edit-hook.mjs reads one `file_path`; manual-hook.mjs finds paths in any text, the patch's too.
 const PER_FILE = new Set(["edit-hook.mjs"]);
 const PATCHED = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
@@ -44,8 +66,37 @@ try {
   input = JSON.parse(raw);
 } catch {}
 const event = input.hook_event_name;
-const tool = event === "SessionStart" ? "" : input.tool_name;
+const tool = input.tool_name ?? "";
 const scripts = SCRIPTS[event]?.[tool] ?? [];
+
+if (event === "PreToolUse" && tool === "collaborationspawn_agent") spawnRule();
+
+function spawnRule() {
+  const type = String(input.tool_input?.agent_type ?? "");
+  const defined =
+    /^[\w-]+$/.test(type) &&
+    fs.existsSync(path.join(HERE, "..", "..", ".codex", "agents", `${type}.toml`));
+  if (!defined || input.tool_input?.fork_turns === "none") return;
+  process.stderr.write(
+    `Refused: start the \`${type}\` agent with \`fork_turns: "none"\`. It works from its own ` +
+      "prompt, and without that Codex hands it your whole conversation. Put all it needs in " +
+      "`message`, then start it again.\n",
+  );
+  process.exit(2);
+}
+
+// why: counted per agent in the temp directory, as a hook keeps nothing between two calls.
+function mayRefuseStop() {
+  const id = String(input.agent_id ?? "agent").replace(/[^\w.-]/g, "_");
+  const file = path.join(os.tmpdir(), `simlock-codex-stop-${id}`);
+  let count = 0;
+  try {
+    count = Number(fs.readFileSync(file, "utf8")) || 0;
+  } catch {}
+  if (count >= STOP_REFUSALS) return false;
+  fs.writeFileSync(file, String(count + 1));
+  return true;
+}
 
 function calls(script) {
   if (tool !== "apply_patch" || !PER_FILE.has(script)) return [raw];
@@ -62,6 +113,7 @@ for (const script of scripts) {
     const child = spawnSync(process.execPath, [path.join(HERE, script)], {
       input: call,
       encoding: "utf8",
+      env: { ...process.env, SIMLOCK_HARNESS: "codex" },
     });
     if (child.status === 2) {
       process.stderr.write(child.stderr);
@@ -75,6 +127,10 @@ for (const script of scripts) {
     if (out === "") continue;
     if (event === "SessionStart") {
       contexts.push(out);
+      continue;
+    }
+    if (event === "SubagentStop") {
+      if (mayRefuseStop()) console.log(out);
       continue;
     }
     try {
