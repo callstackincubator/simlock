@@ -49,8 +49,9 @@ flowchart LR
    own range.
 2. **The last release is recorded in the repository.** After each
    release is tagged, the release workflow commits that release's version
-   and range to main. The release itself is built with the record of the
-   release before it.
+   and range to main, with the oldest release that speaks the same range:
+   a release that keeps the range keeps the oldest. The release itself is
+   built with the record of the release before it.
 3. **The package says which workers it serves.** Each release publishes
    the oldest worker release its gateway serves in `package.json`, so a
    gateway, or the automatic update of #2430, can tell before installing
@@ -58,11 +59,12 @@ flowchart LR
 4. **An older worker's refusal means "too old", not "bad request".** A
    request the gateway accepted, refused as bad by a worker on an older
    negotiated version, is a request that worker cannot serve: it goes to
-   another worker or waits, as for a missing runtime.
+   another worker, or waits until a worker on the gateway's version is
+   connected, where a missing runtime would end it.
 5. **A CI lane proves it on every pull request.** A gateway built from
-   the branch and a worker built from the last release tag, both with
-   fake drivers, run one scenario: join, status, lease, exec, release,
-   update query.
+   the branch and a worker built from the oldest recorded release's tag,
+   both with fake drivers, run one scenario: join, status, lease, exec,
+   release, update query. The lane is a required check.
 6. **A deliberate break is allowed and never silent.** A change that
    cannot keep the previous worker working carries
    `Fleet-window: broken (<reason>)` and closes the window in the
