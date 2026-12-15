@@ -29,6 +29,18 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
     .map((line) => line.split(/\s+/)[0] as string);
 }
 
+/** why: the command lines of the processes of the emulator behind a serial such as `emulator-5554`, found by its console port; the lease is not proved without one. */
+async function emulatorCommandLines(serial: string): Promise<string[]> {
+  const port = /^emulator-(\d+)$/.exec(serial)?.[1];
+  expect(port, `the serial ${serial} names a console port`).toBeDefined();
+  const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
+  const launched = stdout
+    .split("\n")
+    .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
+  expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+  return launched;
+}
+
 /**
  * why: the daemon's "fell back to a cold boot" warning is raised unless the emulator's log holds this line, so the same line is the evidence here that the snapshot loaded, however long the boot took.
  */
@@ -445,13 +457,8 @@ describe.skipIf(ANDROID_SDK === undefined)(
             ).toBe(true);
           }
           // why: B4: a copy leased under the defaults runs with no window, which its emulator process's command line shows.
-          const { stdout: processes } = await execFileAsync("ps", ["-axww", "-o", "command="]);
           for (const grant of [first, second]) {
-            const port = /^emulator-(\d+)$/.exec(grant.device.address ?? "")?.[1];
-            const launched = processes
-              .split("\n")
-              .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
-            expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+            const launched = await emulatorCommandLines(grant.device.address ?? "");
             expect(
               launched.some((line) => line.includes("-no-window")),
               `the emulator's command line carries -no-window: ${launched.join("\n")}`,
@@ -780,14 +787,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await env.withConfig({ android: { dnsServers: servers } }, async () => {
             const after = await lease("dns-after");
             const address = after.device.address ?? "";
-            const port = /^emulator-(\d+)$/.exec(address)?.[1];
-            expect(port, `the serial ${address} names a console port`).toBeDefined();
-
-            const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
-            const launched = stdout
-              .split("\n")
-              .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
-            expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+            const launched = await emulatorCommandLines(address);
             expect(
               launched.some((line) => line.includes(`-dns-server ${servers}`)),
               `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
