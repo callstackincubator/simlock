@@ -47,7 +47,7 @@ the status is stale.
 | [0006](0006-events-and-log-are-two-records.md) | Events and the daemon log are two records | Accepted; §2 narrowed by 0032 (the event record is a database) |
 | [0007](0007-a-lease-request-chooses-the-device-mode.md) | A lease request chooses the device mode | Accepted; §8 narrowed by 0105 |
 | [0008](0008-the-catalog-pairs-models-with-runtimes-and-status-carries-host-facts.md) | The catalog pairs models with runtimes, and status carries host facts | Accepted; §3 narrowed by 0025 on Android, §9 by 0078 |
-| [0009](0009-gateway-routing-is-a-list-of-stages.md) | Gateway routing is a list of stages, and a request that cannot be served fails at once | Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121 |
+| [0009](0009-gateway-routing-is-a-list-of-stages.md) | Gateway routing is a list of stages, and a request that cannot be served fails at once | Accepted — partly implemented: §6's `defaultRuntime` rule; §3's download line, §4's row 4 and the walk that rejects there, and its Consequence narrowed by 0115; §2 narrowed by 0121; §5 narrowed by 0126 |
 | [0010](0010-components-have-one-owner-in-the-core.md) | Components are installed, recorded and removed through one owner in the core | Accepted; §7's "a gateway has no download policy of its own" and "a gateway never asks for a download" superseded by 0115; §3, §6 and §9 narrowed by 0115; §1, §2, §3 and §8 narrowed by 0102 |
 | [0011](0011-the-console-is-a-built-app-the-daemon-serves.md) | The console is a built app the daemon serves at `/` | Accepted; §6 narrowed by 0110 |
 | [0012](0012-a-worker-answers-the-fleet-operations-as-a-fleet-of-one.md) | A worker answers the fleet operations as a fleet of one | Accepted |
@@ -155,4 +155,4 @@ the status is stale.
 | [0120](0120-an-android-source-keeps-the-graphics-it-was-made-under-and-the-host-gpu-is-the-default-where-a-trial-boot-finds-it.md) | An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it | Accepted; narrows 0061 §3 |
 | [0121](0121-a-gateway-ranks-workers-by-boots-under-way-before-free-slots.md) | A gateway ranks workers by boots under way, before free slots | Accepted; narrows 0009 §2 |
 | [0123](0123-a-lease-that-makes-a-new-seed-stops-a-running-background-settle.md) | A lease that makes a new seed stops a running background settle | Accepted; narrows 0090 §2 |
-| [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted — not yet implemented; narrows 0005 §31 |
+| [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted — not yet implemented; narrows 0005 §31 and 0009 §5 |

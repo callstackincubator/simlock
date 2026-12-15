@@ -4,7 +4,11 @@
 - **Date:** 2026-12-15
 - **Issue:** [#2433](https://github.com/callstackincubator/simlock/issues/2433)
 - **Supersedes:** nothing. Narrows [ADR 0005](0005-gateway-and-worker-modes.md)
-  §31 (a worker of the previous release is not `incompatible`) and the
+  §31 (a worker of the previous release is not `incompatible`), [ADR
+  0009](0009-gateway-routing-is-a-list-of-stages.md) §5 (a request that
+  holds a "cannot serve" refusal and has no worker left to try is
+  rejected with it; requirement 4 below makes it wait instead, for a
+  refusal by a worker on an older negotiated version) and the
   contract's rule that every bump moves `min` (a gateway keeps one
   release's range open towards its workers). Keeps [ADR
   0003](0003-one-typed-daemon-contract-behind-every-frontend.md) §6:
@@ -59,8 +63,10 @@ flowchart LR
 4. **An older worker's refusal means "too old", not "bad request".** A
    request the gateway accepted, refused as bad by a worker on an older
    negotiated version, is a request that worker cannot serve: it goes to
-   another worker, or waits until a worker on the gateway's version is
-   connected, where a missing runtime would end it.
+   another worker. When no other worker is left, it stays queued, not
+   rejected with that refusal as ADR 0009 §5 has it, until a worker on
+   the gateway's version is connected; where none is connected and a
+   missing runtime would end it, the request ends as today.
 5. **A CI lane proves it on every pull request.** A gateway built from
    the branch and a worker built from the oldest recorded release's tag,
    both with fake drivers, run one scenario: join, status, lease, exec,
