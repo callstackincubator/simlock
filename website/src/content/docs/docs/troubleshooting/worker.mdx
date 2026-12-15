@@ -221,7 +221,7 @@ This does not cover physical phones: they use the machine's normal adb, not Siml
 
 **Cause.** With `android.emulator.gpu` at its default, `host-if-usable`, Simlock starts the first emulator of a kind under the host GPU and reads the graphics adapter its log names, about a second after the start. The GPU was not used if the adapter is a software renderer such as SwiftShader or Apple Software Renderer, is empty or `N/A`, or the emulator exited or named none within 30 seconds. The message gives the emulator version and the reason. Simlock stops that emulator, makes the seed again with `auto`, and keeps the answer for that version and window setting. It checks again when either changes. If the emulator's wording changes, no adapter is found and the worker draws in software.
 
-**Fix.** Set `android.emulator.gpu` to `host` to use the GPU anyway, or to `auto` to stop the warning. See [Change a setting](/simlock/docs/worker/change-a-setting#run-android-emulators-without-a-window).
+**Fix.** Set `android.emulator.gpu` to `host` to use the GPU anyway, or to `auto` to stop the warning. See [Change a setting](/simlock/docs/worker/change-a-setting#watch-android-emulators-in-a-window).
 
 **Check:** `simlock doctor` no longer prints the warning.
 

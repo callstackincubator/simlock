@@ -1,14 +1,19 @@
 pre-commit:
   parallel: true
   commands:
+    # A commit is made in a worktree, never in the checkout a machine's worktrees copy from (coding rule 4).
+    main-checkout:
+      run: node .agents/scripts/main-checkout.mjs
     # Formats what is staged and stages the result, so nobody runs a formatter by hand.
     format:
       glob: "*.{ts,tsx,js,mjs,json,md,yml,yaml}"
       # website/ is its own package and oxfmt skips it, so a commit with only website/ files would
-      # hand oxfmt nothing and fail.
+      # hand oxfmt nothing and fail. .agents/agents/ is written by agy-agents.mjs, whose check
+      # compares bytes.
       exclude:
         - "docs/**"
         - "website/**"
+        - ".agents/agents/**"
       run: pnpm exec oxfmt {staged_files}
       stage_fixed: true
     lint:

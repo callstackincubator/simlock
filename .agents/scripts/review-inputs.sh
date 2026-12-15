@@ -4,6 +4,9 @@
 #
 #   .agents/scripts/review-inputs.sh <pr> [<previous commit> [<previous base>]]
 #
+# A PR whose branch is in a fork is refused, exit 66: nothing of an outside commit is checked out
+# or installed before the maintainer calls it safe (delivery rule 22; screen-pr.mjs asks).
+#
 # A previous commit that is no ancestor of the head (the branch was rebased or the stack synced)
 # is mapped to its rebased equivalent when its base is given: the same number of commits from
 # the new base, each with the same patch-id as its old counterpart. Any difference (a conflict
@@ -86,6 +89,14 @@ api() {
 head_ref=$(api "pulls/$pr" -q .head.ref)
 base_ref=$(api "pulls/$pr" -q .base.ref)
 pr_body=$(api "pulls/$pr" -q '.body // ""' | tr -d '\r')
+
+# why: a review's worktree is prepared with `pnpm install`, which runs what the PR's own
+# package.json says. A fork's commit runs on no machine before the maintainer calls it safe.
+outside=$(api "pulls/$pr" -q 'if (.head.repo.full_name // "") == (.base.repo.full_name // "") then "" else (.head.repo.full_name // "a deleted fork") end')
+if [ -n "$outside" ]; then
+  say "PR $pr comes from $outside: no review runs on an outside commit (delivery rule 22). Ask first: node .agents/scripts/screen-pr.mjs $pr --ask"
+  exit 66
+fi
 
 # why: The PR head through GitHub's pull ref, which outlives a deleted branch. The temporary ref is
 # per PR, so two reviews running at once do not overwrite each other's.
