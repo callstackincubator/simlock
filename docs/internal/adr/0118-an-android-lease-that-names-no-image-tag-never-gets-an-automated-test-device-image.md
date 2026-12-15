@@ -87,12 +87,10 @@ under the usual download rules. So the installer does not count an ATD
 image as the level's component: `simlock component install android 36`
 installs `google_apis` beside it. With no exact level, the lease gets the
 newest level that has an image for it, or is refused. A refusal that only
-an ATD image would have met says to name the tag. On a worker whose
-operator puts another backend (Redroid) first, ADR 0102 §5's walk decides
-whose refusal answers, and this decision does not change it: a backend
-that serves the lease takes it; else the first failure a download could
-fix answers, which is `avd`'s when it is missing a component; else the
-first backend's failure answers, and that is its plain `Runtime missing`.
+an ATD image would have met says to name the tag. On a worker with several
+backends, ADR 0102 §5 decides whose refusal answers, and this decision does
+not change it; when that is another backend's refusal, it does not name the
+tag.
 
 ## Consequences
 
@@ -103,12 +101,7 @@ first backend's failure answers, and that is its plain `Runtime missing`.
   so it can be newer than the level an untagged lease gets. It already
   ignores the worker's default tag.
 - One new catalog field: the protocol is bumped.
-- On a worker that runs Redroid before `avd`, an untagged lease that only
-  an ATD image could serve and no backend serves is refused with
-  `avd`'s error, which names the tag, when `avd`'s failure is one a
-  download could fix. When it is not, the first backend's error answers,
-  and it may not name the tag. `simlock catalog` still lists the tag-only
-  levels.
+- `simlock catalog` still lists the tag-only levels.
 - An idle device made from an ATD image under the old rule, with no tag,
   can still be granted to an untagged lease until it is gone. Seeds are
   kept by image, so the seed it came from stays and serves tagged leases.
