@@ -163,6 +163,7 @@ export async function connectSimlockClient(
   let hello: Awaited<ReturnType<SimlockWire["hello"]>>;
   try {
     hello = await wire.hello({
+      ...(options.protocolRange === undefined ? {} : { protocolRange: options.protocolRange }),
       ...(options.principal === undefined ? {} : { principal: options.principal }),
       ...(options.credential === undefined ? {} : { credential: options.credential }),
     });
@@ -186,6 +187,7 @@ export async function connectSimlockClient(
     hello.role,
     hello.principal,
     hello.daemonVersion,
+    hello.protocolVersion,
     isLinkConnection(connection) ? connection : undefined,
   );
   return admin ? impl.asAdmin() : impl;
