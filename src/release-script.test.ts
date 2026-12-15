@@ -145,6 +145,23 @@ describe("scripts/release.mjs record-release", () => {
       rmSync(cwd, { force: true, recursive: true });
     }
   });
+
+  it("writes a file that passes oxfmt --check, over the repository's own record file", () => {
+    const repo = join(import.meta.dirname, "..");
+    const own = readFileSync(join(repo, RECORD_PATH), "utf8");
+    const cwd = scratch(
+      { [RECORD_PATH]: own, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+      "0.12.0",
+    );
+    expect(run(cwd, ["record-release", "0.12.0"]).status).toBe(0);
+    const checked = spawnSync(
+      join(repo, "node_modules", ".bin", "oxfmt"),
+      ["--check", join(cwd, RECORD_PATH)],
+      { cwd, encoding: "utf8" },
+    );
+    expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
+    expect(checked.status).toBe(0);
+  });
 });
 
 describe("the repository's manifests", () => {
