@@ -50,9 +50,11 @@ release older. Two more facts shape the rest:
 5. **A joined worker never updates itself.** Its gateway decides, and
    always updates it to the gateway's own release.
 6. **The gateway goes first.** It updates itself only when every worker
-   it counts (connected, undrained) is at its release or newer, the new
-   release still serves them (its published oldest worker), and no
-   fleet request waits.
+   it counts (connected, undrained) is at its release or newer and no
+   fleet request waits. It steps: it takes the newest allowed release
+   whose published oldest worker is at or before its own release, so a
+   fleet several releases behind climbs one release window at a time,
+   each step a full rollout.
 7. **Then a canary, then the rest.** The worker behind the gateway that
    holds the fewest leases is held out of routing, updated once idle, and must be back on
    the new release, connected and running within 30 minutes, and stay so
