@@ -645,6 +645,13 @@ export class Seeds {
     };
   }
 
+  /** why: ADR 0123: answers as `#findOrMakeSeed` would act, reading only: it deletes no row or simulator and makes nothing, and a seed being made counts as none. */
+  async needsSeedMake(resolved: ResolvedIosSpec): Promise<boolean> {
+    const seed = this.#sources.findReadySeed(seedSpecKey(resolved));
+    if (seed === undefined || (await this.#folderGone(seed.udid))) return true;
+    return seedIsStale(seed, resolved);
+  }
+
   /** why: two provisions of one kind at once make one seed, the second waiting for the first's make. */
   #seedFor(resolved: ResolvedIosSpec): Promise<ReadySeed> {
     const specKey = seedSpecKey(resolved);

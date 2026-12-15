@@ -23,6 +23,7 @@ export type AndroidBackend = Pick<
   | "destroySource"
   | "settleSeed"
   | "ensureSeed"
+  | "needsSeedMake"
   | "saveSource"
   | "saveRefusal"
   | "leaseEnvironment"

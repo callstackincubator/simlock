@@ -362,6 +362,10 @@ export interface Driver {
     sourceId: string,
     options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult>;
+  /**
+   * why: ADR 0123: whether a provision of `spec` with no source would make a new seed now, so core stops a background settle for it. Reads only: takes no lock, deletes nothing, starts no make. Absent on a driver without seeds.
+   */
+  needsSeedMake?(spec: VirtualSpec): Promise<boolean>;
   /** why: ADR 0090 §4: the kind's fresh ready seed, made as a provision would if it is missing or stale. */
   ensureSeed?(spec: VirtualSpec): Promise<{
     readonly sourceId: string;
