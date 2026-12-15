@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+// @ts-expect-error why: a plain script with no types
+import { bodyDefects } from "../.agents/scripts/body-rules.mjs";
+
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", ".agents", "scripts", "ask.mjs");
 const NOW = "2026-12-15T10:00:00Z";
 
@@ -46,6 +49,9 @@ function run(args: string[], files: Record<string, string> = {}, input = "") {
   const out = spawnSync("node", [SCRIPT, ...args.map(at)], { encoding: "utf8", input });
   return { said: `${out.status}: ${out.stdout.trim()}`, dir };
 }
+
+// why: a dry run prints the comment between its `would: comment` line and the next `would:` line.
+const commentOf = (said: string) => said.split("\n").slice(1).join("\n").split("\nwould: ")[0];
 
 const world = (items: unknown[]) => ({ "world.json": JSON.stringify({ now: NOW, items }) });
 
@@ -97,7 +103,7 @@ describe("ask.mjs", () => {
     }
   });
 
-  it("posts a linted Ask with the label, and refuses a second one while the first is unanswered", () => {
+  it("posts a linted Ask with the label, in a comment the gh shim lets through, and refuses a second one while the first is unanswered", () => {
     const first = run(["post", "7", "--file", "ask.md", "--world", "world.json"], {
       "ask.md": GOOD,
       ...world([item(7, [])]),
@@ -106,6 +112,7 @@ describe("ask.mjs", () => {
     expect(first).toContain(
       "_Written by an agent._\nwould: --add-label needs-owner on #7\nasked: #7",
     );
+    expect(bodyDefects(commentOf(first))).toEqual([]);
 
     const second = run(["post", "7", "--file", "ask.md", "--world", "world.json"], {
       "ask.md": GOOD,
@@ -199,7 +206,7 @@ describe("ask.mjs", () => {
     );
   });
 
-  it("records an answer by its number in the last list or by issue, or the recommended option on go even when the recommendation starts on the next line, removes the label, closes on a close option, and says what the answer starts", () => {
+  it("records an answer by its number in the last list or by issue, or the recommended option on go even when the recommendation starts on the next line, removes the label, closes on a close option, says what the answer starts, and writes a comment the gh shim lets through", () => {
     const files = {
       ...world([
         item(7, [comment(1, GOOD, "2026-12-12T10:00:00Z")]),
@@ -217,7 +224,9 @@ describe("ask.mjs", () => {
     const answer = (...args: string[]) =>
       run(["answer", ...args, "--world", "world.json", "--state", "state.json"], files).said;
 
-    expect(answer("1", "A", "--note", "but cap it at 120")).toBe(
+    const first = answer("1", "A", "--note", "but cap it at 120");
+    expect(bodyDefects(commentOf(first))).toEqual([]);
+    expect(first).toBe(
       [
         "0: would: comment on #7:",
         "## Answer",
