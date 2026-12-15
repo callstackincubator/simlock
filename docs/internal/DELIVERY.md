@@ -257,8 +257,8 @@ and decisions delivery took that are still marked pending. `--save` records the 
 what is new.
 
 You do not read it yourself. One T3 Code task uses it: **Dispatch**,
-hourly on every machine that runs agents, through the `dispatch` skill.
-One machine takes the hour (`dispatch-turn.mjs`); it labels unlabelled
+hourly on the one machine you gave the task, through the `dispatch`
+skill. It labels unlabelled
 reports, starts what is `queued`, then what `runnable.mjs --next` allows
 (at most 3 deliveries), then the oldest untriaged bug, each as a thread
 on the least loaded machine (`pick-machine.mjs`) with a worktree of its

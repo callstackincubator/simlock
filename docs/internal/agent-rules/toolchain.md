@@ -374,9 +374,10 @@ Its T3 Code project has three settings, set once per machine:
 - A script that runs when a worktree is created, in that worktree:
   `.agents/scripts/worktree.sh --prepare "${T3CODE_WORKTREE_PATH:-$PWD}"`.
 
-It also has the hourly Dispatch task, which starts the work and posts
-what waits on the maintainer: the `dispatch` skill, "The task on a
-machine". Threads T3 Code archived leave their worktrees on disk;
+One machine, the maintainer's choice, also has the hourly Dispatch task,
+which starts the work on all of them and posts what waits on the
+maintainer: the `dispatch` skill, "The task on a machine". Its run pulls
+that machine's main checkout itself. Threads T3 Code archived leave their worktrees on disk;
 `.agents/scripts/worktree-gc.mjs` removes them with delivery's own.
 
 ## Codex

@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: Hourly routine on every machine — take the turn, label unlabelled reports, start the work that may start on the least loaded machine as threads on worktrees of their own, have the missing Asks written, and post the open Asks to the maintainer; and act on their reply in that thread (an answer such as 1A, go, start, queue, list, now). Use when a routine or the user says "dispatch", "run the hourly dispatch" or "start the next ready work", and for a reply in the dispatch thread.
+description: Hourly routine on the machine that holds the task — update the checkout, label unlabelled reports, start the work that may start on the least loaded machine as threads on worktrees of their own, have the missing Asks written, and post the open Asks to the maintainer; and act on their reply in that thread (an answer such as 1A, go, start, queue, list, now). Use when a routine or the user says "dispatch", "run the hourly dispatch" or "start the next ready work", and for a reply in the dispatch thread.
 model: sonnet
 effort: low
 ---
@@ -25,9 +25,12 @@ Nobody is watching this run. Ask nothing.
 
 1. **Hours.** `date +%H` below 08 or above 16: reply `Off hours.` and
    stop.
-2. **Turn.** `node .agents/scripts/dispatch-turn.mjs`. It prints `skip:
-   ...` when another machine dispatched this hour: reply that line and
-   stop.
+2. **Checkout and turn.** This thread runs in the clone's main checkout.
+   On `main` with no changed tracked file: `git pull --ff-only -q`, so
+   the scripts below are today's. A pull that fails: go on, and end the
+   post with its error in one line. Then
+   `node .agents/scripts/dispatch-turn.mjs`. It prints `skip: ...` when
+   another machine dispatched this hour: reply that line and stop.
 3. **Read the inbox once**, into a file in the scratch directory:
    `node .agents/scripts/inbox.mjs --save > <file>` (at 08, `--digest
    --save`). It takes minutes; every later step reads the file.
@@ -70,9 +73,7 @@ Nobody is watching this run. Ask nothing.
      `pick-machine.mjs` when a start found no machine.
    - `Not asked:` each sub-agent's `not asked:` line.
    - At 08, `Since yesterday:` the digest's `Merged with no person`,
-     `Decisions taken` and `Red main` parts from the file, and `No
-     dispatch task:` each linked machine whose `list_scheduled_tasks` for
-     this project shows no enabled task titled `[Simlock] Dispatch`.
+     `Decisions taken` and `Red main` parts from the file.
      On a Monday also `Last week:` what `node .agents/scripts/ask.mjs
      counts` prints.
 
@@ -93,7 +94,9 @@ One top-level thread per issue or stack, never the work itself.
    with no `start <i>:` line does not start: its issue waits for the next
    run. Never start on a machine the script did not name.
 3. **Launch** with `t3_thread_launch`: that machine's `environmentId` and
-   `projectId`, title `[Delivery #<n>] <issue title>` when the message
+   `projectId`, `modelSelection` `{ "provider": "claudeAgent", "model":
+   "claude-opus-5-5" }` (left out, the thread takes this thread's model,
+   which is chosen for dispatching), title `[Delivery #<n>] <issue title>` when the message
    runs `deliver` or `make-change` (step 1 counts those) and `#<n> <issue
    title>` otherwise, and a new worktree from `origin/main` with
    `startFromOrigin: true`. For a bug, a refactor and
@@ -165,10 +168,11 @@ answer recorded and per thread started: its link and what it does.
 
 ## The task on a machine
 
-No machine is always on, so every machine that runs agents has the task,
-and `dispatch-turn.mjs` leaves one of them the hour. Create it once per
-machine with `schedule_task`, from a thread of this project on that
-machine:
+One machine holds the task: the one the maintainer names. It starts work
+on every reachable machine ("Starting a thread"), and while it is off
+nothing dispatches. Create the task with `schedule_task`, from a thread
+of this project on that machine that works in the main checkout, not in
+a worktree, which would never see a merge:
 
 - `title`: `[Simlock] Dispatch`
 - `schedule`: `{ "type": "interval", "everyMs": 3600000 }`
@@ -179,4 +183,11 @@ machine:
   skill's reply section says.`
 
 The prompt names no machine, project or hours: the skill and the scripts
-hold them, so a change merges like any other.
+hold them, so a change merges like any other. A second machine given the
+task by mistake stands down while the first is fresh
+(`dispatch-turn.mjs`).
+
+The thread's own model may be Sonnet at low effort: a run follows these
+steps and writes no text of its own. Set it on the thread; a skill a run
+loads does not change the session's model, whatever its `model:` line
+says.
