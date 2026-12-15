@@ -39,7 +39,14 @@ export async function openInputSocket(
     waitForTag: async (tag) => {
       await waitFor(() => messages.some((message) => message.tag === tag), {
         interval: 200,
-        label: `input message 0x${tag.toString(16)}`,
+        label: () =>
+          `input message 0x${tag.toString(16)}, received [${messages
+            .map((message) =>
+              message.body === undefined
+                ? `0x${message.tag.toString(16)}`
+                : `0x${message.tag.toString(16)} ${JSON.stringify(message.body)}`,
+            )
+            .join(", ")}]`,
         timeout: 30_000,
       });
       return messages.find((message) => message.tag === tag)?.body;
