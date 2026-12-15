@@ -34,6 +34,15 @@ const fail = () => {
   process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\\n");
   process.exit(9);
 };
+if (args[0] === "api" && args[1] === "graphql" && args.includes("number=7")) {
+  if (github.threads === null) {
+    process.stderr.write("gh: Bad credentials (HTTP 401)\\n");
+    process.exit(1);
+  }
+  const reviewThreads = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: github.threads };
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads } } } }));
+  process.exit(0);
+}
 if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "GET") fail();
 const fields = {};
 let filter;
@@ -88,12 +97,25 @@ beforeAll(() => {
 const comment = (body: string) => ({ body });
 const plain = (n: number) => Array.from({ length: n }, (_, i) => comment(`Comment ${i}.`));
 
+// why: a review thread as GraphQL answers it; null for the list is a read GitHub refuses.
+const botThread = (path: string) => ({
+  id: `T-${path}`,
+  isResolved: false,
+  isOutdated: false,
+  path,
+  line: 3,
+  originalLine: 3,
+  comments: { nodes: [{ author: { login: "coderabbitai" }, body: "Finding." }] },
+});
+
 function inputs(
   issue: object,
   comments: readonly { body: string }[],
   previous?: string,
   base = "main",
   head = "bug/12",
+  threads: readonly object[] | null = [],
+  replay: NodeJS.ProcessEnv = {},
 ) {
   const file = join(mkdtempSync(join(root, "gh-")), "github.json");
   writeFileSync(
@@ -104,6 +126,7 @@ function inputs(
       "repos/o/r/issues/12/comments": comments,
       "repos/o/r/issues/5": { body: "Feature\r\nfive." },
       "repos/o/r/issues/602": FEATURE,
+      threads,
     }),
   );
   writeFakeCommand(dirname(file), "gh", FAKE_GH);
@@ -112,6 +135,7 @@ function inputs(
     ...fakeCommandEnv(dirname(file)),
     FAKE_GH_FILE: file,
     TMPDIR: root,
+    ...replay,
   };
   delete env.GH_REPO;
   const stdout = execFileSync(
@@ -356,6 +380,36 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     } finally {
       git(work, "push", "-q", "-f", "origin", "bug/12:refs/pull/7/head");
     }
+  });
+
+  it("writes the PR's unanswered bot findings as external-findings.md in every round, and says so when there are none or the read failed", () => {
+    const head = execFileSync("git", ["rev-parse", "bug/12"], { cwd: work, encoding: "utf8" });
+    const found = [botThread("src/a.ts"), botThread("src/b.ts")];
+    const first = inputs(BUG, [], undefined, "main", "bug/12", found).read("external-findings.md");
+    const later = inputs(BUG, [], head.trim(), "main", "bug/12", found);
+
+    expect(first).toContain("## E2 src/b.ts:3\n\n- thread: T-src/b.ts\n");
+    expect(later.read("fix.patch")).toBe("");
+    expect(later.read("external-findings.md")).toBe(first);
+    expect(inputs(BUG, []).read("external-findings.md")).toBe(
+      "No external review finding on PR #7 of o/r: no unresolved review thread a bot opened is unanswered.\n",
+    );
+    expect(inputs(BUG, [], undefined, "main", "bug/12", null).read("external-findings.md")).toBe(
+      "The external review findings of PR #7 were not read (gh: Bad credentials (HTTP 401)); the review is valid without them.\n",
+    );
+  });
+
+  it("reads no review thread in a replay", () => {
+    const sha = (ref: string) =>
+      execFileSync("git", ["rev-parse", ref], { cwd: work, encoding: "utf8" }).trim();
+    const replay = { REVIEW_HEAD: sha("bug/12"), REVIEW_BASE: sha("main") };
+
+    const result = inputs(BUG, [], undefined, "main", "bug/12", [botThread("src/a.ts")], replay);
+
+    expect(result.read("commit")).toBe(`${replay.REVIEW_HEAD}\n`);
+    expect(result.read("external-findings.md")).toBe(
+      "The external review findings of PR #7 are not read in a replay.\n",
+    );
   });
 
   it("copies the findings file the check of the previous commit left in its inputs, and no other", () => {

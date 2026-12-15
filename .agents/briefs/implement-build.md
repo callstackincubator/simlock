@@ -96,6 +96,9 @@ per gap); the line `*Written by an agent.*`. Keep it current as you go.
 - The commit hook rejects a comment that does not start with `why:`
   (architecture rule 17). Delete it; start it with `why:` only when it says
   why the code does something a reader would not expect.
+- Reads that do not depend on each other go in one turn, not one turn
+  each: every turn sends the whole conversation again. Read a file once,
+  by range; the tool guard notes a second read of an unchanged range.
 - Never wait on CI. Run `node .agents/scripts/ci-failures.mjs <M>` at most
   once, before the report: `none` is `ci: pass`, a failed test `ci: fail`.
 - Never use `git stash`: all worktrees share one stash list. Commit instead.

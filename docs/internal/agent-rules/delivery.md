@@ -170,11 +170,15 @@ is open, done means closed as completed.
    lint runs before the check: `.agents/scripts/spec-lint.mjs` checks the
    body's structure, the spec session fixes its blocking lines before any
    checker starts, and the issue-state workflow moves a task whose lint
-   fails back to `task:draft`. Fresh `spec-checker` agents read the
-   feature's design against the code before any task exists, and the
-   tasks against the design before they get `task:ready`; the spec
+   fails back to `task:draft`. A fresh `spec-checker` agent reads the
+   feature's design against the code before any task exists (three, one
+   per lens, for a feature of five tasks or more), and one reads the
+   tasks against the design before they get `task:ready` when there are
+   three or more or `task-overlap.mjs` printed a line; the spec
    session fixes what they report, and the same checker rechecks only
-   what the fix changed. A new one then checks the whole design once more.
+   what the fix changed. A new one checks the design once more only when
+   the first check found three blocking lines or more, or a fix changed a
+   Seam cell or a Stored state row.
    Before the tasks are written the maintainer
    approves the feature, its design and its ADRs once, when a new ADR or a
    `Decision: yes` finding is left; otherwise the session posts its summary
@@ -247,9 +251,11 @@ is open, done means closed as completed.
 14. **Review before ready.** Every PR starts in draft and leaves it only
     after [the review protocol](../REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
-    at most one full round, one targeted round 2 and the fix-checks the
-    protocol's cap allows. A PR with an open blocking finding or an
-    incomplete assessment at the cap stays in draft for the maintainer.
+    at most one full round, two later checks (four when a review called
+    the change high-risk) and one close-out by the coordinator alone, as
+    the protocol's cap says. A PR with a blocking finding open after the
+    close-out, or an incomplete assessment at the cap, stays in draft for
+    the maintainer.
 
 15. **An agent merges only through the gate, and a feature merges as one
     stack.** `.agents/scripts/merge-pr.sh`
@@ -269,6 +275,7 @@ is open, done means closed as completed.
     counts it as done. The script merges only a ready PR with no
     `needs-hardware` label, a body `pr-body-check.mjs` accepts (a `## Review`
     section with its counts line, no "spec needs" line, the agent footer),
+    no CodeRabbit finding nobody answered (REVIEW.md, the cap),
     green CI, and no conflict. Before calling it the agent also checks what
     the script cannot read: no blocking finding is open and assessment is complete. A conflict, or red
     CI, gets one fix run, a fix check (rule 14) and the gate again. Anything else short of that parks the issue with

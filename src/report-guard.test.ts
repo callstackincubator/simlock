@@ -360,6 +360,13 @@ describe("report-guard.mjs", () => {
     expect(JSON.parse(check([], "complete", [reason])).decision).toBe("block");
   });
 
+  it("lets the close-out stop with no lens, though its fix changed a code line", () => {
+    const closeOut = fixCheck(CODE, CHANGED, { prompt: "\nclose-out: true" });
+
+    expect(closeOut([])).toBe("");
+    expect(JSON.parse(fixCheck(CODE, CHANGED)([])).decision).toBe("block");
+  });
+
   it.each([
     ["a comment", { "src/a.ts": "// b\nexport const a = 1;\n" }],
     ["a comment block", { "src/a.ts": "/**\n * b\n */\nexport const a = 1;\n" }],

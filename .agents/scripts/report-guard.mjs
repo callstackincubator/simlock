@@ -21,7 +21,8 @@
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
 // calls it made. A fix-check is sent back the same way when its run started no code lens and the
-// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed; a rerun
+// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed (never the
+// close-out, whose prompt holds `close-out: true`: the coordinator makes it alone); a rerun
 // for a `missing:` scope too, as the line is free text nothing can read a lens from. Sent back
 // once already, a report that still says incomplete may stop, so a run that cannot start a lens
 // ends; a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
@@ -168,6 +169,8 @@ function owedBy(run) {
     return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
   }
   if (run.lenses.includes("code")) return null;
+  // why: the close-out is the coordinator's alone (REVIEW.md, the cap): it runs no lens.
+  if (/^close-out: true$/m.test(run.prompt)) return null;
   const range = fixRange(run);
   const lines = range === null ? null : semanticLines(range);
   if (lines === null) {

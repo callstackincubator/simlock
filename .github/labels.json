@@ -113,5 +113,10 @@
     "name": "upstream",
     "color": "fbca04",
     "description": "Blocked on a dependency's issue, linked in a ## Waiting on upstream comment. Checked weekly."
+  },
+  {
+    "name": "queued",
+    "color": "1d76db",
+    "description": "The maintainer queued this for the next free machine: the inbox lists it first under run."
   }
 ]

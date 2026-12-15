@@ -33,7 +33,9 @@
 // pseudo-terminal, or writing the file, gets past it). What forbids it is delivery rule 20: an
 // agent never grants one, to itself or to another session, and never writes the file. In an exempt session the stall check
 // still runs, and each sub-agent keeps its own agent limits. The exemption is lost when the
-// session id changes (/clear, or a resume that forks the session).
+// session id changes (/clear, or a resume that forks the session). A session that needs this is
+// too long, and pays for its whole conversation at every turn: prefer a fresh one (the `desk`
+// skill coordinates with none).
 //   node .agents/scripts/budget-guard.mjs --exempt <session-id>    grant (from a terminal)
 //   node .agents/scripts/budget-guard.mjs --exemptions             list, with when each was granted
 //   node .agents/scripts/budget-guard.mjs --unexempt <session-id>  remove

@@ -78,11 +78,11 @@ describe("review-ledger.mjs", { timeout: 60_000 }, () => {
 
     expect(ledger(...capped, ...check).lines).not.toContain("extension");
     expect(
-      ledger(...capped, ...check, "--round", `fix-check:hardware:${second}`, ...check),
+      ledger(...capped, ...check, "--round", `fix-check:close-out:${second}`, ...check),
     ).toEqual({
       status: 0,
       stderr: "",
-      lines: `Round 1: ${first}\nRound 2: ${first}\nRound fix-check: ${second} review\nRound fix-check: ${second} hardware\nRound fix-check: ${second} review\nextension: 1`,
+      lines: `Round 1: ${first}\nRound 2: ${first}\nRound fix-check: ${second} review\nRound fix-check: ${second} close-out\nRound fix-check: ${second} review\nextension: 1`,
     });
   });
 

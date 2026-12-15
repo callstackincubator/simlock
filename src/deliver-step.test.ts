@@ -129,6 +129,7 @@ interface Review {
   readonly assessment?: string;
   readonly needs?: string;
   readonly findings?: string;
+  readonly risk?: string;
 }
 const review = (round: string, commit: string, r: Review = {}) =>
   [
@@ -136,6 +137,7 @@ const review = (round: string, commit: string, r: Review = {}) =>
     `Assessment: ${r.assessment ?? "complete"}`,
     "Spec review: 0 findings (0 blocking)  Code review: 1 findings (1 blocking)  Claims review: skipped",
     `Fix: ${r.fix ?? "none"}`,
+    ...(r.risk === undefined ? [] : [`Risk: ${r.risk}`]),
     "Ledger: R1 code, probe fails, open",
     `Spec needs: ${r.needs ?? "none"}`,
     `Rerun: ${r.rerun ?? "none"}`,
@@ -530,99 +532,83 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
   const finding = (id: string, role = "code") => R1_FIX.replace("R1 code", `${id} ${role}`);
   // why: a delivery whose round 1 and round 2 each found something, and then one fix-check per list
-  // of finding lines; the answers to the fix-checks.
-  function fixChecks(...checks: readonly (readonly string[])[]) {
+  // of finding lines: the answers to the fix-checks, and the reviewer prompt each one ran on.
+  function checksAfter(first: Review, ...checks: readonly (readonly string[])[]) {
     const d = delivery();
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
     d.answer({
-      report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2" }),
+      report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2", ...first }),
     });
-    d.answer({ report: FIX });
+    const second = d.answer({ report: FIX });
     d.answer({
       report: review("2", sha(1), { fix: finding("R2"), rerun: "fix-check" }),
     });
+    const prompts = [second];
     const answers = checks.map((lines) => {
-      d.answer({ report: FIX });
+      prompts.push(d.answer({ report: FIX }));
       const fix = lines.length === 0 ? "none" : `\n- ${lines.join("\n- ")}`;
       return d.next({ report: review("fix-check", sha(1), { fix }) });
     });
-    return { ...d, answers };
+    return { ...d, answers, prompts };
   }
+  const fixChecks = (...checks: readonly (readonly string[])[]) => checksAfter({}, ...checks);
   const GOES_ON = "spawn: implementer fix fix-check";
+  const LEFT_OPEN = "park: 1 blocking findings open after the last check, the close-out";
+  const marks = (prompt: string | undefined) =>
+    /^(?:last|close-out|external): true$/m.exec(prompt ?? "")?.[0] ?? "none";
 
-  it("goes on past the cap for three more fix-checks while every finding is a new one, and parks at the next", () => {
-    const { answers } = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+  it("gives a new finding at the cap one fix run and a close-out, and parks on what that leaves open", () => {
+    const { answers, prompts } = fixChecks([finding("R3")], [finding("R4")]);
 
-    expect(answers).toEqual([
-      GOES_ON,
-      GOES_ON,
-      GOES_ON,
-      GOES_ON,
-      "park: 1 blocking findings open after the last check",
-    ]);
+    expect(answers).toEqual([GOES_ON, LEFT_OPEN]);
+    expect(prompts.map(marks)).toEqual(["none", "last: true", "close-out: true"]);
+  });
+
+  it("goes to the gate when the close-out finds nothing open", () => {
+    const { answers } = fixChecks([finding("R3")], []);
+
+    expect(answers).toEqual([GOES_ON, reviewed().passed]);
   });
 
   it.each([
-    ["one line each", [finding("R5"), finding("R4")]],
-    ["several on one line", [`${finding("R5")}. ${finding("R4")}`]],
-    ["its role in parentheses", [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")]],
-    ["its role after a colon", [finding("R5"), finding("R4").replace("R4 code:", "R4: code")]],
+    ["one line each", [finding("R5"), finding("R2")]],
+    ["several on one line", [`${finding("R5")}. ${finding("R2")}`]],
+    ["its role in parentheses", [finding("R5"), finding("R2").replace("R2 code:", "R2 (code):")]],
+    ["its role after a colon", [finding("R5"), finding("R2").replace("R2 code:", "R2: code")]],
+    ["beside a claims one", [`${finding("R8", "claims")}. ${finding("R2")}`]],
   ])(
-    "parks past the cap on a finding two checks in a row found open, its lines written as %s",
+    "parks at the cap on a finding two checks in a row found open, its lines written as %s",
     (_name, again) => {
-      expect(fixChecks([finding("R3")], [finding("R4")], again).answers).toEqual([
-        GOES_ON,
-        GOES_ON,
-        "park: R4 still open after its fix, past the cap",
-      ]);
+      expect(fixChecks(again).answers).toEqual(["park: R2 still open after its fix, past the cap"]);
     },
   );
 
-  it("fixes a finding two checks in a row found open within the cap", () => {
-    expect(fixChecks([finding("R2")]).answers).toEqual([GOES_ON]);
+  it("closes out a claims finding two checks in a row found open, where a code one parks", () => {
+    expect(fixChecks([finding("R2", "claims")]).answers).toEqual([GOES_ON]);
   });
 
-  it("gives findings that are all claims two more fix-checks than any other, even one found open twice", () => {
-    const claims = [finding("R9", "claims")];
-    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+  it("allows two more checks before the close-out once a review's Risk line says high", () => {
+    const fresh = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+    const { answers, prompts } = checksAfter({ risk: "high — the change moves a lock" }, ...fresh);
 
-    expect(fixChecks(...code, claims, claims, claims).answers).toEqual([
-      ...Array.from({ length: 6 }, () => GOES_ON),
-      "park: 1 blocking findings open after the last check",
+    expect(answers).toEqual([GOES_ON, GOES_ON, GOES_ON, LEFT_OPEN]);
+    expect(prompts.map(marks)).toEqual(["none", "none", "none", "last: true", "close-out: true"]);
+  });
+
+  it("gives a restart that lifted a park one more check and a close-out, not a new cap", () => {
+    const d = fixChecks([finding("R3")], [finding("R4")]);
+    d.answer({ restart: true, fixes: [finding("R4")] });
+    const check = d.answer({ report: FIX });
+    const open = d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) });
+    const closeOut = d.answer({ report: FIX });
+
+    expect([marks(check), open, marks(closeOut)]).toEqual([
+      "last: true",
+      GOES_ON,
+      "close-out: true",
     ]);
-    expect(fixChecks(...code, [finding("R8"), ...claims]).answers.at(-1)).toBe(
-      "park: 2 blocking findings open after the last check",
-    );
-  });
-
-  it("counts a line that holds a claims finding and a code one as a code line", () => {
-    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
-    const mixed = [`${finding("R8", "claims")}. ${finding("R9")}`];
-    const noId = [finding("R8", "claims"), "src/y.ts:3 the same, with no id"];
-
-    expect(fixChecks(...code, mixed).answers.at(-1)).toBe(
-      "park: 1 blocking findings open after the last check",
-    );
-    expect(fixChecks(...code, noId).answers.at(-1)).toBe(
-      "park: 2 blocking findings open after the last check",
-    );
-  });
-
-  it("goes on past the cap when the one finding open twice in a row is a claims one, beside a new code one", () => {
-    const claims = finding("R9", "claims");
-
-    expect(
-      fixChecks([finding("R3")], [finding("R4"), claims], [finding("R5"), claims]).answers,
-    ).toEqual([GOES_ON, GOES_ON, GOES_ON]);
-  });
-
-  it("counts the cap from the restart that lifted its park", () => {
-    const d = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
-    d.answer({ restart: true, fixes: [finding("R7")] });
-    d.answer({ report: FIX });
-
-    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) })).toBe(GOES_ON);
+    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R9") }) })).toBe(LEFT_OPEN);
   });
 
   it("follows review findings with a fix run and the check its Rerun line names", () => {
@@ -642,17 +628,30 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       found("2", 2, "fix-check"),
       fixed(3),
       found("fix-check", 3, "none"),
-      fixed(4),
-      found("fix-check", 4, "none"),
     ]).toEqual([
       "spawn: implementer fix 1",
       "spawn: reviewer review 2",
       "spawn: implementer fix 2",
       "spawn: reviewer review fix-check",
-      "spawn: implementer fix fix-check",
-      "spawn: reviewer review fix-check",
       "park: R1 still open after its fix, past the cap",
     ]);
+  });
+
+  it("answers CodeRabbit findings nobody answered at the gate with one check, a fix run and a close-out", () => {
+    const d = reviewed();
+    const refusal = "not merged: PR #9 has 2 CodeRabbit finding(s) nobody answered: reply to each";
+
+    const check = d.answer({ report: refusal });
+    const fix = d.next({ report: review("fix-check", sha(1), { fix: finding("R2") }) });
+    const closeOut = d.answer({ report: FIX });
+
+    expect([marks(check), fix, marks(closeOut)]).toEqual([
+      "external: true",
+      GOES_ON,
+      "close-out: true",
+    ]);
+    expect(d.next({ report: review("fix-check", sha(1)) })).toBe(d.passed);
+    expect(d.next({ report: refusal })).toBe(`park: ${refusal}`);
   });
 
   it("takes no extension past the first fix-check while a Spec needs is open", () => {

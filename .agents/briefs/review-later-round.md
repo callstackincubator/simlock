@@ -18,6 +18,10 @@ The spec questions cover only the lines a hunk delivers, undoes or tests;
 the rest stand as reviewed, and `differently` or `not delivered` needs a
 hunk.
 
+When your prompt says this is the last check, no lens reads these hunks
+again: report every blocking defect they cause now, none held back for a
+later check.
+
 Do not redo unaffected reviews or reopen an earlier disposition without
 new evidence. A PR regression this check does find still blocks at the
 cap; only demonstrated pre-existing unrelated debt is separate follow-up.

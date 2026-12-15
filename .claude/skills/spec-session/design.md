@@ -15,17 +15,33 @@ until this stage is done.
    that claims "every", "any", an order or one write names the cases that
    prove it; a claim an existing test already proves names that test. The
    seam names the helper or test (`path:line`) that brings the system to
-   each case's starting state. A state no existing test reaches is reached
-   once, in a throwaway test run now; one it cannot reach gets another seam,
-   or the helper becomes a row.
+   each case's starting state. Prove it: write one scratch test file that
+   brings the system to every case's starting state through that seam and
+   prints what today's code answers there, and run it with
+   `pnpm exec vitest run --project unit <scratch test file>`. The file is
+   never committed. The Seam cell then ends `reached: <n>/<n>`, and each
+   case says `(today: <result>)`. A case the run cannot reach gets another
+   seam, or the helper becomes a row; a case whose answer today is already
+   the proposed one proves nothing, so drop it or find the input that
+   differs.
 3. Stored state, Interfaces and Existing code, as each template comment
-   says. Fill Existing code by searching for the state and the code paths
-   the feature changes, not for names. Open every line you cite. For each
+   says. Every Stored state row fills "Written by the old version, or
+   under the old default" and "Absent or pruned" (`—` when neither can
+   happen). Each new wait under Interfaces states `Limit:` and
+   `Late answer:`. Fill Existing code by searching for the state and the
+   code paths the feature changes, not for names, and always run these
+   four: the tests that pin the old value or default; every implementation
+   and fake of an interface the feature changes (`ast-grep`); the website
+   docs and module manuals that name a changed key or string; and
+   `.dependency-cruiser.mjs` for each new import across modules. Read
+   every hit, and write each search on the `Searches:` line as
+   `<pattern> → <n> hits: <k> rows, <m> unaffected`: a hit is a row or is
+   named unaffected, none is left over. Open every line you cite. For each
    value a row sends to another module, process or tool, open the line
    that accepts it and check the value passes. What a row rests on about
    another tool, the OS or a runtime (a reply's shape, whose id it keeps,
-   what outlives a restart) is run, not read: the row cites the command
-   and the line it printed. A call the product will make runs with the
+   what outlives a restart) is run, not read: the row cites it as
+   `ran: <command> → <the line it printed>`. A call the product will make runs with the
    values it will send, refused and repeated calls included, and the
    captured replies are what the tests' fake answers. What cannot run here
    or in CI goes under Open questions.
@@ -46,7 +62,8 @@ Then, on the draft file:
 
 - every refusal, printed line and failure a caller can see in Stored
   state and Interfaces is a case of a Behaviours row;
-- every Completion condition has a Behaviours row that delivers it;
+- every Completion condition ends with the ids of the rows that deliver
+  it, a Behaviours row among them: `(B3, S1)`;
 - every task that uses a row lists itself under that row's Used by;
 - `node .agents/scripts/spec-lint.mjs --feature --body-file <file>` prints
   no `B` line.
@@ -66,9 +83,10 @@ Push every ADR draft to its PR branch.
 
 Start `spec-checker` agents with the Agent tool, all in one message:
 
-- three or more tasks: three checkers, `#<N> design build`,
+- five or more tasks: three checkers, `#<N> design build`,
   `#<N> design handoffs`, `#<N> design break`;
-- fewer: one, `#<N> design all`.
+- fewer: one, `#<N> design all`. Each checker reads the same code again,
+  so three cost three times one.
 
 Write nothing while they run but the answers to questions they do not
 touch. When all have reported:
@@ -80,10 +98,12 @@ touch. When all have reported:
 3. Post the body. `SendMessage` each checker that reported a blocking
    finding `recheck` and the diff of the body, nothing else. Fix what it
    reports and send that diff once more.
-4. When the rechecks end, start one new `spec-checker`, `#<N> design
-   build`, on the body as posted: a recheck reads only what a fix changed.
-   Steps 1 to 3 for what it reports, with no second fresh check. A finding
-   still open after that goes into the approval, not into another fix.
+4. When the rechecks end, and only when the first check reported three
+   blocking findings or more, or a fix changed a Seam cell or a Stored
+   state row: start one new `spec-checker`, `#<N> design build`, on the
+   body as posted (a recheck reads only what a fix changed). Steps 1 to 3
+   for what it reports, with no second fresh check. A finding still open
+   after that goes into the approval, not into another fix.
 
 Notes never start a round: fix one when the fix is one row and decides
 nothing.

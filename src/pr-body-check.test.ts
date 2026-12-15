@@ -381,7 +381,7 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     ]);
   });
 
-  it("reads a fix-check's trigger, and warns over three checks and over four extensions", () => {
+  it("reads a fix-check's trigger, and warns over three checks and over three extensions", () => {
     const { dir, older } = scratchRepo();
     const task = (rounds: string) =>
       fromGitHub(
@@ -405,10 +405,14 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(
       task(`${capped}\nRound fix-check: ${older} ci\nRound fix-check: ${older}`).lines,
     ).toEqual(["pr-body: warning: the ledger has 5 checks: 1 1, 2 1, review 1, ci 1, fix-check 1"]);
-    expect(task(`Round 1: ${older}\nextension: 4`)).toEqual({ status: 0, lines: [] });
-    expect(task(`Round 1: ${older}\nextension: 5`)).toEqual({
+    expect(task(`Round 1: ${older}\nRound fix-check: ${older} close-out\nextension: 3`)).toEqual({
       status: 0,
-      lines: [expect.stringContaining("the ledger has 5 review fix-checks past the first")],
+      lines: [],
+    });
+    expect(task(`Round 1: ${older}\nRound fix-check: ${older} external`).lines).toEqual([]);
+    expect(task(`Round 1: ${older}\nextension: 4`)).toEqual({
+      status: 0,
+      lines: [expect.stringContaining("the ledger has 4 review fix-checks past the first")],
     });
     expect(task(`Round fix-check: ${older} lint`).lines).toEqual([
       expect.stringContaining("a fix-check's with its trigger"),

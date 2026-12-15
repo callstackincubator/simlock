@@ -6,7 +6,8 @@
 // 1): `bug:new` with `--triage` and only then, `bug:ready`, `task:ready`, `refactor:ready`, and a
 // `request:new` that also carries `fast-track` (a small change, delivery rule 19). A `task:ready` task
 // also needs every issue its `## Depends on` names closed, or a sub-issue of the same feature
-// whose PR (from `<kind>/<m>`) is open and not a draft. Then it assigns the user, and prints
+// whose PR (from `<kind>/<m>`) is open and not a draft. Then it assigns the user, removes the
+// label `queued` when the issue carries it (inbox.mjs: the run it asked for has started), and prints
 // `claim: #<n> assigned to <login>`; when someone else got the issue at the same moment it
 // unassigns the user again and refuses. While agents are paused (paused.mjs) it claims nothing
 // and says so. The repo is GH_REPO, else the origin remote's owner/name.
@@ -86,6 +87,14 @@ if (others.length > 0) {
   refuse(`was claimed by ${others.join(", ")} at the same moment; it is theirs`);
 }
 if (!after.assignees.some((a) => a.login === login)) refuse(`could not be assigned to ${login}`);
+// why: `queued` asks for a run to start; once one has, the inbox must not start a second.
+if (labels.includes("queued")) {
+  try {
+    api("DELETE", `issues/${number}/labels/queued`);
+  } catch {
+    console.error(`claim: #${number} keeps its queued label: remove it by hand`);
+  }
+}
 console.log(`claim: #${number} assigned to ${login}`);
 
 // why: an issue is written by whoever files or answers it, and an agent that reads it inline

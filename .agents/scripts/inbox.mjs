@@ -17,8 +17,15 @@
 //   sort       an issue with no <kind>:<state> label, which no automation sees
 //   session    work that starts in a session: a request to sort into its lane (delivery rule
 //              19), an unfinished spec, a draft task
+//   stalled    a claimed issue whose run died, on a usage limit for one: it has an assignee, no
+//              `## Handoff` comment newer than the claim, and GitHub has recorded no update of
+//              it (a comment) nor of its open PR (a commit, a comment, a body edit) for
+//              STALLED_HOURS. The PR is the open one from `<kind>/<n>` or whose body closes the
+//              issue. Its label ends with `quiet <h>h`, its action is `restart: go #<n>`
 //   run        work an agent may start now: `deliver` on it, or `make-change` on a request the
-//              fast track marked a small change
+//              fast track marked a small change. One labelled `queued` (the maintainer queued it
+//              for the next free machine) has `queued: ` before its action, and those are
+//              listed first
 //   decisions  an issue, open or closed, that still marks a decision delivery took as pending
 //              the maintainer: in its body, or in a comment when the body has none
 //   untriaged  a `bug:new` with no triage report; this one waits on an agent, not on a person
@@ -48,10 +55,14 @@
 // GitHub is read through `gh api`: the repository's REST endpoints, the search endpoint for the
 // pending decisions and the merged PRs, and `user` for whose inbox it is. --input reads the
 // same data from a file instead: { now, me, issues: [{ number, title, state, labels,
-// assignees, author, createdAt, parent, pending, triaged, report, handoff, pr: null | { draft,
-// head, updatedAt, body } }], runnable: { "<feature>": [<task>] } }. `parent` is the number of
-// the issue it is a sub-issue of, or null; `pending` is how many decisions it marks pending;
-// `report` and `handoff` are the newest triage report and `## Handoff` comment. The digest
+// assignees, author, createdAt, updatedAt, claimedAt, handoffAt, parent, pending, triaged,
+// report, handoff, pr: null | { draft, head, updatedAt, body } }], runnable: { "<feature>":
+// [<task>] } }. `parent` is the number of the issue it is a sub-issue of, or null; `pending` is
+// how many decisions it marks pending; `report` and `handoff` are the newest triage report and
+// `## Handoff` comment. `updatedAt` is GitHub's time of the issue's last update, `handoffAt`
+// when its newest `## Handoff` comment was posted and `claimedAt` when it was last assigned;
+// GitHub is asked for those two only for a claimed issue quiet for STALLED_HOURS, and for
+// `claimedAt` only when it has a handoff. An issue with no `updatedAt` is never stalled. The digest
 // reads three more keys: `since`, `merged: [{ number, title, additions, deletions, files,
 // body, notes: [{ bot, body }] }]` (`notes` are the PR's comments and reviews), `decisions:
 // [{ number, body }]`, `main: [{ sha, title, workflow, conclusion, createdAt, jobs }]` (`jobs`
@@ -84,7 +95,11 @@ const HELD_SECTIONS = ["decide", "prs"];
 const ADR_BRANCH = /^feature\/\d+-adr/;
 const ROUTINE_BRANCH = /^chore\//;
 const STUCK_DRAFT_DAYS = 3;
-const SECTIONS = ["decide", "prs", "sort", "session", "run", "decisions", "untriaged"];
+const HOUR_MS = 60 * 60 * 1000;
+const STALLED_HOURS = 3;
+const ISSUE_BRANCH = /^[a-z]+\/(\d+)$/;
+const QUEUED = "queued";
+const SECTIONS = ["decide", "prs", "sort", "session", "stalled", "run", "decisions", "untriaged"];
 
 const ISSUE_RULES = [
   [(i) => i.state !== "open", null, ""],
@@ -92,6 +107,7 @@ const ISSUE_RULES = [
   [(i) => i.kindState?.endsWith(":blocked"), "decide", "read the handoff, clear the blocker"],
   [(i) => i.kindState === undefined, "sort", "label it bug:new or request:new"],
   [(i) => i.kindState === "refactor:new", "decide", "set refactor:ready, or close it"],
+  [(i) => i.quietHours >= STALLED_HOURS, "stalled", (i) => `restart: go #${i.number}`],
   [(i) => i.assignees.length > 0, null, ""],
   [(i) => i.kindState === "bug:new" && !i.triaged, "untriaged", "an agent triages it"],
   [(i) => i.kindState === "bug:new", "decide", "read the triage report: add bug:ready, or reply"],
@@ -139,10 +155,12 @@ const kindState = (issue) => issue?.labels.find((l) => STATE_LABEL.test(l));
 export function inboxItems(world) {
   const now = new Date(world.now).getTime();
   const byNumber = new Map(world.issues.map((i) => [i.number, i]));
+  const pulls = world.issues.filter((i) => i.pr && i.state === "open");
   const items = [];
   for (const raw of world.issues) {
     const parentState = kindState(byNumber.get(raw.parent));
-    const issue = { ...raw, kindState: kindState(raw), parentState };
+    const quietHours = claimQuietHours(raw, pulls, now);
+    const issue = { ...raw, kindState: kindState(raw), parentState, quietHours };
     const age = Math.floor((now - new Date(issue.createdAt).getTime()) / DAY_MS);
     const base = { number: issue.number, age, title: issue.title };
     const found = issue.pr
@@ -155,7 +173,27 @@ export function inboxItems(world) {
       items.push({ ...base, section: "decisions", label: issue.state, action });
     }
   }
-  return items.sort((a, b) => b.age - a.age || a.number - b.number);
+  // why: only a `run` item is ever queued, so this moves nothing inside another section.
+  const queuedFirst = (a, b) => Number(b.queued ?? false) - Number(a.queued ?? false);
+  return items.sort((a, b) => queuedFirst(a, b) || b.age - a.age || a.number - b.number);
+}
+
+const time = (iso) => new Date(iso).getTime();
+const closes = (body, number) =>
+  new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+#${number}\\b`, "i").test(
+    body ?? "",
+  );
+
+// why: 0 for an issue nobody claimed, and for one whose run ended in a handoff: neither stalled.
+function claimQuietHours(issue, pulls, now) {
+  if (issue.pr || issue.assignees.length === 0 || issue.updatedAt === undefined) return 0;
+  if (issue.handoffAt && !(time(issue.handoffAt) <= time(issue.claimedAt))) return 0;
+  const own = pulls.filter(
+    (p) =>
+      Number(ISSUE_BRANCH.exec(p.pr.head)?.[1]) === issue.number || closes(p.pr.body, issue.number),
+  );
+  const last = Math.max(time(issue.updatedAt), ...own.map((p) => time(p.pr.updatedAt)));
+  return (now - last) / HOUR_MS;
 }
 
 function prItem(issue, me, now, byNumber) {
@@ -171,15 +209,28 @@ function prItem(issue, me, now, byNumber) {
 }
 
 function issueItem(issue, runnable) {
-  const tasks = runnable[issue.number] ?? [];
-  if (issue.state === "open" && tasks.length > 0) {
-    const action = `deliver (runnable: ${tasks.map((t) => `#${t}`).join(" ")})`;
-    return { section: "run", label: issue.kindState, action };
-  }
+  const found = featureItem(issue, runnable[issue.number] ?? []) ?? ruledItem(issue);
+  if (found?.section !== "run" || !issue.labels.includes(QUEUED)) return found;
+  return { ...found, action: `queued: ${found.action}`, queued: true };
+}
+
+function featureItem(issue, tasks) {
+  if (issue.state !== "open" || tasks.length === 0) return null;
+  const action = `deliver (runnable: ${tasks.map((t) => `#${t}`).join(" ")})`;
+  return { section: "run", label: issue.kindState, action };
+}
+
+function ruledItem(issue) {
   const rule = ISSUE_RULES.find(([applies]) => applies(issue));
   if (rule === undefined || rule[1] === null) return null;
-  const reason = issueReason(issue);
-  return { section: rule[1], label: issue.kindState ?? "no label", action: rule[2], reason };
+  const state = issue.kindState ?? "no label";
+  const stalled = rule[1] === "stalled";
+  return {
+    section: rule[1],
+    label: stalled ? `${state} quiet ${Math.floor(issue.quietHours)}h` : state,
+    action: stalled ? rule[2](issue) : rule[2],
+    reason: stalled ? "no handoff, no activity" : issueReason(issue),
+  };
 }
 
 const cut = (text, most) => {
@@ -372,6 +423,8 @@ function fetchWorld(now, since) {
       assignees: i.assignees.map((a) => a.login),
       author: i.user.login,
       createdAt: i.created_at,
+      updatedAt: i.updated_at,
+      ...(pull ? {} : claim(repo, i, now)),
       parent: i.parent_issue_url ? Number(i.parent_issue_url.split("/").pop()) : null,
       pending: marked.has(i.number) ? pendingDecisions(repo, i) : 0,
       ...reports(repo, i, labels),
@@ -490,6 +543,22 @@ function pendingDecisions(repo, issue) {
   if (inBody > 0) return inBody;
   const comments = gh(`${repo}/issues/${issue.number}/comments`, { per_page: 100 });
   return comments.reduce((sum, c) => sum + marks(c.body), 0);
+}
+
+// why: only a claimed issue quiet for the threshold is read, and its events only when a handoff
+// could be newer than the claim; an open PR's own time needs no read.
+function claim(repo, issue, now) {
+  const quiet = now.getTime() - time(issue.updated_at) >= STALLED_HOURS * HOUR_MS;
+  if (issue.state !== "open" || issue.assignees.length === 0 || !quiet) return {};
+  const comments =
+    issue.comments > 0 ? gh(`${repo}/issues/${issue.number}/comments`, { per_page: 100 }) : [];
+  const handoffAt = comments.findLast((c) => HANDOFF.test(c.body ?? ""))?.created_at ?? null;
+  if (handoffAt === null) return { handoffAt, claimedAt: null };
+  const events = gh(`${repo}/issues/${issue.number}/events`, { per_page: 100 });
+  return {
+    handoffAt,
+    claimedAt: events.findLast((e) => e.event === "assigned")?.created_at ?? null,
+  };
 }
 
 // why: only a `bug:new` with comments and a blocked issue are read, or every run would read the

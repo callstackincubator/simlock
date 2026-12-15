@@ -40,7 +40,11 @@ a finding.
 
 `.agents/scripts/spec-lint.mjs` has passed the body: do not re-check ids,
 section order, that a `path:line` exists, Depends on against Used by or
-its `because:`, protocol bumps, Done when commands, or task size.
+its `because:`, protocol bumps, Done when commands, or task size; nor
+that a Seam cell has `reached: <n>/<n>`, a Cases cell `today: <result>`,
+a Completion condition its row ids, or an Existing code search its hit
+counts. Do check that each is true: run the seam's helper path for
+`reached`, the search for its counts.
 
 ## Lenses (`design`)
 

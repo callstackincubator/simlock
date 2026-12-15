@@ -64,6 +64,10 @@ if ((method === "POST" || method === "DELETE") && (r = /^issues\/(\d+)\/assignee
   fs.appendFileSync(d + "/calls", method + " " + r[1] + " " + args.slice(4).join(" ") + "\n");
   out({ assignees: [...(world.raceWith ?? []), "me"].map((login) => ({ login })) });
 }
+if (method === "DELETE" && (r = /^issues\/(\d+)\/labels\/(\w+)$/.exec(at))) {
+  fs.appendFileSync(d + "/calls", "DELETE " + r[1] + " label " + r[2] + "\n");
+  out([]);
+}
 process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\n");
 process.exit(9);
 `;
@@ -131,6 +135,12 @@ describe("claim.mjs", { timeout: 30_000 }, () => {
       out: "claim: #5 assigned to me\n",
       calls: "POST 5 -f assignees[]=me\n",
     });
+  });
+
+  it("takes the queued label off the issue it claims", () => {
+    const issues = { 5: { state: "open", labels: ["bug:ready", "queued"] } };
+
+    expect(claim({ issues }, "5").calls).toBe("POST 5 -f assignees[]=me\nDELETE 5 label queued\n");
   });
 
   it("takes a task whose dependency is a reviewed task of the same feature", () => {

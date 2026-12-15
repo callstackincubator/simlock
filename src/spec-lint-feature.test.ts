@@ -8,6 +8,7 @@ import {
   WORLD,
   feature,
   lintFeature,
+  swap,
 } from "./test-spec-lint.js";
 
 const socket = (...depends: string[]) => ({
@@ -54,7 +55,10 @@ describe("spec-lint.mjs on a feature", () => {
     ],
     [
       "a sub-issue with no row",
-      FEATURE.replace("| present; absent | #102 |", "| present; absent | #100 |"),
+      swap(
+        "| present; absent (today: unknown method) | #102 |",
+        "| present; absent (today: unknown method) | #100 |",
+      )(FEATURE),
       WORLD,
       "B 200 Behaviours: #102 has no row; add its behaviours",
     ],
