@@ -65,6 +65,7 @@ import { NodeTreeArchive } from "../../ports/filesystem/index.js";
 import { createIosAppFiles } from "./app-files.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
+import { topmostRoot } from "./jail-root.js";
 import { JailGrants } from "./jail-grants.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
@@ -660,8 +661,9 @@ export class IosSimctlDriver implements Driver {
     return this.#jailBoot?.rootPid(udid);
   }
 
-  cpuRoot(_device: VirtualDriverDevice, _processes: readonly ProcessEntry[]): number | undefined {
-    return undefined;
+  /** why: the CPU figures add up the tree of the simulator's `launchd_sim`, found by its folder in the command line. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    return topmostRoot(processes, join(this.#deviceRoot, iosDriverData(device).udid));
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {

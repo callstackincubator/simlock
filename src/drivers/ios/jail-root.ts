@@ -1,4 +1,4 @@
-import type { ProcessEntry } from "../../ports/supervision/index.js";
+import { descendants, type ProcessEntry } from "../../ports/supervision/index.js";
 
 /** why: the processes whose command names a simulator's folder and `launchd_sim`; only one of them can be its root, and a tenant may start more by that name. */
 export function rootCandidates(
@@ -10,6 +10,25 @@ export function rootCandidates(
       (entry) => entry.command.includes("launchd_sim") && entry.command.includes(deviceFolder),
     )
     .map((entry) => entry.pid);
+}
+
+/** why: the one candidate under no other candidate is a simulator's root; two unrelated candidates leave it unknown, since a tenant may start a process by that name. */
+export function topmostRoot(
+  entries: readonly ProcessEntry[],
+  deviceFolder: string,
+): number | undefined {
+  const candidates = rootCandidates(entries, deviceFolder);
+  const tops = entries.filter(
+    (entry) =>
+      candidates.includes(entry.pid) &&
+      !entries.some(
+        (other) =>
+          candidates.includes(other.pid) &&
+          other.pid !== entry.pid &&
+          descendants(other, entries).some((below) => below.pid === entry.pid),
+      ),
+  );
+  return tops.length === 1 ? tops[0]?.pid : undefined;
 }
 
 /** why: the program of each pid in `lsof -a -d txt -Fpn` output: the first `n` line after `ftxt`. */

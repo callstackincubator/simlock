@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import type { VirtualDriverDevice } from "../../driver-api/index.js";
 import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { startSandboxed } from "./test-jail.js";
-import { driverData } from "./test-slim.js";
+import { createSlimDriver, driverData } from "./test-slim.js";
 
 describe("the iOS driver names a simulator's root process for the CPU figures", () => {
   const device = {
@@ -26,15 +27,23 @@ describe("the iOS driver names a simulator's root process for the CPU figures", 
     ppid,
   });
 
+  const runner = () => new ScriptedProcessRunner([]);
   const sets = [
-    ["the simlock set", {}],
-    ["the default set", { config: {}, driverConfig: { deviceSet: "default" } }],
+    [
+      "the simlock set",
+      async () => await createSlimDriver(runner(), new MemoryFilesystem(), undefined),
+    ],
+    [
+      "the default set",
+      async () =>
+        await startSandboxed(runner(), { config: {}, driverConfig: { deviceSet: "default" } }),
+    ],
   ] as const;
 
   it.each(sets)(
     "answers the one launchd_sim of the simulator's folder, in %s",
-    async (_name, extra) => {
-      const driver = await startSandboxed(new ScriptedProcessRunner([]), extra);
+    async (_name, start) => {
+      const driver = await start();
       const folder = join(driver.deviceRoot, driverData.udid);
       const other = join(driver.deviceRoot, "00000000-0000-0000-0000-000000000002");
       const shell = { command: "/bin/zsh", cpuSeconds: 1, pid: 5, ppid: 1 };
