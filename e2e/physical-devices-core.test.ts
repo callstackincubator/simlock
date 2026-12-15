@@ -284,14 +284,18 @@ describe("the core knows physical devices", () => {
     expect(await callsNaming(env, READY.driverDeviceId)).toEqual([]);
   });
 
-  it("a warm target of one iPhone 15 Pro on 18.4 provisions a simulator; the target's report counts that simulator, not the physical record; its device.provisioned spec carries physical false", async () => {
+  it("with limits.ios.maxDevices 1 and a ready physical record, a warm target of one iPhone 15 Pro on 18.4 provisions a simulator; its device.provisioned spec carries physical false, its simulator row carries physical false and spec.model, its target report counts that simulator and not the physical record", async () => {
     const target = { count: 1, model: PHYSICAL_MODEL, osVersion: PHYSICAL_OS, platform: "ios" };
+    // why: the e2e lane pins the `resource` strategy, which reads the host's RAM and so lets more than `limits.ios.maxDevices` devices past the device limit; the fixed strategy enforces the limit and is exercised in the unit tests, so `maxRunning 8` is left to show the boot was not a running-limit refusal.
     const env = await startWith([READY], {
-      config: { warmPool: { enabled: true, targets: [target] } },
+      config: {
+        limits: { ios: { maxDevices: 1, maxRunning: 8 } },
+        warmPool: { enabled: true, targets: [target] },
+      },
     });
 
     await waitFor(async () => (await named(env, "device.provisioned")).length > 0, {
-      label: "the pool provisions a simulator",
+      label: "the pool provisions a simulator past the device limit a physical record would fill",
     });
     await waitFor(
       async () => {
@@ -308,21 +312,6 @@ describe("the core knows physical devices", () => {
     const simulators = (await rows(env)).filter((row) => row.id !== READY.id);
     expect(simulators.map((row) => row.spec.model)).toEqual([PHYSICAL_MODEL]);
     expect(simulators[0]?.physical).toBe(false);
-    await expectState(env, READY.id, "ready");
-  });
-
-  it("with limits.ios.maxDevices 1 and a ready physical record, a warm target of one iPhone 15 Pro on 18.4 provisions a simulator; were the physical record counted, the device limit would refuse it", async () => {
-    const target = { count: 1, model: PHYSICAL_MODEL, osVersion: PHYSICAL_OS, platform: "ios" };
-    const env = await startWith([READY], {
-      config: {
-        limits: { ios: { maxDevices: 1, maxRunning: 8 } },
-        warmPool: { enabled: true, targets: [target] },
-      },
-    });
-
-    await waitFor(async () => (await named(env, "device.provisioned")).length > 0, {
-      label: "the pool provisions a simulator past the device limit a physical record would fill",
-    });
     await expectState(env, READY.id, "ready");
   });
 
@@ -343,14 +332,25 @@ describe("the core knows physical devices", () => {
     await expectState(env, READY.id, "ready");
   });
 
-  it("with limits.ios.maxDevices 1 and maxRunning 1 and a ready physical record, lease --platform ios --no-wait is granted a new simulator, not NO_CAPACITY; the physical record stays ready, and status' iOS used, running and warm count only the simulator", async () => {
+  it("with limits.ios.maxDevices 1 and maxRunning 1 and a ready physical record, lease --platform ios --no-wait is granted a new simulator, not NO_CAPACITY, and a second lease --no-wait is refused, not granted the same simulator again; the physical record stays ready, and status' iOS used, running and warm count only the simulator", async () => {
     const env = await startWith([READY], {
       config: { limits: { ios: { maxDevices: 1, maxRunning: 1 }, maxRunning: 1 } },
     });
 
-    const granted = await leaseSimulator(env, ["--no-wait"]);
+    const first = await leaseSimulator(env, ["--no-wait"]);
+    expect(first.device.id).not.toBe(READY.id);
 
-    expect(granted.device.id).not.toBe(READY.id);
+    const second = await env.cli([
+      "lease",
+      "--platform",
+      "ios",
+      "--agent-id",
+      "sim-agent-second",
+      "--detach",
+      "--no-wait",
+    ]);
+    expect(second.stderr, second.stdout).toContain("NO_CAPACITY");
+
     await expectState(env, READY.id, "ready");
     expect(await iosCapacity(env)).toMatchObject({ running: 1, used: 1, warm: 0 });
   });

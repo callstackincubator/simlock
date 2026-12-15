@@ -101,7 +101,9 @@ describe("FleetLeaseCoordinator installs nothing for a request it refuses for an
   });
 
   it("ends a request a worker refused with RUNTIME_MISSING with that refusal and asks no worker to install", async () => {
-    const { coordinator, directory, workers } = buildFleet({ downloads: { policy: "workers" } });
+    const { coordinator, directory, eventBus, workers } = buildFleet({
+      downloads: { policy: "workers" },
+    });
     const client = new ScriptedWorkerClient();
     const other = new ScriptedWorkerClient();
     directory.add("wrk_a", client);
@@ -118,14 +120,19 @@ describe("FleetLeaseCoordinator installs nothing for a request it refuses for an
         return installed(input);
       };
     }
-    client.requestLeaseQueue.push({
-      error: new SimlockError("RUNTIME_MISSING", "domain", "worker a has no such runtime", {
+    const runtimeRefusal = new SimlockError(
+      "RUNTIME_MISSING",
+      "domain",
+      "worker a has no such runtime",
+      {
         downloadable: true,
         osVersion: "16.4",
         platform: "ios",
-      }),
-      kind: "error",
-    });
+      },
+    );
+    client.requestLeaseQueue.push({ error: runtimeRefusal, kind: "error" });
+    const rejected: unknown[] = [];
+    eventBus.subscribe("lease.rejected", (envelope) => rejected.push(envelope.payload));
 
     const outcome = await coordinator
       .request(MISSING, requestOptions({ allowDownload: true }))
@@ -133,6 +140,13 @@ describe("FleetLeaseCoordinator installs nothing for a request it refuses for an
 
     expect(outcome).toMatchObject({ code: "RUNTIME_MISSING" });
     expect(asked).toEqual([]);
+    // why: the request neither queues nor hangs on an install that was never asked for.
+    expect(coordinator.queueDepth).toBe(0);
+    expect(coordinator.waitingRequests()).toEqual([]);
+    // why: a request the walk rejected before it queued: one lease.rejected ends it with `unresolvable-spec`, and no message rides that reason (EVENTS.md, `lease.rejected`).
+    expect(rejected).toEqual([
+      expect.objectContaining({ reason: "unresolvable-spec", requestId: "req_1" }),
+    ]);
   });
 });
 

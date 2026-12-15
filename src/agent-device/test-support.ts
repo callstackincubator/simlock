@@ -77,6 +77,8 @@ export interface SetUpOptions {
   readonly leaseTtlCapMs?: number;
   readonly downloads?: "always";
   readonly drivers?: (clock: FakeClock) => FakeDriver[];
+  // why: `except` and `needs` are read only on a slim lease, so a test of them alone needs a worker whose default mode is slim.
+  readonly defaultMode?: "full" | "slim";
   readonly enabled?: boolean | "unset";
   readonly endWaitMs?: number;
   readonly idleAfterMs?: number;
@@ -199,6 +201,7 @@ export async function setUp(options: SetUpOptions = {}): Promise<Rig> {
         capacity: { config: { maxRunning: options.maxRunning ?? 4 }, strategy: "fixed" },
         ...(options.downloads === undefined ? {} : { downloads: { policy: options.downloads } }),
         http: { enabled: true, host: "127.0.0.1", port },
+        ...(options.defaultMode === undefined ? {} : { ios: { defaultMode: options.defaultMode } }),
         warmPool: { enabled: true, refillDelayMs: 0 },
         lease: {
           defaultTtlMs,

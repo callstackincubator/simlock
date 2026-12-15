@@ -141,7 +141,7 @@ describe("agent-device's definition: capabilities.agent-device config", () => {
     });
 
     const parsed = OPERATIONS["config.get"].output.parse(config) as unknown as Config;
-    expect(section(parsed)).toMatchObject({ command: "ad", enabled: true });
+    expect(section(parsed)).toEqual({ command: "ad", enabled: true });
     expect(parsed).not.toHaveProperty("agentDevice");
   });
 
@@ -173,6 +173,6 @@ describe("agent-device's definition: capabilities.agent-device config", () => {
     const config = await loadWith({ agentDevice: { enabled: true } }, warn);
 
     expect(warn).toHaveBeenCalledWith('Unknown config key: "agentDevice"');
-    expect(section(config)?.["enabled"]).toBe(true);
+    expect(section(config)).toEqual({ command: "agent-device", enabled: true });
   });
 });
