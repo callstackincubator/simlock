@@ -201,7 +201,7 @@ describe("AndroidDriver image fit", () => {
       const restarted = await reopened(
         harness,
         [processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9")],
-        { emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true } },
+        { emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: false } },
       );
 
       await expect(restarted.driver.listSources()).resolves.toMatchObject([
@@ -250,12 +250,17 @@ describe("AndroidDriver image fit", () => {
     });
 
     it.each([
-      { name: "the default launch", emulator: undefined, flags: [], inputs: [] },
       {
-        name: "a non-default launch",
-        emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
+        name: "the default launch",
+        emulator: undefined,
         flags: ["-no-window"],
         inputs: ["headless=true", "gpu=auto"],
+      },
+      {
+        name: "a non-default launch",
+        emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: false },
+        flags: [],
+        inputs: ["headless=false", "gpu=auto"],
       },
     ] as const)(
       "judges a seed made before the per-emulator Wi-Fi flag stale under $name (#1586)",
@@ -316,7 +321,7 @@ describe("AndroidDriver image fit", () => {
       await expect(
         harness.filesystem.readFile(join(copyHome, "simlock.avd", "config.ini")),
       ).resolves.toBe(
-        "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\nsimlock.mark=three\n",
+        "hw.ramSize=2048\nsimlock.headless=true\nsimlock.gpu=auto\nsimlock.mark=three\n",
       );
       await expect(harness.filesystem.readFile(join(copyHome, "simlock.ini"))).resolves.toBe(
         `avd.ini.encoding=UTF-8\npath=${join(copyHome, "simlock.avd")}\ntarget=android-34\n`,
@@ -589,7 +594,7 @@ describe("AndroidDriver image fit", () => {
         });
         expect(poweredSaved).toEqual({
           imageTag: "google_apis",
-          sizeBytes: 161,
+          sizeBytes: 160,
           sourceId: "baseline_four",
         });
         await kept(powered);
@@ -680,7 +685,7 @@ describe("AndroidDriver image fit", () => {
       });
 
       it("writes the current android.emulator.cores into a saved baseline's config.ini before its snapshot boot, whatever count the device was made at, and does not read the baseline as stale", async () => {
-        const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+        const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: true };
         const cases = [
           { made: undefined, saved: 2, expected: "2" },
           { made: 2, saved: 2, expected: "2" },

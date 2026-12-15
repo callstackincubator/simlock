@@ -25,6 +25,7 @@ import {
   pixelDevices,
   processResult,
   seedEmulatorLine,
+  defaultWindowFlags,
   seedStages,
   writeSeedFiles,
 } from "./testing.js";
@@ -260,7 +261,7 @@ describe("Seeds", () => {
         {
           emulatorVersion: original,
           reason: "android.emulator launch settings changed",
-          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: true },
+          emulator: { audio: true, bootAnimation: true, gpu: "auto", headless: false },
         },
       ] as const;
 
@@ -1462,7 +1463,7 @@ describe("Seeds", () => {
     });
 
     it("refuses a copy of the seed that does not fit in the device root's free space before copying, and copies one that fits exactly", async () => {
-      const seedBytes = 4_152;
+      const seedBytes = 4_151;
       const provisionWith = async (freeBytes: number, failFirstCopies = 0) => {
         const filesystem = new CopyRecordingFilesystem(freeBytes, failFirstCopies);
         const harness = await seedHarness([...makingTheSeed()], { filesystem });
@@ -1540,7 +1541,13 @@ describe("Seeds", () => {
         {
           hangs: true,
           match: {
-            args: ["-avd", "simlock", ...seedEmulatorLine, "-no-snapshot-load"],
+            args: [
+              "-avd",
+              "simlock",
+              ...seedEmulatorLine,
+              ...defaultWindowFlags,
+              "-no-snapshot-load",
+            ],
             command: binaries.emulator,
           },
         },
@@ -1623,7 +1630,7 @@ describe("Seeds", () => {
           model: "Pixel 5",
           osVersion: "34",
           settled: false,
-          sizeBytes: 56,
+          sizeBytes: 55,
         },
         { id: "seed_orphan", kind: "seed", model: "unknown", orphan: true, osVersion: "unknown" },
       ]);

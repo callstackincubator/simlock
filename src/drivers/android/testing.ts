@@ -39,6 +39,7 @@ export {
   EmulatorExitingRunner,
   emulatorHelpListing,
   seedEmulatorLine,
+  defaultWindowFlags,
   bootingAt,
   seedStages,
   makingTheSeed,
