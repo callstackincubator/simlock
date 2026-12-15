@@ -264,6 +264,13 @@ function pairs(comments) {
   return found;
 }
 
+// why: an even number of answers has two middle ones; the median is their mean.
+function middle(sorted) {
+  const upper = sorted[Math.floor(sorted.length / 2)];
+  const lower = sorted[Math.floor((sorted.length - 1) / 2)];
+  return Math.round((lower + upper) / 2);
+}
+
 function counts(items, now, days) {
   const since = new Date(now).getTime() - days * DAY_MS;
   const asked = items
@@ -279,17 +286,13 @@ function counts(items, now, days) {
   const hours = answered
     .map((p) => (new Date(p.answer.createdAt) - new Date(p.ask.createdAt)) / (60 * 60 * 1000))
     .sort((a, b) => a - b);
-  const median =
-    hours.length === 0
-      ? ""
-      : ` Median ${Math.round(hours[Math.floor((hours.length - 1) / 2)])} h to an answer.`;
-  const started = (word) =>
-    answered.filter((p) => new RegExp(`→\\s*${word}\\b`).test(p.answer.body)).length;
+  const median = hours.length === 0 ? "" : ` Median ${middle(hours)} h to an answer.`;
+  const count = (word) => answered.filter((p) => started(p.answer) === word).length;
   return [
     `Asks, last ${days} days: ${asked.length} asked, ${answered.length} answered ` +
       `(${recommended.length} as recommended), ${asked.length - answered.length} open.${median}`,
-    `Answers started: continue ${started("continue")}, close ${started("close")}, ` +
-      `wait ${started("wait")}, adopt ${started("adopt")}.`,
+    `Answers started: continue ${count("continue")}, close ${count("close")}, ` +
+      `wait ${count("wait")}, adopt ${count("adopt")}.`,
   ].join("\n");
 }
 
@@ -519,6 +522,7 @@ function main() {
   else if (command === "answer") answer(source, rest, values);
   else if (command === "counts") {
     const days = Number(values.days ?? 7);
+    if (!Number.isFinite(days) || days <= 0) usage("--days takes a number of days above 0");
     console.log(counts(source.recent(days), source.now, days));
   } else usage("lint | post | list | missing | answer | counts; the header says how");
 }
