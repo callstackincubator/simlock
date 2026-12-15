@@ -109,7 +109,9 @@ function changelog([version, previousTag = "", notesFile]) {
   writeFileSync("CHANGELOG.md", updated);
 }
 
-const commands = { plan, bump, changelog };
+function recordRelease() {}
+
+const commands = { plan, bump, changelog, "record-release": recordRelease };
 const [command, ...rest] = process.argv.slice(2);
 const run = commands[command];
 if (run === undefined) {

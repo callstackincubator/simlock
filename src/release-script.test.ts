@@ -98,6 +98,35 @@ describe("scripts/release.mjs bump", () => {
   });
 });
 
+const LAST_RELEASE_HEAD =
+  'import type { ProtocolRange } from "./protocol.js";\n\nexport type LastRelease = unknown;\n\n';
+const RECORD_PATH = "src/contract/protocol/last-release.ts";
+
+function protocolFile(min: number, max: number): string {
+  return `export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: ${min}, max: ${max} };\n`;
+}
+
+function openRecord(version: string, oldest: string, min: number, max: number): string {
+  return `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  version: "${version}",\n  oldest: "${oldest}",\n  protocol: { min: ${min}, max: ${max} },\n};\n`;
+}
+
+describe("scripts/release.mjs record-release", () => {
+  it("writes the release, the oldest release with its protocol range and the range, in the formatter's form", () => {
+    const cwd = scratch(
+      {
+        [RECORD_PATH]: openRecord("0.11.0", "0.11.0", 121, 121),
+        "src/contract/protocol/protocol.ts": protocolFile(130, 130),
+      },
+      "0.12.0",
+    );
+    const result = run(cwd, ["record-release", "0.12.0"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(
+      openRecord("0.12.0", "0.12.0", 130, 130),
+    );
+  });
+});
+
 describe("the repository's manifests", () => {
   it("hold one version: the root package and every package under packages/", () => {
     const repo = join(import.meta.dirname, "..");
