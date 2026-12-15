@@ -93,9 +93,14 @@ function manifestPaths() {
 
 function bump([version]) {
   parseVersion(version, "the version to write");
+  const record = openRecord(readFileSync(RECORD_PATH, "utf8"));
   for (const manifest of manifestPaths()) {
     const pkg = JSON.parse(readFileSync(manifest, "utf8"));
     pkg.version = version;
+    // why: only the root package is published, and it names the oldest worker its gateway serves.
+    if (manifest === "package.json") {
+      pkg.simlock = { ...pkg.simlock, oldestWorker: record?.oldest ?? version };
+    }
     writeFileSync(manifest, `${JSON.stringify(pkg, null, 2)}\n`);
   }
 }
