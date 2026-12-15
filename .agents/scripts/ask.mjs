@@ -8,6 +8,7 @@
 //   node .agents/scripts/ask.mjs list [--max <k>] [--save] [--state <file>]
 //   node .agents/scripts/ask.mjs missing [--max <k>] < <what inbox.mjs printed>
 //   node .agents/scripts/ask.mjs answer <ref> <letter>|go [--note <words>] [--state <file>]
+//   node .agents/scripts/ask.mjs counts [--days <d>]
 //
 // The comment, in this order (docs/internal/templates/ask.md):
 //
@@ -43,6 +44,12 @@
 // the item when the option says `close`, and prints `then: <then> #<n>`. `go` in place of the
 // letter takes the option the Ask recommends, and `answer all go` does so for every Ask of the
 // last saved list.
+//
+// `counts` says how the Asks of the last <d> days (default 7) went, for judging whether they
+// are worth the maintainer's time: `Asks, last <d> days: <n> asked, <a> answered (<r> as
+// recommended), <o> open. Median <h> h to an answer.` (the median only when one was answered), then `Answers started: continue <c>,
+// close <x>, wait <w>, adopt <p>.` Few answers as recommended means the recommendations are
+// poor; many `wait` means things are asked that need no decision yet.
 //
 // `--world <file>` reads `{ now, items: [{ number, title, pr, author, createdAt, comments:
 // [{ id, body, createdAt }] }] }` instead of GitHub and prints each write as `would: ...`.
@@ -246,6 +253,54 @@ function answerBody(option, note) {
   ].join("\n");
 }
 
+// why: as in `standing`, a newer Ask replaces an older one nobody answered; the older is not
+// counted as asked or as open.
+function pairs(comments) {
+  const found = [];
+  for (const comment of comments) {
+    const last = found.at(-1);
+    if (ASK.test(comment.body ?? "")) {
+      if (last !== undefined && last.answer === null) found.pop();
+      found.push({ ask: comment, answer: null });
+    } else if (ANSWER.test(comment.body ?? "") && last !== undefined && last.answer === null) {
+      last.answer = comment;
+    }
+  }
+  return found;
+}
+
+// why: an even number of answers has two middle ones; the median is their mean.
+function middle(sorted) {
+  const upper = sorted[Math.floor(sorted.length / 2)];
+  const lower = sorted[Math.floor((sorted.length - 1) / 2)];
+  return Math.round((lower + upper) / 2);
+}
+
+function counts(items, now, days) {
+  const since = new Date(now).getTime() - days * DAY_MS;
+  const asked = items
+    .flatMap((i) => pairs(i.comments))
+    .filter((p) => new Date(p.ask.createdAt) >= since);
+  const answered = asked.filter((p) => p.answer !== null);
+  const letter = (text) => /^\*\*([A-D])\*\*/m.exec(text)?.[1];
+  const recommended = answered.filter(
+    (p) =>
+      /^([A-D])\b/.exec(parseAsk(p.ask.body).fields.Recommended ?? "")?.[1] ===
+      letter(p.answer.body),
+  );
+  const hours = answered
+    .map((p) => (new Date(p.answer.createdAt) - new Date(p.ask.createdAt)) / (60 * 60 * 1000))
+    .sort((a, b) => a - b);
+  const median = hours.length === 0 ? "" : ` Median ${middle(hours)} h to an answer.`;
+  const count = (word) => answered.filter((p) => started(p.answer) === word).length;
+  return [
+    `Asks, last ${days} days: ${asked.length} asked, ${answered.length} answered ` +
+      `(${recommended.length} as recommended), ${asked.length - answered.length} open.${median}`,
+    `Answers started: continue ${count("continue")}, close ${count("close")}, ` +
+      `wait ${count("wait")}, adopt ${count("adopt")}.`,
+  ].join("\n");
+}
+
 function gh(args, input) {
   return execFileSync("gh", args, {
     encoding: "utf8",
@@ -256,6 +311,8 @@ function gh(args, input) {
 }
 
 function github(repo) {
+  // why: the search's day and the exact cut-off of the counts come from one reading of the clock.
+  const now = new Date().toISOString();
   const comments = (number) =>
     JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments`]))
       .flat()
@@ -270,7 +327,7 @@ function github(repo) {
   });
   const kind = (it) => (it.pr ? "pr" : "issue");
   return {
-    now: new Date().toISOString(),
+    now,
     labelled: () =>
       JSON.parse(
         gh([
@@ -291,6 +348,26 @@ function github(repo) {
         .flat()
         .map(item),
     one: (number) => item(JSON.parse(gh(["api", `repos/${repo}/issues/${number}`]))),
+    recent: (days) => {
+      const day = new Date(new Date(now) - days * DAY_MS).toISOString().slice(0, 10);
+      const q = `repo:${repo} "## Ask" in:comments updated:>=${day}`;
+      return JSON.parse(
+        gh([
+          "api",
+          "--paginate",
+          "--slurp",
+          "-X",
+          "GET",
+          "search/issues",
+          "-f",
+          `q=${q}`,
+          "-f",
+          "per_page=100",
+        ]),
+      )
+        .flatMap((page) => page.items)
+        .map(item);
+    },
     comment: (it, body) =>
       gh(
         ["api", "-X", "POST", `repos/${repo}/issues/${it.number}/comments`, "--input", "-"],
@@ -310,6 +387,7 @@ function world(file) {
     now: data.now,
     labelled: () => data.items.filter((i) => standing(i.comments).open),
     one: (number) => find(number) ?? usage(`#${number} is not in the world file`),
+    recent: () => data.items,
     comment: (it, body) => would(`comment on #${it.number}:\n${body}`),
     label: (it, flag) => would(`${flag} ${LABEL} on #${it.number}`),
     close: (it) => would(`close #${it.number}`),
@@ -423,6 +501,21 @@ function answerOne(source, number, letter, note) {
   return true;
 }
 
+const COMMANDS = {
+  post(source, values, [number]) {
+    if (!/^\d+$/.test(number ?? "")) usage("post <n> --file <ask.md>");
+    post(source, Number(number), values.file);
+  },
+  list,
+  missing,
+  answer: (source, values, rest) => answer(source, rest, values),
+  counts(source, values) {
+    const days = Number(values.days ?? 7);
+    if (!Number.isInteger(days) || days < 1 || days > 365) usage("--days takes 1 to 365");
+    console.log(counts(source.recent(days), source.now, days));
+  },
+};
+
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -433,6 +526,7 @@ function main() {
       state: { type: "string" },
       note: { type: "string" },
       world: { type: "string" },
+      days: { type: "string" },
     },
   });
   const [command, ...rest] = positionals;
@@ -441,14 +535,11 @@ function main() {
     console.log("ask: ok");
     return;
   }
+  if (!Object.hasOwn(COMMANDS, command ?? "")) {
+    usage("lint | post | list | missing | answer | counts; the header says how");
+  }
   const source = values.world === undefined ? github(repository()) : world(values.world);
-  if (command === "post") {
-    if (!/^\d+$/.test(rest[0] ?? "")) usage("post <n> --file <ask.md>");
-    post(source, Number(rest[0]), values.file);
-  } else if (command === "list") list(source, values);
-  else if (command === "missing") missing(source, values);
-  else if (command === "answer") answer(source, rest, values);
-  else usage("lint | post | list | missing | answer; the header says how");
+  COMMANDS[command](source, values, rest);
 }
 
 main();
