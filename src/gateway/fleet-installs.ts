@@ -32,6 +32,10 @@ interface InstallRecord {
   /** why: the worker whose `component.install` is running for this request now. */
   asking: string | undefined;
   readonly asked: Set<string>;
+  /** why: ADR 0126 §4: the workers left out because an older release refused the request as bad; a request that runs out of other workers waits for them to update instead of ending. */
+  readonly skipped: ReadonlySet<string>;
+  /** why: set when no worker was left to ask and workers were left out: the request waits, and the record stops a second start. */
+  exhausted: boolean;
 }
 
 export interface FleetInstallsOptions {
@@ -72,27 +76,48 @@ export class FleetInstalls {
     version: string,
     request: RoutableRequest,
     skip: ReadonlySet<string> = new Set(),
-  ): void {
+  ): boolean {
     const record: InstallRecord = {
       asked: new Set(skip),
       asking: undefined,
+      exhausted: false,
       finished: undefined,
       lastFailure: undefined,
       model: undefined,
       platform: request.platform,
+      skipped: skip,
       version,
     };
+    // why: ADR 0126 §4: with a worker left out, no worker to ask means the request waits as it does without downloads, not that it ends.
+    if (skip.size > 0 && this.#pick(request, record) === undefined) return false;
     this.#records.set(waiter, record);
     // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity.
     this.options.outcomes.holdQueued(waiter);
     this.#askNext(waiter, record, request);
+    return true;
   }
 
-  #askNext(waiter: FleetWaiter, record: InstallRecord, request: RoutableRequest): void {
-    const view = this.options.views
+  /** why: ADR 0126 §4: an install that finished on a worker now left out as too old gives the request no route, so its record goes and the walk starts the install on a current worker, or waits when none can take it. */
+  dropFinishedOn(waiter: FleetWaiter, left: ReadonlyMap<string, unknown> | undefined): void {
+    const finished = this.#records.get(waiter)?.finished;
+    if (finished !== undefined && left?.has(finished.workerId) === true)
+      this.#records.delete(waiter);
+  }
+
+  /** why: ADR 0126 §4: the install ran out of workers while an older one was left out, so the walk waits for an update instead of ending the request. */
+  exhausted(waiter: FleetWaiter): boolean {
+    return this.#records.get(waiter)?.exhausted === true;
+  }
+
+  #pick(request: RoutableRequest, record: InstallRecord): WorkerView | undefined {
+    return this.options.views
       .views()
       .filter((candidate) => this.#askable(candidate, request, record))
       .sort((left, right) => this.#compare(left, right, record))[0];
+  }
+
+  #askNext(waiter: FleetWaiter, record: InstallRecord, request: RoutableRequest): void {
+    const view = this.#pick(request, record);
     if (view === undefined) {
       this.#fail(waiter, record);
       return;
@@ -179,6 +204,13 @@ export class FleetInstalls {
   }
 
   #fail(waiter: FleetWaiter, record: InstallRecord): void {
+    if (record.skipped.size > 0) {
+      // why: ADR 0126 §4: the workers left out may hold the runtime, so the request waits for one to update, as it does without downloads; the walk reads it again.
+      record.exhausted = true;
+      this.options.onSettled();
+      this.#announceWaiting(waiter);
+      return;
+    }
     const failure = record.lastFailure;
     this.#reject(
       waiter,

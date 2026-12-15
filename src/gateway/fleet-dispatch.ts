@@ -306,14 +306,15 @@ export class FleetDispatch {
     tooOld?: ReadonlyMap<string, DispatchError>,
   ): boolean {
     if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
+    this.#installs.dropFinishedOn(waiter, tooOld);
     if (this.#installs.has(waiter)) {
+      if (this.#installs.exhausted(waiter)) return false;
       this.#installs.recheck(waiter);
       return true;
     }
     const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
     if (version === undefined) return false;
-    this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
-    return true;
+    return this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
   }
 
   // why: a second failed provision walks on like a cannot-serve code, and only when every worker that could take the request failed so does it end with the last answer; a worker held back only for now (full, busy, not ready, unhealthy) could take it later, so it keeps the request queued.

@@ -117,4 +117,79 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     expect(installs).toEqual(["16.4"]);
     await expect(outcome).resolves.toBeDefined();
   });
+
+  it.each([
+    {
+      name: "no current worker may download",
+      current: {},
+      install: async (): Promise<never> => {
+        throw new Error("a worker that may not download is never asked");
+      },
+    },
+    {
+      name: "the install on the only current worker fails",
+      current: { downloadsTimeoutMs: 600_000 },
+      install: async (): Promise<never> => {
+        throw new SimlockError("INTERNAL", "domain", "disk full", {});
+      },
+    },
+  ])(
+    "waits for the older worker to update instead of ending RUNTIME_MISSING when $name",
+    async ({ current, install }) => {
+      const { clients, coordinator, directory, workers } = fleetOf(
+        { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },
+        { runtimes: { wrk_a: ["26.0", "16.4"], wrk_b: ["26.0"] } },
+      );
+      connectWorker(workers, "wrk_b", { ...current, runtimes: ["26.0"] });
+      clients["wrk_b"]!.installComponentHandler = install;
+      directory.onRefresh = (workerId) =>
+        connectWorker(workers, workerId, {
+          downloadsTimeoutMs: 600_000,
+          runtimes: workerId === "wrk_a" ? ["26.0", "16.4"] : ["26.0"],
+        });
+
+      const outcome = coordinator.request(
+        { ...REQUEST, osVersion: "16.4" },
+        requestOptions({ allowDownload: true }),
+      );
+      const state = promiseState(outcome);
+      outcome.catch(() => undefined);
+      await tick(200);
+      expect(state.state).toBe("pending");
+    },
+  );
+
+  it("waits for the older worker to update when the install finished on it before it refused the request as bad", async () => {
+    const { clients, coordinator, directory, workers } = fleetOf(
+      { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },
+      { runtimes: { wrk_a: ["26.0"], wrk_b: ["26.0"] } },
+    );
+    connectWorker(workers, "wrk_b", { runtimes: ["26.0"] });
+    clients["wrk_a"]!.installComponentHandler = async (input) => ({
+      component: input.version,
+      outcome: "installed",
+      platform: input.platform,
+      version: input.version,
+    });
+    directory.onRefresh = (workerId) =>
+      connectWorker(
+        workers,
+        workerId,
+        workerId === "wrk_a"
+          ? { downloadsTimeoutMs: 600_000, runtimes: ["26.0", "16.4"] }
+          : { runtimes: ["26.0"] },
+      );
+
+    const outcome = coordinator.request(
+      { ...REQUEST, osVersion: "16.4" },
+      requestOptions({ allowDownload: true }),
+    );
+    const state = promiseState(outcome);
+    outcome.catch(() => undefined);
+    await tick(200);
+    expect(clients["wrk_a"]!.calls.filter((call) => call.startsWith("lease.request"))).toHaveLength(
+      1,
+    );
+    expect(state.state).toBe("pending");
+  });
 });
