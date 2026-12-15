@@ -66,19 +66,28 @@ flowchart TD
 ### 3. Simlock's x86Sim devices live in a folder it owns
 
 `X86SIM_DATA` and `X86SIM_CACHE` point into the iOS owned root, so
-Simlock's devices and runtimes never mix with the user's own x86Sim
-phones. Ownership is membership of that root, as ADR 0001 has it.
+Simlock's devices, runtimes and saved states never mix with the user's own
+x86Sim phones. Ownership is membership of that root, as ADR 0001 has it.
 Runtimes are components, downloaded into the root by
-`simlock component install`. Each lease gets a new device, deleted at its
-end: no seeds, baselines or warm devices on x86Sim.
+`simlock component install`.
+
+Seeds and baselines are x86Sim saved states (`x86sim saved save` of a
+stopped device, `saved restore` into a new one), so every device is still
+a copy of a source, as ADR 0061 has it. The first lease of a kind boots a
+throwaway to its home screen and saves it as the kind's seed; later
+devices skip the first boot's work. A seed is never settled in the
+background, and a seed or baseline saved under another x86Sim version is
+stale. The warm pool never warms a requires-only backend.
 
 ### 4. An x86Sim lease has one command: `simlock x86sim`
 
 The holder runs `x86sim` through Simlock, with the leased device filled in
 and every other device refused, as `simctl` and `adb` are (ADR 0047). Only
-verbs that act on that one device run. `simctl`, `devicectl`, screen
-streaming, input, slim mode and agent-device are refused on x86Sim with a
-message saying so.
+verbs that act on that one device run. `simctl` and `devicectl` are
+refused naming `simlock x86sim`. Slim mode, Simlock's screen stream and
+input socket, the sandbox and agent-device are not served on x86Sim, and
+answer as they do for any device or worker without them. A physical iOS
+lease on an x86Sim worker answers `NO_DRIVER`, as before.
 
 ### 5. What Simlock expects of x86Sim is read from its source
 
@@ -89,9 +98,9 @@ preview in the docs.
 ## Consequences
 
 - A Linux or WSL worker can join a gateway beside Macs and serve iOS leases that ask for `x86sim`; a plain iOS lease keeps going to Macs.
-- A team gets per-lease x86Sim devices with Simlock's queueing, capacity and cleanup instead of a hand-built pool.
+- A team gets per-lease x86Sim devices with Simlock's queueing, capacity, cleanup, seeds and baselines instead of a hand-built pool.
 - A newer x86Sim can change an output Simlock reads, and only a user will notice. The floor version and preview status are the stated cost.
-- A runtime the user already downloaded into their own x86Sim folder is downloaded again into Simlock's.
+- A runtime the user already downloaded into their own x86Sim folder is downloaded again into Simlock's. On a file system without reflinks each seed and baseline is a full copy.
 - A second requires-only backend on any platform needs no new rule.
 
 ## Rejected
