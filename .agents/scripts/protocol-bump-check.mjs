@@ -8,6 +8,9 @@
 // NOT_SHAPES. A commit in the range with the trailer
 // `Protocol-bump: none (<reason>)` lets a contract edit that changes no wire shape through (a
 // refactor, a client-only error code); whether the reason holds is the review's question.
+// The fleet-window record (src/contract/protocol/last-release.ts, ADR 0126) is checked the same
+// way: a range that goes from open to closed needs a commit trailer `Fleet-window: broken (<reason>)`,
+// and the trailer needs the record closed at <head>.
 import { execFileSync } from "node:child_process";
 
 // why: protocol.ts sits flat or in the protocol family folder, and a base from before a move still has the old path.
@@ -22,6 +25,10 @@ const NOT_SHAPES = new Set([
   "tunnel-frames.ts",
   "version-order.ts",
 ]);
+const RECORD = "src/contract/protocol/last-release.ts";
+const RECORD_CLOSED = /LAST_RELEASE[^=]*=\s*\{\s*closed:/;
+const RECORD_VERSION = /LAST_RELEASE[^=]*=\s*\{[^}]*version:\s*"([^"]+)"/;
+const FLEET_TRAILER = /^Fleet-window: broken \(.+\)\s*$/m;
 const RANGE = /PROTOCOL_VERSION_RANGE[^=]*=\s*\{\s*min:\s*(\d+),\s*max:\s*(\d+)/;
 const TRAILER = /^Protocol-bump: none \(.+\)\s*$/m;
 
@@ -84,6 +91,31 @@ if (shapes.length > 0 && before === after && !waived) {
 if (shapes.length === 0 && before !== after) {
   console.log(
     `${PROTOCOL}: PROTOCOL_VERSION_RANGE moves ${before} to ${after} with no contract shape change.`,
+  );
+  process.exit(1);
+}
+
+function record(rev) {
+  try {
+    const text = git("show", `${rev}:${RECORD}`);
+    return { closed: RECORD_CLOSED.test(text), version: RECORD_VERSION.exec(text)?.[1] ?? "none" };
+  } catch {
+    return undefined;
+  }
+}
+const recordBefore = record(base);
+const recordAfter = record(head);
+const broken = FLEET_TRAILER.test(git("log", "--format=%B", `${base}..${head}`));
+
+if (recordAfter?.closed === true && recordBefore?.closed === false && !broken) {
+  console.log(
+    `fleet window closed without a "Fleet-window: broken (<reason>)" trailer. Add the trailer to a commit, or keep ${RECORD} open.`,
+  );
+  process.exit(1);
+}
+if (broken && recordAfter?.closed !== true) {
+  console.log(
+    `"Fleet-window: broken" trailer, but last-release.ts still records ${recordAfter?.version ?? "none"}. Close the window in ${RECORD}, or drop the trailer.`,
   );
   process.exit(1);
 }
