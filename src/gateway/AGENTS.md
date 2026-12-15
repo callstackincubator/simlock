@@ -15,7 +15,7 @@ Trust in a worker:
 - A worker event named like one only a gateway authors (`GATEWAY_OWN_EVENTS` in `worker-link.ts`), nested past `MAX_RELAYED_PAYLOAD_DEPTH` or not serializable is dropped; any other name is forwarded, known here or not.
 - Only a `worker` token pinned to the claimed worker id opens an uplink; a new one under a live worker id replaces the old, and `token.revoke` closes the token's.
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
-- A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only a gateway sets them, on its own dispatch.
+- A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only its own dispatch sets them.
 - A worker is told its drain at every connect and change (`WorkerLink.tellDrained`, ADR 0122); the commands wait for it, bounded, and never fail for it.
 
 Leases:
@@ -26,8 +26,7 @@ Leases:
 - In the first minute after a start, a generated lease id missing from the index answers `WORKER_UNREACHABLE` until its worker reports.
 - The lease index is rebuilt from the views' leases. An entry goes only when consecutive snapshots lack it; it survives a disconnect and goes with the view.
 - A lease the worker answered released or `UNKNOWN_LEASE` is not added back by a later snapshot that lists it; `UNKNOWN_LEASE` also drops the entry.
-- A refusal is remembered against the worker's `viewLoadKey` until its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`.
-- A gateway offers its workers `workerProtocolRange` (the last release's range, widened to its own max while `LAST_RELEASE` is open), and a request a worker whose session negotiated an older version refuses as `BAD_REQUEST` is remembered as too old, not as a cannot-serve code: it goes to another worker, or waits with the per-worker reason `worker-too-old` (a `noWait` request ends with the refusal), and the memo ends once that worker's new session is read on another version.
+- A refusal is remembered against the worker's `viewLoadKey` until its view changes. `DAEMON_UPDATING` is handled as `NO_CAPACITY`; an old worker's `BAD_REQUEST` waits (`worker-too-old`).
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
