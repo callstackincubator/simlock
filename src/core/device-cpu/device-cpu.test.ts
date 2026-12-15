@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { EventMap } from "../../bus/index.js";
 import {
   JsonLinesLogger,
   MemoryLogSink,
@@ -51,8 +52,10 @@ async function rig({ start = true, logger = new NoopLogger() as Logger } = {}) {
   const harness = await createHarness();
   const table = new ProbeTable();
   const measured: { readonly deviceId: string; readonly cpuSeconds: number }[] = [];
+  const payloads: EventMap["device.cpu-measured"][] = [];
   harness.bus.subscribe("device.cpu-measured", (envelope) => {
     measured.push({ cpuSeconds: envelope.payload.cpuSeconds, deviceId: envelope.payload.deviceId });
+    payloads.push(envelope.payload);
   });
   const cpu = createDeviceCpu({
     clock: harness.clock,
@@ -68,6 +71,7 @@ async function rig({ start = true, logger = new NoopLogger() as Logger } = {}) {
     ...harness,
     cpu,
     measured,
+    payloads,
     async register(driverDeviceId: string) {
       return registry.registerDevice({
         driverData: { fakeDeviceId: driverDeviceId },
@@ -146,6 +150,7 @@ describe("createDeviceCpu", () => {
       readonly name: string;
       readonly steps: readonly Step[];
       readonly measured: readonly { readonly device: string; readonly cpuSeconds: number }[];
+      readonly event?: Partial<EventMap["device.cpu-measured"]>;
     }[] = [
       {
         measured: [{ cpuSeconds: 95, device: "phone-0" }],
@@ -198,6 +203,28 @@ describe("createDeviceCpu", () => {
         ],
       },
       {
+        event: {
+          mode: "full",
+          model: "iPhone 17",
+          osVersion: "26.5",
+          platform: "ios",
+          windowMs: 60_000,
+        },
+        measured: [{ cpuSeconds: 60, device: "phone-1" }],
+        name: "a device that got ready between two readings is read again 60 s after its opening",
+        steps: [
+          { table: [root("phone-1", 10, 200)] },
+          { ready: "phone-0" },
+          { after: 7 },
+          { ready: "phone-1" },
+          { after: 59 },
+          { table: [root("phone-1", 70, 200)] },
+          { after: 1 },
+          { table: [root("phone-1", 100, 200)] },
+          { after: 10 },
+        ],
+      },
+      {
         measured: [{ cpuSeconds: 95, device: "phone-0" }],
         name: "a device leased right after it got ready gets the same figure",
         steps: [
@@ -232,13 +259,15 @@ describe("createDeviceCpu", () => {
     ];
 
     for (const scenario of cases) {
-      const { ids, measured } = await play(scenario.steps);
+      const { ids, measured, payloads } = await play(scenario.steps);
       expect(measured, scenario.name).toEqual(
         scenario.measured.map((figure) => ({
           cpuSeconds: figure.cpuSeconds,
           deviceId: ids.get(figure.device),
         })),
       );
+      if (scenario.event !== undefined)
+        expect(payloads[0], scenario.name).toMatchObject(scenario.event);
     }
   });
 
@@ -252,6 +281,29 @@ describe("createDeviceCpu", () => {
           { after: 30 },
           { table: [root("phone-0", 50)] },
           { after: 40 },
+        ],
+      },
+      {
+        name: "control: the opening reading began exactly 5 s after ready",
+        steps: [
+          { table: [] },
+          { ready: "phone-0" },
+          { after: 5 },
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-1" },
+          { after: 75 },
+        ],
+      },
+      {
+        name: "control: the closing reading began exactly 75 s after the opening one",
+        steps: [
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-0" },
+          { after: 55 },
+          { fail: true },
+          { after: 5 },
+          { table: [root("phone-0", 50)] },
+          { after: 15 },
         ],
       },
       {
@@ -288,9 +340,10 @@ describe("createDeviceCpu", () => {
         steps: [
           { table: [] },
           { ready: "phone-0" },
-          { after: 10 },
+          { after: 6 },
           { table: [root("phone-0", 20)] },
-          { after: 70 },
+          { ready: "phone-1" },
+          { after: 75 },
         ],
       },
       {
@@ -302,6 +355,7 @@ describe("createDeviceCpu", () => {
           { fail: true },
           { after: 21 },
           { table: [root("phone-0", 50)] },
+          { ready: "phone-1" },
           { after: 40 },
         ],
       },
@@ -331,16 +385,22 @@ describe("createDeviceCpu", () => {
   });
 
   it("keeps a first minute already measured through a later reboot", async () => {
-    const { cpu, ids } = await play([
+    const harness = await play([
       { table: [root("phone-0", 20)] },
       { ready: "phone-0" },
       { after: 59 },
       { table: [root("phone-0", 50)] },
       { after: 11 },
       { table: [root("phone-0", 1, 300)] },
-      { after: 20 },
+      { after: 5 },
     ]);
-    expect(cpu.current(ids.get("phone-0") ?? "")?.firstMinuteSeconds).toBe(30);
+    const { cpu, ids } = harness;
+    const phone = ids.get("phone-0") ?? "";
+    expect(cpu.current(phone)).toEqual({ firstMinuteSeconds: 30 });
+
+    harness.table.set([root("phone-0", 16, 300)]);
+    await apply(harness, ids, { after: 15 });
+    expect(cpu.current(phone)).toEqual({ cores: 1, firstMinuteSeconds: 30 });
   });
 
   it("answers each running device's CPU now: what its process tree added between the two newest readings at least 10 s apart, per second", async () => {
@@ -351,13 +411,27 @@ describe("createDeviceCpu", () => {
     await flush();
     expect(cpu.current(device.id)).toBeUndefined();
 
-    table.set([root("phone-0", 29.5)]);
     const opened = clock.now();
-    await advanceUntil(clock, () => clock.now() >= opened + 15_000, {
-      stepMs: 1_000,
-      withinMs: 15_000,
-    });
-    expect(cpu.current(device.id)).toEqual({ cores: 1.3 });
+    const advance = async (seconds: number) => {
+      await advanceUntil(clock, () => clock.now() >= opened + seconds * 1_000, {
+        stepMs: 1_000,
+        withinMs: seconds * 1_000,
+      });
+    };
+    // why: two devices that get ready after 5 s and 8 s each read the whole list, so the device has readings 5 s and 7 s before its beat at 15 s, and only the one 10 s before it is old enough.
+    table.set([root("phone-0", 18)]);
+    await advance(5);
+    await ready((await register("phone-1")).id);
+    table.set([root("phone-0", 20)]);
+    await advance(8);
+    await ready((await register("phone-2")).id);
+    table.set([root("phone-0", 29.5)]);
+    await advance(15);
+    expect(cpu.current(device.id)).toEqual({ cores: 1.15 });
+
+    table.set([root("phone-0", 44.5)]);
+    await advance(30);
+    expect(cpu.current(device.id)).toEqual({ cores: 1 });
 
     await shutdown(device.id);
     expect(cpu.current(device.id)).toBeUndefined();
@@ -472,7 +546,7 @@ describe("createDeviceCpu", () => {
     expect(JSON.stringify(sink.records)).not.toContain("launchd_sim");
   });
 
-  it("leaves no timer and sends no event after dispose()", async () => {
+  it("leaves no timer and sends no event after dispose(), not even for a read that was still running", async () => {
     const { clock, cpu, measured, ready, register, table } = await rig();
     const device = await register("phone-0");
     table.set([root("phone-0", 10)]);
@@ -490,5 +564,28 @@ describe("createDeviceCpu", () => {
     });
     expect(table.reads).toBe(reads);
     expect(measured).toEqual([]);
+
+    // why: a read still running when dispose() is called reports nothing when it ends.
+    const busy = await rig();
+    const running = await busy.register("phone-0");
+    busy.table.set([root("phone-0", 20)]);
+    await busy.ready(running.id);
+    await flush();
+    const opened = busy.clock.now();
+    await advanceUntil(busy.clock, () => busy.clock.now() >= opened + 59_000, {
+      stepMs: 1_000,
+      withinMs: 59_000,
+    });
+    busy.table.set([root("phone-0", 115)]);
+    const release = busy.table.hold();
+    await advanceUntil(busy.clock, () => busy.clock.now() >= opened + 60_000, {
+      stepMs: 1_000,
+      withinMs: 1_000,
+      pending: () => false,
+    });
+    busy.cpu.dispose();
+    release();
+    await flush();
+    expect(busy.measured).toEqual([]);
   });
 });

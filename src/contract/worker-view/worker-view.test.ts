@@ -100,7 +100,17 @@ describe("workerViewFields", () => {
     const cpu = { cores: 1.3, firstMinuteSeconds: 95.2 };
 
     expect(workerViewFields(reads([{ ...device, cpu }])).devices).toEqual([{ ...device, cpu }]);
-    for (const bad of [{ cores: -1 }, { cores: "1.3" }, { firstMinuteSeconds: -1 }]) {
+    const edge = { cores: 4096, firstMinuteSeconds: 1_000_000 };
+    expect(workerViewFields(reads([{ ...device, cpu: edge }])).devices).toEqual([
+      { ...device, cpu: edge },
+    ]);
+    for (const bad of [
+      { cores: -1 },
+      { cores: "1.3" },
+      { cores: 4097 },
+      { firstMinuteSeconds: -1 },
+      { firstMinuteSeconds: 1_000_001 },
+    ]) {
       expect(() => workerViewFields(reads([{ ...device, cpu: bad }]))).toThrow();
     }
   });

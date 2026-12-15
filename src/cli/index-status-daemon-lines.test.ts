@@ -637,6 +637,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
         { workerId: "mac-1", cpu: { cores: 1.3 } },
         "on mac-1: leased, mode full, serves default mode: yes (CPU 1.3 cores)",
       ],
+      [{ cpu: { cores: 1.3 }, stalled: true }, "(stalled, CPU 1.3 cores)"],
       [{}, "serves default mode: yes\n"],
     ] as const;
     for (const [extra, expected] of cases) {

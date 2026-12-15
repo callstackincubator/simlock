@@ -37,7 +37,18 @@ describe("the Android driver names an emulator's root process for the CPU figure
     ["another device's port", [wrapper(10, 5588)], driverData, undefined],
     ["port 55860 for 5586", [wrapper(10, 55860)], driverData, undefined],
     ["two unrelated matches", [wrapper(10), wrapper(20)], driverData, undefined],
-    ["driver data it cannot read", [wrapper(10)], { avdName: "simlock" }, undefined],
+    [
+      "an option that only ends in -port",
+      [entry(10, 1, "/sdk/emulator/emulator --no-port 5586")],
+      driverData,
+      undefined,
+    ],
+    [
+      "driver data it cannot read",
+      [wrapper(10)],
+      { avdName: "simlock", configHash: "hash", port: 5586 },
+      undefined,
+    ],
   ])(
     "answers the emulator started for the device's console port: %s",
     async (_name, processes, data, expected) => {
