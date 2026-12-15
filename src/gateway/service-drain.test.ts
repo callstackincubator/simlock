@@ -92,7 +92,7 @@ describe("GatewayService: telling a worker its drain", () => {
     );
   });
 
-  it("ends a call that fails, is refused, is never answered or loses its connection without rejecting, sends the current answer again after the next view refresh unless the worker refused, and sends nothing to an incompatible worker or to one with no view yet", async () => {
+  it("ends a call that fails, is refused, is never answered or loses its connection without rejecting, sends nothing from a link a newer one replaced, sends the current answer again after the next view refresh unless the worker refused, and sends nothing to an incompatible worker or to one with no view yet", async () => {
     const failing = await joined((worker) => {
       worker.drainOutcomes.push({ error: new Error("boom"), kind: "error" });
     });
@@ -158,6 +158,20 @@ describe("GatewayService: telling a worker its drain", () => {
       drainCalls(lost.worker),
       "a drain never answered, then undrained: the undrain is sent again",
     ).toEqual(["worker.undrain", "worker.drain", "worker.undrain"]);
+
+    const replaced = await joined();
+    const replacedLink = replaced.link();
+    const successor = new ScriptedWorkerClient();
+    await replaced.harness.join("wrk_1", successor);
+    await vi.waitFor(() =>
+      expect(replaced.harness.service.workers.view("wrk_1")?.downloads).toBeDefined(),
+    );
+    await vi.waitFor(() => expect(drainCalls(successor)).toEqual(["worker.undrain"]));
+    await replaced.harness.service.workers.setDrained("wrk_1", true);
+    await replacedLink.tellDrained();
+    expect(drainCalls(replaced.worker), "a replaced link sends no drain call").toEqual([
+      "worker.undrain",
+    ]);
 
     const old = fleet();
     await old.service.start();
