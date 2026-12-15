@@ -689,7 +689,10 @@ describe.skipIf(ANDROID_SDK === undefined)(
             { timeout: DEVICE_READY_MS },
           );
           expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
-          return granted.json as { device: { address?: string }; lease: { id: string } };
+          return granted.json as {
+            device: { address?: string; driverDeviceId: string };
+            lease: { id: string };
+          };
         };
         try {
           // why: the setting does not make a seed stale, so the copy leased after it boots from a seed snapshot made without it, as an operator's existing seed would.
@@ -697,7 +700,8 @@ describe.skipIf(ANDROID_SDK === undefined)(
           expect((await env.cli(["release", before.lease.id])).code).toBe(0);
 
           await env.withConfig({ android: { dnsServers: servers } }, async () => {
-            const address = (await lease("dns-after")).device.address ?? "";
+            const after = await lease("dns-after");
+            const address = after.device.address ?? "";
             const port = /^emulator-(\d+)$/.exec(address)?.[1];
             expect(port, `the serial ${address} names a console port`).toBeDefined();
 
@@ -710,9 +714,13 @@ describe.skipIf(ANDROID_SDK === undefined)(
               launched.some((line) => line.includes(`-dns-server ${servers}`)),
               `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
             ).toBe(true);
+            // why: a snapshot that does not load cold-boots the same disk, which follows -dns-server too, so only the log shows the copy ran from the seed made before the setting.
             expect(
-              launched.some((line) => line.includes("-snapshot simlock_boot")),
-              "the copy boots from the seed's snapshot",
+              await bootedFromSnapshot(
+                join(env.home, "devices", "android"),
+                after.device.driverDeviceId,
+              ),
+              "the copy boots from the seed's snapshot, not cold",
             ).toBe(true);
 
             const lookup = await env.cli(
