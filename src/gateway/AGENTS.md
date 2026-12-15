@@ -17,6 +17,8 @@ Trust in a worker:
 - A protocol mismatch leaves the link open: the view is `incompatible` and that worker is asked only `daemon.update` with `query`.
 - A gateway refuses `fleetRequestId` and `owner` on `lease.request` from everyone; only a gateway sets them, on its own dispatch.
 
+- The gateway tells a worker its drain answer with `worker.drain` or `worker.undrain` at every connect and every change of the record (ADR 0122), through `WorkerLink.tellDrained`: one call at a time, each given up after 10 s, a failed or given-up call followed by the current answer at the next view refresh, a refusal never repeated on that connection, and nothing sent to a worker with no connected view. `worker drain` and `undrain` wait for it at most 5 s and never fail because of the worker.
+
 Leases:
 
 - Only the worker's relayed fact or answer ends a lease; the gateway never decides it is gone and runs no TTL timer.

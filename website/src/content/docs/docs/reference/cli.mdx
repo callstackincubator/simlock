@@ -871,8 +871,8 @@ simlock worker update <worker-id> [--version <version>] [--force] [--detach]
 | Subcommand | What it does |
 | --- | --- |
 | `list` | Show each worker: connection, devices, capacity and installs. A worker's line also shows its Simlock version, with `(<latest> available)` when npm has a newer release, and `updating to <version>: <stage>` while it updates. On a single machine it shows the machine itself. `--json` prints one JSON line in place of the text view. |
-| `drain` | Stop sending new requests to the worker. Its leases run on. |
-| `undrain` | Send new requests to the worker again. |
+| `drain` | Stop sending new requests to the worker, and stop its background seed settles. Its leases run on, a settle already running finishes, and `simlock seed` on the worker still works. The command waits up to 5 seconds for the worker to answer. |
+| `undrain` | Send new requests to the worker again, and let its background seed settles start again. |
 | `remove` | Forget a worker that is not connected. A connected worker is refused with `WORKER_CONNECTED`: drain it and let it disconnect first. |
 | `update` | Update one worker's Simlock from the gateway and follow it. The worker takes no new leases while it updates. A drain stays as it is. |
 
