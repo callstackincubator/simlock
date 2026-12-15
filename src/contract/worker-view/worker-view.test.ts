@@ -69,6 +69,42 @@ describe("workerViewFields", () => {
     expect(() => workerViewFields(reads([{ ...device, physical: undefined }]))).toThrow();
   });
 
+  it("keeps a device's cpu figures and refuses one outside its bounds", () => {
+    const device = {
+      id: "dev_c",
+      mode: "full",
+      physical: false,
+      servesDefaultMode: true,
+      spec: { model: "iPhone 16", osVersion: "26.5", physical: false, platform: "ios" },
+      state: "leased",
+    };
+    const reads = (devices: unknown[]) =>
+      ({
+        devices,
+        receivedAt: 0,
+        status: {
+          capacity: CAPACITY,
+          daemon: {
+            health: "running",
+            mode: "worker",
+            version: "0.0.0-test",
+            update: null,
+            lastUpdateFailure: null,
+            latestVersion: null,
+          },
+          host: HOST,
+          leases: [],
+          queueDepth: 0,
+        },
+      }) as unknown as Parameters<typeof workerViewFields>[0];
+    const cpu = { cores: 1.3, firstMinuteSeconds: 95.2 };
+
+    expect(workerViewFields(reads([{ ...device, cpu }])).devices).toEqual([{ ...device, cpu }]);
+    for (const bad of [{ cores: -1 }, { cores: "1.3" }, { firstMinuteSeconds: -1 }]) {
+      expect(() => workerViewFields(reads([{ ...device, cpu: bad }]))).toThrow();
+    }
+  });
+
   it("a worker view keeps a device's quarantineCause", () => {
     const quarantineCause = { kind: "purge-failed", message: "Error: purge exploded" };
     const device = {
