@@ -251,18 +251,20 @@ with the one action it needs: triage reports to read, blockers, PRs to
 review or merge, issues with no state label, work that starts in a
 session (a request to sort, a spec to finish), work an agent may start
 (`deliver`, or `make-change` on a request labelled `fast-track`; label
-one `queued` and the next Inbox run starts it on a free machine), claimed
+one `queued` and the next Dispatch run starts it on a free machine), claimed
 work whose run died (`stalled`: `go #<n>` restarts it),
 and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 
-T3 Code tasks use it. **Inbox** (hourly) labels unlabelled reports `bug:new`
-or `request:new`, posts 08-16 on a change and at 08 the `--digest`; reply
-with numbers to start them. **Start ready work** runs `deliver` on each new
-`feature:planned`, `*:ready`, and **Start sweep** hourly on what it held,
-while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
-`deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
-oldest untriaged `bug:new`, one bug at a time. Setting up another machine:
+One T3 Code task uses it: **Dispatch**, hourly on every machine that runs
+agents, through the `dispatch` skill. One machine takes the hour
+(`dispatch-turn.mjs`); it labels unlabelled reports `bug:new` or
+`request:new`, starts what is `queued`, then what `runnable.mjs --next`
+allows (at most 3 deliveries), then the oldest untriaged bug, each as a
+thread on the least loaded machine (`pick-machine.mjs`) with a worktree
+of its own from `origin/main`, and posts 08-16 on a change. Reply in its
+thread: `go #<n>`, `queue #<n>`, `ready #<n>`, `list <section>`, `now`.
+Setting up a machine and the task:
 [toolchain.md](agent-rules/toolchain.md), "A machine that runs agents".
 
 No session coordinates the others: a standing one pays for its whole
