@@ -7,6 +7,7 @@ import type { Registry } from "../registry.js";
 
 const FIRST_MINUTE_MS = 60_000;
 const BEAT_MS = 15_000;
+const MIN_SPAN_MS = 10_000;
 
 export interface DeviceCpuOptions {
   readonly clock: Clock;
@@ -31,6 +32,8 @@ interface Watched {
   readonly peaks: PeakCpu;
   opening?: { readonly at: number; readonly seconds: number };
   reported: boolean;
+  readings: { readonly at: number; readonly seconds: number }[];
+  firstMinuteSeconds?: number;
 }
 
 /** why: adds up the CPU of each ready or leased virtual device's process tree and reports the first minute once. */
@@ -51,10 +54,16 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
       if (rootEntry === undefined) continue;
       state.peaks.add(descendants(rootEntry, processes));
       const seconds = state.peaks.total();
+      state.readings.push({ at, seconds });
+      // why: keep the newest reading that is old enough to be a baseline now, and everything after it.
+      const baseline = state.readings.findLastIndex((reading) => at - reading.at >= MIN_SPAN_MS);
+      if (baseline > 0) state.readings = state.readings.slice(baseline);
+      if (state.reported) continue;
       if (state.opening === undefined) {
         state.opening = { at, seconds };
-      } else if (!state.reported && at - state.opening.at >= FIRST_MINUTE_MS) {
-        report(device, seconds - state.opening.seconds, at - state.opening.at);
+      } else if (at - state.opening.at >= FIRST_MINUTE_MS) {
+        state.firstMinuteSeconds = Math.round((seconds - state.opening.seconds) * 10) / 10;
+        report(device, state.firstMinuteSeconds, at - state.opening.at);
         state.reported = true;
       }
     }
@@ -64,7 +73,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     options.eventBus.emit(
       "device.cpu-measured",
       {
-        cpuSeconds: Math.round(seconds * 10) / 10,
+        cpuSeconds: seconds,
         deviceId: device.id,
         mode: device.mode,
         model: device.spec.model,
@@ -87,7 +96,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     });
   }
 
-  function sync(): void {
+  function sync(known = false): void {
     const running = options.registry.snapshot.virtualDevices.filter(
       (device) => device.state === "ready" || device.state === "leased",
     );
@@ -96,16 +105,33 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
     }
     for (const device of running) {
       if (watched.has(device.id)) continue;
-      watched.set(device.id, { peaks: new PeakCpu(), reported: false });
+      watched.set(device.id, { peaks: new PeakCpu(), readings: [], reported: known });
       void read();
-      options.clock.setTimer(FIRST_MINUTE_MS, () => void read());
+      if (!known) options.clock.setTimer(FIRST_MINUTE_MS, () => void read());
     }
     arm();
   }
 
   return {
-    current: () => undefined,
+    current(deviceId) {
+      const state = watched.get(deviceId);
+      const latest = state?.readings.at(-1);
+      if (state === undefined || latest === undefined) return undefined;
+      const base = state.readings.findLast((reading) => latest.at - reading.at >= MIN_SPAN_MS);
+      const figures: { cores?: number; firstMinuteSeconds?: number } = {};
+      if (base !== undefined) {
+        const cores = (latest.seconds - base.seconds) / ((latest.at - base.at) / 1000);
+        figures.cores = Math.round(cores * 100) / 100;
+      }
+      if (state.firstMinuteSeconds !== undefined) {
+        figures.firstMinuteSeconds = state.firstMinuteSeconds;
+      }
+      return figures.cores === undefined && figures.firstMinuteSeconds === undefined
+        ? undefined
+        : figures;
+    },
     start() {
+      sync(true);
       options.registry.onCommit(sync);
     },
   };
