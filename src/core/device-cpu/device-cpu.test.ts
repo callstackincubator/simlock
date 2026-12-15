@@ -225,6 +225,20 @@ describe("createDeviceCpu", () => {
         ],
       },
       {
+        event: { windowMs: 75_000 },
+        measured: [{ cpuSeconds: 60.3, device: "phone-0" }],
+        name: "a minute closed by the beat after a failed read reports its real window and CPU-seconds to 0.1",
+        steps: [
+          { table: [root("phone-0", 10)] },
+          { ready: "phone-0" },
+          { after: 59 },
+          { fail: true },
+          { after: 1 },
+          { table: [root("phone-0", 70.34)] },
+          { after: 20 },
+        ],
+      },
+      {
         measured: [{ cpuSeconds: 95, device: "phone-0" }],
         name: "a device leased right after it got ready gets the same figure",
         steps: [
@@ -425,9 +439,9 @@ describe("createDeviceCpu", () => {
     table.set([root("phone-0", 20)]);
     await advance(8);
     await ready((await register("phone-2")).id);
-    table.set([root("phone-0", 29.5)]);
+    table.set([root("phone-0", 29.57)]);
     await advance(15);
-    expect(cpu.current(device.id)).toEqual({ cores: 1.15 });
+    expect(cpu.current(device.id)).toEqual({ cores: 1.16 });
 
     table.set([root("phone-0", 44.5)]);
     await advance(30);
