@@ -479,6 +479,7 @@ export class WorkerLink {
    * it. Never rejects: it ends when the worker was told, refused or failed the call, or the
    * connection closed.
    */
+  // fallow-ignore-next-line unused-class-member -- reached through the `WorkerDispatchTarget` interface (the service's view listener and the drain handlers); the audit cannot follow a member access through that.
   tellDrained(): Promise<void> {
     this.#telling ??= this.#tellUntilCurrent().finally(() => {
       this.#telling = undefined;

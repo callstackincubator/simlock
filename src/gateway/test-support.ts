@@ -430,6 +430,7 @@ export class ScriptedWorkerClient {
     return { fail, release };
   }
 
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async drainWorker(input: { readonly workerId: string }): Promise<{
     readonly workerId: string;
     readonly drained: true;
@@ -438,6 +439,7 @@ export class ScriptedWorkerClient {
     return { drained: true, workerId: input.workerId };
   }
 
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async undrainWorker(input: { readonly workerId: string }): Promise<{
     readonly workerId: string;
     readonly drained: false;
