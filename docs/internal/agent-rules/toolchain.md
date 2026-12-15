@@ -390,12 +390,20 @@ the `dispatch` skill starts every thread on the model it runs on.
 - **Tool names.** The skills name Claude Code's tools. On Codex,
   `AskUserQuestion` is a question in the chat with the recommendation
   first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
-  `spawn_agent`.
+  `spawn_agent` with the agent's name in `agent_type` and
+  `fork_turns: "none"`, and `wait_agent` waits for the agent.
+- **Stage agents.** `.codex/agents/<name>.toml` is the Codex form of
+  `.claude/agents/<name>.md`. `node .agents/scripts/codex-agents.mjs`
+  writes them, and its header says what a Codex agent does not get; run
+  it after a change to an agent file. A Codex agent runs on the model of
+  the session that starts it.
 - **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
   whose header says which script runs on which event: the refusal of an
   edit in a shared main checkout, the rules and skills of a path with its
-  first edit, the module manuals, the tool guard. The commit and push
-  hooks are git's and run under any tool.
+  first edit, the module manuals, the tool guard, the refusal of a stage
+  agent started with its parent's conversation, and the report guard
+  when a stage agent stops. The commit and push hooks are git's and run
+  under any tool.
 - **Once per machine.** Codex runs a project's hooks only after it was
   shown them: in the main checkout start `codex`, accept the trust
   prompt, type `/hooks` and trust the handlers that name
@@ -403,13 +411,16 @@ the `dispatch` skill starts every thread on the model it runs on.
   worktree Codex reads the main checkout's `.codex/hooks.json`, never the
   worktree's (measured on 0.177.1), so a change to the hooks takes effect
   once `main` has it.
-- **Not on Codex yet.** The stage agents under `.claude/agents/`: a step
-  that starts `reviewer`, `implementer` or another of them stops there
-  and says so, which leaves `deliver`, `review` and the ending of
-  `make-change` to Claude Code. The budget guard, the usage counts and
-  the review ledger read Claude Code's transcripts only. The `gh` shim
-  and `ensure-pnpm.sh` are not started, because `session-env.sh` reaches
-  the shell through Claude Code's environment file.
+- **Not on Codex.** Codex shows a hook an agent's prompt encrypted, so
+  the tool guard checks no stage agent's prompt there (the ledger tag,
+  the `mode:` line) and adds no brief, protocol or rule text to one: the
+  agent opens the file its definition names. The budget guard, the usage
+  counts and the review ledger read Claude Code's transcripts only. The
+  `gh` shim and `ensure-pnpm.sh` are not started, because
+  `session-env.sh` reaches the shell through Claude Code's environment
+  file.
+- **Not tried.** A whole delivery on Codex. Each piece above was measured
+  alone, on Codex 0.177.1.
 
 ## Project checks
 

@@ -13,7 +13,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|apply_patch",
+        "matcher": "Bash|apply_patch|collaborationspawn_agent",
         "hooks": [
           {
             "type": "command",
@@ -33,6 +33,17 @@
             "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/codex-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; exit 0",
             "timeout": 120,
             "additionalContextLimit": 5000
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/codex-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; exit 0",
+            "timeout": 120
           }
         ]
       }

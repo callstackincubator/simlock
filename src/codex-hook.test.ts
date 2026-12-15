@@ -99,6 +99,64 @@ describe("codex-hook.mjs", () => {
     }
   });
 
+  it("refuses a Codex call that starts a stage agent with its parent's conversation, and lets one that forks nothing, or starts any other agent, through", () => {
+    const spawn = (toolInput: Record<string, unknown>) =>
+      hook({
+        cwd: worktree,
+        hook_event_name: "PreToolUse",
+        tool_name: "collaborationspawn_agent",
+        tool_input: { task_name: "t", message: "gAAAA", ...toolInput },
+      });
+
+    expect(spawn({ agent_type: "reviewer", fork_turns: "none" }).status).toBe(0);
+    for (const forked of [{ fork_turns: "all" }, {}]) {
+      const refused = spawn({ agent_type: "reviewer", ...forked });
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toContain('start the `reviewer` agent with `fork_turns: "none"`');
+    }
+    expect(spawn({ agent_type: "explorer" }).status).toBe(0);
+    expect(spawn({ agent_type: "../../package" }).status).toBe(0);
+    expect(spawn({}).status).toBe(0);
+  });
+
+  it("repairs nothing in a Codex sub-agent's call: its test run gets no note, and its tsc is refused as a check", () => {
+    const bash = (command: string) =>
+      hook({
+        cwd: worktree,
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command },
+        agent_id: "c1",
+        agent_type: "implementer",
+      });
+
+    expect(bash("pnpm test:changed")).toMatchObject({ status: 0, context: "" });
+    const refused = bash("pnpm exec tsc --noEmit");
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain("pnpm typecheck");
+  });
+
+  it("hands Codex the report guard's refusal of a stage agent's stop, lets a report through, and drops the refusals after eight for one agent", () => {
+    const agent = `c-${process.pid}-${Date.now()}`;
+    const stop = (message: string) =>
+      hook({
+        cwd: worktree,
+        hook_event_name: "SubagentStop",
+        agent_id: agent,
+        agent_type: "hardware-verifier",
+        stop_hook_active: false,
+        last_assistant_message: message,
+      });
+
+    expect(stop("PR: #5  Hardware: pass")).toMatchObject({ status: 0, context: "" });
+    for (let refusal = 1; refusal <= 8; refusal += 1) {
+      const answer = JSON.parse(stop("still waiting for the lane").context);
+      expect(answer.decision, `refusal ${refusal}`).toBe("block");
+      expect(answer.reason).toContain("report block");
+    }
+    expect(stop("still waiting for the lane")).toMatchObject({ status: 0, context: "" });
+  });
+
   it("says and stops nothing for an event or a tool it has no script for", () => {
     for (const input of [
       { hook_event_name: "Stop" },

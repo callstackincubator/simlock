@@ -78,6 +78,11 @@
 //              A prompt that already carries the text is left alone.
 //
 // A refusal exits 2 with the reason on stderr, which the agent reads.
+//
+// On Codex (codex-hook.mjs runs this with `SIMLOCK_HARNESS=codex`) a hook cannot change a call,
+// so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
+// test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
+// shows a hook no agent's prompt (the header of codex-hook.mjs).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -1124,7 +1129,7 @@ function stageCall(raw) {
   }
   const fixed = { ...args };
   const notes = [];
-  const typecheck = asTypecheck(raw);
+  const typecheck = codex ? null : asTypecheck(raw);
   if (typecheck !== null) {
     fixed.command = typecheck;
     notes.push(TYPECHECK_NOTE);
@@ -1132,7 +1137,7 @@ function stageCall(raw) {
   const command = fixed.command ?? "";
   const shell = code(command);
   if (!/slow-e2e\.sh|\.exit\b/.test(command)) {
-    if (TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
+    if (!codex && TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
       fixed.timeout = 600000;
       notes.push(TIMEOUT_NOTE);
     }
@@ -1312,6 +1317,7 @@ const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const tool = input.tool_name;
 const args = input.tool_input ?? {};
 const subAgent = typeof input.agent_id === "string";
+const codex = process.env.SIMLOCK_HARNESS === "codex";
 const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 
 if (tool === "Agent" || tool === "Task") agentRules();
