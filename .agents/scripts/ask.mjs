@@ -306,6 +306,8 @@ function gh(args, input) {
 }
 
 function github(repo) {
+  // why: the search's day and the exact cut-off of the counts come from one reading of the clock.
+  const now = new Date().toISOString();
   const comments = (number) =>
     JSON.parse(gh(["api", "--paginate", "--slurp", `repos/${repo}/issues/${number}/comments`]))
       .flat()
@@ -320,7 +322,7 @@ function github(repo) {
   });
   const kind = (it) => (it.pr ? "pr" : "issue");
   return {
-    now: new Date().toISOString(),
+    now,
     labelled: () =>
       JSON.parse(
         gh([
@@ -342,7 +344,7 @@ function github(repo) {
         .map(item),
     one: (number) => item(JSON.parse(gh(["api", `repos/${repo}/issues/${number}`]))),
     recent: (days) => {
-      const day = new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10);
+      const day = new Date(new Date(now) - days * DAY_MS).toISOString().slice(0, 10);
       const q = `repo:${repo} "## Ask" in:comments updated:>=${day}`;
       return JSON.parse(
         gh([
