@@ -100,20 +100,16 @@ export class FleetRefusals {
     const claimed = options.claimed?.(view.id) === true;
     return (
       this.#cannotServeReason(waiter, view.id) ??
-      this.#tooOldReason(waiter, view.id) ??
       this.#refusedReason(waiter, view, entry?.zero) ??
       passedOver(claimed, entry?.zero)
     );
   }
 
   #cannotServeReason(waiter: FleetWaiter, workerId: string): WorkerReason | undefined {
+    if (this.tooOld(waiter)?.has(workerId) === true) return { reason: "worker-too-old" };
     const code = this.#cannotServe.get(waiter)?.get(workerId)?.code;
     const reason = code === undefined ? undefined : CANNOT_SERVE_REASONS[code];
     return reason === undefined ? undefined : { reason };
-  }
-
-  #tooOldReason(waiter: FleetWaiter, workerId: string): WorkerReason | undefined {
-    return this.tooOld(waiter)?.has(workerId) === true ? { reason: "worker-too-old" } : undefined;
   }
 
   #refusedReason(
