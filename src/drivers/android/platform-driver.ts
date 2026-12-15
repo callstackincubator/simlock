@@ -54,15 +54,16 @@ function routedChannels(
   };
 }
 
-type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "needsSeedMake">;
+type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly" | "needsSeedMake">;
 
 /** why: the seed verbs of the emulator backend, bound to it, each only when it has one. */
 function seedVerbsOf(emulator: AndroidBackend | undefined): SeedVerbs {
   if (emulator === undefined) return {};
-  const { ensureSeed, needsSeedMake, settleSeed } = emulator;
+  const { ensureSeed, needsSeedMake, settleSeed, settlesSeedsEarly } = emulator;
   return {
     ...(ensureSeed === undefined ? {} : { ensureSeed: ensureSeed.bind(emulator) }),
     ...(settleSeed === undefined ? {} : { settleSeed: settleSeed.bind(emulator) }),
+    ...(settlesSeedsEarly === undefined ? {} : { settlesSeedsEarly }),
     ...(needsSeedMake === undefined
       ? {}
       : {
@@ -98,6 +99,7 @@ class AndroidPlatformDriver implements Driver {
   readonly deviceTcp: Driver["deviceTcp"];
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
+  readonly settlesSeedsEarly?: NonNullable<Driver["settlesSeedsEarly"]>;
   readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
