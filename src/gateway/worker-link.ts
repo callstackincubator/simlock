@@ -493,7 +493,6 @@ export class WorkerLink {
       if (
         client === undefined ||
         this.#superseded() ||
-        this.#incompatible ||
         this.#drainRefused ||
         view?.connection !== "connected" ||
         view.drained === this.#toldDrained

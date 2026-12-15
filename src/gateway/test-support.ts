@@ -411,6 +411,49 @@ export class ScriptedWorkerClient {
     return this.updateAnswer;
   }
 
+  /** why: how each `worker.drain` and `worker.undrain` call is answered, one outcome per call in the order sent; a call with none is answered at once. */
+  readonly drainOutcomes: (
+    | { readonly kind: "hang" }
+    | { readonly kind: "error"; readonly error: unknown }
+    | { readonly kind: "hold"; readonly answered: Promise<void> }
+  )[] = [];
+
+  /** why: the next drain call is answered only once the test ends it, as a worker whose answer is still on the wire; `fail` ends it as a connection that closed under the call. */
+  holdNextDrainCall(): { readonly release: () => void; readonly fail: (error: unknown) => void } {
+    let release!: () => void;
+    let fail!: (error: unknown) => void;
+    const answered = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    this.drainOutcomes.push({ kind: "hold", answered });
+    return { fail, release };
+  }
+
+  async drainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: true;
+  }> {
+    await this.#answerDrainCall("worker.drain");
+    return { drained: true, workerId: input.workerId };
+  }
+
+  async undrainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: false;
+  }> {
+    await this.#answerDrainCall("worker.undrain");
+    return { drained: false, workerId: input.workerId };
+  }
+
+  async #answerDrainCall(name: "worker.drain" | "worker.undrain"): Promise<void> {
+    this.calls.push(name);
+    const outcome = this.drainOutcomes.shift();
+    if (outcome?.kind === "hang") return new Promise<never>(() => {});
+    if (outcome?.kind === "error") throw outcome.error;
+    await outcome?.answered;
+  }
+
   async getStatus(): Promise<StatusGetOutput> {
     this.calls.push("status.get");
     if (this.hangingCalls.has("status.get")) return new Promise<never>(() => {});
