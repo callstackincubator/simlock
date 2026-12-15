@@ -660,6 +660,61 @@ describe.skipIf(ANDROID_SDK === undefined)(
         }
       },
     );
+    it(
+      "android.emulator.dnsServer: a Pixel 9 lease's emulator is started with -dns-server and the configured servers, and the guest resolves no name when they answer nothing",
+      { timeout: 600_000 },
+      async () => {
+        // why: TEST-NET-1 addresses nothing answers, so the case needs no VPN or network and a name the host's DNS resolves fails in the guest only if the guest asks these servers.
+        const servers = "192.0.2.1,192.0.2.2";
+        const env = await withDaemon({
+          driver: "real",
+          configOverrides: {
+            android: { emulator: { headless: true, dnsServer: servers } },
+            idle: { shutdownAfterMs: 300 },
+            warmPool: { learn: false },
+          },
+        });
+        try {
+          const granted = await env.cli(
+            [
+              "lease",
+              "--platform",
+              "android",
+              "--device",
+              "Pixel 9",
+              "--agent-id",
+              "dns",
+              "--detach",
+            ],
+            { timeout: DEVICE_READY_MS },
+          );
+          expect(granted.code, `lease failed: ${granted.stderr}`).toBe(0);
+          const address = (granted.json as { device: { address?: string } }).device.address ?? "";
+          const port = /^emulator-(\d+)$/.exec(address)?.[1];
+          expect(port, `the serial ${address} names a console port`).toBeDefined();
+
+          const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
+          const launched = stdout
+            .split("\n")
+            .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
+          expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+          expect(
+            launched.some((line) => line.includes(`-dns-server ${servers}`)),
+            `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
+          ).toBe(true);
+
+          const lookup = await env.cli(
+            ["adb", "-s", address, "shell", "ping", "-c", "1", "-W", "3", "example.com"],
+            { timeout: 60_000 },
+          );
+          expect(`${lookup.stdout}${lookup.stderr}`).toMatch(/unknown host/i);
+        } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })
+            .catch(() => undefined);
+        }
+      },
+    );
     // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts soon after the first lease is granted (ADR 0119), so the case waits for it.
     it(
       "a lease of a kind whose seed was settled has a default network in dumpsys connectivity when simlock lease returns",
