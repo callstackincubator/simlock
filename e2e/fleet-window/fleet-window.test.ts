@@ -53,7 +53,7 @@ interface WorkerView {
 
 describe("fleet window", () => {
   if (!plan.open) {
-    it("prints why the window is closed and passes", () => {
+    it("passes while the record is closed, with a reason on record", () => {
       console.log(`fleet window closed: ${plan.reason}`);
       expect(plan.reason).not.toBe("");
     });

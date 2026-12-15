@@ -159,7 +159,7 @@ describe("protocol-bump-check.mjs", () => {
     // why: each repo() spawns ~10 git processes, 4 repos here; a Windows runner needs over 20 s for that.
   }, 90_000);
 
-  // why: each repo() spawns ~10 git processes, 6 repos here; a Windows runner needs over 20 s for that.
+  // why: each repo() spawns ~10 git processes, 7 repos here; a Windows runner needs over 20 s for that.
   it("accepts a pull request that closes the fleet window only with the Fleet-window trailer, and the trailer only while the record is closed", () => {
     const trailer = "x\n\nFleet-window: broken (renames lease.stage)";
     const cases = [
@@ -169,6 +169,14 @@ describe("protocol-bump-check.mjs", () => {
         after: CLOSED("renames lease.stage"),
         message: trailer,
         status: 0,
+      },
+      {
+        name: "closed with a trailer that gives no reason",
+        before: OPEN("0.11.0"),
+        after: CLOSED("renames lease.stage"),
+        message: "x\n\nFleet-window: broken",
+        status: 1,
+        says: 'fleet window closed without a "Fleet-window: broken (<reason>)" trailer',
       },
       {
         name: "closed with no trailer",

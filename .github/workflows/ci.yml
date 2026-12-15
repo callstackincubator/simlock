@@ -193,7 +193,7 @@ jobs:
           node --input-type=module -e '
             import { readFileSync, appendFileSync } from "node:fs";
             const text = readFileSync("src/contract/protocol/last-release.ts", "utf8");
-            const closed = /LAST_RELEASE[^=]*=\s*\{\s*closed:\s*"([^"]*)"/.exec(text);
+            const closed = /LAST_RELEASE[^=]*=\s*\{\s*closed:\s*"([^"]+)"/.exec(text);
             const oldest = /LAST_RELEASE[^=]*=\s*\{[^}]*oldest:\s*"([^"]+)"/.exec(text);
             if (closed === null && oldest === null) throw new Error("last-release.ts records neither closed nor oldest");
             const out = closed !== null ? `closed=${closed[1]}\n` : `oldest=${oldest[1]}\n`;
