@@ -57,11 +57,17 @@ describe("scripts/release.mjs plan", () => {
     expect(planned("fix: a\n\nBREAKING CHANGE: the wire moved\n")).toContain("bump=feature\n");
   });
 
-  it("fails with nothing to release when no message arrives, and prints no version", () => {
-    const result = run(scratch({}), ["plan", "--bump", "feature"], "\n");
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("nothing to release");
+  it("fails with nothing to release when no message arrives or only record commits do, and prints no version", () => {
+    for (const messages of ["\n", "chore(release): record 0.12.0 for the fleet window\n\n"]) {
+      const result = run(scratch({}), ["plan", "--bump", "feature"], messages);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("nothing to release");
+    }
+    const beside = "chore(release): record 0.12.0 for the fleet window\n\nfix: a (#1)\n";
+    expect(run(scratch({}), ["plan", "--bump", "patch"], beside).stdout).toContain(
+      "version=0.3.1\n",
+    );
   });
 
   it("fails without a bump, and on a version that is not three numbers", () => {
