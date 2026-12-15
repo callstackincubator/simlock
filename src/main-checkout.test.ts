@@ -31,12 +31,16 @@ function clone(): string {
 }
 
 // why: a maintainer who exported the off switch would otherwise turn the refusal off here too.
-function check(cwd: string, env: NodeJS.ProcessEnv = {}): { status: number | null; said: string } {
+function without(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const { SIMLOCK_MAIN_CHECKOUT: _ambient, ...clean } = process.env;
+  return { ...clean, ...extra };
+}
+
+function check(cwd: string, env: NodeJS.ProcessEnv = {}): { status: number | null; said: string } {
   const out = spawnSync("node", [SCRIPT], {
     cwd,
     encoding: "utf8",
-    env: { ...clean, ...env },
+    env: without(env),
   });
   return { status: out.status, said: out.stderr };
 }
@@ -68,6 +72,7 @@ describe("main-checkout.mjs", () => {
     const out = spawnSync("node", ["--input-type=module", "-e", source], {
       cwd: repo,
       encoding: "utf8",
+      env: without(),
     });
 
     expect({ status: out.status, printed: out.stdout.trim() }).toEqual({ status: 0, printed: "1" });
