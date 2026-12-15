@@ -85,42 +85,54 @@ function writeExempt(file, grants) {
   fs.renameSync(tmp, file);
 }
 
-function exemptCommand(flag, id) {
-  const file = exemptFile(process.cwd());
-  if (file === null) {
-    process.stderr.write("budget-guard: run this inside a checkout of the repository.\n");
-    return 1;
-  }
+function listGrants(file) {
   const grants = readExempt(file);
-  if (flag === "--exemptions") {
-    const ids = Object.keys(grants);
-    if (ids.length === 0) process.stdout.write("no exempt sessions\n");
-    for (const key of ids)
-      process.stdout.write(`${key}  granted ${grants[key]?.grantedAt ?? "at an unknown time"}\n`);
-    return 0;
-  }
-  if ((flag !== "--exempt" && flag !== "--unexempt") || !SESSION_ID.test(id ?? "")) {
-    process.stderr.write(
-      "usage: budget-guard.mjs --exempt <session-id> | --unexempt <session-id> | --exemptions\n",
-    );
-    return 1;
-  }
-  if (flag === "--unexempt") {
-    delete grants[id];
-    writeExempt(file, grants);
-    process.stdout.write(`${id} is no longer exempt\n`);
-    return 0;
-  }
+  const ids = Object.keys(grants);
+  if (ids.length === 0) process.stdout.write("no exempt sessions\n");
+  for (const key of ids)
+    process.stdout.write(`${key}  granted ${grants[key]?.grantedAt ?? "at an unknown time"}\n`);
+  return 0;
+}
+
+function removeGrant(file, id) {
+  const grants = readExempt(file);
+  delete grants[id];
+  writeExempt(file, grants);
+  process.stdout.write(`${id} is no longer exempt\n`);
+  return 0;
+}
+
+function grant(file, id) {
   if (!process.stdin.isTTY) {
     process.stderr.write(
       "budget-guard: --exempt lifts a session's cost limit, so the maintainer types it in their own terminal; it refuses to run without one.\n",
     );
     return 2;
   }
+  const grants = readExempt(file);
   grants[id] = { grantedAt: new Date().toISOString() };
   writeExempt(file, grants);
   process.stdout.write(`${id} is exempt from the session time and token limits\n`);
   return 0;
+}
+
+const COMMANDS = { "--exempt": grant, "--unexempt": removeGrant };
+
+function exemptCommand(flag, id) {
+  const file = exemptFile(process.cwd());
+  if (file === null) {
+    process.stderr.write("budget-guard: run this inside a checkout of the repository.\n");
+    return 1;
+  }
+  if (flag === "--exemptions") return listGrants(file);
+  const command = Object.hasOwn(COMMANDS, flag) ? COMMANDS[flag] : null;
+  if (command === null || !SESSION_ID.test(id ?? "")) {
+    process.stderr.write(
+      "usage: budget-guard.mjs --exempt <session-id> | --unexempt <session-id> | --exemptions\n",
+    );
+    return 1;
+  }
+  return command(file, id);
 }
 
 if (process.argv.length > 2) process.exit(exemptCommand(process.argv[2], process.argv[3]));
