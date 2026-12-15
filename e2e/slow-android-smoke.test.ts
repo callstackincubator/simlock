@@ -388,14 +388,13 @@ describe.skipIf(ANDROID_SDK === undefined)(
       },
     );
     it(
-      "two plain leases of Pixel 9 at once are copies of one seed, a file written on one is absent from the next lease, and a released copy's folder is gone",
+      "two plain leases of Pixel 9 at once, with no android.emulator setting, run with no window and are copies of one seed, a file written on one is absent from the next lease, and a released copy's folder is gone",
       { timeout: 900_000 },
       async () => {
         const env = await withDaemon({
           driver: "real",
-          // why: B14: `gpu` stays unset and `headless` is true; a window makes `auto` draw on the host too, so only the trial's answer is proved.
+          // why: B4: no `android.emulator` override, so the leases run under the defaults: no window, and `gpu` unset, where a window would make `auto` draw on the host too and only the trial's answer is proved (B14).
           configOverrides: {
-            android: { emulator: { headless: true } },
             idle: { shutdownAfterMs: 300 },
             warmPool: { learn: false },
           },
@@ -443,6 +442,19 @@ describe.skipIf(ANDROID_SDK === undefined)(
             expect(
               await bootedFromSnapshot(root, grant.device.driverDeviceId),
               "a copy boots from the seed's snapshot",
+            ).toBe(true);
+          }
+          // why: B4: a copy leased under the defaults runs with no window, which its emulator process's command line shows.
+          const { stdout: processes } = await execFileAsync("ps", ["-axww", "-o", "command="]);
+          for (const grant of [first, second]) {
+            const port = /^emulator-(\d+)$/.exec(grant.device.address ?? "")?.[1];
+            const launched = processes
+              .split("\n")
+              .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
+            expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+            expect(
+              launched.some((line) => line.includes("-no-window")),
+              `the emulator's command line carries -no-window: ${launched.join("\n")}`,
             ).toBe(true);
           }
           // why: B14: with `android.emulator.gpu` unset and `headless` true the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
