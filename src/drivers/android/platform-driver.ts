@@ -25,6 +25,7 @@ import type {
 } from "./backend.js";
 import { ProcessSpawnError } from "../../ports/process/index.js";
 import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
 import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
@@ -457,6 +458,12 @@ class AndroidPlatformDriver implements Driver {
 
   #deviceOf(estimate: DriverEstimate): DriverDevice | undefined {
     return estimate.operation === "boot" ? estimate.device : undefined;
+  }
+
+  /** why: a read that must not throw: a device of a backend not running, or of one without `cpuRoot`, has no root. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    const id = device.backend ?? AVD_BACKEND;
+    return (this.#runningBackend(id) ?? this.#drainedBackend(id))?.cpuRoot?.(device, processes);
   }
 
   leaseEnvironment(device: AnyDevice) {

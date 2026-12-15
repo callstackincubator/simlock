@@ -32,6 +32,7 @@ export type AndroidBackend = Pick<
   | "screenCapture"
   | "input"
   | "deviceTcp"
+  | "cpuRoot"
 > & {
   /** why: the 30 s check of a running backend: throws `BackendRejectedError` when its engine no longer answers; a backend with nothing to check leaves it out. */
   readonly check?: () => Promise<void>;
