@@ -361,6 +361,19 @@ the tool's docs alone.
 | systemd (Linux service units) | tag `v255` (Ubuntu 24.04 LTS); CI's fast lane runs on Linux (`ubuntu-24.04`), the slow lane does not | `gh api 'repos/systemd/systemd/contents/<path>?ref=v255' -H 'Accept: application/vnd.github.raw'` |
 | launchd, launchctl, plutil (macOS) | the installed ones | run them: a throwaway LaunchAgent under a `com.callstack.simlock.probe*` label, booted out afterwards |
 
+## A machine that runs agents
+
+Every thread starts in a worktree of its own, cut from `origin/main`. The
+clone's main checkout is only what they copy from: nobody edits a tracked
+file or commits there (`.agents/scripts/main-checkout.mjs`, run by the
+pre-commit hook and the edit hook; its header says what it lets through).
+Its T3 Code project has three settings, set once per machine:
+
+- Auto pull on, so the main checkout follows `origin/main`.
+- New threads start in a worktree.
+- A script that runs when a worktree is created, in that worktree:
+  `.agents/scripts/worktree.sh --prepare "${T3CODE_WORKTREE_PATH:-$PWD}"`.
+
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,

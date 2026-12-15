@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -47,6 +47,43 @@ function edit(
     env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir },
   }).stdout;
   return out === "" ? "" : JSON.parse(out).hookSpecificOutput.additionalContext;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
+}
+
+// why: a worktree can only be cut from a clone that has a commit.
+function clone(): string {
+  const root = checkout();
+  git(root, "init", "-q", "-b", "main");
+  git(root, "add", ".");
+  git(root, "commit", "-qm", "base");
+  return root;
+}
+
+function attempt(
+  cwd: string,
+  file: string,
+  env: NodeJS.ProcessEnv = {},
+  who: { agent_id?: string; agent_type?: string } = {},
+): { status: number | null; stderr: string } {
+  const dir = state();
+  const out = spawnSync("node", [SCRIPT], {
+    input: JSON.stringify({
+      session_id: "s1",
+      ...who,
+      cwd,
+      tool_name: "Edit",
+      tool_input: { file_path: file },
+    }),
+    encoding: "utf8",
+    env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, ...env },
+  });
+  return { status: out.status, stderr: out.stderr };
 }
 
 function skillsNamed(said: string): string[] {
@@ -205,6 +242,24 @@ describe("edit-hook.mjs", () => {
       expect(edit(dir, repo, "README.md", who)).toBe("");
     },
   );
+
+  it("refuses an edit of a tracked file in the main checkout once a worktree shares the clone, for every agent, and nowhere else", () => {
+    const repo = clone();
+    const tracked = join(repo, RULES);
+    expect(attempt(repo, tracked).status).toBe(0);
+
+    const tree = join(mkdtempSync(join(tmpdir(), "edit-hook-tree-")), "task-1");
+    git(repo, "worktree", "add", "-q", "-b", "task/1", tree);
+
+    const refused = attempt(repo, tracked);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(".agents/scripts/worktree.sh");
+    expect(attempt(tree, RULES, {}, { agent_id: "a1", agent_type: "reviewer" }).status).toBe(0);
+    expect(attempt(repo, RULES, {}, { agent_id: "a1", agent_type: "reviewer" }).status).toBe(2);
+    expect(attempt(tree, join(tree, RULES)).status).toBe(0);
+    expect(attempt(repo, join(repo, "notes", "new.md")).status).toBe(0);
+    expect(attempt(repo, tracked, { SIMLOCK_MAIN_CHECKOUT: "edit" }).status).toBe(0);
+  });
 
   it("names only skills this repository has", () => {
     const dir = state();
