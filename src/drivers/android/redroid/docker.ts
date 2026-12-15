@@ -70,13 +70,17 @@ export class Docker {
     };
   }
 
-  async run(args: readonly [DockerVerb, ...string[]]): Promise<ProcessResult> {
+  async run(
+    args: readonly [DockerVerb, ...string[]],
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<ProcessResult> {
     const aimed = this.aimed(args);
     let result;
     try {
       result = await this.#options.processRunner.run("docker", aimed.args, {
         env: aimed.env,
         timeoutMs: DOCKER_TIMEOUT_MS[args[0]],
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
     } catch (error: unknown) {
       // why: `docker` gone from the PATH is the same on any verb, so no caller parses a spawn failure.
@@ -123,8 +127,12 @@ export class Docker {
   /** why: I7, I12: the id (the receipt of ADR 0010 §5) and the size of an image on the engine, `undefined` when it holds none. */
   async imageInfo(
     image: string,
+    options: { readonly signal?: AbortSignal } = {},
   ): Promise<{ readonly id: string; readonly sizeBytes: number } | undefined> {
-    const result = await this.run(["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"]);
+    const result = await this.run(
+      ["image", "inspect", image, "--format", "{{.Id}} {{.Size}}"],
+      options,
+    );
     if (result.code === 1 && NO_SUCH_IMAGE.test(result.stderr)) return undefined;
     // why: safety rule 8: an inspect that failed or timed out says nothing of the image, so it is no proof the engine holds none.
     if (result.endedBy === "timeout") {

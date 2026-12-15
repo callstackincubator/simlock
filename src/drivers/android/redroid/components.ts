@@ -82,10 +82,10 @@ export function createRedroidComponents(options: {
 }): BackendComponents {
   const { docker } = options;
 
-  async function listComponents(): Promise<readonly DriverComponent[]> {
+  async function listComponents(signal?: AbortSignal): Promise<readonly DriverComponent[]> {
     const listed: DriverComponent[] = [];
     for (const level of Object.keys(REDROID_IMAGE_TAGS)) {
-      const image = await docker.imageInfo(imageOf(level));
+      const image = await docker.imageInfo(imageOf(level), signal === undefined ? {} : { signal });
       if (image !== undefined) {
         listed.push({
           ...componentOf(level, image),
@@ -136,15 +136,17 @@ export function createRedroidComponents(options: {
       }
       return { ...componentOf(level, after), outcome: "installed" };
     },
-    listComponents,
-    removeComponent: async (receipt) =>
+    listComponents: async () => listComponents(),
+    removeComponent: async (receipt, { signal }) =>
       removeListedComponent({
-        list: listComponents,
+        list: async () => listComponents(signal),
         platform: "android",
         receipt,
         remove: async ({ version }) => {
           const name = imageOf(levelOf(version));
-          const removed = await docker.run(["image", "rm", name]);
+          // why: a daemon that is stopping starts no delete, and one already running is ended with it.
+          signal.throwIfAborted();
+          const removed = await docker.run(["image", "rm", name], { signal });
           if (removed.endedBy === "timeout") {
             throw new DriverTimeoutError(`docker image rm ${name} timed out`);
           }
