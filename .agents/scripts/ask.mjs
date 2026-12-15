@@ -222,13 +222,16 @@ function waiting(inbox) {
   return numbers;
 }
 
+// why: the note under the option is the maintainer's own words and may hold an arrow too; what
+// the answer started is on the option's line alone.
+const started = (answer) => /^\*\*[A-D]\*\* — .*→\s*(\S+)/m.exec(answer.body ?? "")?.[1] ?? null;
+
 function needsAsk(comments, now) {
   const { ask, answer, open } = standing(comments);
   if (open) return false;
   if (ask === null || answer === null) return true;
   const age = new Date(now) - new Date(answer.createdAt);
-  const snoozed = /→\s*wait\b/.test(answer.body);
-  return age >= (snoozed ? SNOOZE_DAYS * DAY_MS : DAY_MS);
+  return age >= (started(answer) === "wait" ? SNOOZE_DAYS * DAY_MS : DAY_MS);
 }
 
 function answerBody(option, note) {

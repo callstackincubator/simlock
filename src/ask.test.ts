@@ -151,7 +151,7 @@ describe("ask.mjs", () => {
     );
   });
 
-  it("names the items that wait on the maintainer and have no open Ask, and leaves out a snoozed one and one just answered", () => {
+  it("names the items that wait on the maintainer and have no open Ask, and leaves out one just answered and one snoozed by its option, never by its note", () => {
     const answer = (then: string, at: string) =>
       comment(50, `## Answer\n\n**A** — x → ${then}`, at);
     const asked = comment(40, GOOD, "2026-12-01T10:00:00Z");
@@ -165,6 +165,7 @@ describe("ask.mjs", () => {
       "## prs",
       "  #5 1d PR | review it | answered an hour ago",
       "  #6 1d PR | review it | answered two days ago and waiting again",
+      "  #10 2d PR | review it | taken up two days ago, with a note that mentions waiting",
       "## session",
       "  #7 2d request:new | sort it | a request",
       "  #8 2d feature:spec | finish the spec | a spec",
@@ -181,10 +182,14 @@ describe("ask.mjs", () => {
       item(7, []),
       item(8, []),
       item(9, []),
+      item(10, [
+        asked,
+        comment(51, "## Answer\n\n**A** — x → continue\n\n> not → wait", "2026-12-13T10:00:00Z"),
+      ]),
     ]);
 
     expect(run(["missing", "--world", "world.json", "--max", "9"], files, inbox).said).toBe(
-      "0: write: #1 #4 #6 #7",
+      "0: write: #1 #4 #6 #10 #7",
     );
     expect(run(["missing", "--world", "world.json", "--max", "2"], files, inbox).said).toBe(
       "0: write: #1 #4",
