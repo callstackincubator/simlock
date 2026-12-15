@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Lets one machine dispatch in an hour when several run the hourly task. No machine is always
-// on, so each runs it; the last one to act leaves a stamp, and the others stand down while it
-// is fresh.
+// Lets one machine dispatch in an hour when several run the hourly task. One machine is meant
+// to hold it (the `dispatch` skill, "The task on a machine"); when a second one does too, the
+// last one to act leaves a stamp, and the others stand down while it is fresh.
 //
 //   node .agents/scripts/dispatch-turn.mjs [--machine <name>] [--dry-run]
 //                                          [--now <iso>] [--stamp <text>]
