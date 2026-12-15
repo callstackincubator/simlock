@@ -56,16 +56,25 @@ describe("AndroidDriver", () => {
       gpu: "auto",
       headless: false,
     };
-    it("launches with the same arguments as before these options existed under the default config", async () => {
-      for (const emulator of [undefined, defaults]) {
-        const harness = await provisionedHarness(emulator === undefined ? {} : { emulator });
+    it("starts the seed's two boots and the copy's with -no-window when android.emulator is unset or headless, and with no window flag when headless is false", async () => {
+      const cases = [
+        { emulator: undefined, window: ["-no-window"] },
+        { emulator: { ...defaults, headless: true }, window: ["-no-window"] },
+        { emulator: defaults, window: [] },
+      ];
+      for (const { emulator, window } of cases) {
+        const harness = await provisionedHarness({
+          ...(emulator === undefined ? {} : { emulator }),
+          emulatorFlags: window,
+        });
 
         await harness.driver.makeReady(harness.device);
 
+        const launch = [...seedLaunch, ...window];
         expect(emulatorLaunchArgs(harness.runner)).toEqual([
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-snapshot", "simlock_boot"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-snapshot", "simlock_boot"],
         ]);
       }
     });
