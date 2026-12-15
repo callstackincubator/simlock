@@ -13,6 +13,7 @@
  * claim this module could no longer prove).
  */
 import { isSimlockError } from "../contract/errors/index.js";
+import type { ProtocolRange } from "../contract/protocol/index.js";
 import type { LinkConnection } from "../link/index.js";
 import type { IpcConnection, IpcConnector } from "../ports/link/index.js";
 import { SimlockWire } from "./wire.js";
@@ -134,6 +135,8 @@ export interface ConnectOptions {
   readonly connector?: IpcConnector;
   readonly endpoint?: string;
   readonly principal?: string;
+  /** why: the gateway offers a worker the range it serves (ADR 0126 §1); every other caller sends the build's own. */
+  readonly protocolRange?: ProtocolRange;
   /** why: ADR §5's first credential source in the resolution order: "the `credential` connect
    * option (programmatic client)". Only meaningful via `connectSimlockAdmin` -- the base
    * `connectSimlock` does not accept one, by design (ADR §10: "the split is by import path"). */

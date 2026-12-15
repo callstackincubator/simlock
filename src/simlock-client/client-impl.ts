@@ -132,6 +132,7 @@ class SimlockClientImpl {
   readonly #deviceRecoveredListeners = new Set<(push: DeviceRecoveredPush) => void>();
   readonly #connectionLostListeners = new Set<(error: AnySimlockError) => void>();
   #eventSubscriptionId: string | undefined;
+  readonly protocolVersion: number | undefined = undefined;
 
   constructor(
     wire: SimlockWire,
