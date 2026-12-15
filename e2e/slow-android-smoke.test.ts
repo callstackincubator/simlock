@@ -29,16 +29,19 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
     .map((line) => line.split(/\s+/)[0] as string);
 }
 
-/** why: the command lines of the processes of the emulator behind a serial such as `emulator-5554`, found by its console port; the lease is not proved without one. */
-async function emulatorCommandLines(serial: string): Promise<string[]> {
-  const port = /^emulator-(\d+)$/.exec(serial)?.[1];
+/** why: the leased emulator behind a serial such as `emulator-5554` is found by its console port in the process list, and its command line must carry `flag`. */
+async function expectLaunchedWith(serial: string | undefined, flag: string): Promise<void> {
+  const port = /^emulator-(\d+)$/.exec(serial ?? "")?.[1];
   expect(port, `the serial ${serial} names a console port`).toBeDefined();
   const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
   const launched = stdout
     .split("\n")
     .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
   expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
-  return launched;
+  expect(
+    launched.some((line) => line.includes(flag)),
+    `the emulator's command line carries ${flag}: ${launched.join("\n")}`,
+  ).toBe(true);
 }
 
 /**
@@ -457,13 +460,8 @@ describe.skipIf(ANDROID_SDK === undefined)(
             ).toBe(true);
           }
           // why: B4: a copy leased under the defaults runs with no window, which its emulator process's command line shows.
-          for (const grant of [first, second]) {
-            const launched = await emulatorCommandLines(grant.device.address ?? "");
-            expect(
-              launched.some((line) => line.includes("-no-window")),
-              `the emulator's command line carries -no-window: ${launched.join("\n")}`,
-            ).toBe(true);
-          }
+          await expectLaunchedWith(first.device.address, "-no-window");
+          await expectLaunchedWith(second.device.address, "-no-window");
           // why: B14: with `android.emulator.gpu` unset and `headless` true the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
           if (process.platform === "darwin") {
             for (const grant of [first, second]) {
@@ -787,11 +785,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await env.withConfig({ android: { dnsServers: servers } }, async () => {
             const after = await lease("dns-after");
             const address = after.device.address ?? "";
-            const launched = await emulatorCommandLines(address);
-            expect(
-              launched.some((line) => line.includes(`-dns-server ${servers}`)),
-              `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
-            ).toBe(true);
+            await expectLaunchedWith(address, `-dns-server ${servers}`);
             // why: a snapshot that does not load cold-boots the same disk, which follows -dns-server too, so only the log shows the copy ran from the seed made before the setting.
             expect(
               await bootedFromSnapshot(
