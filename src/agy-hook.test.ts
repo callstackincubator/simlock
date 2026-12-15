@@ -53,9 +53,9 @@ interface Answer {
 let conversations = 0;
 const conversation = () => `agy-test-${process.pid}-${(conversations += 1)}`;
 
-function hook(input: Record<string, unknown>): Answer {
+function hook(input: Record<string, unknown>, limits: Record<string, string> = {}): Answer {
   const id = (input["conversationId"] as string | undefined) ?? conversation();
-  const env = { ...process.env };
+  const env = { ...process.env, ...limits };
   delete env["SIMLOCK_MAIN_CHECKOUT"];
   const out = spawnSync("node", [SCRIPT], {
     encoding: "utf8",
@@ -125,12 +125,12 @@ function logged(conversationId: string, prompt: string, calls: [string, object][
       `[Message] timestamp=2026-12-15T16:40:07Z sender=p priority=MESSAGE_PRIORITY_HIGH content=${prompt}`,
     ),
     ...calls.map(([name, args]) => ({ type: "PLANNER_RESPONSE", tool_calls: [{ name, args }] })),
-    { type: "PLANNER_RESPONSE", content: "Done." },
+    { type: "PLANNER_RESPONSE", content: "Done.", input_tokens: 2_000, output_tokens: 0 },
   ];
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     join(dir, "transcript_full.jsonl"),
-    steps.map((step, at) => JSON.stringify({ step_index: at, ...step })).join("\n"),
+    steps.map((step, at) => `${JSON.stringify({ step_index: at, ...step })}\n`).join(""),
   );
 }
 
@@ -321,6 +321,43 @@ describe("agy-hook.mjs", () => {
       send,
     ]);
     expect(stops(led)).toEqual({});
+  });
+
+  it("holds an Antigravity sub-agent to its budget on every tool it calls, by the tokens its own conversation logs, and still lets it commit and send its report", () => {
+    const agent = subAgent("implementer");
+    logged(agent.conversationId, "issue: 5", []);
+    const limit = { CLAUDE_BUDGET_AGENT_TOKENS: "1000" };
+    const calls = (name: string, args: Record<string, unknown>, ids = agent) =>
+      hook(
+        { cwd: worktree, hookEventName: "PreToolUse", toolCall: { id: "c", name, args }, ...ids },
+        limit,
+      );
+
+    for (const [name, args] of [
+      ["run_command", { CommandLine: "pnpm test:changed" }],
+      ["read_file", { Path: join(worktree, "src", "core", "a.ts") }],
+      ["search_web", { Query: "x" }],
+    ] as const) {
+      const over = calls(name, args);
+      expect(over.decision, name).toBe("deny");
+      expect(over.reason, name).toContain("Budget limit reached: this agent");
+    }
+    expect(calls("run_command", { CommandLine: "git commit -m wip" }).decision).toBeUndefined();
+    expect(calls("send_message", { Message: "issue: 5", Recipient: "p" })).toEqual({});
+    expect(calls("search_web", { Query: "x" }, subAgent("implementer"))).toEqual({});
+  });
+
+  it("checks a command in the folder the call names, when it names one", () => {
+    const run = (more: Record<string, unknown>) =>
+      tool(
+        "PreToolUse",
+        "run_command",
+        { CommandLine: "pnpm exec tsc --noEmit", ...more },
+        subAgent("implementer"),
+      );
+
+    expect(run({ Cwd: REPO }).overwrite?.CommandLine).toContain("pnpm typecheck");
+    expect(run({}).decision).toBe("deny");
   });
 
   it("tells a session that starts in a checkout behind main so, in one injected message, and a sub-agent's start nothing", () => {

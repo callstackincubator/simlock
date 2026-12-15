@@ -9,7 +9,11 @@
 //
 //   SessionStart               checkout-age.mjs, notes.mjs  their text is one injected message;
 //                                                           a sub-agent's start gets none
-//   PreToolUse   run_command   tool-guard.mjs               as Bash, `CommandLine` its command
+//   PreToolUse   every tool    budget-guard.mjs             first, with the conversation's log
+//                but                                        as its transcript; an agent it
+//                send_message                               stops can still report
+//   PreToolUse   run_command   tool-guard.mjs               as Bash, `CommandLine` its command,
+//                                                           in `Cwd` when the call names one
 //   PreToolUse   write_file,   edit-hook.mjs                as Write and Edit of `Path`: refuses
 //                edit_file                                  an edit in a shared main checkout;
 //                                                           sends the rules of the path
@@ -67,12 +71,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { claudeRecords, sent, steps } from "./agy-transcript.mjs";
+import { agentRecord, claudeRecords, sent, steps } from "./agy-transcript.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = {
   SessionStart: ["checkout-age.mjs", "notes.mjs"],
   PreToolUse: {
+    "*": ["budget-guard.mjs"],
     run_command: ["tool-guard.mjs"],
     write_file: ["edit-hook.mjs"],
     edit_file: ["edit-hook.mjs"],
@@ -90,6 +95,7 @@ const SCRIPTS = {
 };
 const CLAUDE_TOOL = {
   run_command: "Bash",
+  read_file: "Read",
   write_file: "Write",
   edit_file: "Edit",
   invoke_subagent: "Agent",
@@ -128,19 +134,8 @@ const pending = path.join(os.tmpdir(), `simlock-agy-context-${id}`);
 // A sub-agent of a sub-agent may be recorded under either, so every conversation is looked in.
 function agentType() {
   const conversations = path.dirname(String(input.artifactDirectoryPath ?? ""));
-  const record = (parent) =>
-    path.join(conversations, parent, ".system_generated", "subagents", `${id}.json`);
-  let parents = [];
-  try {
-    parents = fs.existsSync(record(root)) ? [root] : fs.readdirSync(conversations);
-  } catch {}
-  for (const parent of parents) {
-    try {
-      const type = JSON.parse(fs.readFileSync(record(parent), "utf8")).subagentDescriptor?.typeName;
-      if (typeof type === "string" && type !== "") return type;
-    } catch {}
-  }
-  return "agent";
+  const type = agentRecord(conversations, id, root)?.record.subagentDescriptor?.typeName;
+  return typeof type === "string" && type !== "" ? type : "agent";
 }
 
 function toolInput() {
@@ -208,25 +203,35 @@ const ARGUMENT = { run_command: "CommandLine", invoke_subagent: "Prompt" };
 const tooled = event === "PreToolUse" || event === "PostToolUse";
 // why: a start is the main session's, a stop a sub-agent's that has nothing left running.
 const mine = { SessionStart: !sub, Stop: sub && input.fullyIdle !== false };
-const scripts = (tooled ? SCRIPTS[event][name] : mine[event] && SCRIPTS[event]) || [];
+// why: a script of one tool reads the argument that names what the call is about; a call
+// without it has nothing to check.
 const given = typeof args[ARGUMENT[name] ?? "Path"] === "string";
-if (scripts.length === 0 || (tooled && !given)) answer({});
+// why: `send_message` is how an agent reports, and a guard that stops an agent tells it to
+// report; nothing checks that call.
+const every = name === "send_message" ? [] : (SCRIPTS[event]?.["*"] ?? []);
+const scripts = tooled
+  ? [...every, ...((given && SCRIPTS[event][name]) || [])]
+  : (mine[event] && SCRIPTS[event]) || [];
+if (scripts.length === 0) answer({});
 
 const call = {
   session_id: root,
-  cwd: input.cwd,
+  cwd: typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : input.cwd,
   hook_event_name: event,
   ...(sub && { agent_id: id, agent_type: agentType() }),
-  ...(tooled && { tool_name: CLAUDE_TOOL[name] ?? "Read", tool_input: toolInput() }),
+  ...(tooled && { tool_name: CLAUDE_TOOL[name] ?? name, tool_input: toolInput() }),
   ...(event === "PostToolUse" && { tool_response: input.result ?? "" }),
   ...(event === "Stop" && stopCall()),
 };
+// why: only the budget guard reads the conversation's log; the manual hook would read it for a
+// skill in Claude Code's shape.
+const logged = { "budget-guard.mjs": { transcript_path: input.transcriptPath } };
 let command = args.CommandLine;
 let prompt = args.Prompt;
 const texts = [];
 for (const script of scripts) {
   const child = spawnSync(process.execPath, [path.join(HERE, script)], {
-    input: JSON.stringify(call),
+    input: JSON.stringify({ ...call, ...logged[script] }),
     encoding: "utf8",
     env: { ...process.env, SIMLOCK_HARNESS: "antigravity" },
   });

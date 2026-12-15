@@ -10,6 +10,11 @@
 // in the same folder that name it: an agent started after midnight, in the next day's folder,
 // is not counted with its session.
 //
+// An Antigravity session is read from the logs of its conversations
+// (`<conversation>/.system_generated/logs/transcript_full.jsonl`, the path a hook gets): pass
+// the log of any conversation in it. agy-transcript.mjs says how the session's conversations
+// are found and what a step holds; a turn is a model step, and thinking tokens are not counted.
+//
 //   tokens=<n>M turns=<n> agents=<n>
 //     <model> <n>M
 //
@@ -18,11 +23,13 @@
 // `sessionFiles(path)` (the session's transcript and its sub-agents'), `emptyState()` and
 // `scan(file, state)`, which reads what the file gained since `state.offset` into it: tokens,
 // turns, the model, and `recent`, the last Bash commands with a hash of what each returned.
-// For a rollout `subDir` is null, and `recent` holds the commands of each shell call.
+// For a rollout `subDir` is null, and `recent` holds the commands of each shell call. For an
+// Antigravity log `subDir` is null too, and `recent` holds each `run_command` call's command.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { conversationLogs } from "./agy-transcript.mjs";
 
 const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 };
 const RECENT = 6;
@@ -41,6 +48,8 @@ const ROLLOUT = /^rollout-.*\.jsonl$/;
 
 export function sessionFiles(transcriptPath) {
   if (ROLLOUT.test(path.basename(transcriptPath))) return rolloutFiles(transcriptPath);
+  const logs = conversationLogs(transcriptPath);
+  if (logs !== null) return { ...logs, subDir: null };
   let main = transcriptPath;
   if (path.basename(path.dirname(main)) === "subagents") {
     main = path.dirname(path.dirname(main)) + ".jsonl";
@@ -87,7 +96,16 @@ function sessionOf(file) {
 }
 
 export function emptyState() {
-  return { offset: 0, lastId: null, total: 0, turns: 0, model: null, pending: {}, recent: [] };
+  return {
+    offset: 0,
+    lastId: null,
+    total: 0,
+    turns: 0,
+    model: null,
+    pending: {},
+    recent: [],
+    calls: [],
+  };
 }
 
 export function scan(file, s) {
@@ -95,6 +113,7 @@ export function scan(file, s) {
     const rec = parsed(line);
     if (rec === null) continue;
     if (rec.payload !== undefined) noteRollout(rec, s);
+    else if (rec.step_index !== undefined) noteStep(rec, s);
     else if (rec.message?.usage || rec.type === "assistant") noteAssistant(rec, s);
     else noteResults(rec, s);
   }
@@ -243,6 +262,38 @@ function commandsOf(p) {
 function unquoted(literal) {
   if (literal.startsWith("'")) return literal.slice(1, -1).replaceAll(/\\(.)/g, "$1");
   return parsed(literal) ?? literal.slice(1, -1);
+}
+
+// why: Antigravity stamps a result with when the command started and ended.
+const STEP_STAMPS = /^(?:Created|Completed) At: .*$/gm;
+
+// why: a log names no call in a result, so the results after a model step are taken as its
+// calls' in order; the next model step starts the count again.
+function noteStep(rec, s) {
+  if (rec.type !== "PLANNER_RESPONSE") {
+    if (rec.source !== "MODEL" || s.calls.length === 0) return;
+    const command = s.calls.shift();
+    if (command === null) return;
+    s.pending.step = command;
+    settle(s, "step", String(rec.content ?? "").replaceAll(STEP_STAMPS, ""));
+    return;
+  }
+  const calls = Array.isArray(rec.tool_calls) ? rec.tool_calls : [];
+  s.calls = calls.map((call) =>
+    call.name === "run_command" && typeof call.args?.CommandLine === "string"
+      ? call.args.CommandLine
+      : null,
+  );
+  const id = `step-${rec.step_index}`;
+  if (id === s.lastId || typeof rec.input_tokens !== "number") return;
+  s.lastId = id;
+  s.total += weighted({
+    input_tokens: rec.input_tokens,
+    cache_read_input_tokens: rec.cache_read_tokens,
+    output_tokens: rec.output_tokens,
+  });
+  s.turns += 1;
+  if (typeof rec.model === "string") s.model = rec.model;
 }
 
 function usage(transcriptPath) {
