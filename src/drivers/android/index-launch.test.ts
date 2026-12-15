@@ -108,7 +108,10 @@ describe("AndroidDriver", () => {
         "-no-snapshot-load",
       ]);
 
-      const auto = await provisionedHarness({ emulator: { ...defaults, gpu: "auto" } });
+      const auto = await provisionedHarness({
+        emulator: { ...defaults, gpu: "auto" },
+        emulatorFlags: [],
+      });
       await auto.driver.makeReady(auto.device);
       for (const args of emulatorLaunchArgs(auto.runner)) {
         expect(args).not.toContain("-gpu");
@@ -132,7 +135,7 @@ describe("AndroidDriver", () => {
         ]);
       }
 
-      const unset = await provisionedHarness({ emulator: defaults });
+      const unset = await provisionedHarness({ emulator: defaults, emulatorFlags: [] });
       await unset.driver.makeReady(unset.device);
       for (const args of emulatorLaunchArgs(unset.runner)) {
         expect(args).not.toContain("-dns-server");
@@ -322,7 +325,7 @@ describe("AndroidDriver", () => {
 
     failureFilesystem.armed = false;
     await expect(harness.filesystem.readFile(configPath)).resolves.toBe(
-      "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\n",
+      "hw.ramSize=2048\nsimlock.headless=true\nsimlock.gpu=auto\n",
     );
   });
 });

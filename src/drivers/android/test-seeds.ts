@@ -10,7 +10,7 @@ import { AdbTools } from "./adb-tools.js";
 import { AvdConfig } from "./avd-config.js";
 import { Catalog } from "./catalog.js";
 import { ConsolePorts, portAllocatorFor } from "./console-ports.js";
-import type { AndroidEmulatorLaunchOptions } from "./definition.js";
+import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
 import type { DeviceProfileSource } from "./device-profile-source.js";
 import { DeviceTable } from "./device-table.js";
 import { Emulator } from "./emulator.js";
@@ -68,7 +68,7 @@ export function createPart(
   const idGenerator = { generate: () => options.ids?.[nextId++] ?? `device-${nextId}` };
   const ownership = new Ownership({ adb: binaries.adb, adbTools, filesystem });
   const graphics = {
-    headless: options.emulator?.headless ?? false,
+    headless: options.emulator?.headless ?? androidDriverConfig.defaults.emulator.headless,
     gpu: options.emulator?.gpu ?? "auto",
   };
   const hostGpu = new HostGpu({
