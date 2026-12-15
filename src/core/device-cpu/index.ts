@@ -3,6 +3,7 @@ import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { descendants, PeakCpu, type ProcessTable } from "../../ports/supervision/index.js";
 import { type Driver, toDriverDevice, type VirtualDevice } from "../../driver-api/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import type { Registry } from "../registry.js";
 
 const FIRST_MINUTE_MS = 60_000;
@@ -45,9 +46,36 @@ interface Watched {
 export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
   const watched = new Map<string, Watched>();
 
-  async function read(): Promise<void> {
+  let reading = false;
+  let failing = false;
+  let disposed = false;
+  const timers = new Set<TimerHandle>();
+
+  function later(delayMs: number, callback: () => void): TimerHandle {
+    const handle = options.clock.setTimer(delayMs, () => {
+      timers.delete(handle);
+      callback();
+    });
+    timers.add(handle);
+    return handle;
+  }
+
+  /** why: answers whether a read ran; one read runs at a time and none starts with no device watched. */
+  async function read(): Promise<boolean> {
+    if (reading || disposed || watched.size === 0) return false;
+    reading = true;
+    try {
+      await readOnce();
+    } finally {
+      reading = false;
+    }
+    return true;
+  }
+
+  async function readOnce(): Promise<void> {
     const at = options.clock.now();
     const processes = await options.processTable.list();
+    if (disposed) return;
     for (const device of options.registry.snapshot.virtualDevices) {
       const state = watched.get(device.id);
       if (state === undefined) continue;
@@ -88,9 +116,17 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
 
   async function tick(): Promise<void> {
     try {
-      await read();
-    } catch {
-      // why: a failed read is no reading; the next beat reads again.
+      if ((await read()) && failing) {
+        failing = false;
+        options.logger.info("device CPU is read again");
+      }
+    } catch (error: unknown) {
+      for (const state of watched.values()) state.readings = [];
+      if (failing) return;
+      failing = true;
+      options.logger.warn("could not read the process list for device CPU", {
+        error: errorMessage(error),
+      });
     }
   }
 
@@ -114,7 +150,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
 
   function arm(): void {
     if (beat !== undefined || watched.size === 0) return;
-    beat = options.clock.setTimer(BEAT_MS, () => {
+    beat = later(BEAT_MS, () => {
       beat = undefined;
       void tick();
       arm();
@@ -122,6 +158,7 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
   }
 
   function sync(known = false): void {
+    if (disposed) return;
     const running = options.registry.snapshot.virtualDevices.filter(
       (device) => device.state === "ready" || device.state === "leased",
     );
@@ -137,13 +174,18 @@ export function createDeviceCpu(options: DeviceCpuOptions): DeviceCpu {
         reported: known,
       });
       void tick();
-      if (!known) options.clock.setTimer(FIRST_MINUTE_MS, () => void tick());
+      if (!known) later(FIRST_MINUTE_MS, () => void tick());
     }
     arm();
   }
 
   return {
-    dispose() {},
+    dispose() {
+      disposed = true;
+      for (const handle of timers) options.clock.cancel(handle);
+      timers.clear();
+      watched.clear();
+    },
     current(deviceId) {
       const state = watched.get(deviceId);
       const latest = state?.readings.at(-1);

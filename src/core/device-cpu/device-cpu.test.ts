@@ -457,7 +457,7 @@ describe("createDeviceCpu", () => {
 
     table.set([root("phone-0", 70)]);
     await step(45);
-    expect(cpu.current(device.id)).toEqual({ cores: 0 });
+    expect(cpu.current(device.id)).toEqual({ cores: 0, firstMinuteSeconds: 60 });
     expect(sink.records.map((record) => [record.level, record.message])).toEqual([
       ["warn", "could not read the process list for device CPU"],
       ["info", "device CPU is read again"],
