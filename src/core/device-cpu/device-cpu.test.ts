@@ -78,11 +78,34 @@ async function rig({ start = true } = {}) {
 }
 
 type Step =
+  | { readonly fail: true }
   | { readonly table: readonly ProcessEntry[] }
   | { readonly after: number }
   | { readonly ready: string }
   | { readonly lease: string }
   | { readonly shutdown: string };
+
+/** why: runs a script against a fresh rig with two registered phones; a `table` step sets the process list, `after` moves the clock by seconds, `fail` makes the next reads fail until a table is set. */
+async function play(steps: readonly Step[]) {
+  const harness = await rig();
+  const ids = new Map<string, string>();
+  for (const name of ["phone-0", "phone-1"]) ids.set(name, (await harness.register(name)).id);
+  for (const step of steps) {
+    if ("table" in step) harness.table.set(step.table);
+    else if ("fail" in step) harness.table.failNext(new Error("ps timed out"));
+    else if ("ready" in step) await harness.ready(ids.get(step.ready) ?? "");
+    else if ("lease" in step) await harness.lease(ids.get(step.lease) ?? "");
+    else if ("shutdown" in step) await harness.shutdown(ids.get(step.shutdown) ?? "");
+    else {
+      const until = harness.clock.now() + step.after * 1_000;
+      await advanceUntil(harness.clock, () => harness.clock.now() >= until, {
+        stepMs: 1_000,
+        withinMs: step.after * 1_000,
+      });
+    }
+  }
+  return { ...harness, ids };
+}
 
 describe("createDeviceCpu", () => {
   it("emits device.cpu-measured once per run, 60 s after a device got ready, with the CPU-seconds its process tree used since the opening reading", async () => {
@@ -176,22 +199,7 @@ describe("createDeviceCpu", () => {
     ];
 
     for (const scenario of cases) {
-      const { clock, measured, ready, register, shutdown, lease, table } = await rig();
-      const ids = new Map<string, string>();
-      for (const name of ["phone-0", "phone-1"]) ids.set(name, (await register(name)).id);
-      for (const step of scenario.steps) {
-        if ("table" in step) table.set(step.table);
-        else if ("ready" in step) await ready(ids.get(step.ready) ?? "");
-        else if ("lease" in step) await lease(ids.get(step.lease) ?? "");
-        else if ("shutdown" in step) await shutdown(ids.get(step.shutdown) ?? "");
-        else {
-          const until = clock.now() + step.after * 1_000;
-          await advanceUntil(clock, () => clock.now() >= until, {
-            stepMs: 1_000,
-            withinMs: step.after * 1_000,
-          });
-        }
-      }
+      const { ids, measured } = await play(scenario.steps);
       expect(measured, scenario.name).toEqual(
         scenario.measured.map((figure) => ({
           cpuSeconds: figure.cpuSeconds,
@@ -199,6 +207,107 @@ describe("createDeviceCpu", () => {
         })),
       );
     }
+  });
+
+  it("gives a device whose first minute cannot be seen whole no first-minute figure and no event", async () => {
+    const cases: readonly { readonly name: string; readonly steps: readonly Step[] }[] = [
+      {
+        name: "control: the same steps as a whole minute give an event",
+        steps: [
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-0" },
+          { after: 30 },
+          { table: [root("phone-0", 50)] },
+          { after: 40 },
+        ],
+      },
+      {
+        name: "released after 40 s",
+        steps: [
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-0" },
+          { after: 40 },
+          { shutdown: "phone-0" },
+          { after: 40 },
+        ],
+      },
+      {
+        name: "the root is another process at a later reading (a reboot)",
+        steps: [
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-0" },
+          { after: 30 },
+          { table: [root("phone-0", 3, 300)] },
+          { after: 40 },
+        ],
+      },
+      {
+        name: "the opening reading failed",
+        steps: [
+          { fail: true },
+          { ready: "phone-0" },
+          { table: [root("phone-0", 20)] },
+          { after: 70 },
+        ],
+      },
+      {
+        name: "the opening reading began more than 5 s after ready",
+        steps: [
+          { table: [] },
+          { ready: "phone-0" },
+          { after: 10 },
+          { table: [root("phone-0", 20)] },
+          { after: 70 },
+        ],
+      },
+      {
+        name: "the closing reading began more than 75 s after the opening one",
+        steps: [
+          { table: [root("phone-0", 20)] },
+          { ready: "phone-0" },
+          { after: 55 },
+          { fail: true },
+          { after: 21 },
+          { table: [root("phone-0", 50)] },
+          { after: 40 },
+        ],
+      },
+      {
+        name: "two processes could be the root",
+        steps: [
+          { table: [root("phone-0", 20), root("phone-0", 20, 400)] },
+          { ready: "phone-0" },
+          { after: 70 },
+        ],
+      },
+      {
+        name: "no process is the root",
+        steps: [{ table: [root("phone-9", 20)] }, { ready: "phone-0" }, { after: 70 }],
+      },
+    ];
+
+    for (const scenario of cases) {
+      const { cpu, ids, measured } = await play(scenario.steps);
+      const wholeMinute = scenario.name.startsWith("control");
+      expect(measured.length, scenario.name).toBe(wholeMinute ? 1 : 0);
+      expect(
+        cpu.current(ids.get("phone-0") ?? "")?.firstMinuteSeconds !== undefined,
+        scenario.name,
+      ).toBe(wholeMinute);
+    }
+  });
+
+  it("keeps a first minute already measured through a later reboot", async () => {
+    const { cpu, ids } = await play([
+      { table: [root("phone-0", 20)] },
+      { ready: "phone-0" },
+      { after: 59 },
+      { table: [root("phone-0", 50)] },
+      { after: 11 },
+      { table: [root("phone-0", 1, 300)] },
+      { after: 20 },
+    ]);
+    expect(cpu.current(ids.get("phone-0") ?? "")?.firstMinuteSeconds).toBe(30);
   });
 
   it("answers each running device's CPU now: what its process tree added between the two newest readings at least 10 s apart, per second", async () => {
