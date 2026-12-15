@@ -159,6 +159,49 @@ describe("FleetLeaseCoordinator and a worker an older release refuses the reques
     },
   );
 
+  it("asks a current worker that joins after the only current worker's install failed, while it waits for the older worker", async () => {
+    const { clients, coordinator, directory, workers } = fleetOf(
+      { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },
+      { runtimes: { wrk_a: ["26.0", "16.4"], wrk_b: ["26.0"] } },
+    );
+    clients["wrk_b"]!.installComponentHandler = async () => {
+      throw new SimlockError("INTERNAL", "domain", "disk full", {});
+    };
+    const joined = new ScriptedWorkerClient();
+    const installs: string[] = [];
+    joined.installComponentHandler = async (input) => {
+      installs.push(input.version);
+      return {
+        component: input.version,
+        outcome: "installed",
+        platform: input.platform,
+        version: input.version,
+      };
+    };
+    joined.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    directory.add("wrk_c", joined);
+    directory.onRefresh = (workerId) =>
+      connectWorker(workers, workerId, {
+        downloadsTimeoutMs: 600_000,
+        runtimes: workerId === "wrk_b" ? ["26.0"] : ["26.0", "16.4"],
+      });
+
+    const outcome = coordinator.request(
+      { ...REQUEST, osVersion: "16.4" },
+      requestOptions({ allowDownload: true }),
+    );
+    const state = promiseState(outcome);
+    outcome.catch(() => undefined);
+    await tick(200);
+    expect(state.state).toBe("pending");
+    expect(installs).toEqual([]);
+
+    connectWorker(workers, "wrk_c", { downloadsTimeoutMs: 600_000, runtimes: ["26.0"] });
+    await tick(200);
+    expect(installs).toEqual(["16.4"]);
+    await expect(outcome).resolves.toBeDefined();
+  });
+
   it("waits for the older worker to update when the install finished on it before it refused the request as bad", async () => {
     const { clients, coordinator, directory, workers } = fleetOf(
       { wrk_a: OLDER_VERSION, wrk_b: PROTOCOL_VERSION_RANGE.max },

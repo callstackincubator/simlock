@@ -109,6 +109,15 @@ export class FleetInstalls {
     return this.#records.get(waiter)?.exhausted === true;
   }
 
+  /** why: ADR 0126 §4: a request that waited for an update asks again once a worker it has not asked can take the install, such as a current worker that joined after; it never asks a worker twice. */
+  reopen(waiter: FleetWaiter, request: RoutableRequest): boolean {
+    const record = this.#records.get(waiter);
+    if (record?.exhausted !== true || this.#pick(request, record) === undefined) return false;
+    record.exhausted = false;
+    this.#askNext(waiter, record, request);
+    return true;
+  }
+
   #pick(request: RoutableRequest, record: InstallRecord): WorkerView | undefined {
     return this.options.views
       .views()
