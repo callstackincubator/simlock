@@ -651,6 +651,32 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       },
     );
 
+    it("a close of the installer while docker image rm is running leaves that call running, so the close and the removal wait for it", async () => {
+      let stop = (): void => undefined;
+      const { installer, runner } = await installerWith("running", [
+        ...HELD,
+        ...HELD,
+        { ...REMOVE_IMAGE, hangs: true, onSpawn: () => stop() },
+      ]);
+      let closed: PromiseState | undefined;
+      stop = () => {
+        closed = promiseState(installer.close());
+      };
+      const removing = installer.remove(removal());
+      const removed = promiseState(removing);
+      await vi.dynamicImportSettled();
+
+      expect(runner.calls.filter((call) => call.args.includes("rm"))).toHaveLength(1);
+      expect(closed?.state).toBe("pending");
+      expect(removed.state).toBe("pending");
+
+      // why: a real `docker image rm` that finishes on its own is modelled by ending the hanging child.
+      runner.handles.at(-1)?.kill();
+      await vi.dynamicImportSettled();
+      expect(closed?.state).toBe("fulfilled");
+      expect(removed.state).toBe("rejected");
+    });
+
     it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {
       const joined = new ScriptedProcessRunner([
         inspect(TAGS[2]!, false),

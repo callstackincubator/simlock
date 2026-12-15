@@ -144,9 +144,9 @@ export function createRedroidComponents(options: {
         receipt,
         remove: async ({ version }) => {
           const name = imageOf(levelOf(version));
-          // why: a daemon that is stopping starts no delete, and one already running is ended with it.
+          // why: a daemon that is stopping starts no delete, and one already running finishes, the stop waiting for it, since ending `docker image rm` midway leaves the engine's image store half deleted.
           signal.throwIfAborted();
-          const removed = await docker.run(["image", "rm", name], { signal });
+          const removed = await docker.run(["image", "rm", name]);
           if (removed.endedBy === "timeout") {
             throw new DriverTimeoutError(`docker image rm ${name} timed out`);
           }
