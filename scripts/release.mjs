@@ -9,8 +9,14 @@
 //                                    messages since the last release on stdin. There is no semver:
 //                                    `feature` moves 0.X, `patch` moves 0.X.Y, and `auto` is `feature`
 //                                    when a message is a `feat` or a breaking change, else `patch`.
-//                                    No message at all is a failure: there is nothing to release.
-//   bump <version>                   Writes the version into package.json and every packages/*/package.json.
+//                                    No message at all is a failure: there is nothing to release; a
+//                                    `chore(release): record` commit does not count as a message.
+//   bump <version>                   Writes the version into package.json and every packages/*/package.json,
+//                                    and `simlock.oldestWorker` into package.json: the oldest release the
+//                                    record names when it is open, else the version.
+//   record-release <version>         Writes the release's record (src/contract/protocol/last-release.ts):
+//                                    the version, the oldest release with the current protocol range, and
+//                                    the range. The version must be package.json's.
 //   changelog <version> <previous-tag> <notes-file>
 //                                    Inserts the release's section into CHANGELOG.md, above the first
 //                                    released section, from the notes file (GitHub's generated
@@ -166,7 +172,7 @@ const [command, ...rest] = process.argv.slice(2);
 const run = commands[command];
 if (run === undefined) {
   console.error(
-    "usage: release.mjs plan --bump <bump> | bump <version> | changelog <version> <previous-tag> <notes-file>",
+    "usage: release.mjs plan --bump <bump> | bump <version> | record-release <version> | changelog <version> <previous-tag> <notes-file>",
   );
   process.exit(2);
 }
