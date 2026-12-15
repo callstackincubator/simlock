@@ -23,7 +23,7 @@
 // and the script exits 1. The repo is GH_REPO, else the origin remote's owner/name.
 import { execFile, execFileSync } from "node:child_process";
 import { statSync, statfsSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -34,7 +34,7 @@ const MERGED_FOR = HOUR;
 const IDLE_FOR = 24 * HOUR;
 const THREAD_IDLE_FOR = 7 * 24 * HOUR;
 const LENS_FOLDER = /^wt-[0-9a-f]{9}\./;
-const THREAD_FOLDER = `${sep}.t3${sep}worktrees${sep}`;
+const THREAD_FOLDER = "/.t3/worktrees/";
 
 export function plan(worktrees, now) {
   return worktrees.map((w) => {
@@ -99,15 +99,19 @@ function listed(porcelain) {
     });
 }
 
+// why: git prints a worktree's path with forward slashes on every system, Windows too.
+const slashed = (path) => path.replaceAll("\\", "/");
+
 export function candidates(worktrees, mainRoot, here) {
+  const kit = `${slashed(mainRoot)}/.claude/worktrees/`;
   return worktrees
-    .filter((w) => w.path !== mainRoot && w.path !== here)
-    .map((w) => ({ ...w, thread: w.path.includes(THREAD_FOLDER) }))
+    .filter((w) => slashed(w.path) !== slashed(mainRoot) && slashed(w.path) !== slashed(here))
+    .map((w) => ({ ...w, thread: slashed(w.path).includes(THREAD_FOLDER) }))
     .filter(
       (w) =>
         w.thread ||
-        w.path.startsWith(join(mainRoot, ".claude", "worktrees") + sep) ||
-        (w.branch === null && LENS_FOLDER.test(basename(w.path))),
+        slashed(w.path).startsWith(kit) ||
+        (w.branch === null && LENS_FOLDER.test(slashed(w.path).split("/").pop())),
     );
 }
 
