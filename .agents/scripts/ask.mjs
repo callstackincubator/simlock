@@ -494,6 +494,21 @@ function answerOne(source, number, letter, note) {
   return true;
 }
 
+const COMMANDS = {
+  post(source, values, [number]) {
+    if (!/^\d+$/.test(number ?? "")) usage("post <n> --file <ask.md>");
+    post(source, Number(number), values.file);
+  },
+  list,
+  missing,
+  answer: (source, values, rest) => answer(source, rest, values),
+  counts(source, values) {
+    const days = Number(values.days ?? 7);
+    if (!Number.isFinite(days) || days <= 0) usage("--days takes a number of days above 0");
+    console.log(counts(source.recent(days), source.now, days));
+  },
+};
+
 function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -513,18 +528,11 @@ function main() {
     console.log("ask: ok");
     return;
   }
+  if (!Object.hasOwn(COMMANDS, command ?? "")) {
+    usage("lint | post | list | missing | answer | counts; the header says how");
+  }
   const source = values.world === undefined ? github(repository()) : world(values.world);
-  if (command === "post") {
-    if (!/^\d+$/.test(rest[0] ?? "")) usage("post <n> --file <ask.md>");
-    post(source, Number(rest[0]), values.file);
-  } else if (command === "list") list(source, values);
-  else if (command === "missing") missing(source, values);
-  else if (command === "answer") answer(source, rest, values);
-  else if (command === "counts") {
-    const days = Number(values.days ?? 7);
-    if (!Number.isFinite(days) || days <= 0) usage("--days takes a number of days above 0");
-    console.log(counts(source.recent(days), source.now, days));
-  } else usage("lint | post | list | missing | answer | counts; the header says how");
+  COMMANDS[command](source, values, rest);
 }
 
 main();
