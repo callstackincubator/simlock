@@ -108,4 +108,8 @@ per gap); the line `*Written by an agent.*`. Keep it current as you go.
 
 Stop after about ten cycles, or sooner when your context grows long: push,
 and list the Tests lines not yet built under `remaining`, in order. A fresh
-agent goes on from the branch.
+agent goes on from the branch. Before you stop, write `build-state.md` in
+the worktree's git directory (`git rev-parse --git-dir`), at most twenty
+lines: the cycles built, the files each touched, the seam and helpers the
+tests use, and what the next line needs. Started on a branch that has one:
+read it first and explore only what it does not cover.

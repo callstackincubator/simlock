@@ -20,6 +20,10 @@ Arguments: an issue number and a scope.
   its Behaviours, Stored state, Interfaces and Existing code tables, with
   the ADRs it names (one at _Proposed_ is part of the design, not an
   authority). Run the one lens named, or all three for `all`.
+- `design consistency`: the body against itself and its ADRs, before any
+  other check. Open no code: run the handoffs lens on the text alone, and
+  report every promise (a Completion condition, an Example line, an ADR's
+  value) that no row delivers or that two places state differently.
 - `tasks`: a feature with its open sub-issues, after the design passed.
 - `recheck`: the spec session sends the diff of a body you checked. Say
   whether each blocking finding you reported is closed, then check only
