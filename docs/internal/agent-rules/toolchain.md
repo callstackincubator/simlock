@@ -456,7 +456,8 @@ in this repository. Nothing routes work to one yet.
   module manuals, the tool guard and its repairs, the `gh` shim, put on
   PATH in each command that names `gh` or a kit script, the checks of a
   stage agent's prompt with its ledger tag, brief, protocol and rule
-  text, and the report guard when a stage agent stops. A hook's text
+  text, the report guard when a stage agent stops, and the budget guard
+  on every tool call but `send_message`. A hook's text
   reaches the model before its next call, not with the tool's result.
   The commit and push hooks are git's and run under any tool.
 - **No trust step.** Antigravity runs the hooks of the checkout it works
@@ -466,10 +467,13 @@ in this repository. Nothing routes work to one yet.
   any Antigravity session opens its branch (`screen-pr.mjs` lists a
   change under `.agents/`). A hook that fails lets the call through: a
   guard there refuses mistakes, and the merge gate is what holds.
-- **Not on Antigravity.** The budget guard does not run yet, and
-  `ensure-pnpm.sh` is not started. The review ledger,
-  `instruction-reads.mjs`, `delivery-counters.mjs` and `usage.mjs` read
-  no Antigravity conversation. No model there is Opus, so a strict area
+- **Not on Antigravity.** `ensure-pnpm.sh` is not started. The review
+  ledger, `instruction-reads.mjs` and `delivery-counters.mjs` read
+  Claude Code's transcripts and count no Antigravity run;
+  `node .agents/scripts/usage.mjs <log>` does print what an Antigravity
+  session used, from the log of any of its conversations and without
+  thinking tokens, which no log holds. The budget guard's hard limit
+  blocks and kills nothing. No model there is Opus, so a strict area
   routes no code review (the tool guard's header). The `spec-reviewer`
   has no search tool. A main session that runs `deliver` gets the module
   manuals it would not get on Claude Code.

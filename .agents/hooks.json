@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|edit_file|invoke_subagent",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",

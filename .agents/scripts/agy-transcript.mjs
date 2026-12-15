@@ -14,8 +14,64 @@
 // `Message` of a `send_message` call. `sent` lists those, and `claudeRecords` puts the steps in
 // the shape of a Claude Code transcript, the prompt first and each `invoke_subagent` call as an
 // `Agent` call, which is the shape report-guard.mjs reads a reviewer's run in.
+//
+// A session is its conversation and those of the sub-agents under it. A conversation is a
+// folder named by its id, all in one folder; the one that started a sub-agent holds a record
+// of it, `<its folder>/.system_generated/subagents/<the sub-agent's id>.json`, whose
+// `subagentDescriptor.typeName` is the sub-agent's type. `agentRecord` finds the record of a
+// conversation, and `conversationLogs` the logs of the whole session from the log of any
+// conversation in it. A model step holds `model`, `input_tokens` (without the cached part),
+// `cache_read_tokens` and `output_tokens`; thinking tokens are in no step.
 // (Measured on Antigravity CLI 1.5.31.)
 import fs from "node:fs";
+import path from "node:path";
+
+const LOG = path.join(".system_generated", "logs", "transcript_full.jsonl");
+const DEPTH = 10;
+
+function records(conversations, id) {
+  try {
+    return fs
+      .readdirSync(path.join(conversations, id, ".system_generated", "subagents"))
+      .filter((file) => file.endsWith(".json"))
+      .map((file) => file.slice(0, -".json".length));
+  } catch {
+    return [];
+  }
+}
+
+// why: a sub-agent of a sub-agent may be recorded under either, so `first` is looked in and then
+// every other conversation.
+export function agentRecord(conversations, id, first) {
+  let others = [];
+  try {
+    others = fs.readdirSync(conversations);
+  } catch {}
+  for (const parent of [...(first === undefined ? [] : [first]), ...others]) {
+    const file = path.join(conversations, parent, ".system_generated", "subagents", `${id}.json`);
+    try {
+      return { parent, record: JSON.parse(fs.readFileSync(file, "utf8")) };
+    } catch {}
+  }
+  return null;
+}
+
+export function conversationLogs(transcriptPath) {
+  if (!transcriptPath.endsWith(LOG)) return null;
+  const folder = transcriptPath.slice(0, -LOG.length - 1);
+  const conversations = path.dirname(folder);
+  let root = path.basename(folder);
+  // why: Antigravity nests sub-agents ten deep at most.
+  for (let depth = 0; depth < DEPTH; depth += 1) {
+    const above = agentRecord(conversations, root)?.parent;
+    if (above === undefined || above === root) break;
+    root = above;
+  }
+  const ids = [root];
+  for (const id of ids) ids.push(...records(conversations, id).filter((c) => !ids.includes(c)));
+  const log = (id) => path.join(conversations, id, LOG);
+  return { main: log(root), files: ids.map(log) };
+}
 
 const WRAPPED = /<SYSTEM_MESSAGE>\n([\s\S]*?)\n<\/SYSTEM_MESSAGE>/;
 const FROM_AGENT = /^\[Message\] timestamp=\S+ sender=\S+ priority=\S+ content=/;

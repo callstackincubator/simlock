@@ -69,6 +69,54 @@ function codexSession() {
   return { main, agent };
 }
 
+// why: an Antigravity session as it is logged: a folder per conversation, the session's holding
+// a record of the sub-agent it started and that one's a record of its own, and another
+// session's folder beside them.
+function antigravitySession() {
+  const conversations = mkdtempSync(join(tmpdir(), "usage-agy-"));
+  const log = (id: string, children: readonly string[], ...steps: object[]) => {
+    const dir = join(conversations, id, ".system_generated");
+    mkdirSync(join(dir, "logs"), { recursive: true });
+    mkdirSync(join(dir, "subagents"));
+    for (const child of children) {
+      writeFileSync(
+        join(dir, "subagents", `${child}.json`),
+        JSON.stringify({ conversationId: child }),
+      );
+    }
+    const file = join(dir, "logs", "transcript_full.jsonl");
+    writeFileSync(
+      file,
+      steps.map((s, at) => JSON.stringify({ step_index: at, ...s })).join("\n") + "\n",
+    );
+    return file;
+  };
+  const call = (model: string, tokens: Record<string, number>) => ({
+    type: "PLANNER_RESPONSE",
+    source: "MODEL",
+    model,
+    ...tokens,
+  });
+  const main = log(
+    "s1",
+    ["c1"],
+    { type: "USER_INPUT", content: "hi" },
+    call("gem-a", {
+      input_tokens: 1_000_000,
+      cache_read_tokens: 1_000_000,
+      output_tokens: 100_000,
+    }),
+  );
+  const agent = log("c1", ["g1"], call("gem-b", { input_tokens: 400_000, output_tokens: 0 }), {
+    type: "GENERIC",
+    source: "MODEL",
+    content: "a result",
+  });
+  log("g1", [], call("gem-b", { input_tokens: 100_000, output_tokens: 0 }));
+  log("s2", [], call("gem-a", { input_tokens: 5_000_000, output_tokens: 0 }));
+  return { main, agent };
+}
+
 function run(args: readonly string[], env: Record<string, string> = {}) {
   try {
     const stdout = execFileSync(process.execPath, [SCRIPT, ...args], {
@@ -94,6 +142,14 @@ describe("usage.mjs", () => {
   it("reads a Codex session from its rollouts: cached input counts as a cache read, a response once, and only the sub-agents whose first record names the session, from any of its files", () => {
     const { main, agent } = codexSession();
     const expected = "tokens=0.9M turns=2 agents=1\n  gpt-x 0.6M\n  gpt-y 0.3M\n";
+
+    expect(run([main]).stdout).toBe(expected);
+    expect(run([agent]).stdout).toBe(expected);
+  });
+
+  it("reads an Antigravity session from the logs of its conversations: a model call's input, cache read and output, the sub-agents its records name and theirs, and no other session, from any of its files", () => {
+    const { main, agent } = antigravitySession();
+    const expected = "tokens=2.1M turns=3 agents=2\n  gem-a 1.6M\n  gem-b 0.5M\n";
 
     expect(run([main]).stdout).toBe(expected);
     expect(run([agent]).stdout).toBe(expected);
