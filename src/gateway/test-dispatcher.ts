@@ -116,6 +116,11 @@ class FakeDirectory implements WorkerDirectory {
   /** why: what a worker reports when the gateway reads its view again; none leaves the view as it is; it may take a tick, as a real read does. */
   readonly onRefresh = new Map<string, () => void | Promise<void>>();
 
+  /** why: the workers the gateway told their drain answer, in order. */
+  readonly drainTold: string[] = [];
+  /** why: how a worker's `tellDrained` ends; none ends it at once, one the test holds or never ends shows what the command waits for. */
+  readonly onTellDrained = new Map<string, () => Promise<void>>();
+
   add(workerId: string, client: ScriptedWorkerClient): void {
     this.clients.set(workerId, client);
   }
@@ -126,6 +131,10 @@ class FakeDirectory implements WorkerDirectory {
     return {
       client: () => client.asClient(),
       reachable: true,
+      tellDrained: async () => {
+        this.drainTold.push(workerId);
+        await this.onTellDrained.get(workerId)?.();
+      },
       refresh: async (options) => {
         this.refreshCalls.push(workerId);
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);

@@ -142,7 +142,13 @@ export async function setup(
   const directory: WorkerDirectory = {
     target: (workerId) =>
       workerId === WORKER_ID
-        ? { client: () => client, reachable: true, refresh: async () => undefined, workerId }
+        ? {
+            client: () => client,
+            reachable: true,
+            refresh: async () => undefined,
+            tellDrained: async () => undefined,
+            workerId,
+          }
         : undefined,
   };
   return {

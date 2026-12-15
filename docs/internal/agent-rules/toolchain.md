@@ -361,6 +361,70 @@ the tool's docs alone.
 | systemd (Linux service units) | tag `v255` (Ubuntu 24.04 LTS); CI's fast lane runs on Linux (`ubuntu-24.04`), the slow lane does not | `gh api 'repos/systemd/systemd/contents/<path>?ref=v255' -H 'Accept: application/vnd.github.raw'` |
 | launchd, launchctl, plutil (macOS) | the installed ones | run them: a throwaway LaunchAgent under a `com.callstack.simlock.probe*` label, booted out afterwards |
 
+## A machine that runs agents
+
+Every thread starts in a worktree of its own, cut from `origin/main`. The
+clone's main checkout is only what they copy from: nobody edits a tracked
+file or commits there (`.agents/scripts/main-checkout.mjs`, run by the
+pre-commit hook and the edit hook; its header says what it lets through).
+Its T3 Code project has three settings, set once per machine:
+
+- Auto pull on, so the main checkout follows `origin/main`.
+- New threads start in a worktree.
+- A script that runs when a worktree is created, in that worktree:
+  `.agents/scripts/worktree.sh --prepare "${T3CODE_WORKTREE_PATH:-$PWD}"`.
+
+One machine, the maintainer's choice, also has the hourly Dispatch task,
+which starts the work on all of them and posts what waits on the
+maintainer: the `dispatch` skill, "The task on a machine". Its run pulls
+that machine's main checkout itself. Threads T3 Code archived leave their worktrees on disk;
+`.agents/scripts/worktree-gc.mjs` removes them with delivery's own.
+
+## Codex
+
+A Codex session works in this repository. Nothing routes work to one yet:
+the `dispatch` skill starts every thread on the model it runs on.
+
+- **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
+  through `.agents/skills`, a link to `.claude/skills`. It reads a skill's
+  `name` and `description`; `model` and `effort` mean nothing to it.
+- **Tool names.** The skills name Claude Code's tools. On Codex,
+  `AskUserQuestion` is a question in the chat with the recommendation
+  first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
+  `spawn_agent` with the agent's name in `agent_type` and
+  `fork_turns: "none"`, and `wait_agent` waits for the agent.
+- **Stage agents.** `.codex/agents/<name>.toml` is the Codex form of
+  `.claude/agents/<name>.md`. `node .agents/scripts/codex-agents.mjs`
+  writes them, and its header says what a Codex agent does not get; run
+  it after a change to an agent file. A Codex agent runs on the model of
+  the session that starts it.
+- **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
+  whose header says which script runs on which event: the refusal of an
+  edit in a shared main checkout, the rules and skills of a path with its
+  first edit, the module manuals, the tool guard, the budget guard, the
+  refusal of a stage agent started with its parent's conversation, and
+  the report guard when a stage agent stops. The commit and push hooks are git's and run
+  under any tool.
+- **Once per machine.** Codex runs a project's hooks only after it was
+  shown them: in the main checkout start `codex`, accept the trust
+  prompt, type `/hooks` and trust the handlers that name
+  `codex-hook.mjs`; again whenever `.codex/hooks.json` changes. In a
+  worktree Codex reads the main checkout's `.codex/hooks.json`, never the
+  worktree's (measured on 0.177.1), so a change to the hooks takes effect
+  once `main` has it.
+- **Not on Codex.** Codex shows a hook an agent's prompt encrypted, and
+  writes it encrypted in the session's rollout. So the tool guard checks
+  no stage agent's prompt there (the ledger tag, the `mode:` line) and
+  adds no brief, protocol or rule text to one: the agent opens the file
+  its definition names. And the review ledger, `instruction-reads.mjs`
+  and `delivery-counters.mjs`, which find a run by its prompt's tag,
+  count Claude Code's runs only; `node .agents/scripts/usage.mjs
+  <rollout>` does print what a Codex session used. The `gh` shim and
+  `ensure-pnpm.sh` are not started, because `session-env.sh` reaches the
+  shell through Claude Code's environment file.
+- **Not tried.** A whole delivery on Codex. Each piece above was measured
+  alone, on Codex 0.177.1.
+
 ## Project checks
 
 - **Strict test areas** (testing rule 3): `src/leasing/`; in `src/core/`,

@@ -42,7 +42,7 @@ import { ensureOwnedRoot, type EnsureOwnedRootOptions } from "../device-root/ind
 import type { Clock } from "../../ports/clock/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { ProcessTable } from "../../ports/supervision/index.js";
+import type { ProcessEntry, ProcessTable } from "../../ports/supervision/index.js";
 import { runAfterBoot, simulatorAppRunning, type AfterBoot } from "./boot-courtesies.js";
 import { runCommand } from "./command-run.js";
 import { BootLine } from "./boot-line.js";
@@ -65,6 +65,7 @@ import { NodeTreeArchive } from "../../ports/filesystem/index.js";
 import { createIosAppFiles } from "./app-files.js";
 import { createIosDeviceTcpFor } from "./device-tcp.js";
 import { JailBoot, type JailedBoot } from "./jail-boot.js";
+import { topmostRoot } from "./jail-root.js";
 import { JailGrants } from "./jail-grants.js";
 import { assertSandboxPlatform } from "./jail-platform.js";
 import { jailBinDirectory, writeJailScripts } from "./jail-xcrun.js";
@@ -658,6 +659,11 @@ export class IosSimctlDriver implements Driver {
   /** why: ADR 0103 §2 (X4): the pid of the root `launchd_sim` the last passing sandbox check of a simulator found, the identity of its boot; `undefined` on a worker without the sandbox. */
   jailRootPid(udid: string): number | undefined {
     return this.#jailBoot?.rootPid(udid);
+  }
+
+  /** why: the CPU figures add up the tree of the simulator's `launchd_sim`, found by its folder in the command line. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    return topmostRoot(processes, join(this.#deviceRoot, iosDriverData(device).udid));
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {

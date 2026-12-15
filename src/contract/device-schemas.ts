@@ -35,6 +35,12 @@ export const deviceStateSchema = z.enum([
 
 export const absentReasonSchema = z.enum(["locked", "untrusted", "not-present"]);
 
+/** why: the CPU a running virtual device's process tree uses; each figure is bounded because a gateway parses it from a worker (safety rule 10). */
+const deviceCpuSchema = z.object({
+  cores: z.number().min(0).max(4096).optional(),
+  firstMinuteSeconds: z.number().min(0).max(1_000_000).optional(),
+});
+
 const devicePresenceSchema = z.discriminatedUnion("present", [
   z.object({ present: z.literal(true) }),
   z.object({ present: z.literal(false), reason: absentReasonSchema }),
@@ -253,6 +259,7 @@ export const deviceRecordSchema = z
     stalled: z.boolean().optional(),
     servesDefaultMode: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
     tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true));
@@ -283,6 +290,7 @@ export const statusDeviceSchema = z
     transitionAgeMs: z.number().optional(),
     stalled: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
     workerId: z.string().optional(),
     tags: deviceTagsSchema.optional(),
   })

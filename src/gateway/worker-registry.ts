@@ -201,7 +201,6 @@ export class WorkerRegistry {
    * or any other listener: this registry's own correctness must never depend on what a
    * subscriber does with the notification.
    */
-  // fallow-ignore-next-line unused-class-member -- called through the gateway's views port, and by its tests through the test-* harness.
   onViewsChanged(listener: () => void): () => void {
     this.#viewsChangedListeners.add(listener);
     return () => {
@@ -622,7 +621,22 @@ export class WorkerRegistry {
   }
 }
 
+/** why: a view that is not connected shows no host load and no CPU now of a device; its first minute is a finished fact and stays. */
 function withoutLoad<View extends { load?: unknown }>(view: View): Omit<View, "load"> {
   const { load: _load, ...rest } = view;
-  return rest;
+  const devices = (rest as { devices?: readonly { readonly cpu?: DeviceCpu }[] }).devices;
+  if (devices === undefined) return rest;
+  return { ...rest, devices: devices.map(withoutCpuNow) } as Omit<View, "load">;
+}
+
+interface DeviceCpu {
+  readonly cores?: number;
+  readonly firstMinuteSeconds?: number;
+}
+
+function withoutCpuNow<Device extends { readonly cpu?: DeviceCpu }>(device: Device): Device {
+  if (device.cpu === undefined) return device;
+  const { cores: _cores, ...kept } = device.cpu;
+  const { cpu: _cpu, ...bare } = device;
+  return (Object.keys(kept).length === 0 ? bare : { ...bare, cpu: kept }) as Device;
 }

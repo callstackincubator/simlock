@@ -5,10 +5,14 @@ import type { Clock } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { IdGenerator } from "../../ports/ids/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import type { ProcessSupervisor, ProcessTable } from "../../ports/supervision/index.js";
+import {
+  descendants,
+  type ProcessSupervisor,
+  type ProcessTable,
+} from "../../ports/supervision/index.js";
 import { runCommand } from "./command-run.js";
 import type { IosSimctlDriverOptions } from "./driver-options.js";
-import { descendantsOf, programsOf, rootCandidates } from "./jail-root.js";
+import { programsOf, rootCandidates } from "./jail-root.js";
 import { profileText } from "./jail-profile.js";
 import type { Simctl } from "./simctl.js";
 import type { SimctlCatalog } from "./simctl-parse.js";
@@ -187,7 +191,9 @@ export class JailBoot {
     const candidates = rootCandidates(entries, join(this.#options.deviceRoot, udid));
     const root = await this.#root(candidates, program);
     if (root === undefined) return undefined;
-    const pids = [root, ...descendantsOf(entries, root)];
+    const rootEntry = entries.find((entry) => entry.pid === root);
+    const pids =
+      rootEntry === undefined ? [root] : descendants(rootEntry, entries).map((entry) => entry.pid);
     const outcome = await runCommand(
       this.#options.processRunner,
       this.#options.clock,

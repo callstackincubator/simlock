@@ -601,6 +601,38 @@ describe("Dispatcher: the fleet operations on a worker", () => {
       "alerts.test sends to a gateway's alert destinations, and this daemon is not a gateway; run it against the gateway",
     );
   });
+
+  it("worker.drain and worker.undrain on a worker answer only its gateway's uplink session, tell the settler, and leave the worker's own list at drained: false", async () => {
+    const { dispatcher, engine } = await buildDispatcher();
+    const told = vi.spyOn(engine.core.seedSettler, "setDrained");
+    const uplink = session({ isGatewayUplink: true, principal: "tok_gateway", role: "admin" });
+
+    await expect(
+      dispatcher.dispatch("worker.drain", { workerId: "instance-1" }, uplink),
+    ).resolves.toEqual({ drained: true, workerId: "instance-1" });
+    const listed = await dispatcher.dispatch("worker.list", {}, uplink);
+    await expect(
+      dispatcher.dispatch("worker.undrain", { workerId: "instance-1" }, uplink),
+    ).resolves.toEqual({ drained: false, workerId: "instance-1" });
+    expect({ drained: listed.workers[0]?.drained, told: told.mock.calls }).toEqual({
+      drained: false,
+      told: [[true], [false]],
+    });
+
+    told.mockClear();
+    const refused = await Promise.all(
+      (["worker.drain", "worker.undrain"] as const).map((operation) =>
+        dispatcher
+          .dispatch(operation, { workerId: "instance-1" }, admin)
+          .catch((error: unknown) => error),
+      ),
+    );
+    expect(refused).toEqual([
+      expect.objectContaining({ code: "UNSUPPORTED_IN_WORKER_MODE" }),
+      expect.objectContaining({ code: "UNSUPPORTED_IN_WORKER_MODE" }),
+    ]);
+    expect(told).not.toHaveBeenCalled();
+  });
 });
 
 describe("Dispatcher: token.create | token.list | token.revoke", () => {

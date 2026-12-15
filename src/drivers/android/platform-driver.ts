@@ -25,6 +25,7 @@ import type {
 } from "./backend.js";
 import { ProcessSpawnError } from "../../ports/process/index.js";
 import type { Logger } from "../../ports/logging/index.js";
+import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
 import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
@@ -54,15 +55,16 @@ function routedChannels(
   };
 }
 
-type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "needsSeedMake">;
+type SeedVerbs = Pick<Driver, "ensureSeed" | "settleSeed" | "settlesSeedsEarly" | "needsSeedMake">;
 
 /** why: the seed verbs of the emulator backend, bound to it, each only when it has one. */
 function seedVerbsOf(emulator: AndroidBackend | undefined): SeedVerbs {
   if (emulator === undefined) return {};
-  const { ensureSeed, needsSeedMake, settleSeed } = emulator;
+  const { ensureSeed, needsSeedMake, settleSeed, settlesSeedsEarly } = emulator;
   return {
     ...(ensureSeed === undefined ? {} : { ensureSeed: ensureSeed.bind(emulator) }),
     ...(settleSeed === undefined ? {} : { settleSeed: settleSeed.bind(emulator) }),
+    ...(settlesSeedsEarly === undefined ? {} : { settlesSeedsEarly }),
     ...(needsSeedMake === undefined
       ? {}
       : {
@@ -98,6 +100,7 @@ class AndroidPlatformDriver implements Driver {
   readonly deviceTcp: Driver["deviceTcp"];
   readonly ensureSeed?: NonNullable<Driver["ensureSeed"]>;
   readonly settleSeed?: NonNullable<Driver["settleSeed"]>;
+  readonly settlesSeedsEarly?: NonNullable<Driver["settlesSeedsEarly"]>;
   readonly needsSeedMake?: NonNullable<Driver["needsSeedMake"]>;
 
   constructor(options: AndroidPlatformDriverOptions) {
@@ -455,6 +458,12 @@ class AndroidPlatformDriver implements Driver {
 
   #deviceOf(estimate: DriverEstimate): DriverDevice | undefined {
     return estimate.operation === "boot" ? estimate.device : undefined;
+  }
+
+  /** why: a read that must not throw: a device of a backend not running, or of one without `cpuRoot`, has no root. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    const id = device.backend ?? AVD_BACKEND;
+    return (this.#runningBackend(id) ?? this.#drainedBackend(id))?.cpuRoot?.(device, processes);
   }
 
   leaseEnvironment(device: AnyDevice) {

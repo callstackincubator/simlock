@@ -606,6 +606,54 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     );
   });
 
+  it("ends a device line with its CPU figures beside the marks it has today", async () => {
+    const spec = {
+      physical: false,
+      model: "iPhone 17",
+      osVersion: "26.0",
+      platform: "ios",
+    } as const;
+    const device = {
+      physical: false,
+      id: "dev_1",
+      mode: "full",
+      servesDefaultMode: true,
+      spec,
+      state: "leased",
+    } as const;
+    const cases = [
+      [
+        { cpu: { cores: 1.3, firstMinuteSeconds: 95.2 } },
+        "(CPU 1.3 cores, first minute 95 CPU-seconds)",
+      ],
+      [{ cpu: { cores: 1.3 } }, "(CPU 1.3 cores)"],
+      [{ cpu: { firstMinuteSeconds: 95.2 } }, "(first minute 95 CPU-seconds)"],
+      [{ cpu: { cores: 0.04 } }, "(CPU 0.0 cores)"],
+      [
+        { cpu: { cores: 1.3, firstMinuteSeconds: 95.2 }, foreignStateDetectedAt: 5 },
+        "(foreign state change, CPU 1.3 cores, first minute 95 CPU-seconds)",
+      ],
+      [
+        { workerId: "mac-1", cpu: { cores: 1.3 } },
+        "on mac-1: leased, mode full, serves default mode: yes (CPU 1.3 cores)",
+      ],
+      [{ cpu: { cores: 1.3 }, stalled: true }, "(stalled, CPU 1.3 cores)"],
+      [{}, "serves default mode: yes\n"],
+    ] as const;
+    for (const [extra, expected] of cases) {
+      const output = outputCapture();
+      const status: StatusGetOutput = { ...EMPTY_STATUS, devices: [{ ...device, ...extra }] };
+      await runCli(
+        ["status"],
+        output.environmentWith({
+          connectAdmin: async () => fakeClient({ getStatus: () => Promise.resolve(status) }),
+        }),
+      );
+      expect(output.stdout, expected).toContain(expected);
+      if (Object.keys(extra).length === 0) expect(output.stdout).not.toContain("CPU");
+    }
+  });
+
   it("prints the RAM budget, marked over limit when over, and no RAM line when the daemon reports none", async () => {
     type RamBudget = NonNullable<NonNullable<StatusGetOutput["capacity"]>["ramBudget"]>;
     const statusWith = (ramBudget?: RamBudget) => {

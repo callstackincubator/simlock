@@ -102,6 +102,10 @@ export class GatewayService {
       retentionMs: options.retentionMs,
       ...(options.drainStore === undefined ? {} : { drainStore: options.drainStore }),
     });
+    // why: ADR 0122 §3: a worker is told its drain at every connect and at every change, and a call that failed is sent again at the next view refresh.
+    this.#registry.onViewsChanged(() => {
+      for (const link of this.#links.values()) void link.tellDrained();
+    });
   }
 
   get workers(): WorkerRegistry {

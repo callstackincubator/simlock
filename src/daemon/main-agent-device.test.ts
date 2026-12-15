@@ -404,7 +404,8 @@ describe("startDaemon with the agent-device edge", () => {
     await expect(daemon.dispatch("lease.request", lease, agent)).resolves.toMatchObject({
       lease: { id: expect.any(String) },
     });
-    expect(runner.calls).toEqual([]);
+    // why: the device CPU read of the leased device is the one command the worker runs unasked.
+    expect(runner.calls.filter((call) => call.command !== "ps")).toEqual([]);
   });
 
   // why: the supervisor retries on clock timers, so a ps it would defer never runs under real time; the fake clock is moved past its retry.

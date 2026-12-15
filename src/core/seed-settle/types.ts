@@ -60,6 +60,8 @@ export interface SeedSettler {
   holdWhile<Result>(work: () => Promise<Result>, platform?: Platform): Promise<Result>;
   /** why: ADR 0123: a request goes on to a new device. Told under the decision lock, so it does no I/O before it returns; a background settle is stopped when the spec's driver says a lease of it would make a seed. */
   leaseNeedsDevice(spec: VirtualSpec): void;
+  /** why: ADR 0122 §2: told by the worker's gateway; while true no background settle starts and no seed is listed, and an operator's call and a running settle go on. `false` asks for a check at once. */
+  setDrained(drained: boolean): void;
   settle(
     spec: VirtualSpec,
     options: { readonly onProgress: (progress: SeedSettleProgress) => void },
