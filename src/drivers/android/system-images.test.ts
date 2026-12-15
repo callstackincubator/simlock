@@ -5,6 +5,7 @@ import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
 import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js";
+import { testLibraryProfile } from "./test-sdk-fixtures.js";
 import {
   ANDROID_HOME_DIRECTORY as home,
   ANDROID_SDK_ROOT as sdk,
@@ -381,6 +382,57 @@ describe("SystemImages", () => {
       });
       await expect(part.findComponent("35")).resolves.toBeUndefined();
       expect(runner.calls).toEqual([]);
+    });
+
+    it("finds no component for a level whose only images are automated test device images, and the other image beside them", async () => {
+      const levels = async (tags: string[]) => {
+        const filesystem = await androidFilesystem({
+          images: tags.map((tag): [string, string, string] => ["36", tag, "arm64-v8a"]),
+        });
+        return createPart(filesystem, new ScriptedProcessRunner([])).findComponent("36");
+      };
+
+      await expect(levels(["aosp_atd"])).resolves.toBeUndefined();
+      await expect(levels(["aosp_atd", "google_apis"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis;arm64-v8a" },
+        version: "36",
+      });
+      await expect(levels(["google_apis_playstore"])).resolves.toMatchObject({
+        receipt: { package: "system-images;android-36;google_apis_playstore;arm64-v8a" },
+      });
+    });
+  });
+
+  describe("requireImage()", () => {
+    it("picks, for a request naming no tag, the non-automated-test image at the level, whichever image is listed first, and the named image when a tag is named", async () => {
+      const arm = "arm64-v8a";
+      const profile = testLibraryProfile({ name: "Pixel 9", names: ["Pixel 9"] });
+      const pick = async (tags: string[], imageTag?: string) => {
+        const filesystem = await androidFilesystem({
+          images: tags.map((tag): [string, string, string] => ["36", tag, arm]),
+        });
+        return createPart(filesystem, new ScriptedProcessRunner([])).requireImage(
+          profile,
+          "36",
+          imageTag,
+        );
+      };
+
+      await expect(pick(["aosp_atd", "google_apis"])).resolves.toMatchObject({
+        apiLevel: "36",
+        tag: "google_apis",
+      });
+      await expect(pick(["aosp_atd", "google_apis_playstore"])).resolves.toMatchObject({
+        tag: "google_apis_playstore",
+      });
+      await expect(pick(["aosp_atd", "google_apis"], "aosp_atd")).resolves.toMatchObject({
+        tag: "aosp_atd",
+      });
+      await expect(pick(["aosp_atd"])).rejects.toMatchObject({
+        component: "36",
+        downloadable: true,
+        message: expect.stringContaining("only automated test device images (aosp_atd) do"),
+      });
     });
   });
 

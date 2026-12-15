@@ -4,6 +4,7 @@ import { type DeviceMode, type Platform, type VirtualSpec } from "../../driver-a
 import { specMode } from "../domain/index.js";
 import type { DriverCatalog, PlatformCatalog } from "../driver-catalog.js";
 import { stableError } from "../../shared/stable-error/index.js";
+import { untaggedRuntimes } from "../../contract/catalog/index.js";
 import type { LearnedKind } from "./learned.js";
 
 /** why: the longest the pool waits for a catalog read, whatever bound the driver's own read has. */
@@ -30,16 +31,17 @@ interface CatalogCheckOptions {
  * (`unanswered`) until a read lists the platform, which asks for a pass at once (ADR 0038 §4, §5).
  */
 export class CatalogCheck {
-  readonly #answers = new Map<Platform, PlatformCatalog>();
-  readonly #pending = new Set<Platform>();
+  readonly #answers = new Map<string, PlatformCatalog>();
+  readonly #pending = new Set<string>();
 
   constructor(private readonly options: CatalogCheckOptions) {}
 
-  /** why: starts a read for each of `platforms` that has none pending. */
-  start(platforms: ReadonlySet<Platform>): void {
-    for (const platform of platforms) {
-      if (this.#pending.has(platform) || !this.options.hasDriver(platform)) continue;
-      this.#read(platform);
+  /** why: starts a read for each platform of `kinds`, and for each backend a kind judged on its own backend's entry names, that has none pending. */
+  start(kinds: readonly LearnedKind[]): void {
+    for (const { spec } of kinds) {
+      if (!this.options.hasDriver(spec.platform)) continue;
+      this.#read(spec.platform, undefined);
+      if (judgedOnBackend(spec)) this.#read(spec.platform, spec.backend);
     }
   }
 
@@ -53,7 +55,10 @@ export class CatalogCheck {
       }
       if (!this.options.hasDriver(platform)) return true;
       if (this.modeNotServed(kind)) return true;
-      const answer = this.#answers.get(platform);
+      const answer =
+        (judgedOnBackend(kind.spec)
+          ? this.#answers.get(answerKey(platform, kind.spec.backend))
+          : undefined) ?? this.#answers.get(answerKey(platform, undefined));
       return answer !== undefined && !lists(answer, kind.spec);
     });
   }
@@ -74,50 +79,66 @@ export class CatalogCheck {
   unanswered(kinds: readonly LearnedKind[]): LearnedKind[] {
     return kinds.filter(
       (kind) =>
-        this.options.hasDriver(kind.spec.platform) && !this.#answers.has(kind.spec.platform),
+        this.options.hasDriver(kind.spec.platform) &&
+        !this.#answers.has(answerKey(kind.spec.platform, undefined)),
     );
   }
 
-  #read(platform: Platform): void {
+  #read(platform: Platform, backend: string | undefined): void {
     const { catalog, clock, logger } = this.options;
-    this.#pending.add(platform);
+    const key = answerKey(platform, backend);
+    if (this.#pending.has(key)) return;
+    this.#pending.add(key);
     let abandoned = false;
     const timer = clock.setTimer(CATALOG_READ_LIMIT_MS, () => {
       abandoned = true;
-      this.#pending.delete(platform);
-      this.#answers.delete(platform);
+      this.#pending.delete(key);
+      this.#answers.delete(key);
       logger.warn("a warm pool catalog read took too long", { platform });
     });
     const finish = (): boolean => {
       if (abandoned) return false;
       clock.cancel(timer);
-      this.#pending.delete(platform);
+      this.#pending.delete(key);
       return true;
     };
-    catalog.listCatalog(platform).then(
+    catalog.listCatalog(platform, backend === undefined ? undefined : { backend }).then(
       (entries) => {
         if (!finish()) return;
         const entry = entries.find((candidate) => candidate.platform === platform);
-        if (entry === undefined) this.#answers.delete(platform);
+        if (entry === undefined) this.#answers.delete(key);
         else {
-          const first = !this.#answers.has(platform);
-          this.#answers.set(platform, entry);
-          if (first) this.options.onAnswer();
+          const first = !this.#answers.has(key);
+          this.#answers.set(key, entry);
+          if (first && backend === undefined) this.options.onAnswer();
         }
       },
       (error: unknown) => {
         if (!finish()) return;
-        this.#answers.delete(platform);
+        this.#answers.delete(key);
         logger.warn("a warm pool catalog read failed", { platform, error: stableError(error) });
       },
     );
   }
 }
 
+function answerKey(platform: Platform, backend: string | undefined): string {
+  return backend === undefined ? platform : `${platform}/${backend}`;
+}
+
+/** why: ADR 0118: a kind with no tag and no baseline that names its backend is judged on that backend's own entry, since the platform's merged one leaves a level out of its tag-only list when another backend serves it untagged. */
+function judgedOnBackend(spec: VirtualSpec): spec is VirtualSpec & { readonly backend: string } {
+  return spec.backend !== undefined && spec.imageTag === undefined && spec.baseline === undefined;
+}
+
 function lists(catalog: PlatformCatalog, spec: VirtualSpec): boolean {
   if (!catalog.models.includes(spec.model)) return false;
   if (!(catalog.modelRuntimes[spec.model] ?? []).includes(spec.osVersion)) return false;
-  if (spec.imageTag === undefined) return true;
+  if (spec.imageTag === undefined) {
+    return (
+      spec.baseline !== undefined || untaggedRuntimes(catalog, spec.model).includes(spec.osVersion)
+    );
+  }
   return (catalog.images ?? []).some(
     (image) => image.runtime === spec.osVersion && image.tag === spec.imageTag,
   );

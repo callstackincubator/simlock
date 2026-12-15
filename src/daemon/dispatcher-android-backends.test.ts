@@ -17,6 +17,8 @@ describe("Dispatcher: android backends", () => {
           readonly runtimes: readonly string[];
           readonly models?: readonly string[];
           readonly classes?: Readonly<Record<string, "phone" | "tablet">>;
+          readonly tagOnly?: Readonly<Record<string, readonly string[]>>;
+          readonly servesNothing?: true;
         }
       | { readonly id: string; readonly imageTags: false }
     )[],
@@ -33,6 +35,8 @@ describe("Dispatcher: android backends", () => {
                 id: backend.id,
                 knownModels: backend.models ?? ["Pixel 7"],
                 modelClasses: backend.classes ?? { "Pixel 7": "phone" },
+                ...(backend.tagOnly === undefined ? {} : { tagOnlyRuntimes: backend.tagOnly }),
+                ...(backend.servesNothing === undefined ? {} : { servesNothing: true }),
               },
       ),
       clock: new FakeClock(0),
@@ -156,6 +160,60 @@ describe("Dispatcher: android backends", () => {
         });
       }
       expect(installs, JSON.stringify(row)).toHaveLength("installed" in row ? row.installed : 0);
+    }
+  });
+
+  it("goes on to the next backend when an untagged lease is one only an image tag could serve on the first, and answers with the first failure when none serves it", async () => {
+    const phone = { "Pixel 9": "phone" } as const;
+    const tagOnly = {
+      classes: phone,
+      id: "avd",
+      models: ["Pixel 9"],
+      runtimes: ["36"],
+      tagOnly: { "Pixel 9": ["36"] },
+    };
+    const second = { classes: phone, id: "fake", models: ["Pixel 9"], runtimes: ["35"] };
+    const stub = { ...second, runtimes: [], servesNothing: true } as const;
+    const rows = [
+      { backends: [tagOnly, second], granted: { backend: "fake", osVersion: "35" } },
+      {
+        backends: [
+          { ...second, id: "avd" },
+          { ...tagOnly, id: "fake" },
+        ],
+        granted: { backend: "avd", osVersion: "35" },
+      },
+      {
+        backends: [tagOnly, { ...stub, id: "fake" }],
+        message:
+          "No installed system image fits Pixel 9: only automated test device images do; name one with --image-tag",
+      },
+      {
+        backends: [
+          { ...stub, id: "avd" },
+          { ...tagOnly, id: "fake" },
+        ],
+        message: "Runtime missing for android unserved",
+      },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({ extraDrivers: [android(row.backends)] });
+      const request = dispatcher.dispatch(
+        "lease.request",
+        { model: "Pixel 9", platform: "android", requesterId: "a" },
+        session(),
+      );
+
+      if ("granted" in row) {
+        expect((await request).device.spec, JSON.stringify(row)).toMatchObject(row.granted);
+      } else {
+        await expect(request, JSON.stringify(row)).rejects.toMatchObject({
+          downloadable: false,
+          message: row.message,
+          name: "RuntimeMissingError",
+        });
+      }
     }
   });
 

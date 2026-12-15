@@ -346,6 +346,41 @@ describe("the Android platform driver", () => {
     });
   });
 
+  it("lists a level as tag-only for a model only when every backend that pairs the two lists it so", async () => {
+    const clock = new FakeClock();
+    const backend = (id: string, options: Partial<FakeDriverOptions>) =>
+      new FakeDriver({
+        availableOsVersions: ["35", "36"],
+        backend: id,
+        clock,
+        knownModels: ["Pixel 9"],
+        platform: "android",
+        ...options,
+      });
+    const tagOnly = { tagOnlyRuntimes: { "Pixel 9": ["36"] } };
+    const merged = (...running: readonly [string, FakeDriver][]) =>
+      createAndroidPlatformDriver({
+        backends: running.map(([id, own]) => ({ backend: own, id })),
+        phones: backend("avd", {}),
+      })
+        .listCatalog()
+        .then((entry) => entry.tagOnlyRuntimes);
+
+    expect(
+      await merged(["avd", backend("avd", tagOnly)], ["fake", backend("fake", {})]),
+    ).toBeUndefined();
+    expect(
+      await merged(["avd", backend("avd", tagOnly)], ["fake", backend("fake", tagOnly)]),
+    ).toEqual({ "Pixel 9": ["36"] });
+    expect(
+      await merged(
+        ["avd", backend("avd", tagOnly)],
+        ["fake", backend("fake", { modelRuntimes: { "Pixel 9": ["35"] } })],
+      ),
+    ).toEqual({ "Pixel 9": ["36"] });
+    expect(await merged(["avd", backend("avd", tagOnly)])).toEqual({ "Pixel 9": ["36"] });
+  });
+
   it("keeps seeds, sources, their settles and the question whether a lease makes a seed with the avd backend whatever the order, and offers none without it", async () => {
     const { avd, other, operations } = await rig();
     const phones = new FakeDriver({ clock: new FakeClock(), platform: "android" });

@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { randomUUID } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
@@ -660,6 +661,71 @@ describe.skipIf(ANDROID_SDK === undefined)(
         }
       },
     );
+    // why: ADR 0118 (#2318): an automated test device image runs only when a lease names its tag; it is skipped on a host without the image for its CPU, which only Apple silicon has.
+    it.skipIf(
+      ANDROID_SDK === undefined ||
+        process.arch !== "arm64" ||
+        !existsSync(join(ANDROID_SDK.root, "system-images", "android-36", "aosp_atd", "arm64-v8a")),
+    )(
+      "a lease with --image-tag aosp_atd is granted on that image, and simlock adb installs a test APK and starts it",
+      { timeout: 420_000 },
+      async () => {
+        const env = await withDaemon({
+          driver: "real",
+          configOverrides: { idle: { shutdownAfterMs: 300 }, warmPool: { learn: false } },
+        });
+        try {
+          const lease = await env.cli(
+            [
+              "lease",
+              "--platform",
+              "android",
+              "--device",
+              "Pixel 9",
+              "--os",
+              "36",
+              "--image-tag",
+              "aosp_atd",
+              "--agent-id",
+              "android-atd",
+              "--detach",
+            ],
+            { timeout: DEVICE_READY_MS },
+          );
+          expect(lease.code, `lease failed: ${lease.stderr}`).toBe(0);
+          const grant = lease.json as {
+            device: { address: string; spec: { imageTag?: string } };
+            lease: { id: string };
+          };
+          expect(grant.device.spec.imageTag).toBe("aosp_atd");
+
+          const adbOn = (...args: string[]) =>
+            env.cli(["adb", "-s", grant.device.address, ...args]);
+          const flavor = await adbOn("shell", "getprop", "ro.build.flavor");
+          expect(flavor.stdout.trim().startsWith("sdk_slim"), flavor.stdout).toBe(true);
+
+          const apk = fileURLToPath(
+            new URL("./fixtures/appduct/android/AppductPlayground.apk", import.meta.url),
+          );
+          const installed = await adbOn("install", apk);
+          expect(installed.stdout, installed.stderr).toContain("Success");
+          const started = await adbOn(
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            "com.callstack.appduct.playground/com.callstack.appduct.playground.MainActivity",
+          );
+          expect(started.stdout, started.stderr).toContain("Status: ok");
+        } finally {
+          await env
+            .cli(["nuke", "--delete-devices", "--yes"], { timeout: 120_000 })
+            .catch(() => undefined);
+        }
+      },
+    );
+
     // why: #1631: a snapshot saved before the guest has a default network restores offline; a settled seed is saved with one, so a lease of the kind has `Active default network: <number>` when `simlock lease` returns. The settle starts soon after the first lease is granted (ADR 0119), so the case waits for it.
     it(
       "a lease of a kind whose seed was settled has a default network in dumpsys connectivity when simlock lease returns",

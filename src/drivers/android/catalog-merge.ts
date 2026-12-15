@@ -17,6 +17,34 @@ function unionByKey<T>(
   return merged;
 }
 
+function ownLevels(
+  record: Readonly<Record<string, readonly string[]>> | undefined,
+  model: string,
+): readonly string[] {
+  return (record !== undefined && Object.hasOwn(record, model) ? record[model] : undefined) ?? [];
+}
+
+/** why: ADR 0118 §2: a level is tag-only for a model in the merged entry only when every backend that pairs the two lists it as tag-only, since a backend that serves it untagged lets an untagged lease take it. */
+function mergeTagOnly(
+  entries: readonly DriverCatalogEntry[],
+): Record<string, readonly string[]> | undefined {
+  const merged: Record<string, string[]> = {};
+  for (const entry of entries) {
+    for (const [model, levels] of Object.entries(entry.tagOnlyRuntimes ?? {})) {
+      const kept = levels.filter((level) =>
+        entries.every(
+          (other) =>
+            !ownLevels(other.modelRuntimes, model).includes(level) ||
+            ownLevels(other.tagOnlyRuntimes, model).includes(level),
+        ),
+      );
+      const joined = union([merged[model] ?? [], kept]);
+      if (joined.length > 0) merged[model] = joined;
+    }
+  }
+  return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
 /** why: ADR 0102 §3: the platform's one entry is every running backend's in union, the first backend's answer first; a model's runtimes join across the backends that have it. */
 export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): DriverCatalogEntry {
   const images = entries.flatMap((entry) => entry.images ?? []);
@@ -25,6 +53,7 @@ export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): Dr
     entries.map((entry) => entry.modelDetails),
     (kept) => kept,
   );
+  const tagOnlyRuntimes = mergeTagOnly(entries);
   return {
     defaultRuntime: entries.find((entry) => entry.defaultRuntime !== undefined)?.defaultRuntime,
     ...(images.length === 0 ? {} : { images }),
@@ -44,6 +73,7 @@ export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): Dr
     ),
     models: union(entries.map((entry) => entry.models)),
     runtimes: union(entries.map((entry) => entry.runtimes)),
+    ...(tagOnlyRuntimes === undefined ? {} : { tagOnlyRuntimes }),
   };
 }
 

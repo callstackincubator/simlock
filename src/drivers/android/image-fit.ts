@@ -9,6 +9,11 @@ export interface ImageFitInput {
 
 const MIN_WEAR_PLAY_STORE_API = 25;
 
+/** why: ADR 0118 §1: an automated test device image has `atd` as a word of its tag (`aosp_atd`, `google_atd`), so a variant Google adds is counted; this is the one place that knows the word. */
+export function isAtdImage(image: Pick<ImageFitInput, "tag">): boolean {
+  return image.tag.split("_").includes("atd");
+}
+
 export function isPlayStoreImage(image: ImageFitInput): boolean {
   if (image.tags.includes("google_apis_playstore")) return true;
   const [only, ...rest] = image.tags;

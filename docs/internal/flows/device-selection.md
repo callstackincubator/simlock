@@ -46,6 +46,7 @@ In `AcquisitionSpecResolver` (`leasing/acquisition-spec-resolver.ts`), a part of
    a paired runtime the request accepts wins. None listed → `UnknownModelError`; none paired → `RuntimeMissingError`.
 5. Range → newest paired runtime in range, passed on as an exact version. A range never installs.
 6. Image tag → only runtimes whose catalog `images` carry the tag count.
+   No image tag → `untaggedRuntimes`: the catalog's `tagOnlyRuntimes` (levels only an ATD image serves) do not count, in steps 4 and 5 and in a gateway's `matchRequest`; when only they match, the refusal names `--image-tag` (ADR 0118).
 7. `driver.resolveSpec(exact)`. `RuntimeMissingError` with `downloadable` and `component`, and
    `allowDownload` → `ComponentInstaller` installs, then resolve once more.
 8. `checkedSpec`: tag must equal the request's; a non-slim request gets `fullSpec`.
@@ -61,9 +62,10 @@ Warm targets go through the same steps (`resolve`) with `allowDownload: false`; 
 2. Scan installed images.
 3. With `imageTag`: images of that tag (at the requested level); none → `RuntimeMissingError`,
    never downloadable. Level = requested, else newest that fits.
-4. Without: fitting API levels; level = requested, else newest. No fit →
-   `RuntimeMissingError`; downloadable only for an exact level with no image at all and a
-   `google_apis` image that would fit.
+4. Without: fitting API levels, automated test device (ATD) images left out; level = requested,
+   else newest. No fit → `RuntimeMissingError`; downloadable only for an exact level with no
+   image but ATD ones and a `google_apis` image that would fit. When only ATD images fit, the
+   reason says so and names `--image-tag` (ADR 0118).
 5. The profile is cached for `provision`. `mode` is ignored: the spec is full.
 
 ## iOS `resolveSpec`
@@ -97,7 +99,7 @@ class or range request whenever its OS satisfies it.
 Android `provision`:
 1. Profile from the `resolveSpec` cache, else resolved again.
 2. Image: installed, fitting, at the spec's level. Order host-ABI `google_apis` → host ABI →
-   `google_apis` → any. With a tag: that tag only, host ABI first.
+   `google_apis` → any, over images that are not ATD. With a tag: that tag only, host ABI first.
 3. `avdmanager create avd -d <seed>`: an SDK profile's own id, else the first
    `avdmanager list device` entry. Then devices.xml `hw.*` keys, or the library profile's
    keys and `boot.prop`, are written over it.

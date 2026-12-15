@@ -134,6 +134,31 @@ describe("Catalog", () => {
     });
   });
 
+  it("lists per model the levels where every fitting image is an automated test device image, and still pairs the model with them", async () => {
+    const listed = async (images: [string, string, string][]) => {
+      const filesystem = await androidFilesystem({ images });
+      const runner = new ScriptedProcessRunner([
+        processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+      ]);
+      return createPart(filesystem, runner).listCatalog();
+    };
+
+    const atdBesideGoogleApis = await listed([
+      ["35", "google_apis", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesideGoogleApis.tagOnlyRuntimes?.["Pixel 9"]).toEqual(["36"]);
+    expect(atdBesideGoogleApis.modelRuntimes["Pixel 9"]).toEqual(["35", "36"]);
+    expect(atdBesideGoogleApis.defaultRuntime).toBe("36");
+
+    const atdBesidePlay = await listed([
+      ["36", "google_apis_playstore", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 6"]).toEqual(["36"]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 9"]).toBeUndefined();
+  });
+
   it("pairs a model with an installed API level whose only image has a foreign ABI, when the image fits", async () => {
     const filesystem = await androidFilesystem({
       images: [
