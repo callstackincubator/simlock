@@ -21,13 +21,15 @@
 //              `## Handoff` comment newer than the claim, and GitHub has recorded no update of
 //              it (a comment) nor of its open PR (a commit, a comment, a body edit) for
 //              STALLED_HOURS. The PR is the open one from `<kind>/<n>` or whose body closes the
-//              issue. Its label ends with `quiet <h>h`, its action is `restart: go #<n>`
+//              issue. Its label ends with `quiet <h>h`, its action is `restart: start #<n>`
 //   run        work an agent may start now: `deliver` on it, or `make-change` on a request the
 //              fast track marked a small change. One labelled `queued` (the maintainer queued it
 //              for the next free machine) has `queued: ` before its action, and those are
 //              listed first
 //   decisions  an issue, open or closed, that still marks a decision delivery took as pending
-//              the maintainer: in its body, or in a comment when the body has none
+//              the maintainer: in its body, or in a comment when the body has none. It is
+//              listed while GitHub recorded an update of the issue in the last DECISION_DAYS:
+//              after that, silence has confirmed the decision (delivery rule 21)
 //   untriaged  a `bug:new` with no triage report; this one waits on an agent, not on a person
 //
 // A `task:draft` under a `feature:spec` feature is left out: its feature's line covers it.
@@ -80,6 +82,7 @@ import { fastTrackFacts, handoffPart, writtenByAgent } from "./body-rules.mjs";
 import { repository } from "./cli-args.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DECISION_DAYS = 7;
 export const STATE_LABEL = /^(request|bug|feature|task|refactor):/;
 const PENDING = "(decided in delivery, pending the maintainer)";
 const HANDOFF = /^## Handoff\b/;
@@ -107,7 +110,7 @@ const ISSUE_RULES = [
   [(i) => i.kindState?.endsWith(":blocked"), "decide", "read the handoff, clear the blocker"],
   [(i) => i.kindState === undefined, "sort", "label it bug:new or request:new"],
   [(i) => i.kindState === "refactor:new", "decide", "set refactor:ready, or close it"],
-  [(i) => i.quietHours >= STALLED_HOURS, "stalled", (i) => `restart: go #${i.number}`],
+  [(i) => i.quietHours >= STALLED_HOURS, "stalled", (i) => `restart: start #${i.number}`],
   [(i) => i.assignees.length > 0, null, ""],
   [(i) => i.kindState === "bug:new" && !i.triaged, "untriaged", "an agent triages it"],
   [(i) => i.kindState === "bug:new", "decide", "read the triage report: add bug:ready, or reply"],
@@ -168,7 +171,9 @@ export function inboxItems(world) {
       : issueItem(issue, world.runnable ?? {});
     if (found !== null) items.push({ ...base, ...found });
     const pending = issue.pending ?? 0;
-    if (pending > 0) {
+    const settled =
+      now - new Date(issue.updatedAt ?? world.now).getTime() >= DECISION_DAYS * DAY_MS;
+    if (pending > 0 && !settled) {
       const action = `confirm or reverse ${pending} decision${pending === 1 ? "" : "s"} delivery took`;
       items.push({ ...base, section: "decisions", label: issue.state, action });
     }

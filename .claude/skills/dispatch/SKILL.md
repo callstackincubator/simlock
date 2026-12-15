@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: Hourly routine on every machine — take the turn, label unlabelled reports, start the work that may start on the least loaded machine as threads on worktrees of their own, and post what waits on the maintainer; and act on the maintainer's reply in that thread (go, queue, ready, list, now). Use when a routine or the user says "dispatch", "run the hourly dispatch" or "start the next ready work", and for a reply in the dispatch thread.
+description: Hourly routine on every machine — take the turn, label unlabelled reports, start the work that may start on the least loaded machine as threads on worktrees of their own, have the missing Asks written, and post the open Asks to the maintainer; and act on their reply in that thread (an answer such as 1A, go, start, queue, list, now). Use when a routine or the user says "dispatch", "run the hourly dispatch" or "start the next ready work", and for a reply in the dispatch thread.
 model: sonnet
 effort: low
 ---
@@ -28,41 +28,47 @@ Nobody is watching this run. Ask nothing.
 2. **Turn.** `node .agents/scripts/dispatch-turn.mjs`. It prints `skip:
    ...` when another machine dispatched this hour: reply that line and
    stop.
-3. **Label.** `node .agents/scripts/inbox.mjs`. For each issue under `##
-   sort`, oldest first, at most 10: read it (`gh issue view <n> --json
-   title,body,author,labels`) and add `bug:new` when it reports something
-   that works wrong today, `request:new` when it asks for behaviour that
-   does not exist. A question, spam, or unclear: leave it. Add nothing
-   else.
-4. **Start work**, at most two threads a run, each as "Starting a thread"
+3. **Read the inbox once**, into a file in the scratch directory:
+   `node .agents/scripts/inbox.mjs --save > <file>` (at 08, `--digest
+   --save`). It takes minutes; every later step reads the file.
+4. **Label.** For each issue under `## sort`, oldest first, at most 10:
+   read it (`gh issue view <n> --json title,body,author,labels`) and add
+   `bug:new` when it reports something that works wrong today,
+   `request:new` when it asks for behaviour that does not exist. A
+   question, spam, or unclear: leave it; step 6 asks about it. Add
+   nothing else.
+5. **Start work**, at most two threads a run, each as "Starting a thread"
    says. `node .agents/scripts/paused.mjs` prints a line: agents are
    paused, start nothing and put that line in the post. Otherwise, in
    this order:
-   - each `## run` line of `node .agents/scripts/inbox.mjs --save` whose
-     action starts `queued:`, oldest first;
+   - each `## run` line whose action starts `queued:`, oldest first;
    - what `node .agents/scripts/runnable.mjs --next` prints as `run
      #<n>`, again after each start, until it prints `held:`;
    - when neither started anything, the oldest `## untriaged` bug that
      `node .agents/scripts/runnable.mjs --bug <n>` answers `run`.
-5. **Post**, unless the saved inbox's first line ends `Changed: no`, you
-   labelled and started nothing, and the hour is not 08: then reply `No
-   change.` and stop. The maintainer may read only the newest post, so it
-   carries everything that needs them:
+6. **Write the Asks that are missing.**
+   `node .agents/scripts/ask.mjs missing < <file>` prints `write: #<a>
+   #<b>`: items that wait on the maintainer with no Ask. Start one
+   sub-agent for each, together, on a cheap model that writes well
+   (Claude: `sonnet`), with this prompt and nothing else, and wait for
+   them:
+   `Load the ask-owner skill and write the Ask for #<n>. Nobody is
+   watching: ask nothing, and end with the skill's one-line report.`
+7. **Post.** `node .agents/scripts/ask.mjs list --save` prints the
+   message. Its first line says `0 new` and the hour is not 08: reply
+   `Nothing new needs you.`, then the `Started:` lines, and stop.
+   Otherwise the post is, in this order, with a heading left out when it
+   has no line:
+   - what `list` printed, word for word. It is all the maintainer reads:
+     add nothing to an Ask and shorten nothing.
    - `Started:` one line per thread: its link, the issue, the machine.
-   - `Labelled:` one line per issue and its label.
-   - `Stalled:` each `## stalled` line: `#<n> <title> — quiet <h>h`.
-   - `Waiting on you:` each `## decide` and `## prs` line, oldest first:
-     `#<n> <age>d <title, 60 characters> — <action>`, `new ` before one
-     whose line starts with `+`. None: `Waiting on you: nothing.`
-   - `Not started:` the `held:` line of step 4, and each `none:` line of
-     `pick-machine.mjs`, when a start found no machine.
-   - At 08 only, `No dispatch task:` each linked machine whose
-     `list_scheduled_tasks` for this project shows no enabled task titled
-     `[Simlock] Dispatch`.
-   - A last line of counts per section, then: `Reply: now · go #<n> ·
-     queue #<n> · ready #<n> · list <section>.`
-
-   Leave out a heading that has no line.
+   - `Not started:` the paused line, and each `none:` line of
+     `pick-machine.mjs` when a start found no machine.
+   - `Not asked:` each sub-agent's `not asked:` line.
+   - At 08, `Since yesterday:` the digest's `Merged with no person`,
+     `Decisions taken` and `Red main` parts from the file, and `No
+     dispatch task:` each linked machine whose `list_scheduled_tasks` for
+     this project shows no enabled task titled `[Simlock] Dispatch`.
 
 ## Starting a thread
 
@@ -91,7 +97,7 @@ One top-level thread per issue or stack, never the work itself.
    `git ls-remote --exit-code --heads origin <branch>` finds that branch,
    the base is `origin/<branch>`, so the run resumes what was pushed.
 4. **Message**, by the line's section and action in the inbox. An
-   unattended start (step 4 of the run) ends with `Nobody is watching this
+   unattended start (step 5 of the run) ends with `Nobody is watching this
    run: ask nothing in a dialog, post questions on the issue.`
 
    | Line                                    | Message                                                                                                                                    |
@@ -111,18 +117,33 @@ One top-level thread per issue or stack, never the work itself.
 ## A reply in the dispatch thread
 
 Handled at any hour. Do only what it asks, then reply with one line per
-thread started: its link and what it does.
+answer recorded and per thread started: its link and what it does.
 
-- `now`: steps 2 to 4 of the run, then the post, changed or not.
-- `go #<n> …`: start a thread for each number, as above. A number in no
-  section of the inbox: say so, start nothing.
+- **An answer**, `1A`, `2B but keep the flag`, `#812 A`: for each,
+  `node .agents/scripts/ask.mjs answer <number or #n> <letter> --note
+  "<the words after it>"`. `go` in place of a letter (`1 go`) takes the
+  Ask's recommendation; `go` alone takes it for every Ask of the last
+  post. Never guess a letter: a reply you cannot read as one is asked
+  back in one line. Then do what each `then:` line says:
+  - `then: continue #<n>`: start a thread, as above, with the message
+    `The maintainer answered the Ask on #<n>. Read its newest "## Answer"
+    comment: it is their go-ahead (delivery rule 21), also for the label
+    change it implies. Fold it in as delivery rule 3 says, then run the
+    route-work skill on #<n>.`
+  - `then: close #<n>` and `then: wait #<n>`: nothing more; the script
+    closed it, or snoozed it for a week.
+- `now`: steps 2 to 7 of the run, and the full post whatever is new.
+- `start #<n> …`: start a thread for each number, with the message the
+  table gives its inbox line. A number in no section: say so, start
+  nothing.
 - `queue #<n> …`: `gh issue edit <n> --add-label queued` for each number
   under `## run`; the next run starts it when a machine is free.
 - `ready #<n> …`: the maintainer accepts a bug's triage report:
   `gh issue edit <n> --add-label bug:ready`, then start its thread.
 - `list <section>`: print that section's lines of the inbox.
-- Anything else: answer briefly from the inbox. A question that needs
-  code, or a look inside another thread, is a thread of its own.
+- Anything else: answer briefly from the inbox and the open Asks. A
+  question that needs code, or a look inside another thread, is a thread
+  of its own.
 
 ## The task on a machine
 

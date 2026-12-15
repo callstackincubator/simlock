@@ -195,7 +195,7 @@ What you will see:
 - **`## Decision taken` comments**: a choice a user would notice that
   nobody made. The run takes the conservative option, notes it in the
   issue body as pending you, and says how to reverse it. It does not stop
-  to ask.
+  to ask. Reverse one within a week; after that it stands (rule 21).
 - **A parked issue with a `## Handoff` comment**: the run stops only for a
   contradiction with a rule or an accepted ADR, a blocking review finding
   whose fix did not hold or that is open after the last round, a review
@@ -252,19 +252,28 @@ review or merge, issues with no state label, work that starts in a
 session (a request to sort, a spec to finish), work an agent may start
 (`deliver`, or `make-change` on a request labelled `fast-track`; label
 one `queued` and the next Dispatch run starts it on a free machine), claimed
-work whose run died (`stalled`: `go #<n>` restarts it),
+work whose run died (`stalled`: `start #<n>` restarts it),
 and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 
-One T3 Code task uses it: **Dispatch**, hourly on every machine that runs
-agents, through the `dispatch` skill. One machine takes the hour
-(`dispatch-turn.mjs`); it labels unlabelled reports `bug:new` or
-`request:new`, starts what is `queued`, then what `runnable.mjs --next`
-allows (at most 3 deliveries), then the oldest untriaged bug, each as a
-thread on the least loaded machine (`pick-machine.mjs`) with a worktree
-of its own from `origin/main`, and posts 08-16 on a change. Reply in its
-thread: `go #<n>`, `queue #<n>`, `ready #<n>`, `list <section>`, `now`.
-Setting up a machine and the task:
+You do not read it yourself. One T3 Code task uses it: **Dispatch**,
+hourly on every machine that runs agents, through the `dispatch` skill.
+One machine takes the hour (`dispatch-turn.mjs`); it labels unlabelled
+reports, starts what is `queued`, then what `runnable.mjs --next` allows
+(at most 3 deliveries), then the oldest untriaged bug, each as a thread
+on the least loaded machine (`pick-machine.mjs`) with a worktree of its
+own from `origin/main`.
+
+Then it brings you what only you decide (delivery rule 21), as **Asks**:
+for each item that waits on you with none, an agent writes one on the
+issue (`ask.mjs`, the `ask-owner` skill), and the post is the open Asks,
+oldest first, at most five: what happened, one question, lettered options
+with their effect and undo, a recommendation, what silence does. It posts
+08-16 when an Ask is new, and at 08 with yesterday's merges, decisions
+and red runs. Reply in the thread: `1A 2B` answers, `1 go` or `go` takes
+the recommendation; `start #<n>`, `queue #<n>`, `list <section>`, `now`.
+An answer is recorded on the issue as `## Answer` and starts the thread
+that takes the work up. Setting up a machine and the task:
 [toolchain.md](agent-rules/toolchain.md), "A machine that runs agents".
 
 No session coordinates the others: a standing one pays for its whole
