@@ -176,7 +176,7 @@ jobs:
   # why: ADR 0126 §5: a gateway built from this branch must still serve the last release's worker. The
   # record in src/contract/protocol/last-release.ts decides: closed, the job says why and passes; open, it
   # builds the oldest worker's tag beside this tree and runs one scenario against it. A break needs the
-  # `Fleet-window: broken (<reason>)` trailer, which the static job's bump check holds to the record.
+  # `Fleet-window: broken (<reason>)` trailer, which the protocol-bump job's check holds to the record.
   fleet-window:
     name: Fleet window
     runs-on: ubuntu-24.04

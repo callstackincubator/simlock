@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { OPERATIONS } from "../../src/contract/operations/index.js";
+import { LAST_RELEASE, PROTOCOL_VERSION_RANGE } from "../../src/contract/protocol/index.js";
+import { workerProtocolRange } from "../../src/gateway/index.js";
 import { NodeIpcTransport } from "../../src/ports/link/index.js";
 import { SimlockWire } from "../../src/simlock-client/wire.js";
 import { mintJoinToken, waitFor, withHttpDaemon } from "../helpers/index.js";
@@ -142,6 +144,8 @@ describe("fleet window", () => {
           await wire.hello({
             credential: await worker.adminToken(),
             principal: "fleet-window-agent",
+            // why: the range the gateway offers its workers, so the step meets the window the gateway keeps, not the branch's own range.
+            protocolRange: workerProtocolRange(LAST_RELEASE, PROTOCOL_VERSION_RANGE),
           });
           const answer = await wire.call("daemon.update", { query: true });
           expect(OPERATIONS["daemon.update"].output.safeParse(answer).success).toBe(true);
