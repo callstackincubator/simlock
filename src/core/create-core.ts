@@ -1,7 +1,7 @@
 import type { EventBus } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import type { Logger } from "../ports/logging/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
@@ -55,7 +55,9 @@ import { StartupConverger } from "./startup-converger.js";
 import { stableError } from "../shared/stable-error/index.js";
 import { readStartup, type StartupRead } from "./startup-read.js";
 import { BaselineService } from "./baselines.js";
+import { createDeviceCpu, type DeviceCpu } from "./device-cpu/index.js";
 import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
+import type { ProcessTable } from "../ports/supervision/index.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -80,6 +82,8 @@ interface CoreOptions {
    */
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
+  /** why: the host's process list for the device CPU figures; without it no device has figures. */
+  readonly processTable?: ProcessTable | undefined;
   readonly driverRejections?: readonly DriverRejection[] | undefined;
   /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
   readonly refusedDrivers?: readonly Driver[] | undefined;
@@ -159,6 +163,8 @@ export interface Core {
   readonly nuke: NukeService;
   /** why: ADR 0090: the daemon stops it before the drivers are disposed, and the operator's `seed` command settles through it. */
   readonly seedSettler: SeedSettler;
+  /** why: the CPU figures of running virtual devices; absent on a worker with no process table (Windows). */
+  readonly deviceCpu: DeviceCpu | undefined;
   readonly provisioner: DeviceProvisioner;
   readonly quarantine: QuarantineCoordinator;
   readonly reclaim: ReclaimCoordinator;
@@ -401,6 +407,17 @@ export function createCore(options: CoreOptions): Core {
     notifyAvailability,
     registry,
   });
+  const deviceCpu =
+    options.processTable === undefined
+      ? undefined
+      : createDeviceCpu({
+          clock: options.clock,
+          drivers: options.drivers,
+          eventBus: options.eventBus,
+          logger: options.logger ?? new NoopLogger(),
+          processTable: options.processTable,
+          registry,
+        });
   const nuke = new NukeService({
     acquisition: {
       // why: closing acquisition first makes the pool skip every new action; then a boot or shutdown it
@@ -535,6 +552,7 @@ export function createCore(options: CoreOptions): Core {
     nuke,
     provisioner,
     seedSettler,
+    deviceCpu,
     quarantine,
     reclaim,
     registry,
@@ -554,6 +572,7 @@ export function createCore(options: CoreOptions): Core {
       }
       warmPool.start();
       seedSettler.start();
+      deviceCpu?.start();
       capacityObserver.start();
     },
     async resumeBackend(platform, backend) {
@@ -601,6 +620,7 @@ export function createCore(options: CoreOptions): Core {
     dispose() {
       warmPool.dispose();
       quarantine.dispose();
+      deviceCpu?.dispose();
     },
   };
 }
