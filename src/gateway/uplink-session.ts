@@ -1,3 +1,4 @@
+import type { ProtocolRange } from "../contract/protocol/index.js";
 import type { LinkChannelErrorReason, LinkConnection, LinkOptions } from "../link/index.js";
 import type { UplinkTransportConnection } from "../ports/link/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
@@ -17,6 +18,7 @@ export interface GatewayUplinkSession {
     readonly connection: LinkConnection;
     readonly principal: string;
     readonly maxLineChars: number;
+    readonly protocolRange: ProtocolRange;
   }) => Promise<GatewayWorkerClient>;
   /** why: a relay tells a worker's stop, abort or close apart from its own failure by the channel's reason. */
   readonly channelErrorReason: (error: unknown) => LinkChannelErrorReason | undefined;
