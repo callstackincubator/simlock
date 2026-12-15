@@ -12,7 +12,7 @@ export {
   NodeBytePipeLauncher,
 } from "./byte-pipe.js";
 export { LoggingProcessRunner } from "./logging-process-runner.js";
-export { descendants, PeakCpu } from "./process-tree.js";
+export { descendants, PeakCpu, topmost } from "./process-tree.js";
 export {
   FakeProcessTable,
   NodeProcessTable,

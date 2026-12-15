@@ -60,6 +60,8 @@ import {
   WIFI_PER_EMULATOR_FLAGS,
   type SnapshotColdBootDiagnostic,
 } from "./emulator.js";
+import { isAndroidDriverData } from "./data.js";
+import { emulatorRootOnPort } from "./emulator-pids.js";
 import { HostGpu, type HostGpuCheckedDiagnostic } from "./host-gpu.js";
 import { AndroidHostGpuTable } from "./source-data.js";
 import {
@@ -592,8 +594,11 @@ export class AndroidDriver implements Driver {
     return { ANDROID_ADB_SERVER_PORT: String(this.#adbServerPort) };
   }
 
-  cpuRoot(_device: VirtualDriverDevice, _processes: readonly ProcessEntry[]): number | undefined {
-    return undefined;
+  /** why: an emulator's root is the process started for its console port; a phone and data that cannot be read have none. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    return isAndroidDriverData(device.driverData)
+      ? emulatorRootOnPort(processes, device.driverData.port)
+      : undefined;
   }
 
   leaseEnvironment(device: DriverDevice): Readonly<Record<string, string>> {

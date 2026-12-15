@@ -34,3 +34,19 @@ export class PeakCpu {
     return seconds;
   }
 }
+
+/** why: of the `matching` processes the one under no other of them, as a driver names a device's root; two unrelated ones leave it unknown, since a tenant may start a process by the same name. */
+export function topmost(
+  matching: readonly ProcessEntry[],
+  processes: readonly ProcessEntry[],
+): number | undefined {
+  const tops = matching.filter(
+    (entry) =>
+      !matching.some(
+        (other) =>
+          other.pid !== entry.pid &&
+          descendants(other, processes).some((below) => below.pid === entry.pid),
+      ),
+  );
+  return tops.length === 1 ? tops[0]?.pid : undefined;
+}
