@@ -316,12 +316,16 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       return false;
     }
   };
-  const updateSelf = async (): Promise<boolean> => {
+  // why: the release the gateway's own update may take now, or none while one is launching or the pick is held.
+  const ownPick = (): string | undefined => {
     const kept = options.step();
-    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
+    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return undefined;
     const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return false;
-    const { to } = picked;
+    return ownUpdateHeld(picked) ? undefined : (picked.to ?? undefined);
+  };
+  const updateSelf = async (): Promise<boolean> => {
+    const to = ownPick();
+    if (to === undefined) return false;
     const joined = joinedView();
     if (!(await installAllowed(to, joined)) || !live()) return false;
     return (joined === undefined || joinedIdle(joined, to)) && launchOwn(to, joined);
