@@ -285,6 +285,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .catch(() => undefined);
     return true;
   };
+  const releaseUnsent = (): void => {
+    for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
+      held.delete(id);
+      workers.setHeld(id, false);
+    }
+  };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
@@ -325,10 +331,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const updateSelf = async (): Promise<boolean> => {
     const to = ownPick();
-    if (to === undefined) return false;
+    if (to === undefined) {
+      if (launching === undefined) releaseUnsent();
+      return false;
+    }
     const joined = joinedView();
-    if (!(await installAllowed(to, joined)) || !live()) return false;
-    return (joined === undefined || joinedIdle(joined, to)) && launchOwn(to, joined);
+    if (!(await installAllowed(to, joined)) || !live()) {
+      releaseUnsent();
+      return false;
+    }
+    // why: the joined worker stays held only while it waits for its leases to end; any other end of the attempt releases it.
+    if (joined !== undefined && !joinedIdle(joined, to)) return false;
+    if (launchOwn(to, joined)) return true;
+    releaseUnsent();
+    return false;
   };
   const releaseAll = (): void => {
     for (const id of held.keys()) workers.setHeld(id, false);
@@ -507,12 +523,6 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       { to: version, workers: everSent.size },
       "fleet-rollout",
     );
-  };
-  const releaseUnsent = (): void => {
-    for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
-      held.delete(id);
-      workers.setHeld(id, false);
-    }
   };
   const updateOwn = async (): Promise<void> => {
     if (!(await updateSelf()) && launching === undefined) await dropNow();
