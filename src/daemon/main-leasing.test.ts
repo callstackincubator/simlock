@@ -21,7 +21,8 @@ import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
-import { runningDaemons, temporaryDirectories } from "./test-server.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
+import { createClient, hello, runningDaemons, temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
 
@@ -80,6 +81,46 @@ describe("startDaemon wires core and leasing together", () => {
       removedBaselines: [],
       deletedSeeds: [],
     });
+  });
+
+  it("answers a waiting lease.request that nuke ends, and a replay of its key, with CANCELLED, and logs no error for it (#2552)", async () => {
+    const { daemon, directory, sink } = await start({
+      configOverrides: { capacity: { config: { maxRunning: 1 }, strategy: "fixed" } },
+    });
+    await daemon.dispatch("lease.request", { ...ios, requesterId: "rc-a" }, agent);
+    const waiter = await createClient(resolveDaemonSocketPath(directory));
+    await hello(waiter);
+    const keyed = { ...ios, idempotencyKey: "key-2552", requesterId: "rc-b" };
+    const waiting = waiter.request("lease.request", keyed);
+    await expect
+      .poll(async () => {
+        const status = (await daemon.dispatch("status.get", {}, admin)) as {
+          readonly waiting: readonly { readonly requesterId: string }[];
+        };
+        return status.waiting;
+      })
+      .toMatchObject([{ requesterId: "rc-b" }]);
+
+    await daemon.dispatch("nuke.run", {}, admin);
+
+    const answer = await waiting;
+    expect(answer.ok).toBe(false);
+    expect(answer.error).toMatchObject({ code: "CANCELLED", message: "Request cancelled by nuke" });
+    expect(
+      sink.records.filter((record) => record.level === "error").map((record) => record.message),
+    ).toEqual([]);
+    expect(
+      sink.records.find(
+        (record) =>
+          record.message === "operation" &&
+          record.fields?.["operation"] === "lease.request" &&
+          record.fields["requesterId"] === "rc-b",
+      ),
+    ).toMatchObject({ fields: { code: "CANCELLED", requesterId: "rc-b" }, level: "info" });
+    const replay = await waiter.request("lease.request", keyed);
+    expect(replay.ok).toBe(false);
+    expect(replay.error).toMatchObject({ code: "CANCELLED", message: "Request cancelled by nuke" });
+    await waiter.close();
   });
 
   it("runs the operator's warm.forget through core's warm pool, which answers the kinds it forgot", async () => {
