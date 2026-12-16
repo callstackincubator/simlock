@@ -54,7 +54,7 @@ function startThread(): Worker {
   return fromSource
     ? new Worker(url, {
         execArgv: [
-          "--experimental-transform-types",
+          "--experimental-strip-types",
           "--disable-warning=ExperimentalWarning",
           "--import",
           `data:text/javascript,${encodeURIComponent(SOURCE_BOOT)}`,
