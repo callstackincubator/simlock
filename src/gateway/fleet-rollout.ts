@@ -278,19 +278,24 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     view?.connection === "connected" && view.version === version;
   const soaked = (entry: { backAt?: number }, now: number): boolean =>
     entry.backAt !== undefined && now - entry.backAt >= SOAK_MS;
+  const updateFailure = (
+    id: string,
+    view: WorkerView | undefined,
+    sentAt: number,
+  ): string | undefined => {
+    const failed = view?.lastUpdateFailure;
+    return failed !== undefined && failed !== null && failed.to === version && failed.at >= sentAt
+      ? `worker ${id} failed to update (${failed.stage}): ${failed.message}`
+      : undefined;
+  };
   const healthProblem = (
     id: string,
     entry: { readonly at: number; backAt?: number },
   ): { readonly reason: FleetHalt["reason"]; readonly message: string } | undefined => {
     const view = workers.view(id);
     const now = clock.now();
-    const failed = view?.lastUpdateFailure;
-    if (failed !== undefined && failed !== null && failed.to === version && failed.at >= entry.at) {
-      return {
-        reason: "worker-failed",
-        message: `worker ${id} failed to update (${failed.stage}): ${failed.message}`,
-      };
-    }
+    const failure = updateFailure(id, view, entry.at);
+    if (failure !== undefined) return { reason: "worker-failed", message: failure };
     if (isBack(view)) entry.backAt ??= now;
     if (soaked(entry, now)) {
       sent.delete(id);
