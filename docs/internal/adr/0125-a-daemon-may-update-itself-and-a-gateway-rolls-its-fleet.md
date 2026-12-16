@@ -43,7 +43,9 @@ release older. Two more facts shape the rest:
 2. **A release must be old enough and not withdrawn.** Only a release at
    least `update.minAgeMs` old (3 days by default) and not deprecated on
    npm is taken: the newest that qualifies. Deprecating a release on npm
-   stops it reaching any host that has not taken it.
+   keeps the daily check from picking it from then on. A pick already
+   made is kept until the next daily check, and a worker still gets its
+   gateway's own release even if that one is deprecated.
 3. **An optional daily window** in local time, `HH:MM-HH:MM`.
 4. **A lone worker updates only when idle**: no lease and no request
    waiting, in the window. It never refuses a lease to wait for that.
@@ -54,7 +56,8 @@ release older. Two more facts shape the rest:
    fleet request waits. It steps: it takes the newest allowed release
    whose published oldest worker is at or before its own release, so a
    fleet several releases behind climbs one release window at a time,
-   each step a full rollout.
+   each step a full rollout. With no counted worker it takes the newest
+   allowed release, whatever its oldest worker.
 7. **Then a canary, then the rest.** The worker behind the gateway that
    holds the fewest leases is held out of routing, updated once idle, and must be back on
    the new release, connected and running within 30 minutes, and stay so
@@ -62,10 +65,13 @@ release older. Two more facts shape the rest:
    default), fewest leases first. A worker still busy 30 minutes after
    its hold is released and skipped until the next window, or the next
    day when there is none; a worker that refuses the update for its
-   install is skipped too, and either keeps the gateway on its release. The hold is apart
+   install, or answers `UPDATE_RESOLVE_FAILED` because its npm cannot
+   resolve the release, is skipped too, and either keeps the gateway on
+   its release. A worker that answers `DAEMON_STOPPING` is sent the
+   update again on the next tick. The hold is apart
    from the drain set; a drained worker is left alone.
-8. **Any failure halts.** A worker or the gateway failing its update,
-   or a worker not healthy in time, stops the rollout: holds are
+8. **A failure halts; a skip does not.** A worker or the gateway failing
+   its update, any other refusal, or a worker not healthy in time, stops the rollout: holds are
    released, nothing more is sent, the gateway takes no newer release,
    the fleet serves on two releases, an event and an alert go out, and the
    halt is kept until the operator resumes. There is no fleet-wide
