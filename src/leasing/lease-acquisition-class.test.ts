@@ -500,6 +500,38 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       expect(asked).toEqual([]);
     });
 
+    it("ends a class request for an uninstalled level with the install command a later model gives when the first preferred model's range leaves that level out and names no component", async () => {
+      // why: the fake serves every model at every level; only a driver whose first preferred model refuses the level with no component shows the first candidate alone does not give the command.
+      class FirstModelRangeDriver extends FakeDriver {
+        override async resolveSpec(request: Parameters<FakeDriver["resolveSpec"]>[0]) {
+          if (request.model === "iPhone 17") throw new RuntimeMissingError("ios", "18.5");
+          return super.resolveSpec(request);
+        }
+      }
+      const driver = new FirstModelRangeDriver({
+        availableOsVersions: ["18.4", "26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        modelRuntimes: {
+          "iPhone 15": ["18.4"],
+          "iPhone 16": ["18.4"],
+          "iPhone 17": ["26.5"],
+        },
+        platform: "ios",
+      });
+      const harness = await classHarness(driver);
+
+      await expect(
+        harness.coordinator.request({ ...phone, osVersion: "18.5" }, owner("agent")),
+      ).rejects.toMatchObject({
+        downloadable: false,
+        message: expect.stringContaining("simlock component install ios 18.5"),
+        name: "RuntimeMissingError",
+      });
+      expect(installs(driver)).toEqual([]);
+    });
+
     it("creates an exact model with a range on the newest listed pairing in range", async () => {
       const harness = await classHarness(rangeDriver());
 

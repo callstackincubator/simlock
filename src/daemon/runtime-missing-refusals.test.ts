@@ -247,6 +247,12 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "emulator, class, exact level not installed and outside the first preferred model's range",
+    installed: [["36", "google_apis"]],
+    request: { ...avd, class: "phone", osVersion: "34" },
+    commandSupplies: "system-images;android-34;google_apis;arm64-v8a",
+  },
+  {
     name: "emulator, class, no level, nothing installed",
     installed: [],
     request: { ...avd, class: "phone" },
