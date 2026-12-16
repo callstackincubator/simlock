@@ -274,6 +274,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     eventBus.emit("fleet.update-halted", { to, workerId, reason, message }, "fleet-rollout");
   };
   // why: a sent worker must be back on the gateway's version within 30 minutes and then stay connected for the 10-minute soak (ADR 0125 §7); a worker past both is no longer watched.
+  const isBack = (view: WorkerView | undefined): boolean =>
+    view?.connection === "connected" && view.version === version;
+  const soaked = (entry: { backAt?: number }, now: number): boolean =>
+    entry.backAt !== undefined && now - entry.backAt >= SOAK_MS;
   const healthProblem = (
     id: string,
     entry: { readonly at: number; backAt?: number },
@@ -287,16 +291,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         message: `worker ${id} failed to update (${failed.stage}): ${failed.message}`,
       };
     }
-    if (view?.connection === "connected" && view.version === version) {
-      entry.backAt ??= now;
-      if (now - entry.backAt >= SOAK_MS) sent.delete(id);
+    if (isBack(view)) entry.backAt ??= now;
+    if (soaked(entry, now)) {
+      sent.delete(id);
       return undefined;
     }
+    if (isBack(view)) return undefined;
     if (entry.backAt !== undefined) {
-      if (now - entry.backAt >= SOAK_MS) {
-        sent.delete(id);
-        return undefined;
-      }
       return {
         reason: "worker-unhealthy",
         message: `worker ${id} disconnected within 10 minutes of updating to ${version}`,
@@ -411,6 +412,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       );
     }
   };
+  const roomFor = (back: readonly WorkerView[], inFlight: number): number => {
+    const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
+    return Math.max(0, soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight);
+  };
   const roll = async (
     behind: readonly WorkerView[],
     back: readonly WorkerView[],
@@ -419,12 +424,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (back.length > 0) firstBackAt ??= clock.now();
     const inFlight = behind.filter((view) => held.has(view.id));
     for (const view of inFlight) await send(view);
-    const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
-    const room = soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight.length;
+    const room = roomFor(back, inFlight.length);
     for (const view of behind
       .filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id))
       .sort(byLeasesThenId)
-      .slice(0, Math.max(0, room))) {
+      .slice(0, room)) {
       hold(view);
       await send(view);
     }
