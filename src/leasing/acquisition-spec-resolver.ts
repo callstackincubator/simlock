@@ -495,16 +495,22 @@ export class AcquisitionSpecResolver {
     range: OsRange | undefined,
   ): ResolvedTarget {
     const { class: _class, model: _model, ...rest } = request;
+    const osVersion =
+      range === undefined
+        ? request.osVersion === undefined
+          ? undefined
+          : (matchingRuntimes(entry, model, request, range)[0] ?? request.osVersion)
+        : newestRuntime(entry, model, request, range);
     return {
       exact: {
         ...rest,
         mode,
         model,
-        ...(range === undefined ? {} : { osVersion: newestRuntime(entry, model, request, range) }),
+        ...(osVersion === undefined ? {} : { osVersion }),
       },
       requirement: {
         imageTag: request.imageTag,
-        osVersion: requiredOs(entry, request, range),
+        osVersion: requiredOs(entry, osVersion, range),
         platform: request.platform,
         target,
       },
