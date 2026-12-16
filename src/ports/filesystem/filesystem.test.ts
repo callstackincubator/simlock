@@ -5,7 +5,7 @@ import { lstat, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/p
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { allowRealProcesses } from "../../test-support/real-processes.js";
-import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "./index.js";
+import { type Filesystem, MemoryFilesystem, NodeFilesystem, TreeEntryError } from "./index.js";
 import { NodeProcessRunner, type ProcessRunner } from "../process/index.js";
 import { ScriptedProcessRunner } from "../process/testing.js";
 
@@ -55,6 +55,17 @@ describe("NodeFilesystem.writeFileAtomic encoding", () => {
 
     expect([...(await readFile(wide))]).toEqual([0xff, 0xfe, 0xe9, 0x00]);
     expect([...(await readFile(narrow))]).toEqual([0xc3, 0xa9]);
+  });
+});
+
+describe("TreeEntryError", () => {
+  it("carries the entry and the reason a caller names to a person, and reads them as its message", () => {
+    const error = new TreeEntryError("app/data/link", "leads outside the folder");
+
+    expect(error.name).toBe("TreeEntryError");
+    expect(error.entry).toBe("app/data/link");
+    expect(error.reason).toBe("leads outside the folder");
+    expect(error.message).toBe("app/data/link leads outside the folder");
   });
 });
 
