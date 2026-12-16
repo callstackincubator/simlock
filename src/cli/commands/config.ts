@@ -45,7 +45,10 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       await client.close();
     }
     const value = readConfigValue(config, key);
-    if (value === undefined) throw new UsageError(`Unknown config key: ${key}`);
+    if (value === undefined)
+      throw new UsageError(
+        `No value for ${key}: it is not set and has no default, or it is not a config key`,
+      );
     writeResult((value) => environment.stdout.write(value), value);
     return 0;
   }

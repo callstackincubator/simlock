@@ -140,6 +140,22 @@ function kindName(kind: string | undefined): string {
   return `an image tagged ${kind}`;
 }
 
+function rangeReason(range: ProfileFacts["apiRange"], level: number | undefined): string {
+  if (range?.max !== undefined && level !== undefined && level > range.max) {
+    return `it needs Android ${range.max} or older`;
+  }
+  return `it needs Android ${range?.min} or newer`;
+}
+
+/** why: a level with no image installed has no image to ask `misfitReason`, yet the model's range alone can rule the level out. */
+export function apiRangeMisfit(profile: DeviceProfile, level: string): string | undefined {
+  const range = factsOf(profile)?.apiRange;
+  const number = imageApiLevel({ apiLevel: level, tag: "", tags: [] });
+  if (range === undefined || number === undefined) return undefined;
+  if (number >= range.min && (range.max === undefined || number <= range.max)) return undefined;
+  return rangeReason(range, number);
+}
+
 export function misfitReason(
   profile: DeviceProfile,
   images: readonly ImageFitInput[],
@@ -152,12 +168,7 @@ export function misfitReason(
   );
   switch (check) {
     case "apiRange": {
-      const range = facts.apiRange;
-      const level = imageApiLevel(images[0] as ImageFitInput);
-      if (range?.max !== undefined && level !== undefined && level > range.max) {
-        return `it needs Android ${range.max} or older`;
-      }
-      return `it needs Android ${range?.min} or newer`;
+      return rangeReason(facts.apiRange, imageApiLevel(images[0] as ImageFitInput));
     }
     case "kind":
       return `it needs ${kindName(facts.profileId === XR_GLASSES_PROFILE_ID ? "android-xr-ost" : facts.kind)}`;

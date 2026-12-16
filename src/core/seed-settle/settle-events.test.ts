@@ -21,6 +21,54 @@ const abortable = (signal: AbortSignal) =>
   });
 
 describe("seed settler: events", () => {
+  it("reports the Android seed's imageTag in both operator settle events when the request omits it", async () => {
+    const cases = [
+      { imageTag: "google_apis", outcome: "settled" },
+      { imageTag: "google_apis_playstore", outcome: "failed" },
+    ] as const;
+    for (const { imageTag, outcome } of cases) {
+      const rig = await settlerRig({ androidApi: "36" });
+      const seen = seedEvents(rig);
+      const kind = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
+      const seed = { ...quick("seed", 7, kind), imageTag };
+      rig.android.sources = [seed];
+      rig.android.ensureSeed = async () => ({
+        imageTag: seed.imageTag,
+        leases: seed.leases ?? 0,
+        settled: false,
+        sourceId: seed.id,
+      });
+      if (outcome === "failed") {
+        rig.android.settleSeed = async () => {
+          throw new Error("the emulator would not boot");
+        };
+      }
+
+      await rig.started();
+      const settle = rig.settler.settle(
+        { ...kind, physical: false },
+        { onProgress: () => undefined },
+      );
+      if (outcome === "failed") {
+        await expect(settle).rejects.toMatchObject({ name: "SeedSettleFailedError" });
+      } else {
+        await settle;
+      }
+
+      const identity = { ...kind, imageTag, sourceId: "seed" };
+      expect(seen, outcome).toMatchObject([
+        {
+          event: "seed.settle-started",
+          payload: { ...identity, leases: 7, trigger: "operator" },
+        },
+        {
+          event: "seed.settle-ended",
+          payload: { ...identity, outcome },
+        },
+      ]);
+    }
+  });
+
   it("emits seed.settle-started when the driver is called and seed.settle-ended with the outcome for a settle, a cap, a failure, an abort and an operator's settle, and none for a kind already settled", async () => {
     const ended = async (
       arrange: (

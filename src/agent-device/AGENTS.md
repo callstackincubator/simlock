@@ -23,7 +23,7 @@ The two daemons:
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
 - `RunnerPrebuild` runs in a third, short-lived agent-device daemon that no supervisor starts, watches or reaps, and no lease reaches (ADR 0116 §5).
-- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. The simulator daemon's takes its runner idle stop (`iosRunnerIdleStopMs`) from config. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
+- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. Config gives both `AGENT_DEVICE_HOME` (`home`), and the simulator daemon its runner idle stop. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` keeps agent-device from booting or shutting down a device.
 - `RoutedHostLink` sends a physical allocate, and later calls for that lease, to the phone daemon, and all else to the simulator daemon. It forgets a lease when it ends.
