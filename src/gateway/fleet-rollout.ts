@@ -19,25 +19,54 @@ function leaseCount(view: WorkerView): number {
   return view.leases?.length ?? 0;
 }
 
+const SOAK_MS = 10 * 60_000;
+
+function byLeasesThenId(left: WorkerView, right: WorkerView): number {
+  return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
+}
+
 export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
-  const { directory, version, workers } = options;
-  const behind = (view: WorkerView): boolean =>
-    view.connection === "connected" &&
-    !view.drained &&
-    view.version !== undefined &&
-    isNewerVersion(version, view.version);
+  const { clock, directory, maxUnavailable, version, workers } = options;
+  const held = new Set<string>();
+  const sent = new Set<string>();
+  let firstBackAt: number | undefined;
+  const send = async (view: WorkerView): Promise<void> => {
+    if (sent.has(view.id) || leaseCount(view) > 0) return;
+    sent.add(view.id);
+    await directory.target(view.id)?.client()?.updateDaemon({ version });
+  };
+  const hold = (view: WorkerView): void => {
+    held.add(view.id);
+    workers.setHeld(view.id, true);
+  };
   return {
     async tick() {
-      const [next] = workers
+      const counted = workers
         .views()
-        .filter(behind)
-        .sort(
-          (left, right) => leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id),
-        );
-      if (next === undefined) return;
-      workers.setHeld(next.id, true);
-      if (leaseCount(next) > 0) return;
-      await directory.target(next.id)?.client()?.updateDaemon({ version });
+        .filter((view) => view.connection === "connected" && !view.drained);
+      const behind = counted.filter(
+        (view) => view.version !== undefined && isNewerVersion(version, view.version),
+      );
+      const back = counted.filter((view) => view.version === version);
+      for (const id of held) {
+        if (behind.some((view) => view.id === id)) continue;
+        held.delete(id);
+        sent.delete(id);
+        workers.setHeld(id, false);
+      }
+      if (behind.length === 0) return;
+      if (back.length > 0) firstBackAt ??= clock.now();
+      const inFlight = behind.filter((view) => held.has(view.id));
+      for (const view of inFlight) await send(view);
+      const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
+      const room = soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight.length;
+      for (const view of behind
+        .filter((candidate) => !held.has(candidate.id))
+        .sort(byLeasesThenId)
+        .slice(0, Math.max(0, room))) {
+        hold(view);
+        await send(view);
+      }
     },
   };
 }
