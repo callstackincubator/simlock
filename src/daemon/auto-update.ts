@@ -294,11 +294,14 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       return;
     }
     try {
-      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
-      await coordinator.startAutomatic(to, () => !disposed);
+      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released; `proceed` is asked after each await before the launch, so a pause landing in any of them stops it.
+      await coordinator.startAutomatic(
+        to,
+        () => !disposed && coordinator.autoState().paused !== true,
+      );
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed) return;
+      if (disposed || coordinator.autoState().paused === true) return;
       if (!skipFor(to, error)) throw error;
       await dropNow();
     }
