@@ -1,1 +1,1 @@
-export { mergeTagOnlyRuntimes, type TagOnlySource } from "./tag-only.js";
+export { mergeTagOnlyRuntimes } from "./tag-only.js";
