@@ -1,4 +1,5 @@
 import type { EventBus } from "../bus/index.js";
+import { inWindow } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -48,6 +49,18 @@ function byLeasesThenId(left: WorkerView, right: WorkerView): number {
 
 export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const { clock, directory, eventBus, file, maxUnavailable, version, workers } = options;
+  let lastMinute: number | null = null;
+  let wasOpen = false;
+  // why: a round is one window, or one local day with no window; what was skipped in it is tried again in the next (ADR 0125 §7).
+  const roundEnded = (minute: number, open: boolean): boolean => {
+    const ended =
+      options.window() === undefined
+        ? lastMinute !== null && minute < lastMinute
+        : wasOpen && !open;
+    lastMinute = minute;
+    wasOpen = open;
+    return ended;
+  };
   let record: FleetRolloutRecord | undefined;
   const held = new Map<string, number>();
   const skipped = new Set<string>();
@@ -122,6 +135,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       }
       const isBehind = (view: WorkerView): boolean =>
         view.version !== undefined && isNewerVersion(version, view.version);
+      const minute = options.localMinuteOfDay(clock.now());
+      const open = inWindow(options.window(), minute);
+      if (roundEnded(minute, open)) skipped.clear();
       // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).
       for (const view of workers.views()) {
         if (view.connection !== "incompatible") continue;
@@ -145,6 +161,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         }
         held.delete(id);
         workers.setHeld(id, false);
+      }
+      if (!open) {
+        for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
+          held.delete(id);
+          workers.setHeld(id, false);
+        }
+        return;
       }
       if (behind.length === 0) return;
       if (back.length > 0) firstBackAt ??= clock.now();
