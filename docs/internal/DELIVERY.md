@@ -325,8 +325,10 @@ A release is cut by hand from the Release workflow
 breaking change, else `patch`). There is no semantic versioning. The run
 checks that main's CI passed on the commit, builds both packages (`simlock`
 and `@simlock/e2e`, one version) on macOS so both iOS capture programs ship,
-pushes the release commit (both `package.json` files, `CHANGELOG.md`) and the
-tag `v0.X.Y`, publishes the same tarballs to npm, `@simlock/e2e` first,
+pushes the release commit (both `package.json` files, `CHANGELOG.md`), the
+tag `v0.X.Y` and, after the tag, a `chore(release): record` commit that
+records the release for the fleet window (ADR 0126; `plan` and the CI check
+skip it), publishes the same tarballs to npm, `@simlock/e2e` first,
 through trusted publishing with provenance (a re-run skips a package whose
 version is already on npm), creates the GitHub release with both tarballs
 attached, and deploys the website from the release commit.

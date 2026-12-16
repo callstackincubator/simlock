@@ -1,6 +1,6 @@
 # 0126. A gateway serves workers one release older
 
-- **Status:** Accepted — not yet implemented
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Issue:** [#2433](https://github.com/callstackincubator/simlock/issues/2433)
 - **Supersedes:** nothing. Narrows [ADR 0005](0005-gateway-and-worker-modes.md)
