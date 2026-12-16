@@ -122,6 +122,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   let firstBackAt: number | undefined;
   const send = async (view: WorkerView): Promise<void> => {
     if (sent.has(view.id) || leaseCount(view) > 0) return;
+    startedThisTick = true;
     sent.set(view.id, { at: clock.now() });
     everSent.add(view.id);
     try {
@@ -172,14 +173,22 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     );
   };
   let launching: Promise<void> | undefined;
+  let startedThisTick = false;
+  // why: S1's `now` counts as an open window only while a tick still finds something it may start; a worker skipped or refused this round is not something (ADR 0125 §7).
+  const dropNow = async (): Promise<void> => {
+    if (record?.now === undefined) return;
+    const { now: _now, ...kept } = record;
+    record = kept;
+    await file.write(record);
+  };
   const skipFor = (to: string, error: unknown): void => {
     const reason = SKIPPING_CODES[codeOf(error) ?? ""];
     if (reason !== undefined) skip(to, reason, errorMessage(error));
   };
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; a throw before the launch ends the refusal and a refused install is skipped.
-  const updateSelf = async (): Promise<void> => {
+  const updateSelf = async (): Promise<boolean> => {
     const picked = options.step();
-    if (launching !== undefined || picked?.ok !== true || !options.update.ready()) return;
+    if (launching !== undefined || picked?.ok !== true || !options.update.ready()) return false;
     if (picked.to === null) {
       if (picked.blocked !== undefined) {
         skip(
@@ -188,20 +197,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
           `no release between ${version} and ${picked.blocked} keeps the fleet within one release`,
         );
       }
-      return;
+      return false;
     }
     const { to } = picked;
     try {
       await options.update.requireInstall();
     } catch (error: unknown) {
       skipFor(to, error);
-      return;
+      return false;
     }
     options.coordinator.refuseQueuing(true);
     if (options.coordinator.waitingRequests().length > 0) {
       options.coordinator.refuseQueuing(false);
       skip(to, "fleet-queue", "a fleet request is waiting for a worker");
-      return;
+      return false;
     }
     launching = options.update.start(to).then(
       () => undefined,
@@ -211,6 +220,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       launching = undefined;
       if (options.update.ready()) options.coordinator.refuseQueuing(false);
     });
+    return true;
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
@@ -304,6 +314,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     },
     async tick() {
       const starting = record === undefined;
+      startedThisTick = false;
       // why: the gateway's own updater writes S1 while the rollout runs, so each tick reads it again.
       record = await file.read();
       if (record.halted !== undefined || record.paused === true) {
@@ -378,7 +389,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         return;
       }
       if (behind.length === 0) {
-        await updateSelf();
+        if (!(await updateSelf()) && launching === undefined) await dropNow();
         return;
       }
       const stuck = behind.find((view) => skipped.has(view.id));
@@ -402,6 +413,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         hold(view);
         await send(view);
       }
+      if (!startedThisTick && behind.every((view) => skipped.has(view.id))) await dropNow();
     },
   };
 }
