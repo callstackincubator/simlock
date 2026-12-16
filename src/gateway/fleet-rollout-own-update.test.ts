@@ -4,6 +4,7 @@ import { startVersionCheck } from "../daemon/version-check.js";
 import { FakeNpmCli, type NpmJsonOutcome } from "../ports/service/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { buildFleet, REQUEST, requestOptions, tick } from "./test-fleet.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
 
@@ -224,5 +225,35 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
     await rollout.tick();
 
     expect(started).toEqual(["0.12.0"]);
+  });
+
+  it("refuses with DAEMON_UPDATING a request it would queue once its own update has started, and serves one a worker can take at once", async () => {
+    const fleet = buildFleet();
+    const worker = addWorker(fleet, "wrk_a", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    let ends: () => void = () => {};
+    const running = new Promise<boolean>((resolve) => {
+      ends = () => resolve(true);
+    });
+    onTestFinished(() => ends());
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: { ready: () => true, requireInstall: async () => {}, start: () => running },
+    });
+    await rollout.tick();
+    worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+
+    await expect(fleet.coordinator.request(REQUEST, requestOptions())).resolves.toBeDefined();
+
+    fleet.workers.refresh("wrk_a", {
+      update: { forced: false, from: "0.11.0", stage: "installing", startedAt: 1, to: "0.12.0" },
+    });
+    const refused = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
+    const state = promiseState(refused);
+    await tick();
+
+    expect(state.state).toBe("rejected");
+    await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
   });
 });
