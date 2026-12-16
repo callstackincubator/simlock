@@ -101,6 +101,7 @@ interface Run {
   readonly from: string;
   readonly to: string;
   readonly startedAt: number;
+  readonly automatic: boolean;
   forced: boolean;
   stage: UpdateState["stage"];
   leases: number;
@@ -184,6 +185,7 @@ class Coordinator implements UpdateCoordinator {
       from,
       to,
       startedAt,
+      automatic: true,
       forced: false,
       stage: "waiting",
       leases: 0,
@@ -284,7 +286,15 @@ class Coordinator implements UpdateCoordinator {
   async #begin(to: string, forced: boolean): Promise<void> {
     const { clock, eventBus, version: from } = this.options;
     const leases = this.#leaseCount();
-    const run: Run = { from, to, startedAt: clock.now(), forced, stage: "waiting", leases };
+    const run: Run = {
+      from,
+      to,
+      startedAt: clock.now(),
+      automatic: false,
+      forced,
+      stage: "waiting",
+      leases,
+    };
     this.#run = run;
     this.#lastFailure = null;
     await this.options.leasing.holdForUpdate();
@@ -358,6 +368,10 @@ class Coordinator implements UpdateCoordinator {
       message: message.slice(0, MESSAGE_MAX),
       at: this.options.clock.now(),
     };
+    if (run.automatic) {
+      const { pending: _dropped, ...kept } = this.#auto;
+      await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
+    }
     await this.options.leasing.releaseUpdateHold();
     this.options.eventBus.emit(
       "daemon.update-failed",
