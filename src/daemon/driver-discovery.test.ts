@@ -16,6 +16,7 @@ import { BackendNotRunningError, BackendRejectedError, type Driver } from "../dr
 import { FakeDriver } from "../driver-api/testing.js";
 import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
 import { EventBus } from "../bus/index.js";
+import { loadTestRegistry } from "../core/testing.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
@@ -1545,17 +1546,43 @@ describe("modelPreferenceWiring", () => {
 });
 
 describe("slim diagnostic bridging", () => {
-  it("emits device.slimmed with the driver-diagnostics module for a SlimmedFact", () => {
+  it("emits device.slimmed under the registry's id of the simulator the driver slimmed, not its UDID", async () => {
     const clock = new FakeClock(1_000);
     const eventBus = new EventBus(clock);
+    const ids = ["other-simulator", "slimmed-simulator"];
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus,
+      idGenerator: { generate: () => ids.shift() ?? "unexpected" },
+    });
+    const spec = {
+      physical: false,
+      model: "iPhone 17",
+      osVersion: "27.2",
+      platform: "ios",
+    } as const;
+    await registry.registerDevice({
+      driverData: { fakeDeviceId: "0B6E4C1D-0000-4000-8000-000000000001" },
+      driverDeviceId: "0B6E4C1D-0000-4000-8000-000000000001",
+      provisionDuration: 0,
+      spec,
+    });
+    await registry.registerDevice({
+      driverData: { fakeDeviceId: "22CC76C9-90EC-480F-B94F-B1522949F549" },
+      driverDeviceId: "22CC76C9-90EC-480F-B94F-B1522949F549",
+      provisionDuration: 0,
+      spec,
+    });
     const seen: unknown[] = [];
     eventBus.subscribeAll((envelope) => seen.push(envelope));
-    const bridge = emitSlimDiagnostic(eventBus);
+    // @ts-expect-error -- the fix of #2520 adds the registry parameter; remove this line with it.
+    const bridge = emitSlimDiagnostic(eventBus, registry);
 
+    // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosSimctlDriver.listManaged`).
     bridge({
-      address: "simlock-ios-1-address",
+      address: "22CC76C9-90EC-480F-B94F-B1522949F549",
       categories: ["siri", "spotlight"],
-      deviceId: "simlock-ios-1",
+      deviceId: "22CC76C9-90EC-480F-B94F-B1522949F549",
       durationMs: 12_000,
       labelCount: 170,
       signature: "sig-abc123",
@@ -1567,9 +1594,9 @@ describe("slim diagnostic bridging", () => {
         event: "device.slimmed",
         module: "driver-diagnostics",
         payload: {
-          address: "simlock-ios-1-address",
+          address: "22CC76C9-90EC-480F-B94F-B1522949F549",
           categories: ["siri", "spotlight"],
-          deviceId: "simlock-ios-1",
+          deviceId: "dev_slimmed-simulator",
           durationMs: 12_000,
           labelCount: 170,
           platform: "ios",
