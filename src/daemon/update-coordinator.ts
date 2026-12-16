@@ -171,12 +171,19 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async #automatic(to: string): Promise<void> {
-    await this.#requireNpmInstall();
     const { clock, eventBus, version: from } = this.options;
+    const startedAt = clock.now();
+    await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
+    try {
+      await this.#requireNpmInstall();
+    } catch (error: unknown) {
+      await this.#dropPending();
+      throw error;
+    }
     const run: Run = {
       from,
       to,
-      startedAt: clock.now(),
+      startedAt,
       forced: false,
       stage: "waiting",
       leases: 0,
@@ -362,6 +369,16 @@ class Coordinator implements UpdateCoordinator {
   async readResultFile(): Promise<void> {
     const failure = await this.#readFailure();
     await this.#reconcileAutoFile(failure);
+  }
+
+  async #storeAuto(record: AutoUpdateRecord): Promise<void> {
+    this.#auto = record;
+    await this.#autoFile.write(record);
+  }
+
+  async #dropPending(): Promise<void> {
+    const { pending: _dropped, ...kept } = this.#auto;
+    await this.#storeAuto(kept);
   }
 
   async #readFailure(): Promise<UpdateFailure | undefined> {
