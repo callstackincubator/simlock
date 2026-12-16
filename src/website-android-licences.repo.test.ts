@@ -11,8 +11,12 @@ const line = (text: string, start: string) =>
 
 const claims = (text: string) => ({
   namesTheKey: text.includes("`downloads.acceptAndroidLicenses`"),
-  saysAlreadyAcceptedLicencesNeedNoKey: /licences already accepted|already accepted/i.test(text),
-  saysAnUnacceptedLicenceFailsWithTheCode: text.includes("LICENSE_NOT_ACCEPTED"),
+  saysAlreadyAcceptedLicencesNeedNoKey: /already accepted/i.test(text),
+  saysOnlyAnUnacceptedLicenceFailsWithTheCode:
+    /not (?:yet )?accepted[^.;]*LICENSE_NOT_ACCEPTED|LICENSE_NOT_ACCEPTED[^.;]*not (?:yet )?accepted/.test(
+      text,
+    ),
+  saysTheKeyGatesEveryInstall: /only when|every install|even when|or not\b|regardless/i.test(text),
 });
 
 // why: `SystemImages.#installSystemImageOrThrow` (drivers/android/system-images.ts) reads
@@ -38,12 +42,14 @@ describe("the website's Android licence key (#2493)", () => {
       "lease-a-specific-device: Android licences bullet": {
         namesTheKey: true,
         saysAlreadyAcceptedLicencesNeedNoKey: true,
-        saysAnUnacceptedLicenceFailsWithTheCode: true,
+        saysOnlyAnUnacceptedLicenceFailsWithTheCode: true,
+        saysTheKeyGatesEveryInstall: false,
       },
       "configuration: downloads.acceptAndroidLicenses row": {
         namesTheKey: true,
         saysAlreadyAcceptedLicencesNeedNoKey: true,
-        saysAnUnacceptedLicenceFailsWithTheCode: true,
+        saysOnlyAnUnacceptedLicenceFailsWithTheCode: true,
+        saysTheKeyGatesEveryInstall: false,
       },
     });
   });
