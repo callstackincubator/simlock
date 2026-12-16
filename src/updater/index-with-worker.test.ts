@@ -24,10 +24,12 @@ class RoleProbe implements DaemonProbe {
     private readonly role: "worker" | "gateway",
     private readonly log: string[],
     private readonly onStopped: () => void = () => undefined,
+    private readonly staysUp = false,
   ) {}
 
   async stop(): Promise<void> {
     this.log.push(`stop:${this.role}`);
+    if (this.staysUp) return;
     this.listeningNow = false;
     this.running = undefined;
     this.onStopped();
@@ -54,13 +56,13 @@ interface StartStep {
   readonly code?: number;
 }
 
-async function run(starts: readonly StartStep[]) {
+async function run(starts: readonly StartStep[], options: { readonly workerStaysUp?: true } = {}) {
   const clock = new FakeClock(EPOCH);
   const filesystem = new MemoryFilesystem();
   const log: string[] = [];
   const supervisor = new FakeProcessSupervisor([PID]);
   const probes = {
-    worker: new RoleProbe("worker", log),
+    worker: new RoleProbe("worker", log, () => undefined, options.workerStaysUp === true),
     gateway: new RoleProbe("gateway", log, () => supervisor.markDead(PID)),
   };
   const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
@@ -70,6 +72,7 @@ async function run(starts: readonly StartStep[]) {
   }
   const npm = new FakeNpmCli({});
   const statesAtStart: string[] = [];
+  const lines: string[] = [];
   const processes = new ScriptedProcessRunner(
     starts.map(({ role, running, code = 0 }) => ({
       match: {
@@ -109,7 +112,7 @@ async function run(starts: readonly StartStep[]) {
       clock,
       packageRoot: PACKAGE_ROOT,
       dataDirectory: GATEWAY_DIRECTORY,
-      stdout: { write: () => undefined },
+      stdout: { write: (chunk) => lines.push(chunk) },
       stderr: { write: () => undefined },
     }),
     clock,
@@ -129,6 +132,7 @@ async function run(starts: readonly StartStep[]) {
     exit,
     files,
     statesAtStart,
+    lines: () => lines.join("").trimEnd().split("\n"),
     log,
     installs: npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
     backups: async () =>
@@ -209,5 +213,16 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       worker: expect.stringContaining("0.4.0 did not start"),
       gateway: expect.stringContaining("0.4.0 did not start"),
     });
+
+    const stuck = await run([], { workerStaysUp: true });
+
+    expect(stuck.exit, "the worker does not stop").toBe(1);
+    expect(stuck.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(stuck.log, "the gateway never stopped").toEqual(["stop:worker"]);
+    expect(stuck.lines()).toEqual([
+      '{"stage":"installing"}',
+      '{"stage":"restarting"}',
+      '{"failed":{"stage":"restarting","message":"the worker did not stop within 10 minutes"}}',
+    ]);
   });
 });
