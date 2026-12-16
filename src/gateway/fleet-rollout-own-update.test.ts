@@ -299,3 +299,36 @@ describe("the gateway's own update, refused (ADR 0125 §6)", () => {
     },
   );
 });
+
+describe("the gateway's own update and a worker that refused (ADR 0125 §6)", () => {
+  it("starts nothing while a worker behind it refused its update, skipped as workers-behind and naming that worker", async () => {
+    const fleet = buildFleet();
+    const refusing = addWorker(fleet, "wrk_a", "0.10.0");
+    refusing.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "shared", {});
+    addWorker(fleet, "wrk_b", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const started: string[] = [];
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => true,
+        requireInstall: async () => {},
+        start: async (to) => {
+          started.push(to);
+          return true;
+        },
+      },
+    });
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(started).toEqual([]);
+    expect(rollout.status().lastSkip).toMatchObject({
+      reason: "workers-behind",
+      to: "0.12.0",
+      message: expect.stringContaining("wrk_a"),
+    });
+  });
+});
