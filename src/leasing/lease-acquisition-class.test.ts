@@ -651,6 +651,95 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         ...options,
       });
 
+    it("grants a model-free lease for API 37 using the installed 37.0 aosp_atd image", async () => {
+      const harness = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37.0"],
+            images: [{ abi: "arm64-v8a", runtime: "37.0", tag: "aosp_atd" }],
+            modelRuntimes: { "Pixel 9": ["37.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+
+      await expect(
+        harness.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37.0", platform: "android" },
+          owner("explicit"),
+        ),
+      ).resolves.toMatchObject({
+        device: { spec: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "37.0" } },
+      });
+
+      await expect(
+        harness.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37", platform: "android" },
+          owner("agent"),
+        ),
+      ).resolves.toMatchObject({
+        device: { spec: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "37.0" } },
+      });
+    });
+
+    it("takes a bare Android level's literal image before its zero-minor one, and leaves a minor level and an iOS level exact", async () => {
+      const both = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37", "37.0"],
+            images: [
+              { abi: "arm64-v8a", runtime: "37", tag: "aosp_atd" },
+              { abi: "arm64-v8a", runtime: "37.0", tag: "aosp_atd" },
+            ],
+            modelRuntimes: { "Pixel 9": ["37", "37.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37", "37.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+      await expect(
+        both.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37", platform: "android" },
+          owner("agent"),
+        ),
+      ).resolves.toMatchObject({ device: { spec: { osVersion: "37" } } });
+
+      const minor = await createHarness({
+        drivers: [
+          pixel9({
+            availableOsVersions: ["37.1.0"],
+            images: [{ abi: "arm64-v8a", runtime: "37.1.0", tag: "aosp_atd" }],
+            modelRuntimes: { "Pixel 9": ["37.1.0"] },
+            tagOnlyRuntimes: { "Pixel 9": ["37.1.0"] },
+          }),
+        ],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: { android: { phone: ["Pixel 9"] } },
+      });
+      await expect(
+        minor.coordinator.request(
+          { imageTag: "aosp_atd", osVersion: "37.1", platform: "android" },
+          owner("agent"),
+        ),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+
+      const ios = await createHarness({
+        drivers: [iosDriver({ availableOsVersions: ["18.0"] })],
+        maxDevices: 2,
+        maxRunning: 2,
+        preferences: iosPreferences,
+      });
+      await expect(
+        ios.coordinator.request({ ...phone, osVersion: "18" }, owner("agent")),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+    });
+
     it("picks an untagged class or range lease's level among the levels it can use, and a tagged or default-tagged one among every paired level", async () => {
       const images = [
         { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
