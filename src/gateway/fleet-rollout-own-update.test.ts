@@ -4,6 +4,7 @@ import { startVersionCheck } from "../daemon/version-check.js";
 import { FakeNpmCli, type NpmJsonOutcome } from "../ports/service/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { buildFleet, REQUEST, requestOptions, tick } from "./test-fleet.js";
+import { SimlockError } from "../contract/errors/index.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
@@ -256,4 +257,45 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
     expect(state.state).toBe("rejected");
     await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
   });
+});
+
+describe("the gateway's own update, refused (ADR 0125 §6)", () => {
+  it.each([
+    { at: "requireInstall", code: "UPDATE_UNSUPPORTED_INSTALL", skip: "unsupported-install" },
+    { at: "requireInstall", code: "UPDATE_SHARED_INSTALL", skip: "shared-install" },
+    { at: "start", code: "UPDATE_RESOLVE_FAILED", skip: "resolve-failed" },
+    { at: "start", code: "DAEMON_STOPPING", skip: undefined },
+  ] as const)(
+    "$code from $at: skip $skip, and the refusal ends so a request queues again",
+    async ({ at, code, skip }) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+      const refusal = new SimlockError(code, "domain", "refused", {});
+      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+        version: "0.11.0",
+        step: () => check.pick(),
+        update: {
+          ready: () => true,
+          requireInstall: async () => {
+            if (at === "requireInstall") throw refusal;
+          },
+          start: async () => {
+            throw refusal;
+          },
+        },
+      });
+
+      await rollout.tick();
+      await tick();
+      fleet.workers.refresh("wrk_a", {
+        update: { forced: false, from: "0.11.0", stage: "installing", startedAt: 1, to: "0.12.0" },
+      });
+      const queued = promiseState(fleet.coordinator.request(REQUEST, requestOptions()));
+      await tick();
+
+      expect(rollout.status().lastSkip?.reason).toBe(skip);
+      expect(queued.state).toBe("pending");
+    },
+  );
 });
