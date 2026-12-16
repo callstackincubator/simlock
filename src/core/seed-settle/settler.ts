@@ -99,6 +99,8 @@ interface Running {
   readonly asked: Set<string>;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
+  /** why: the image tag of that seed, which a call that named none leaves out of the target's kind. */
+  imageTag?: string;
   done: Promise<void>;
 }
 
@@ -756,6 +758,7 @@ class SeedSettlerImpl implements SeedSettler {
     if (driver.settleSeed === undefined) return;
     const startedAt = this.options.clock.now();
     running.sourceId = sourceId;
+    if (chosen.imageTag !== undefined) running.imageTag = chosen.imageTag;
     this.#emit("seed.settle-started", target, chosen, {
       leases,
       trigger: operator === undefined ? "background" : "operator",
@@ -819,12 +822,13 @@ class SeedSettlerImpl implements SeedSettler {
 
   #failed(target: Target, running: Running, error: unknown): void {
     const { operator } = target;
+    const imageTag = running.imageTag ?? target.kind.imageTag;
     this.#logger.warn("a seed settle failed", {
       message: errorMessage(error),
       model: target.kind.model,
       osVersion: target.kind.osVersion,
       platform: target.platform,
-      ...(target.kind.imageTag === undefined ? {} : { imageTag: target.kind.imageTag }),
+      ...(imageTag === undefined ? {} : { imageTag }),
     });
     const sourceId = target.sourceId ?? running.sourceId;
     if (sourceId !== undefined) {
