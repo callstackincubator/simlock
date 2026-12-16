@@ -305,7 +305,6 @@ describe("the gateway's own update and a worker that refused (ADR 0125 §6)", ()
     const fleet = buildFleet();
     const refusing = addWorker(fleet, "wrk_a", "0.10.0");
     refusing.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "shared", {});
-    addWorker(fleet, "wrk_b", "0.11.0");
     const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
     const started: string[] = [];
     const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {

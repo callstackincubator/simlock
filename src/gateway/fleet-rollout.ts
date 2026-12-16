@@ -380,6 +380,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         await updateSelf();
         return;
       }
+      const stuck = behind.find((view) => skipped.has(view.id));
+      const picked = options.step();
+      if (stuck !== undefined && picked?.ok === true && picked.to !== null) {
+        skip(
+          picked.to,
+          "workers-behind",
+          `worker ${stuck.id} is behind ${version} and refused its update (${skipped.get(stuck.id)})`,
+        );
+      }
       if (back.length > 0) firstBackAt ??= clock.now();
       const inFlight = behind.filter((view) => held.has(view.id));
       for (const view of inFlight) await send(view);
