@@ -16,7 +16,7 @@ function more(count: unknown): string {
 }
 
 function sentence(value: unknown): string {
-  const text = part(value);
+  const text = part(value).trimEnd();
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 

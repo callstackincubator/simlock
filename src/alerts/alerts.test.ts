@@ -557,6 +557,26 @@ describe("alerts", () => {
         `${installed} Error: refused!`,
       ],
       [
+        "install: an error ending with a newline",
+        install("Failed to find package system-images;android-36;google_apis;arm64-v8a\n"),
+        `${installed} Failed to find package system-images;android-36;google_apis;arm64-v8a.`,
+      ],
+      [
+        "install: an error ending with a period and a newline",
+        install("Error: no space.\n"),
+        `${installed} Error: no space.`,
+      ],
+      [
+        "stranded: an error ending with a newline",
+        stranded("Error: disk full\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
+        "stranded: an error ending with a period and a newline",
+        stranded("Error: disk full.\n\n"),
+        `${strandedText} Error: disk full. It needs a person.`,
+      ],
+      [
         "stranded: an error ending with a period",
         stranded("DriverCrashError: the device did not answer."),
         `${strandedText} DriverCrashError: the device did not answer. It needs a person.`,
