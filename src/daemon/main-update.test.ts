@@ -498,13 +498,13 @@ describe("startDaemon gateway update", () => {
     expect(await daemonOf(daemon)).toMatchObject({ health: "running", update: null });
   });
 
-  it("a gateway with update.auto on updates itself at its next tick to the release its daily check picked, and its status.get carries autoUpdate", async () => {
-    const launcher = new FakeUpdaterLauncher();
-    const filesystem = new MemoryFilesystem();
-    await filesystem.mkdirp("/opt/simlock");
-    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-auto-"));
-    temporaryDirectories.push(directory);
-    const clock = new FakeClock(1_000);
+  // why: a gateway with update.auto on whose npm offers 0.4.0, started by a test that holds its launcher, directory, filesystem and clock.
+  async function startAutoGateway(
+    launcher: FakeUpdaterLauncher,
+    filesystem: MemoryFilesystem,
+    directory: string,
+    clock: FakeClock,
+  ) {
     const { started: daemon } = await startOnFreePort((port) =>
       startDaemon({
         clock,
@@ -530,6 +530,17 @@ describe("startDaemon gateway update", () => {
       } as StartDaemonOptions),
     );
     runningDaemons.push(daemon);
+    return daemon;
+  }
+
+  it("a gateway with update.auto on updates itself at its next tick to the release its daily check picked, and its status.get carries autoUpdate", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-auto-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
     expect((await daemonOf(daemon)).autoUpdate).toMatchObject({ policy: "latest", halted: null });
 
     await expect
@@ -538,6 +549,30 @@ describe("startDaemon gateway update", () => {
         return launcher.launches;
       })
       .toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "gateway" }]);
+  });
+
+  it("a gateway whose new release failed to start and was rolled back halts gateway-failed at its next tick and tries nothing again", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-rollback-"));
+    temporaryDirectories.push(directory);
+    await filesystem.mkdirp(directory);
+    await filesystem.writeFileAtomic(
+      join(directory, "auto-update.json"),
+      JSON.stringify({ pending: { from: "0.3.0", to: "0.4.0", at: 900 } }),
+    );
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
+
+    await expect
+      .poll(async () => {
+        clock.advance(5 * 60_000);
+        return ((await daemonOf(daemon)).autoUpdate as { halted: unknown }).halted;
+      })
+      .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
+    clock.advance(5 * 60_000);
+    expect(launcher.launches).toEqual([]);
   });
 
   it("a gateway that starts after a rolled-back update reports the failure in status.get and announces daemon.update-failed", async () => {
