@@ -593,7 +593,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       versionCheck: options.versionCheck,
     }),
     ...options.updater,
-    leasing: { holdForUpdate: async () => {}, releaseUpdateHold: async () => {} },
+    leasing: {
+      holdForUpdate: async () => {},
+      holdForUpdateIfIdle: async () => false,
+      releaseUpdateHold: async () => {},
+    },
     registry: { snapshot: { leases: [] } },
   });
   const gatewayDispatcher = new GatewayDispatcher({

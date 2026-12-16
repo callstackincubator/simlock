@@ -312,6 +312,7 @@ export interface EventMap {
     readonly from: string;
     readonly to: string;
     readonly forced: boolean;
+    readonly automatic: boolean;
   };
   "disk.pressure-detected": { readonly freeBytes: number; readonly threshold: number };
   "memory.pressure-changed": {

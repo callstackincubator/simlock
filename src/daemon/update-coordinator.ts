@@ -41,6 +41,7 @@ export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
+  startAutomatic(to: string): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
 }
@@ -144,6 +145,8 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
+  async startAutomatic(_to: string): Promise<void> {}
+
   async #restart(): Promise<void> {
     if (this.#run !== undefined) {
       throw new DispatchError("DAEMON_UPDATING", "The daemon is updating");
@@ -234,7 +237,11 @@ class Coordinator implements UpdateCoordinator {
     this.#run = run;
     this.#lastFailure = null;
     await this.options.leasing.holdForUpdate();
-    eventBus.emit("daemon.update-started", { from, to, forced }, "update-coordinator");
+    eventBus.emit(
+      "daemon.update-started",
+      { from, to, forced, automatic: false },
+      "update-coordinator",
+    );
     if (forced || leases === 0) await this.#install(run);
   }
 

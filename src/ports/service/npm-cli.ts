@@ -7,26 +7,50 @@ export type NpmOutcome =
   | { readonly ok: true; readonly output: string }
   | { readonly ok: false; readonly message: string };
 
+export type NpmJsonOutcome =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly message: string };
+
 export interface NpmCli {
   view(spec: string, signal?: AbortSignal): Promise<NpmOutcome>;
   install(spec: string): Promise<NpmOutcome>;
   globalRoot(): Promise<NpmOutcome>;
+  versions(signal?: AbortSignal): Promise<NpmJsonOutcome>;
+  times(signal?: AbortSignal): Promise<NpmJsonOutcome>;
+  field(spec: string, path: string, signal?: AbortSignal): Promise<NpmJsonOutcome>;
 }
 
 export interface NpmCall {
-  readonly method: "view" | "install" | "globalRoot";
+  readonly method: "view" | "install" | "globalRoot" | "versions" | "times" | "field";
   readonly spec: string | undefined;
+  readonly path?: string;
+}
+
+interface FakeScript {
+  readonly view: NpmOutcome[];
+  readonly install: NpmOutcome[];
+  readonly globalRoot: NpmOutcome[];
+  readonly versions: NpmJsonOutcome[];
+  readonly times: NpmJsonOutcome[];
+  readonly field: NpmJsonOutcome[];
 }
 
 export class FakeNpmCli implements NpmCli {
   readonly calls: NpmCall[] = [];
-  readonly #script: Record<NpmCall["method"], NpmOutcome[]>;
+  readonly #script: FakeScript;
 
-  constructor(script: Partial<Record<NpmCall["method"], readonly NpmOutcome[]>> = {}) {
+  constructor(
+    script: {
+      readonly [Method in keyof FakeScript]?: readonly FakeScript[Method][number][];
+    } = {},
+  ) {
     this.#script = {
       view: [...(script.view ?? [])],
       install: [...(script.install ?? [{ ok: true, output: "" }])],
       globalRoot: [...(script.globalRoot ?? [])],
+      versions: [...(script.versions ?? [])],
+      times: [...(script.times ?? [])],
+      field: [...(script.field ?? [])],
     };
   }
 
@@ -42,9 +66,25 @@ export class FakeNpmCli implements NpmCli {
     return this.#answer("globalRoot", undefined);
   }
 
-  #answer(method: NpmCall["method"], spec: string | undefined): NpmOutcome {
-    this.calls.push({ method, spec });
-    const queue = this.#script[method];
+  async versions(_signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#answer("versions", undefined);
+  }
+
+  async times(_signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#answer("times", undefined);
+  }
+
+  async field(spec: string, path: string, _signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#answer("field", spec, path);
+  }
+
+  #answer<Method extends keyof FakeScript>(
+    method: Method,
+    spec: string | undefined,
+    path?: string,
+  ): FakeScript[Method][number] {
+    this.calls.push({ method, spec, ...(path === undefined ? {} : { path }) });
+    const queue = this.#script[method] as FakeScript[Method][number][];
     const outcome = queue.length > 1 ? queue.shift() : queue[0];
     if (outcome === undefined) {
       throw new Error(`FakeNpmCli has no answer for ${method}`);
@@ -77,6 +117,29 @@ export class NodeNpmCli implements NpmCli {
 
   async globalRoot(): Promise<NpmOutcome> {
     return this.#run(["root", "-g"], SHORT_LIMIT_MS, "30 seconds");
+  }
+
+  async versions(signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#json(["view", "simlock", "versions", "--json"], signal);
+  }
+
+  async times(signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#json(["view", "simlock", "time", "--json"], signal);
+  }
+
+  async field(spec: string, path: string, signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    return this.#json(["view", spec, path, "--json"], signal);
+  }
+
+  async #json(args: readonly string[], signal?: AbortSignal): Promise<NpmJsonOutcome> {
+    const outcome = await this.#run(args, SHORT_LIMIT_MS, "30 seconds", signal);
+    if (!outcome.ok) return outcome;
+    if (outcome.output === "") return { ok: true, value: null };
+    try {
+      return { ok: true, value: JSON.parse(outcome.output) as unknown };
+    } catch {
+      return { ok: false, message: "npm printed an answer that is not JSON" };
+    }
   }
 
   // why: the Windows installer has no `npm` symlink, only a shell wrapper Node cannot parse.

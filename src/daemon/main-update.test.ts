@@ -290,6 +290,9 @@ describe("startDaemon version check", () => {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
+      versions: () => Promise.reject(new Error("unused")),
+      times: () => Promise.reject(new Error("unused")),
+      field: () => Promise.reject(new Error("unused")),
     };
     const day = 24 * 60 * 60 * 1000;
 

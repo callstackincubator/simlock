@@ -2,12 +2,14 @@ import { updateRequestedVersionSchema } from "../contract/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { NpmCli } from "../ports/service/index.js";
+import type { AutoPick, AutoPolicy } from "./auto-update.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface VersionCheck {
   latest(): string | null;
+  pick(): AutoPick | null;
   dispose(): void;
 }
 
@@ -16,11 +18,16 @@ export interface VersionCheckOptions {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly enabled: boolean;
+  readonly auto?: {
+    readonly policy: AutoPolicy;
+    readonly minAgeMs: number;
+    readonly running: string;
+  };
 }
 
 export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
   const { npm, clock, logger, enabled } = options;
-  if (!enabled) return { latest: () => null, dispose: () => undefined };
+  if (!enabled) return { latest: () => null, pick: () => null, dispose: () => undefined };
   let latest: string | null = null;
   let timer: TimerHandle | undefined;
   let disposed = false;
@@ -47,6 +54,7 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
 
   return {
     latest: () => latest,
+    pick: () => null,
     dispose: () => {
       disposed = true;
       controller.abort();
