@@ -204,7 +204,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
     ],
   ];
 
-  it("reports docker missing, a missing context, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context and host", async () => {
+  it("reports docker missing, a context docker cannot find as a stopped engine, an engine that does not answer or is not Linux, binder missing and binder not checkable, once the engine answers runs the binder check bounded at 120 s, and aims every call at the operator's context and host", async () => {
     for (const [name, runner, expected, hostPlatform] of cases) {
       const found = await missingRedroidPrerequisites({
         baseEnv: {},
