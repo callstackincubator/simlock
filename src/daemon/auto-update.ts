@@ -67,6 +67,7 @@ function unresolved(policy: AutoPolicy, message: string): AutoPick {
 export function autoUpdateStatusOf(
   config: Pick<Config, "gateway" | "update">,
   lastSkip: AutoUpdateStatus["lastSkip"] = null,
+  lastUpdate: AutoUpdateStatus["lastUpdate"] = null,
 ): AutoUpdateStatus {
   const { update } = config;
   return {
@@ -74,7 +75,7 @@ export function autoUpdateStatusOf(
     window: update.window ?? null,
     minAgeMs: update.minAgeMs,
     managedBy: isJoined(config) ? "gateway" : null,
-    lastUpdate: null,
+    lastUpdate,
     lastSkip,
     paused: false,
     halted: null,
@@ -93,7 +94,7 @@ export interface AutoUpdateOptions {
   readonly logger: Logger;
   readonly pick: () => AutoPick | null;
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
-  readonly coordinator: Pick<UpdateCoordinator, "requireInstall" | "startAutomatic">;
+  readonly coordinator: Pick<UpdateCoordinator, "requireInstall" | "startAutomatic" | "autoState">;
 }
 
 export interface AutoUpdate {
@@ -117,7 +118,8 @@ const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
-  const status = (): AutoUpdateStatus => autoUpdateStatusOf(config, lastSkip);
+  const status = (): AutoUpdateStatus =>
+    autoUpdateStatusOf(config, lastSkip, coordinator.autoState().lastUpdate ?? null);
   if (isJoined(config)) return { status, dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;

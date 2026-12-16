@@ -8,7 +8,11 @@ import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../co
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "../dispatch/index.js";
-import type { AutoUpdateRecord } from "./auto-update-state.js";
+import {
+  createAutoUpdateFile,
+  type AutoUpdateFile,
+  type AutoUpdateRecord,
+} from "./auto-update-state.js";
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -116,8 +120,11 @@ class Coordinator implements UpdateCoordinator {
   #unannounced: UpdateFailure | undefined;
   #calls: Promise<unknown> = Promise.resolve();
   #restarting = false;
+  #auto: AutoUpdateRecord = {};
+  readonly #autoFile: AutoUpdateFile;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
+    this.#autoFile = createAutoUpdateFile(options.filesystem, options.dataDirectory);
     const leaseEnded = (): void => {
       void this.#leaseEnded();
     };
@@ -153,7 +160,7 @@ class Coordinator implements UpdateCoordinator {
   }
 
   autoState(): AutoUpdateRecord {
-    return {};
+    return this.#auto;
   }
 
   // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait.
@@ -353,20 +360,40 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async readResultFile(): Promise<void> {
+    await this.#readFailure();
+    await this.#reconcileAutoFile();
+  }
+
+  async #readFailure(): Promise<UpdateFailure | undefined> {
     const { filesystem, dataDirectory } = this.options;
     const path = join(dataDirectory, RESULT_FILE);
     let contents: string;
     try {
       contents = await filesystem.readFile(path);
     } catch (error: unknown) {
-      if (isMissingPathError(error)) return;
+      if (isMissingPathError(error)) return undefined;
       throw error;
     }
     await filesystem.rm(path);
     const failure = parseResultFile(contents);
-    if (failure === undefined) return;
+    if (failure === undefined) return undefined;
     this.#lastFailure = failure;
     this.#unannounced = failure;
+    return failure;
+  }
+
+  // why: S1's `pending` was written just before the launch, so a start finds the update done (`to` runs) or lost (`from` runs).
+  async #reconcileAutoFile(): Promise<void> {
+    const { pending, ...kept } = await this.#autoFile.read();
+    this.#auto = kept;
+    if (pending === undefined) return;
+    if (pending.to === this.options.version) {
+      this.#auto = {
+        ...kept,
+        lastUpdate: { from: pending.from, to: pending.to, at: this.options.clock.now() },
+      };
+    }
+    await this.#autoFile.write(this.#auto);
   }
 
   // why: the failure is set while the daemon converges but announced only once the daemon serves, because a subscriber's `events.subscribe` is parked until then and would miss it.
