@@ -197,6 +197,8 @@ export class FleetLeaseCoordinator {
     });
   }
 
+  refuseQueuing(_refuse: boolean): void {}
+
   ownerId(gatewayLeaseId: string): string | undefined {
     return this.options.leaseIndex.ownerId(gatewayLeaseId);
   }

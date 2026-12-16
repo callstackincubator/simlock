@@ -3,8 +3,9 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startVersionCheck } from "../daemon/version-check.js";
 import { FakeNpmCli, type NpmJsonOutcome } from "../ports/service/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
-import { buildFleet } from "./test-fleet.js";
+import { buildFleet, REQUEST, requestOptions, tick } from "./test-fleet.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
+import { grantFixture } from "./test-support.js";
 
 interface Release {
   readonly oldestWorker?: string;
@@ -180,4 +181,48 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       expect(rollout.status().lastSkip?.reason).toBe(skip);
     },
   );
+});
+
+describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
+  it("starts nothing while a fleet request waits, skips as fleet-queue, and starts once the request is served", async () => {
+    const fleet = buildFleet();
+    const worker = addWorker(fleet, "wrk_a", "0.11.0");
+    worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    const updating = {
+      forced: false,
+      from: "0.11.0",
+      stage: "installing" as const,
+      startedAt: 1,
+      to: "0.12.0",
+    };
+    fleet.workers.refresh("wrk_a", { update: updating });
+    const waiting = fleet.coordinator.request(REQUEST, requestOptions());
+    await tick();
+    expect(fleet.coordinator.waitingRequests()).toHaveLength(1);
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const started: string[] = [];
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => true,
+        requireInstall: async () => {},
+        start: async (to) => {
+          started.push(to);
+          return true;
+        },
+      },
+    });
+
+    await rollout.tick();
+
+    expect(started).toEqual([]);
+    expect(rollout.status().lastSkip).toMatchObject({ reason: "fleet-queue", to: "0.12.0" });
+
+    fleet.workers.refresh("wrk_a", { update: null });
+    await waiting;
+    await rollout.tick();
+
+    expect(started).toEqual(["0.12.0"]);
+  });
 });

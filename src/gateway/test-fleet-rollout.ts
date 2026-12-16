@@ -33,6 +33,7 @@ export function rolloutOver(
     step: () => null,
     update: { ready: () => true, requireInstall: async () => {}, start: async () => true },
     clock: fleet.clock,
+    coordinator: fleet.coordinator,
     localMinuteOfDay: minuteOf,
     window: () => window,
     directory: fleet.directory,

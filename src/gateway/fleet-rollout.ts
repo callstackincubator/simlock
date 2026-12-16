@@ -6,6 +6,7 @@ import type { AutoUpdateStatus } from "../contract/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { isUplinkLost, type WorkerDirectory } from "./fleet-ports.js";
+import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
 
 export type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
@@ -42,6 +43,7 @@ export interface GatewayOwnUpdate {
 
 export interface FleetRolloutOptions {
   readonly clock: Clock;
+  readonly coordinator: Pick<FleetLeaseCoordinator, "refuseQueuing" | "waitingRequests">;
   readonly directory: Pick<WorkerDirectory, "target">;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly file: FleetRolloutFile;
