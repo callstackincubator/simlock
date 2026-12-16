@@ -604,7 +604,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       releaseSettled(behind);
       await announceFinished(behind);
       if (!open) {
-        releaseUnsent();
+        // why: a launch pending keeps the joined worker's hold, as the updater will stop that worker.
+        if (launching === undefined) releaseUnsent();
         return;
       }
       if (behind.length === 0) await updateOwn();

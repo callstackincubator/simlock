@@ -18,6 +18,7 @@ async function scenario(
   worker: { readonly version: string; readonly leases?: number } = { version: gateway },
   others: ReadonlyArray<{ readonly version: string; readonly drained?: true }> = [],
   sharedInstall = false,
+  window: string | undefined = undefined,
 ) {
   const fleet = buildFleet();
   const clients = new Map<string, ScriptedWorkerClient>();
@@ -30,7 +31,7 @@ async function scenario(
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
   const controls = { step, queued: false, refuse: false };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
-  const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+  const rollout = rolloutOver(fleet, 1, memoryFile(), window, {
     version: gateway,
     install: INSTALL,
     step: () => controls.step,
@@ -73,6 +74,24 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     addWorker(idle.fleet, "wrk_late", "0.10.0");
     await idle.rollout.tick();
     expect(heldOf(idle.fleet), "a worker joining mid-launch keeps the hold").toBe(true);
+
+    const closing = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      undefined,
+      [],
+      true,
+      "00:00-01:00",
+    );
+    closing.fleet.clock.advance(59 * 60_000);
+    await closing.rollout.tick();
+    await closing.rollout.tick();
+    expect(closing.launches, "launched inside the window").toEqual([
+      { to: "0.12.0", withWorker: true },
+    ]);
+    closing.fleet.clock.advance(2 * 60_000);
+    await closing.rollout.tick();
+    expect(heldOf(closing.fleet), "a window closing mid-launch keeps the hold").toBe(true);
 
     const leased = await scenario(
       "0.11.0",
