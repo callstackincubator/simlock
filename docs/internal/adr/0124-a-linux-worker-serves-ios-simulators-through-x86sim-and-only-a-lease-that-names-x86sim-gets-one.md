@@ -87,13 +87,7 @@ a copy of a source, as ADR 0061 has it. The first lease of a kind boots a
 throwaway to its home screen and saves it as the kind's seed; later
 devices skip the first boot's work. A seed is never settled in the
 background, and a seed or baseline saved under another x86Sim version is
-stale. The warm pool never warms a requires-only backend.
-
-A baseline records the backend that saved it and is restored only on that
-backend. A lease naming an x86Sim baseline counts as naming `x86sim`, on
-the worker and in a gateway, so it needs no `--requires`. In a gateway, a
-plain lease's model, runtime and capacity checks leave out the workers it
-cannot reach, so it is refused at once rather than queued.
+stale.
 
 ### 4. An x86Sim lease has one command: `simlock x86sim`
 
