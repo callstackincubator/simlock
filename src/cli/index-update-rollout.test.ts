@@ -26,13 +26,22 @@ const HALTED = {
   at: 1,
 };
 
-async function runUpdate(argv: readonly string[], answer: UpdateStatusOutput) {
+const GATEWAY = {
+  daemonHome: { dataDirectory: "/simlock/gateway", gatewayPresent: true, role: "gateway" },
+} as const;
+
+async function runUpdate(
+  argv: readonly string[],
+  answer: UpdateStatusOutput,
+  overrides: Parameters<ReturnType<typeof outputCapture>["environmentWith"]>[0] = {},
+) {
   const output = outputCapture();
   const code = await runCli(
     argv,
     output.environmentWith({
       clock: new FakeClock(NOW),
       connectAdmin: async () => fakeClient({ updateStatus: async () => answer }),
+      ...overrides,
     }),
   );
   return { code, stdout: output.stdout };
@@ -67,6 +76,8 @@ describe("simlock update status", () => {
           { workerId: "b2", version: "0.11.0", state: "skipped", skipReason: "busy" },
           { workerId: "c3", version: "0.11.0", state: "next", leases: 0 },
           { workerId: "d4", version: "0.11.0", state: "drained" },
+          { workerId: "e5", version: "0.13.0", state: "ahead" },
+          { workerId: "f6", version: "0.11.0", state: "held", leases: 0, heldAt: NOW - 2 * MIN },
         ],
       },
     };
@@ -75,13 +86,15 @@ describe("simlock update status", () => {
       code: 0,
       stdout: [
         "Automatic updates: latest, 02:00-05:00, releases at least 3 days old",
-        "Rollout to 0.12.0: workers, 1 of 5 done",
+        "Rollout to 0.12.0: workers, 1 of 6 done",
         "  3f81a2c4  mac-mini-1  0.12.0  done",
         "  9b20d1e7  mac-mini-2  0.11.0  waiting for 1 lease (held 4 min)",
         "  a1  0.11.0  sent 3 min ago",
         "  b2  0.11.0  skipped (busy)",
         "  c3  0.11.0  next",
         "  d4  0.11.0  drained",
+        "  e5  0.13.0  ahead",
+        "  f6  0.11.0  held 2 min",
         "",
       ].join("\n"),
     });
@@ -92,6 +105,29 @@ describe("simlock update status", () => {
     });
     expect(halted.stdout).toContain(`Rollout to 0.12.0: halted: ${HALTED.message}\n`);
     expect(halted.stdout).toContain("Run simlock update resume to try again.\n");
+    expect(halted.stdout, "the policy line leaves the halt to the rollout line").not.toContain(
+      "Automatic updates halted",
+    );
+
+    const escaped = { ...HALTED, message: "worker failed \u001b[2J and \u0007" };
+    const viaGateway = await runUpdate(
+      ["--gateway", "update", "status"],
+      {
+        autoUpdate: { ...AUTO, halted: escaped },
+        rollout: { to: "0.12.0", step: "halted", halted: escaped, workers: [] },
+      },
+      GATEWAY,
+    );
+    expect(viaGateway.stdout).toContain(
+      "Rollout to 0.12.0: halted: worker failed \\u001b[2J and \\u0007\n",
+    );
+    expect(viaGateway.stdout).toContain("Run simlock --gateway update resume to try again.\n");
+
+    const finished = await runUpdate(["update", "status"], {
+      autoUpdate: AUTO,
+      rollout: { to: "0.12.0", step: "done", halted: null, workers: [] },
+    });
+    expect(finished.stdout).toContain("Rollout to 0.12.0: done\n");
 
     const off = await runUpdate(["update", "status"], {
       autoUpdate: { ...AUTO, policy: "off", window: null, halted: HALTED },
@@ -104,6 +140,24 @@ describe("simlock update status", () => {
 });
 
 describe("simlock update pause, resume and now", () => {
+  it.each(["status", "pause", "resume", "now"])(
+    "update %s --help prints the rollout usage and calls nothing",
+    async (command) => {
+      const output = outputCapture();
+      const code = await runCli(
+        ["update", command, "--help"],
+        output.environmentWith({
+          connectAdmin: async () => {
+            throw new Error("no connection for --help");
+          },
+        }),
+      );
+
+      expect(code).toBe(0);
+      expect(output.stdout).toBe("Usage: simlock update <status|pause|resume|now> [--json]\n");
+    },
+  );
+
   it.each([
     { command: "pause", method: "pauseUpdates", word: "paused" },
     { command: "resume", method: "resumeUpdates", word: "workers" },
