@@ -20,7 +20,8 @@
 //   changelog <version> <previous-tag> <notes-file>
 //                                    Inserts the release's section into CHANGELOG.md, above the first
 //                                    released section, from the notes file (GitHub's generated
-//                                    notes); an empty previous tag means the first release.
+//                                    notes), and moves the text of a `## Unreleased` section into it;
+//                                    an empty previous tag means the first release.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/u;
@@ -62,12 +63,29 @@ function changelogWithRelease(changelog, { version, previousTag, notes, reposito
     .replace(/^## (.*)\n(?!\n)/gmu, "### $1\n\n")
     .replace(/^## /gmu, "### ")
     .replace(/^\* /gmu, "- ");
-  const section = `${title}\n\n${body}\n\n`;
-  const lines = changelog.split("\n");
+  const { rest, unreleased } = withoutUnreleased(changelog);
+  const section = `${title}\n\n${unreleased === "" ? "" : `${unreleased}\n\n`}${body}\n\n`;
+  const lines = rest.split("\n");
   const first = lines.findIndex((line) => /^## \[?\d+\.\d+\.\d+/u.test(line));
-  if (first === -1) return `${changelog.replace(/\n*$/u, "\n\n")}${section.trimEnd()}\n`;
+  if (first === -1) return `${rest.replace(/\n*$/u, "\n\n")}${section.trimEnd()}\n`;
   lines.splice(first, 0, ...section.split("\n").slice(0, -1));
   return lines.join("\n");
+}
+
+// why: text written by hand under `## Unreleased` ships with the next release, so it moves into that
+// release's section; left above it, it stayed on top long after it shipped.
+function withoutUnreleased(changelog) {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => /^## Unreleased\s*$/iu.test(line));
+  if (start === -1) return { rest: changelog, unreleased: "" };
+  const after = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  const end = after === -1 ? lines.length : after;
+  const unreleased = lines
+    .slice(start + 1, end)
+    .join("\n")
+    .trim();
+  const rest = [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+  return { rest, unreleased };
 }
 
 function readPackage() {

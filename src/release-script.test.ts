@@ -229,7 +229,7 @@ describe("scripts/release.mjs changelog", () => {
     "## What's Changed\n* feat: a by @x in https://example/1\n\n## New Contributors\n* @x\n";
   const released = "## [0.3.0](x/compare/v0.2.0...v0.3.0) (2026-09-03)";
 
-  it("inserts the release above the first released section, below what precedes it, with the compare link and today's date, formatted as oxfmt formats it", () => {
+  it("inserts the release above the first released section, with the compare link and today's date, formatted as oxfmt formats it, and moves the Unreleased section's text into it", () => {
     const cwd = scratch({
       "CHANGELOG.md": `# Changelog\n\n## Unreleased\n\nsoon\n\n${released}\n\nold\n`,
       "notes.md": notes,
@@ -240,11 +240,9 @@ describe("scripts/release.mjs changelog", () => {
       [
         "# Changelog",
         "",
-        "## Unreleased",
+        `## [0.4.0](${REPOSITORY}/compare/v0.3.0...v0.4.0) (${today})`,
         "",
         "soon",
-        "",
-        `## [0.4.0](${REPOSITORY}/compare/v0.3.0...v0.4.0) (${today})`,
         "",
         "### What's Changed",
         "",
