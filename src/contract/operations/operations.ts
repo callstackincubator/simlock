@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { autoUpdateStatusSchema } from "../auto-update-schemas.js";
 import { CONSOLE_URL_MAX_LENGTH } from "../grammar/index.js";
 import { defineOperation } from "../operation-definition.js";
 import {
@@ -63,7 +64,6 @@ import {
   capabilityListSchema,
   daemonHealthSchema,
   daemonModeSchema,
-  autoUpdateStatusSchema,
   daemonUpdateFields,
   historyStatusSchema,
   hostFactsSchema,
