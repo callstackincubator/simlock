@@ -120,6 +120,51 @@ describe("the agent-device front, through the whole worker daemon: after agent-d
   );
 
   it.each([
+    ["a bare close", {}],
+    ["a `close <app>`", { positionals: ["com.example"] }],
+  ] as const)(
+    "after agent-device restarts alone, a close sent as the session's first call on a lease allocated with retainOnClose answers ok, each time, and simlock and agent-device both keep the lease with retainOnClose: %s",
+    async (_case, fields) => {
+      const rig = await setUpWithPhone();
+      await granted(rig, 1, { platform: "android", retainOnClose: true });
+      const leased = (await devices(rig)).filter((device) => device.state === "leased");
+      expect(leased).toHaveLength(1);
+      rig.fake.restart();
+      const refuseUnheld = (): void => {
+        // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js), and the CLI sends no heartbeat before `close` (set `L` in dist/src/c00m.js); the fake runs it, so the refusal is scripted while the fake holds no lease.
+        if (!rig.fake.leases.has(hex(1))) {
+          rig.fake.failNextCommand({
+            code: "UNAUTHORIZED",
+            details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+            message: "Lease is not active",
+          });
+        }
+      };
+      expect(rig.fake.leases.has(hex(1))).toBe(false);
+
+      refuseUnheld();
+      const closed = await envelopeOf(await runCommand(rig, "close", 1, fields));
+      refuseUnheld();
+      const retried = await envelopeOf(await runCommand(rig, "close", 1, fields));
+
+      for (const answer of [closed, retried]) {
+        expect(answer.error).toBeUndefined();
+        expect(answer.result).toMatchObject({ ok: true });
+        expect(JSON.stringify(answer)).not.toContain("endedLeases");
+      }
+      expect(rig.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
+      // why: the front ends a lease from a close's reply in the background, with no event to wait for, so proving it sends no release lets that work run first.
+      await sleep(50);
+      expect(await listed(rig)).toEqual([hex(1)]);
+      expect((await devices(rig)).find((device) => device.id === leased[0]?.id)?.state).toBe(
+        "leased",
+      );
+      expect(rig.fake.rpcRequests("agent_device.lease.release")).toEqual([]);
+      expect((await envelopeOf(await heartbeat(rig, 1))).error).toBeUndefined();
+    },
+  );
+
+  it.each([
     ["a batch whose steps end with a close ends it", "batch", true],
     ["a close agent-device answers with an error keeps it", "failed", false],
     ["a `close <app>` with no session open closes the app only and keeps it", "app", false],
