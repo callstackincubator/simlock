@@ -9,7 +9,7 @@ import {
   RequestCancelledError,
 } from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
-import { describeLeaseRequestFailure } from "../daemon/error-code.js";
+import { classifyError, describeLeaseRequestFailure } from "../daemon/error-code.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   agentAuth,
@@ -204,6 +204,36 @@ describe("POST /v1/lease-requests", () => {
     expect(response.status).toBe(503);
     expect(response.headers.get("Retry-After")).toBeTruthy();
   });
+
+  it.each([
+    [
+      "CANCELLED at 499, with the error's message",
+      "CANCELLED" as const,
+      { code: "CANCELLED", message: "Lease request cancelled: req_1" },
+      499,
+    ],
+    [
+      "INTERNAL at 500 when the classifier knows no code for it",
+      undefined,
+      { code: "INTERNAL", message: "Internal error" },
+      500,
+    ],
+  ])(
+    "answers a lease request cancelled before its first progress with the code the daemon's classifier gives it: %s (#2546)",
+    async (_label, classified, error, status) => {
+      const { app, dispatcher } = buildHarness({
+        classifyError: (thrown) =>
+          thrown instanceof RequestCancelledError ? classified : classifyError(thrown),
+      });
+      const responsePromise = postLeaseRequest(app, defaultBody);
+      const call = await waitForDispatch(dispatcher, "lease.request");
+      call.reject(new RequestCancelledError("req_1"));
+      const response = await responsePromise;
+
+      expect(await response.json()).toEqual({ error });
+      expect(response.status).toBe(status);
+    },
+  );
 
   it("answers a noWait request refused at the running limit with 503 and the capacity reason in the error body", async () => {
     const { app, dispatcher } = buildHarness();

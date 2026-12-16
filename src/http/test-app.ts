@@ -8,6 +8,7 @@ import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { Auth, Identity } from "../auth/index.js";
 import { fakeAuth, tokenIdentity } from "../auth/testing.js";
 import { createHttpApp, type HttpGatewayDeps } from "./app.js";
+import type { ErrorClassifier } from "./errors.js";
 import {
   FakeDispatcher,
   FakeRegistry,
@@ -21,6 +22,7 @@ export function buildHarness(
     readonly leaseRequests?: HttpGatewayDeps["leaseRequests"];
     readonly registry?: HttpGatewayDeps["registry"];
     readonly answerDownloadsEarly?: boolean;
+    readonly classifyError?: ErrorClassifier;
     readonly identities?: Readonly<Record<string, Identity>>;
     readonly auth?: Auth;
     readonly mounts?: HttpGatewayDeps["mounts"];
@@ -71,7 +73,7 @@ export function buildHarness(
   };
 
   const app = createHttpApp({
-    classifyError,
+    classifyError: overrides.classifyError ?? classifyError,
     clock,
     dispatch: (op, input, session) => dispatcher.dispatch(op, input, session) as never,
     eventBus,
