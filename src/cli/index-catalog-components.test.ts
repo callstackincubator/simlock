@@ -133,7 +133,7 @@ describe("CLI: catalog", () => {
     });
   });
 
-  it("prints the tags every virtual device of a platform carries, each running Android backend among them, before the models, nothing when there are none, and --json carries them as sent", async () => {
+  it("prints the tags every virtual device of a platform carries, each running Android backend among them, before the models, nothing when there are none, escapes a control character, and --json carries them as sent", async () => {
     const entryOf = (platform: "android" | "ios", virtualTags?: string[]) => ({
       classDefaults: {},
       modelAliases: {},
@@ -159,6 +159,8 @@ describe("CLI: catalog", () => {
       android: await run(["catalog", "--platform", "android"], redroidWorker),
       ios: await run(["catalog", "--platform", "ios"], entryOf("ios", ["bank-network"])),
       none: await run(["catalog", "--platform", "android"], entryOf("android")),
+      empty: await run(["catalog", "--platform", "android"], entryOf("android", [])),
+      escaped: await run(["catalog", "--platform", "android"], entryOf("android", ["a\u001b[31m"])),
     }).toEqual({
       android: [
         "Platform: android",
@@ -178,6 +180,19 @@ describe("CLI: catalog", () => {
       none: [
         "Platform: android",
         "  Runtimes: (none) (default: (none))",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      empty: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      escaped: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Virtual device tags: a\\u001b[31m",
         "  Models: (none)",
         "",
       ].join("\n"),

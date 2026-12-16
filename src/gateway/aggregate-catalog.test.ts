@@ -92,7 +92,7 @@ describe("aggregateCatalog", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(mixed)).not.toThrow();
   });
 
-  it("carries the union of the connected workers' virtual device tags with the workers that have each, and none when no worker sends any", () => {
+  it("carries the union of the connected workers' virtual device tags with the workers that have each, at most 12 of them, and none when no worker sends any", () => {
     const androidWith = (virtualTags?: string[]) => ({
       classDefaults: {},
       modelAliases: {},
@@ -105,7 +105,7 @@ describe("aggregateCatalog", () => {
     });
 
     const catalog = aggregateCatalog([
-      view({ catalog: [androidWith(["avd", "redroid"])], id: "wrk_a" }),
+      view({ catalog: [androidWith(["redroid", "avd"])], id: "wrk_a" }),
       view({ catalog: [androidWith(["avd"])], id: "wrk_b" }),
       view({ catalog: [androidWith()], id: "wrk_c" }),
       view({ catalog: [androidWith(["gone"])], connection: "disconnected", id: "wrk_d" }),
@@ -118,6 +118,22 @@ describe("aggregateCatalog", () => {
     const bare = aggregateCatalog([view({ catalog: [androidWith()], id: "wrk_c" })]);
     expect(bare.platforms[0]).not.toHaveProperty("virtualTags");
     expect(bare.platforms[0]).not.toHaveProperty("virtualTagWorkers");
+    const crowded = aggregateCatalog([
+      view({
+        catalog: [
+          androidWith([
+            "redroid",
+            ...Array.from({ length: 14 }, (_, i) => `tag-${String(i).padStart(2, "0")}`),
+          ]),
+        ],
+        id: "wrk_e",
+      }),
+    ]);
+    expect(Object.keys(crowded.platforms[0]?.virtualTagWorkers ?? {})).toEqual([
+      "redroid",
+      ...Array.from({ length: 11 }, (_, i) => `tag-${String(i).padStart(2, "0")}`),
+    ]);
+    expect(crowded.platforms[0]?.virtualTags).toHaveLength(12);
   });
 
   it("carries the union of the workers' slim categories, and no default mode", () => {
