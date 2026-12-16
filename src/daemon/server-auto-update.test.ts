@@ -109,3 +109,40 @@ describe("a lone worker with update.auto on", () => {
     expect(joined.launcher.launches).toEqual([]);
   });
 });
+
+describe("status.get on a worker", () => {
+  const off = {
+    policy: "off",
+    window: null,
+    minAgeMs: 259_200_000,
+    managedBy: null,
+    lastUpdate: null,
+    lastSkip: null,
+    paused: false,
+    halted: null,
+  };
+  async function autoUpdateOf(
+    config: NonNullable<Parameters<typeof createHarness>[0]>["config"],
+  ): Promise<unknown> {
+    const harness = await createHarness(config === undefined ? {} : { config });
+    const client = await createClient(harness.socketPath);
+    await hello(client);
+    const status = await client.request("status.get", {});
+    return (status.payload as { daemon: { autoUpdate?: unknown } }).daemon.autoUpdate;
+  }
+
+  it("carries the automatic update policy as autoUpdate, and says a joined worker is managed by its gateway", async () => {
+    expect(await autoUpdateOf(undefined)).toEqual(off);
+    expect(await autoUpdateOf({ update: { auto: "latest", window: "02:00-05:00" } })).toEqual({
+      ...off,
+      policy: "latest",
+      window: "02:00-05:00",
+    });
+    expect(
+      await autoUpdateOf({
+        update: { auto: "patch", minAgeMs: 0 },
+        gateway: { url: "https://gateway.test", token: "t" },
+      }),
+    ).toEqual({ ...off, policy: "patch", minAgeMs: 0, managedBy: "gateway" });
+  });
+});
