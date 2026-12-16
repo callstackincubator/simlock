@@ -11,9 +11,15 @@
   [ADR 0025](0025-simlock-ships-android-profiles-and-a-model-pairs-only-with-images-that-fit.md)
   §4: `google_apis` is no longer the only image Simlock downloads, and a
   TV model is no longer always `downloadable: false` (§3 here).
+  [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md):
+  a component names a class too, and an emulator image its tag, besides
+  the backend and the API level it serves (§1 here).
 - **Depends on:** [ADR 0015](0015-a-lease-request-is-a-set-of-constraints.md)
   §3 (a model's class is a catalog fact; a profile tag it does not know
-  still has no class) and ADR 0025 §3 (one `fits`).
+  still has no class), ADR 0025 §3 (one `fits`), ADR 0102 (backends;
+  Redroid images are the components `redroid-<API level>`), ADR 0115 §1
+  (a gateway's install names the model) and ADR 0118 (an automated test
+  device image is only for a lease that names its tag).
 
 ## Context
 
@@ -51,9 +57,12 @@ flowchart LR
 
 ### 1. A component is named by its platform, its class and its version
 
-A component's name has three parts: platform, class and version. The
-class is one of ADR 0015's seven and defaults to `phone`, so every name
-written before this record means what it meant. Every place that names a
+A component's name has three parts: platform, class and version, and on
+Android an emulator image adds its image tag (§2). The version keeps the
+form its backend gives it (`36` for an emulator image, `redroid-36` for a
+Redroid image, ADR 0102). The class is one of ADR 0015's seven and
+defaults to `phone`, so every name written before this record means what
+it meant. Every place that names a
 component takes the class: the install, list and remove operations, the
 gateway's install on workers, the record Simlock keeps of an install, the
 install's join key, the driver's lookup of what is installed, the
@@ -83,7 +92,11 @@ Android has no `vision`).
   the class tries its tags in a fixed order and takes the first one
   Google has. A named tag must be of the class asked. With no tag named,
   only the class's default tags count as installed, so a Play image never
-  stands in for the plain image a model needs.
+  stands in for the plain image a model needs. An automated test device
+  tag (`aosp_atd`) is a phone tag like any other; ADR 0118 still keeps
+  its images from every lease that does not name it. A Redroid image
+  serves `phone` and `tablet` only and has no tag: any other class, or
+  a tag, with a `redroid-` version is refused.
 
 On Android the class and the tag together name the component, since two
 images of one class can sit at one level. The record keeps the tag the
@@ -101,18 +114,26 @@ fits the model. A lease with no exact level downloads nothing, as today.
 Licence consent, the download policy, the disk check and the time limit
 are unchanged.
 
+A worker asked to install a version for a model (ADR 0115 §1, the
+gateway's install before routing) installs the component that model
+needs, not the phone component of that version, so a gateway's install
+for a TV model brings the TV image. A gateway still installs nothing for
+a class or an image tag lease (ADR 0115 §2).
+
 ### 4. A device still counts against every component of its version
 
 The in-use count, the provisioning claim and the removal mark stay by
-platform and version: a device's class is a catalog read, which is driver
-I/O, and these run inside the decision lock. So a phone device on Android
-36 blocks removing the TV image of 36, and the reverse. That is the safe
+platform, backend and API level (ADR 0102): a device's class is a catalog
+read, which is driver I/O, and these run inside the decision lock. So a
+phone emulator on Android 36 blocks removing the TV image of 36, and the
+reverse. That is the safe
 side: a removal is never allowed under a device that might use it.
 
 ### 5. Old records are phone records
 
-Every record written before this change is of class `phone`, and on
-Android of tag `google_apis`: until now Simlock installed nothing else.
+Every record written before this change is of class `phone`. An Android
+emulator image's record is of tag `google_apis`, as until now Simlock
+installed no other; a Redroid image's has no tag.
 The migration says so and changes nothing else.
 
 ## Consequences
@@ -138,7 +159,9 @@ The migration says so and changes nothing else.
 
 - **A tag or family inside the version string** (`36-android-tv`,
   `tvos-18.4`). Rejected: a second grammar to parse and document on each
-  platform, and the version field stops meaning a version.
+  platform, and the version field stops meaning a version. Redroid's
+  `redroid-<API level>` (ADR 0102) keeps its prefix: it picks the engine
+  that holds the image, not a kind of image, and a class names neither.
 - **`--image-tag` only on Android, a platform word on iOS** (`component
   install tvos 18.4`). Rejected by the maintainer: two shapes for one need,
   and the operator must know Google's tag names.
