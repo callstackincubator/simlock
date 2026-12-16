@@ -19,18 +19,27 @@ const AUTO: AutoUpdateStatus = {
 };
 
 function rolloutHarness(
-  options: { readonly file?: ReturnType<typeof memoryFile>; readonly window?: string } = {},
+  options: {
+    readonly file?: ReturnType<typeof memoryFile>;
+    readonly off?: boolean;
+    readonly window?: string;
+  } = {},
 ) {
+  const file = options.file ?? memoryFile();
   let rollout: FleetRollout | undefined;
   const fleet = harness({
     updateControl: (over) => {
-      rollout = rolloutOver(over, 1, options.file ?? memoryFile(), options.window);
-      const current = rollout;
+      const current = options.off === true ? undefined : rolloutOver(over, 1, file, options.window);
+      rollout = current;
       return gatewayUpdateControl({
         autoUpdate: () => {
-          const { halted, paused } = current.status();
-          return { ...AUTO, halted, paused };
+          const { halted, paused } = current?.status() ?? {
+            halted: file.record.halted ?? null,
+            paused: file.record.paused === true,
+          };
+          return { ...AUTO, policy: options.off === true ? "off" : "latest", halted, paused };
         },
+        file,
         rollout: current,
       });
     },
@@ -132,5 +141,42 @@ describe("update.pause, update.resume and update.now on a gateway", () => {
     await closed.tick();
 
     expect(outside.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+  });
+});
+
+const HALTED = {
+  to: GATEWAY_VERSION,
+  workerId: "wrk_x",
+  reason: "worker-failed" as const,
+  message: "worker wrk_x failed to update (restarting): no start",
+  at: 1,
+};
+
+describe("update.pause, update.resume and update.now on a gateway that refuses or has update.auto off", () => {
+  it("refuses now while halted and pause and now with update.auto off as BAD_REQUEST, and lets a halt be seen and resumed with it off", async () => {
+    const halted = rolloutHarness({ file: memoryFile({ halted: HALTED }) });
+    await expect(
+      halted.fleet.dispatcher.dispatch("update.now", {}, session()),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "the rollout is halted: run simlock update resume first",
+    });
+
+    const file = memoryFile({ halted: HALTED });
+    const off = rolloutHarness({ file, off: true });
+    for (const call of ["update.pause", "update.now"] as const) {
+      await expect(off.fleet.dispatcher.dispatch(call, {}, session())).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "automatic updates are off (update.auto)",
+      });
+    }
+    const seen = await off.fleet.dispatcher.dispatch("update.status", {}, session());
+    expect(seen.autoUpdate).toMatchObject({ policy: "off", halted: HALTED });
+    expect(seen.rollout).toBeNull();
+
+    const resumed = await off.fleet.dispatcher.dispatch("update.resume", {}, session());
+
+    expect(resumed.autoUpdate.halted).toBeNull();
+    expect(file.record.halted).toBeUndefined();
   });
 });

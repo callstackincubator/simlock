@@ -707,7 +707,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     logger: logger.child("gateway"),
     update,
     autoUpdate: gatewayAutoUpdate,
-    updateControl: gatewayUpdateControl({ autoUpdate: gatewayAutoUpdate, rollout }),
+    updateControl: gatewayUpdateControl({
+      autoUpdate: gatewayAutoUpdate,
+      file: update.autoFile(),
+      rollout,
+    }),
     settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
