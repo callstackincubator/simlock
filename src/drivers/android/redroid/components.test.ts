@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { EventBus } from "../../../bus/index.js";
 import { ComponentInstaller, DriverCatalog } from "../../../core/index.js";
-import { ComponentInstallTimeoutError } from "../../../core/errors/index.js";
+import {
+  ComponentInstallerClosedError,
+  ComponentInstallTimeoutError,
+} from "../../../core/errors/index.js";
 import { SerializedDecision } from "../../../core/domain/index.js";
 import {
   BackendNotRunningError,
@@ -23,6 +26,7 @@ import {
   type ScriptedProcessExpectation,
 } from "../../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
+import { promiseState, type PromiseState } from "../../../test-support/promise-state.js";
 import { createRedroidBackend } from "./index.js";
 
 const IMAGE = "redroid/redroid:14.0.0_64only-240527";
@@ -310,11 +314,11 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       goneAt?: number,
     ) {
       const clock = new FakeClock(1_000);
-      const backend = backendOver(
+      const runner =
         goneAt === undefined
           ? new ScriptedProcessRunner([...script])
-          : new DockerGoneAt(script, goneAt),
-      );
+          : new DockerGoneAt(script, goneAt);
+      const backend = backendOver(runner);
       const starter = (drained: boolean) => ({
         drained,
         id: "redroid",
@@ -342,12 +346,15 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         ...(supervisor === undefined ? {} : { supervisor }),
       });
       const deleted: string[] = [];
+      const bus = new EventBus(clock);
+      const removedEvents: unknown[] = [];
+      bus.subscribe("component.removed", (envelope) => removedEvents.push(envelope.payload));
       const installer = new ComponentInstaller({
         clock,
         decisions: new SerializedDecision(),
         diskSpace: new DiskSpaceGuard(),
         drivers: new DriverCatalog([driver]),
-        eventBus: new EventBus(clock),
+        eventBus: bus,
         filesystem: new MemoryFilesystem(),
         registry: {
           deleteComponent: (_platform: string, version: string) => {
@@ -373,7 +380,7 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         },
         timeoutMs,
       });
-      return { deleted, installer, supervisor };
+      return { deleted, installer, removedEvents, runner, supervisor };
     }
     const removal = (version = "redroid-34") =>
       ({ platform: "android", requesterId: "tok_admin", version }) as const;
@@ -617,6 +624,68 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
         supervisor?.stop();
       },
     );
+
+    it.each([
+      { inflight: "hangs", answer: { hangs: true } },
+      { inflight: "answers", answer: { result: ABSENT } },
+    ])(
+      "a close of the installer during a redroid-34 removal, while the removal's docker call $inflight, settles without waiting for that call, starts no docker image rm, ends the removal as closed and keeps the record",
+      async ({ answer }) => {
+        let stop = (): void => undefined;
+        // why: the dispatch's listing runs before the removal holds its signal; the stop arrives during the last call of the driver's own listing, before its `docker image rm`.
+        const { deleted, installer, runner } = await installerWith("running", [
+          ...HELD,
+          ...HELD.slice(0, 3),
+          { match: HELD[3]!.match, onSpawn: () => stop(), ...answer },
+        ]);
+        let closed: PromiseState | undefined;
+        stop = () => {
+          closed = promiseState(installer.close());
+        };
+        const removing = installer.remove(removal());
+        const removed = promiseState(removing);
+        await vi.dynamicImportSettled();
+
+        expect(closed?.state).toBe("fulfilled");
+        expect(runner.calls.filter((call) => call.args.includes("rm"))).toEqual([]);
+        expect(removed.state).toBe("rejected");
+        await expect(removing).rejects.toBeInstanceOf(ComponentInstallerClosedError);
+        expect(deleted).toEqual([]);
+      },
+    );
+
+    it("a close of the installer while docker image rm is running lets that call finish, so the image's record is deleted, component.removed is said and the close settles after the removal", async () => {
+      let stop = (): void => undefined;
+      const { deleted, installer, removedEvents, runner } = await installerWith("running", [
+        ...HELD,
+        ...HELD,
+        { ...REMOVE_IMAGE, onSpawn: () => stop() },
+        ...inspectAll({}),
+      ]);
+      let closed: PromiseState | undefined;
+      const settledOrder: string[] = [];
+      stop = () => {
+        const closing = installer.close();
+        closed = promiseState(closing);
+        void closing.then(() => settledOrder.push("close"));
+      };
+      const removing = installer.remove(removal());
+      const removed = promiseState(removing);
+      void removing.then(() => settledOrder.push("removal"));
+      await vi.dynamicImportSettled();
+
+      expect(settledOrder).toEqual(["removal", "close"]);
+      expect(runner.calls.filter((call) => call.args.includes("rm"))).toHaveLength(1);
+      expect(deleted).toEqual(["redroid-34"]);
+      expect(removedEvents).toHaveLength(1);
+      expect(removed.state).toBe("fulfilled");
+      expect(closed?.state).toBe("fulfilled");
+      // why: a scripted call that is not hanging ignores an aborted signal, so the re-listing after the delete is proved by the options it ran with: none of the calls from `docker image rm` on may carry the stop's signal.
+      const rm = runner.calls.findIndex((call) => call.args.includes("rm"));
+      expect(runner.calls.slice(rm).map((call) => call.options.signal)).toEqual(
+        runner.calls.slice(rm).map(() => undefined),
+      );
+    });
 
     it("pulls once for two requests of one image, records the image id and says component.installed, and fails a pull past downloads.timeoutMs with the installer's timeout error", async () => {
       const joined = new ScriptedProcessRunner([
