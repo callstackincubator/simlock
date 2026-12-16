@@ -271,6 +271,15 @@ describe("a worker with update.auto on", () => {
     });
     expect(failed.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
 
+    const nothing = await rig({ auto: "latest", window: "02:00-05:00" }, undefined, undefined, {
+      npm: npmWith({}, "0.11.0"),
+    });
+    await nothing.client.request("update.now", {});
+    expect(await nothing.stored(), "now is stored").toMatchObject({ now: { at: NOW } });
+    nothing.clock.advance(10 * 60_000);
+    await flush();
+    expect(await nothing.stored(), "a tick that finds no release drops it").toEqual({});
+
     const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
     await expect(joined.client.request("update.pause", {})).resolves.toMatchObject({
       ok: false,
@@ -305,7 +314,7 @@ describe("a worker with update.auto on", () => {
     const spy = new SpyLauncher();
     const idle = await rig({ auto: "latest" }, undefined, undefined, { launcher: spy });
     const file = idle.updateCoordinator?.autoFile();
-    await file?.write({ ...(await file.read()), paused: true });
+    await file?.write({ ...(await file.read()), announced: "0.10.0" });
     let storedAtLaunch: unknown;
     spy.atLaunch = async () => {
       storedAtLaunch = await idle.stored();
@@ -317,7 +326,7 @@ describe("a worker with update.auto on", () => {
     });
 
     expect(storedAtLaunch).toEqual({
-      paused: true,
+      announced: "0.10.0",
       pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
     });
   });

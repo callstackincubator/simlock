@@ -746,6 +746,7 @@ export async function composeWorker(
     })),
     updateControl: workerUpdateControl({
       autoUpdate: () => autoUpdate,
+      clock,
       config,
       coordinator: update,
     }),

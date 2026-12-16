@@ -464,6 +464,7 @@ export async function createHarness(
           })),
           updateControl: workerUpdateControl({
             autoUpdate: () => autoUpdate,
+            clock,
             config,
             coordinator: updateCoordinator,
           }),
