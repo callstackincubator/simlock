@@ -54,7 +54,10 @@ three ways: `pinned: <test and row>` (the reproduction fails on it today),
 `not a defect: <why, with the path:line or the docs line that says so>`,
 or `split: #<n>` (another cause: its own issue, step 6). No case is
 dropped without its line: the fix is reviewed against this list, and a
-case missing from it comes back as the next bug.
+case missing from it comes back as the next bug. `not a defect` says why
+what the user gets in that case is right. That no page promises better
+is not a reason: a message with an empty word in it, or advice nobody
+can follow, is a defect in every case that prints it.
 
 Write a test that proves the bug: a unit test when the behaviour is
 in-process, an e2e test when it needs the running service. It fails on a
@@ -120,10 +123,12 @@ operation's answer, the gateway's copy) and each docs sentence that makes
 the same promise. `ast-grep` finds a code shape, `rg` a name or a
 sentence; a bounded Haiku search under `docs/internal/EXPLORATION.md`
 when the area is wide. Each site goes under Same cause elsewhere, after
-the search itself (`Searched: <pattern> → <n> hits`): `in this fix` when
+the search itself (`Searched: <pattern> → <n> hits`, several searches
+joined with `;`): `in this fix` when
 it is in the component the Simplest fix changes and that fix covers it,
 `filed: #<n>` for any other (step 6), `unaffected: <why>` for a hit that
-does not share the cause.
+does not share the cause or that the fix leaves nothing to reach. A site
+you read and did not run says so in the issue you file for it.
 
 ## 4. Try the fix
 
@@ -135,7 +140,9 @@ Simplest fix. A fix too large to try this way is `Fix tried: no`.
 A fix that adds or changes text telling the user what to run (an install
 command, a flag to pass, a setting to change) is tried with that text
 followed: run the command it names through the CLI's test seam, with the
-values the code puts in it. Advice nobody ran is `Fix tried: no`.
+values the code puts in it
+(`src/daemon/runtime-missing-refusals.test.ts` does it for an install
+command). Advice nobody ran is `Fix tried: no`.
 
 ## 5. Push the reproduction
 
@@ -168,7 +175,8 @@ gh issue create --label bug:new --title "<what is wrong, in one line>" --body "<
 *Written by an agent.*"
 ```
 
-List each as a link under Side findings.
+List each as a link under Side findings. An issue filed for a site of
+Same cause elsewhere is listed there and not again here.
 
 ## 7. Report and release
 
@@ -195,6 +203,7 @@ Commit <sha>.
 ## Same cause elsewhere
 
 Searched: <pattern> → <n> hits
+
 - <path:line, or a docs page and its sentence> — in this fix
 - <another> — filed: #<n>
 - <another> — unaffected: <why>
@@ -235,8 +244,11 @@ first, evidence in code blocks. Root cause is one paragraph.
 merge gate reads them (testing rule 9): `device` when it took a real
 simulator, emulator, phone or container engine to show it; `tool output`
 when it shows in what an outside tool or a CI job printed; `fakes` when
-the faked platform shows all of it. It says where the bug showed, not
-where your test runs. `Commit` is `git rev-parse --short origin/main` as
+neither was there (a test on the faked platform, the built CLI with no
+device or tool behind the symptom). It says where
+the reporter met the bug, never where your test runs: a bug met on a
+device stays `device` when a fake reproduces it too, because the fake
+did not stop it. `Commit` is `git rev-parse --short origin/main` as
 you read the code: the review lists what `main` changed after it.
 
 Fast track is five facts (rule 17 defines each), in that order, each `yes`
@@ -245,8 +257,9 @@ straight to a fix that merges with no person reading your report first.
 Answer what you checked, not what you expect: a fact you did not check is
 `no`. A decision is `No ADR or rule changed: no`. A gap passes as a
 defect does when its five facts hold; one that needs more than one PR is
-`One component: no`. For One component, list the source files the fix
-you tried changed: tests and docs do not count.
+`One component: no`. For One component, count the source files the fix
+you tried changed, and name them under Simplest fix: tests and docs do
+not count.
 
 ```bash
 gh issue edit <N> --remove-assignee @me
