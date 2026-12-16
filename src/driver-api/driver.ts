@@ -735,11 +735,6 @@ export interface ComponentInstallProgress {
   readonly percent: number;
 }
 
-/** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing. */
-export function componentInstallHint(platform: Platform, component: string): string {
-  return `install it with simlock component install ${platform} ${component}`;
-}
-
 export class RuntimeMissingError extends Error {
   readonly downloadable: boolean;
   readonly component?: string;
@@ -757,6 +752,14 @@ export class RuntimeMissingError extends Error {
     } else {
       this.downloadable = false;
     }
+  }
+
+  /** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing; a refusal with no component is left as it is. */
+  withInstallHint(component: string | undefined = this.component): this {
+    if (component !== undefined) {
+      this.message += `: install it with simlock component install ${this.platform} ${component}`;
+    }
+    return this;
   }
 }
 

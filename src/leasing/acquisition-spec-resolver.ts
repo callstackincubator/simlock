@@ -3,7 +3,6 @@ import { requestedClass } from "../contract/index.js";
 import {
   AVD_BACKEND,
   BadDeviceRequestError,
-  componentInstallHint,
   type DeviceRequest,
   type Driver,
   type DriverCatalogEntry,
@@ -379,9 +378,7 @@ export class AcquisitionSpecResolver {
       try {
         await driver.resolveSpec({ ...rest, mode, model: first });
       } catch (missing: unknown) {
-        if (missing instanceof RuntimeMissingError && missing.component !== undefined) {
-          error.message += `: ${componentInstallHint(request.platform, missing.component)}`;
-        }
+        if (missing instanceof RuntimeMissingError) error.withInstallHint(missing.component);
       }
       throw error;
     }
