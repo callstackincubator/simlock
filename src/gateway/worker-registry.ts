@@ -473,6 +473,9 @@ export class WorkerRegistry {
     this.#notifyViewsChanged();
   }
 
+  /** why: the rollout's hold (ADR 0125 §7) is memory only and apart from the drain set. */
+  setHeld(_workerId: string, _held: boolean): void {}
+
   /**
    * why: ADR 0005 §9. Idempotent by design: draining an already-drained worker succeeds and emits
    * nothing, because nothing changed and an event is a fact about a change. An operator
