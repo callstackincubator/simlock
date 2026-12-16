@@ -41,6 +41,10 @@ import {
   tokenListRoute,
   restartRoute,
   updateRoute,
+  updateNowRoute,
+  updatePauseRoute,
+  updateResumeRoute,
+  updateStatusRoute,
   workerDrainRoute,
   workerListRoute,
   workerRemoveRoute,
@@ -320,6 +324,20 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     );
     return c.json(update, update.started ? 202 : 200);
   });
+
+  app.openapi({ ...updateStatusRoute, middleware: [agentAuth] }, async (c) =>
+    c.json(await deps.dispatch("update.status", {}, buildHttpSession(c.get("identity"))), 200),
+  );
+
+  for (const [route, operation] of [
+    [updatePauseRoute, "update.pause"],
+    [updateResumeRoute, "update.resume"],
+    [updateNowRoute, "update.now"],
+  ] as const) {
+    app.openapi({ ...route, middleware: [agentAuth] }, async (c) =>
+      c.json(await deps.dispatch(operation, {}, buildHttpSession(c.get("identity"))), 200),
+    );
+  }
 
   app.openapi({ ...restartRoute, middleware: [agentAuth] }, async (c) =>
     c.json(await deps.dispatch("daemon.restart", {}, buildHttpSession(c.get("identity"))), 202),

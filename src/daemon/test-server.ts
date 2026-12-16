@@ -49,6 +49,7 @@ import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "..
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
 import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
+import { workerUpdateControl } from "./update-control.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck } from "./version-check.js";
 import type { RelayTargets } from "./relay.js";
@@ -417,7 +418,6 @@ export async function createHarness(
       await updateCoordinator?.settleAutomatic();
       await (options.settle ?? (async () => engine.settle()))();
     },
-    autoUpdateStatus: () => autoUpdate?.status(),
     ...(options.dispose === undefined && !autoOn
       ? {}
       : {
@@ -462,6 +462,12 @@ export async function createHarness(
             logPath: "/data/daemon.log",
             pid: 4242,
           })),
+          updateControl: workerUpdateControl({
+            autoUpdate: () => autoUpdate,
+            clock,
+            config,
+            coordinator: updateCoordinator,
+          }),
         }),
     version: options.update?.version ?? "test",
   });

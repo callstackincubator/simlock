@@ -646,6 +646,14 @@ function bannersOf(worker: WorkerView, now: number): readonly WorkerBanner[] {
       : []),
     ...failureBanner(worker),
     ...updatingBanner(worker),
+    ...(worker.held === true
+      ? [
+          {
+            text: "Held for an automatic update. It takes no new leases.",
+            tone: "warn" as const,
+          },
+        ]
+      : []),
     ...(worker.drained ? [{ text: "Drained", tone: "warn" as const }] : []),
   ];
 }

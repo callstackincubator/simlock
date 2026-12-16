@@ -67,10 +67,12 @@ export function addWorker(
   workerId: string,
   version: string,
   leaseCount = 0,
+  label?: string,
 ): ScriptedWorkerClient {
   const client = new ScriptedWorkerClient();
   fleet.directory.add(workerId, client);
   connectWorker(fleet.workers, workerId, {
+    ...(label === undefined ? {} : { label }),
     leases: Array.from({ length: leaseCount }, (_, index) =>
       leaseFixture(`${workerId}-lease-${index}`, `dev-${index}`),
     ),

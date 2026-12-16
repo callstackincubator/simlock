@@ -637,6 +637,24 @@ simlock 0.4.0 is running
 
 `POST /v1/update` does the same over HTTP. On a machine that runs a gateway, `simlock update --gateway` updates the gateway itself. A gateway holds no leases of its own, so it does not wait: it installs and restarts at once, and a request in that gap fails as in any gateway restart. To update a worker from a gateway, use [`simlock worker update`](#simlock-worker).
 
+### Automatic updates
+
+With [`update.auto`](/simlock/docs/reference/configuration) on, four subcommands show and steer the automatic update. They need the admin role, and run against a worker or, with `--gateway`, a gateway.
+
+```text
+simlock update status [--json]
+simlock update pause [--json]
+simlock update resume [--json]
+simlock update now [--json]
+```
+
+- `simlock update status` prints the `Automatic updates:` line `simlock status` prints. On a gateway it adds the rollout: its step, how many workers are done, and one line per worker, `done`, `waiting for 1 lease (held 4 min)`, `sent 3 min ago`, `next`, `skipped (busy)` or `drained`. With `update.auto` off it prints `Automatic updates: off` and no rollout, and a halt a run of it left still shows as `Automatic updates halted: <message>`.
+- `simlock update pause` starts nothing new: a gateway releases the workers it holds and sends none, a worker's tick starts no update. It lasts across a restart. It is refused with `BAD_REQUEST` on a worker that joined a gateway (`this worker's updates are managed by its gateway`) and with `update.auto` off (`automatic updates are off (update.auto)`).
+- `simlock update resume` clears a halt, a pause and a release that failed, so the rollout tries the failed worker again and a worker tries its release on its next tick. It works with `update.auto` off, so a halt can always be cleared. A halt shows as `Rollout to 0.12.0: halted: <message>` and `Run simlock --gateway update resume to try again.`
+- `simlock update now` lets the automatic update start outside its window. On a gateway the rollout runs until no worker is behind; on a worker until a tick finds nothing it may start. Either way it ends after 24 hours. It is refused with `BAD_REQUEST` while halted (`the rollout is halted: run simlock update resume first`), and in the two cases `pause` is.
+
+`pause`, `resume` and `now` print what `status` prints after the change. With `--json` each prints the answer as one JSON line. Over HTTP: `GET /v1/update/status`, and `POST /v1/update/pause`, `/v1/update/resume` and `/v1/update/now`.
+
 ## simlock nuke
 
 Emergency reset: end every lease, stop the simulators and emulators Simlock started, and clear the queue. Needs the admin role. See [Free disk space and reset a machine](/simlock/docs/worker/free-disk).

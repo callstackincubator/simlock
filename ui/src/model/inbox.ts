@@ -144,9 +144,15 @@ export function inboxSubject(item: InboxItem, now: number): string {
     // why: the daemon names a reason for every absent phone; "not-present" is the plain fallback for a record that lacks one.
     return `${item.device.spec.model} is absent (${item.device.absentReason ?? "not-present"})`;
   }
+  if (item.condition === "update halted") return haltSubject(item);
   return "device" in item
     ? `${item.device.spec.model} on ${deviceWorkerName(item.device)}`
     : workerName(item.worker);
+}
+
+// why: a halt names the worker it halted on, or the gateway when the rollout stopped on its own update.
+function haltSubject(item: Extract<InboxItem, { readonly halt: unknown }>): string {
+  return item.halt.workerLabel ?? item.halt.workerId ?? "the gateway";
 }
 
 function factsOf(item: InboxItem, now: number): readonly InboxFact[] {
@@ -163,6 +169,14 @@ function factsOf(item: InboxItem, now: number): readonly InboxFact[] {
       { label: "Device", value: item.lease.model },
       { label: "Holder", value: item.lease.holder },
       { label: "Lease", value: item.lease.id },
+    ];
+  }
+  if (item.condition === "update halted") {
+    return [
+      { label: "To", value: item.halt.to },
+      { label: "Reason", value: item.halt.reason },
+      { label: "Cause", value: item.halt.message },
+      { label: "When", value: formatAgo(now - item.halt.at) },
     ];
   }
   return "device" in item ? deviceFacts(item, now) : workerFacts(item, now);
@@ -206,6 +220,8 @@ const SAY: Say = {
       ? ""
       : `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${failure.message}. It runs ${failure.from} again.`;
   },
+  "update halted": (item) =>
+    `The automatic update to ${item.halt.to} halted on ${haltSubject(item)}: ${item.halt.message}. No worker is sent it until it is resumed.`,
   waiting: (item, now) =>
     `${item.request.requesterId} has waited ${formatDuration(waitedMs(item, now))} for a device.`,
 };
@@ -307,6 +323,13 @@ function eventsOfItem(item: InboxItem, events: readonly ConsoleEvent[]): readonl
   if (item.condition === "waiting") {
     return events.filter((event) => payloadField(event, "requestId") === item.request.id);
   }
+  if (item.condition === "update halted") {
+    return events.filter(
+      (event) =>
+        event.event.startsWith("fleet.update-") ||
+        (item.halt.workerId !== null && eventWorkerId(event) === item.halt.workerId),
+    );
+  }
   return events.filter(
     (event) =>
       eventWorkerId(event) === ("device" in item ? item.device.workerId : item.worker.id) ||
@@ -328,6 +351,11 @@ function aboutOf(item: InboxItem): InboxDetail["about"] {
       open: "Open lease",
       to: leasePath(item.lease.id),
     };
+  }
+  if (item.condition === "update halted") {
+    return item.halt.workerId === null
+      ? { name: haltSubject(item), open: "Open fleet", to: "/fleet" }
+      : { name: haltSubject(item), open: "Open worker", to: workerPath(item.halt.workerId) };
   }
   if ("device" in item) {
     return {

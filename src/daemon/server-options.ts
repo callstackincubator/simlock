@@ -41,7 +41,7 @@ import type { ContractDispatcher, OwnerRoutedFacts } from "../dispatch/index.js"
 import { classifyError } from "./error-code.js";
 import { type RelayTargets, type TwoWayRelayTargets } from "./relay.js";
 import { type Settings } from "./settings.js";
-import type { AutoUpdateStatus } from "../contract/index.js";
+import type { UpdateControl } from "../dispatch/index.js";
 import { type UpdateCoordinator } from "./update-coordinator.js";
 
 /**
@@ -87,8 +87,7 @@ export interface DaemonServerEngineOptions {
   readonly tokens?: TokenOperations;
   readonly handovers?: HandoverOperations;
   readonly update?: UpdateCoordinator;
-  // why: the tick starts after the server is built, so status reads it through a function.
-  readonly autoUpdateStatus?: () => AutoUpdateStatus | undefined;
+  readonly updateControl?: UpdateControl;
   readonly settings?: Settings;
 }
 
@@ -262,9 +261,7 @@ export function buildDispatcher(
     ...(options.handovers === undefined ? {} : { handovers: options.handovers }),
     closeSessionsForToken: hooks.closeSessionsForToken,
     ...(options.update === undefined ? {} : { update: options.update }),
-    ...(options.autoUpdateStatus === undefined
-      ? {}
-      : { autoUpdateStatus: options.autoUpdateStatus }),
+    ...(options.updateControl === undefined ? {} : { updateControl: options.updateControl }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
     version: options.version,
   });

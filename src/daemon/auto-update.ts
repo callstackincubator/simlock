@@ -10,6 +10,7 @@ import type { NpmCli } from "../ports/service/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
+import type { AutoUpdateRecord } from "./auto-update-state.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
 type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
@@ -182,6 +183,11 @@ function isJoined(config: Pick<Config, "gateway">): boolean {
   return config.gateway.url !== undefined && config.gateway.token !== undefined;
 }
 
+/** why: S1's `halted` and `paused` are what an operator sees of a rollout the lone worker's own tick shares (I4). */
+export function haltOf(record: AutoUpdateRecord): Pick<AutoUpdateStatus, "halted" | "paused"> {
+  return { halted: record.halted ?? null, paused: record.paused === true };
+}
+
 export interface AutoUpdateOptions {
   readonly clock: Clock;
   readonly config: Pick<Config, "gateway" | "update">;
@@ -192,7 +198,7 @@ export interface AutoUpdateOptions {
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   readonly coordinator: Pick<
     UpdateCoordinator,
-    "requireInstall" | "startAutomatic" | "autoState" | "automaticReady"
+    "requireInstall" | "startAutomatic" | "autoState" | "autoFile" | "automaticReady"
   >;
 }
 
@@ -207,6 +213,7 @@ export function localMinuteOfDay(epochMs: number): number {
 }
 
 const TICK_INTERVAL_MS = 5 * 60_000;
+const NOW_MS = 24 * 60 * 60_000;
 
 const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
@@ -218,7 +225,12 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
   const status = (): AutoUpdateStatus =>
-    autoUpdateStatusOf(config, lastSkip, coordinator.autoState().lastUpdate ?? null);
+    autoUpdateStatusOf(
+      config,
+      lastSkip,
+      coordinator.autoState().lastUpdate ?? null,
+      haltOf(coordinator.autoState()),
+    );
   if (isJoined(config)) return { status, dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;
@@ -263,54 +275,73 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     );
     busyTo = null;
   };
+  const halted = (): boolean => disposed || coordinator.autoState().paused === true;
   const launch = async (to: string): Promise<void> => {
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
-      if (skipFor(to, error)) return;
-      throw error;
+      if (!skipFor(to, error)) throw error;
+      await dropNow();
+      return;
     }
     if (!(await leasing.holdForUpdateIfIdle())) {
       busyTo = to;
       return;
     }
     busyTo = null;
-    if (disposed) {
+    // why: a pause that landed while the install check or the hold ran stops this attempt, as a tick that began after it would.
+    if (halted()) {
       await leasing.releaseUpdateHold();
       return;
     }
     try {
-      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
-      await coordinator.startAutomatic(to, () => !disposed);
+      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released; `proceed` is asked after each await before the launch, so a pause landing in any of them stops it.
+      await coordinator.startAutomatic(to, () => !halted());
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed) return;
+      if (halted()) return;
       if (!skipFor(to, error)) throw error;
+      await dropNow();
     }
+  };
+  // why: S1's `now` counts as an open window only until a tick finds nothing it may start (a skip or no pick), or 24 hours (ADR 0125 §7).
+  const dropNow = async (): Promise<void> => {
+    const { now: asked, ...kept } = coordinator.autoState();
+    if (asked !== undefined) await coordinator.autoFile().write(kept);
+  };
+  // why: a person's pause stops a tick; the window, or `now` asked within 24 hours, opens it.
+  const startable = (windowOpen: boolean): boolean => {
+    const stored = coordinator.autoState();
+    const asked = stored.now !== undefined && clock.now() - stored.now.at < NOW_MS;
+    return stored.paused !== true && (windowOpen || asked) && !disposed;
+  };
+  // why: the release to start, or undefined after the skip a pick without one or one that failed before makes.
+  const releaseOf = (picked: NonNullable<ReturnType<typeof pick>>): string | undefined => {
+    if (!picked.ok) {
+      skip(null, "resolve-failed", picked.message);
+      return undefined;
+    }
+    const failed = coordinator.autoState().failed;
+    if (picked.to !== null && failed?.to === picked.to) {
+      skip(
+        picked.to,
+        "failed-before",
+        `${picked.to} failed before (${failed.stage}); waiting for a newer release`,
+      );
+      return undefined;
+    }
+    return picked.to ?? undefined;
   };
   const run = async (): Promise<void> => {
     const minute = options.localMinuteOfDay(clock.now());
-    const open = inWindow(config.update.window, minute);
-    endRound(minute, open);
-    if (!open || disposed || !coordinator.automaticReady()) return;
+    const windowOpen = inWindow(config.update.window, minute);
+    endRound(minute, windowOpen);
+    if (!startable(windowOpen) || !coordinator.automaticReady()) return;
     const picked = pick();
     if (picked === null) return;
-    if (!picked.ok) {
-      skip(null, "resolve-failed", picked.message);
-      return;
-    }
-    const to = picked.to;
-    if (to === null) return;
-    const failed = coordinator.autoState().failed;
-    if (failed?.to === to) {
-      skip(
-        to,
-        "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release`,
-      );
-      return;
-    }
-    await launch(to);
+    const to = releaseOf(picked);
+    if (to === undefined) await dropNow();
+    else await launch(to);
   };
   const attempt = async (): Promise<void> => {
     if (attempting) return;

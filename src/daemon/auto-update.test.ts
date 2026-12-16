@@ -245,6 +245,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
       coordinator: {
         requireInstall: async () => undefined,
         autoState: () => ({}),
+        autoFile: () => ({ read: async () => ({}), write: async () => undefined }),
         automaticReady: () => true,
         startAutomatic: async (to) => {
           started.push(to);

@@ -124,6 +124,8 @@ A worker the gateway is about to update is held: it gets no new leases, and `wor
 
 The gateway starts no step once the window ends; the workers already sent finish. `simlock status` on the gateway shows the policy, the last skip and a halt. A skip is `fleet-window` (no release is within one release of the gateway), `fleet-queue`, `workers-behind` (a worker that refused its update), or one of the reasons a single worker gives.
 
+Watch and steer it with `simlock --gateway update status`, which lists each worker's state, `simlock --gateway update pause` and `simlock --gateway update resume`, and `simlock --gateway update now`, which starts a rollout outside the window. The console shows a halt as an `update halted` Inbox item with **Resume**, and `--gateway` alerts can send the five update events: [Send alerts](/simlock/docs/gateway/alerts).
+
 A failure halts the rollout and keeps it halted across a gateway restart. A halt is one `fleet.update-halted` event: a worker that reported a failed update, one not back within 30 minutes or disconnected within 10 minutes of updating, or the gateway's own release that failed to start. The end is one `fleet.update-finished` event. A worker that refuses its update (`unsupported-install`, `shared-install`, `resolve-failed`) is skipped, not a halt.
 
 ## Install runtimes and images on workers

@@ -8,6 +8,7 @@ import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
   createHarness,
+  deferred,
   flush,
   hello,
   leaseIdOf,
@@ -233,6 +234,162 @@ describe("a worker with update.auto on", () => {
     expect(joined.launcher.launches).toEqual([]);
   });
 
+  it("update.pause makes a lone worker's tick start nothing and drops a stored now, update.now starts outside the window, update.resume drops a failed release, a halt and a pause so the next tick tries it, and a joined worker's updates are its gateway's", async () => {
+    const paused = await rig({ auto: "latest" });
+    const pausedAnswer = await paused.client.request("update.pause", {});
+    paused.clock.advance(DAY_MS);
+    await flush();
+
+    expect(pausedAnswer.payload).toMatchObject({
+      autoUpdate: { paused: true, policy: "latest" },
+      rollout: null,
+    });
+    expect(paused.launcher.launches, "no launch in a day while paused").toEqual([]);
+
+    const asked = await rig({ auto: "latest", window: "02:00-05:00" });
+    await asked.client.request("update.now", {});
+    expect(await asked.stored(), "now is stored before the pause").toMatchObject({
+      now: { at: NOW },
+    });
+    await asked.client.request("update.pause", {});
+    expect(await asked.stored(), "a pause drops a stored now").toEqual({ paused: true });
+
+    // why: call 1 is the tick's install check and call 2 the one inside the start, each an await a pause can land in before the updater launches.
+    for (const gatedCall of [1, 2]) {
+      let openCheck = (): void => undefined;
+      const checking = await rig({ auto: "latest" }, undefined, undefined, {
+        npm: new GatedNpm(
+          new Promise<void>((resolve) => {
+            openCheck = resolve;
+          }),
+          gatedCall,
+        ),
+      });
+      checking.clock.advance(5 * 60_000);
+      await flush();
+      await checking.client.request("update.pause", {});
+      openCheck();
+      await flush();
+      expect(
+        checking.launcher.launches,
+        `a pause during install check ${gatedCall} stops the launch`,
+      ).toEqual([]);
+      expect(
+        await checking.stored(),
+        `and leaves no pending a crash would read (${gatedCall})`,
+      ).toEqual({
+        paused: true,
+      });
+    }
+
+    const closed = await rig({ auto: "latest", window: "02:00-05:00" });
+    closed.clock.advance(30 * 60_000);
+    await flush();
+    expect(closed.launcher.launches, "12:30 is outside the window").toEqual([]);
+    await closed.client.request("update.now", {});
+    await advanceUntil(closed.clock, () => closed.launcher.launches.length > 0, {
+      withinMs: 10 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(closed.launcher.launches).toMatchObject([{ from: "0.11.0", to: "0.12.0" }]);
+
+    const failed = await rig({ auto: "latest" }, undefined, undefined, {
+      autoUpdateFile: JSON.stringify({
+        failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 1 },
+      }),
+    });
+    failed.clock.advance(30 * 60_000);
+    await flush();
+    expect(failed.launcher.launches, "the failed release is held back").toEqual([]);
+    await failed.client.request("update.resume", {});
+    await advanceUntil(failed.clock, () => failed.launcher.launches.length > 0, {
+      withinMs: 10 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(failed.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
+
+    const stopped = await rig({ auto: "latest" }, undefined, undefined, {
+      autoUpdateFile: JSON.stringify({
+        halted: {
+          to: "0.12.0",
+          workerId: "wrk_a",
+          reason: "worker-failed",
+          message: "worker wrk_a failed to update",
+          at: 1,
+        },
+        paused: true,
+        failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 1 },
+      }),
+    });
+    expect(await stopped.autoUpdate(), "halted and paused before the resume").toMatchObject({
+      halted: { workerId: "wrk_a" },
+      paused: true,
+    });
+    await stopped.client.request("update.resume", {});
+    expect(await stopped.stored(), "a resume drops all three").toEqual({});
+    expect(await stopped.autoUpdate()).toMatchObject({ halted: null, paused: false });
+
+    const nothing = await rig({ auto: "latest", window: "02:00-05:00" }, undefined, undefined, {
+      npm: npmWith({}, "0.11.0"),
+    });
+    await nothing.client.request("update.now", {});
+    expect(await nothing.stored(), "now is stored").toMatchObject({ now: { at: NOW } });
+    nothing.clock.advance(10 * 60_000);
+    await flush();
+    expect(await nothing.stored(), "a tick that finds no release drops it").toEqual({});
+
+    const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
+    await expect(joined.client.request("update.pause", {})).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "BAD_REQUEST",
+        message: "this worker's updates are managed by its gateway",
+      },
+    });
+  });
+
+  it("drops a stored now when a tick skips its release before or at the launch, and honours it only for 24 hours", async () => {
+    const closed = { auto: "latest", window: "02:00-05:00" } as const;
+    const unsupported = await rig(closed, undefined, undefined, { packageRoot: "/src/simlock" });
+    await unsupported.client.request("update.now", {});
+    expect(await unsupported.stored(), "now is stored").toMatchObject({ now: { at: NOW } });
+    unsupported.clock.advance(10 * 60_000);
+    await flush();
+    expect(await unsupported.autoUpdate()).toMatchObject({
+      lastSkip: { reason: "unsupported-install" },
+    });
+    expect(await unsupported.stored(), "a skip before the launch drops now").toEqual({});
+
+    let calls = 0;
+    const between = await rig(closed, undefined, undefined, {
+      otherRoleRunning: () => (calls += 1) > 1,
+    });
+    await between.client.request("update.now", {});
+    between.clock.advance(10 * 60_000);
+    await flush();
+    expect(await between.autoUpdate()).toMatchObject({ lastSkip: { reason: "shared-install" } });
+    expect(between.launcher.launches).toEqual([]);
+    expect(await between.stored(), "a skip at the launch drops now").toEqual({});
+
+    const holdingLease = { defaultTtlMs: 3 * DAY_MS, maxTtlMs: 3 * DAY_MS };
+    const launchesAfter = async (askedAgoMs: number): Promise<number> => {
+      const worker = await rig(closed, undefined, holdingLease);
+      const granted = leaseIdOf(await worker.lease("holder"));
+      await worker.client.request("update.now", {});
+      worker.clock.advance(askedAgoMs);
+      await flush();
+      expect(worker.launcher.launches, "a held lease keeps the update waiting").toEqual([]);
+      await worker.client.request("lease.release", { leaseId: granted });
+      worker.clock.advance(10 * 60_000);
+      await flush();
+      return worker.launcher.launches.length;
+    };
+    expect(await launchesAfter(60 * 60_000), "asked an hour ago, outside the window").toBe(1);
+    expect(await launchesAfter(DAY_MS - 1), "asked 1 ms short of 24 hours ago").toBe(1);
+    expect(await launchesAfter(DAY_MS), "asked exactly 24 hours ago").toBe(0);
+    expect(await launchesAfter(25 * 60 * 60_000), "asked 25 hours ago, outside the window").toBe(0);
+  });
+
   const off = {
     policy: "off",
     window: null,
@@ -257,7 +414,7 @@ describe("a worker with update.auto on", () => {
     const spy = new SpyLauncher();
     const idle = await rig({ auto: "latest" }, undefined, undefined, { launcher: spy });
     const file = idle.updateCoordinator?.autoFile();
-    await file?.write({ ...(await file.read()), paused: true });
+    await file?.write({ ...(await file.read()), announced: "0.10.0" });
     let storedAtLaunch: unknown;
     spy.atLaunch = async () => {
       storedAtLaunch = await idle.stored();
@@ -269,8 +426,42 @@ describe("a worker with update.auto on", () => {
     });
 
     expect(storedAtLaunch).toEqual({
-      paused: true,
+      announced: "0.10.0",
       pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
+    });
+  });
+
+  it("reads auto-update.json from disk through autoFile() before the start has loaded it, so a write keeps what the file holds", async () => {
+    const halted = {
+      to: "0.12.0",
+      workerId: "w1",
+      reason: "worker-failed",
+      message: "failed",
+      at: 5,
+    };
+    const failed = { from: "0.11.0", to: "0.12.0", stage: "installing", at: 4 };
+    const resultFileGate = deferred<void>();
+    const harness = await createHarness({
+      start: false,
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.11.0",
+        autoUpdateFile: JSON.stringify({ halted, failed }),
+        resultFileGate: resultFileGate.promise,
+      },
+    });
+    const started = harness.daemon.start();
+    const file = harness.updateCoordinator?.autoFile();
+
+    await file?.write({ ...(await file.read()), paused: true });
+
+    resultFileGate.resolve();
+    await started;
+    expect(JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"))).toEqual({
+      halted,
+      failed,
+      paused: true,
     });
   });
 

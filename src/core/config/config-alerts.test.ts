@@ -64,6 +64,20 @@ describe("gateway.alerts.destinations", () => {
     expect(names.gateway.alerts.destinations.map((each) => each.name)).toEqual(["ops-1", "audit"]);
   });
 
+  it("loadConfig accepts each of the five update events in a destination's list", async () => {
+    const events = [
+      "daemon.update-started",
+      "daemon.update-failed",
+      "daemon.update-skipped",
+      "fleet.update-halted",
+      "fleet.update-finished",
+    ];
+
+    const config = await loadDestinations([{ ...validDestination, events }]);
+
+    expect(config.gateway.alerts.destinations[0]?.events).toEqual(events);
+  });
+
   const bad = (field: string, value: unknown) => ({ ...validDestination, [field]: value });
   const without = (field: string) => {
     const { [field as "name"]: _omitted, ...rest } = validDestination;

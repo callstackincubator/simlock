@@ -131,6 +131,7 @@ On a gateway only. A worker behind the newest version shows `simlock 0.3.0 · 0.
 - While it waits for leases, **Update now** asks `Install <version> on <name> now?`; **Install now** restarts it at once, and its leases keep running through the restart. A disconnected worker offers no **Update now**.
 - An `incompatible` worker offers **Update…** whatever the latest version.
 - A failed update shows a red banner, `Update to 0.4.0 failed (installing): <message>`, with **Update again**, and the Inbox lists it. The worker runs its old version.
+- With `update.auto` on, a worker the gateway holds back for its automatic update shows `Held for an automatic update. It takes no new leases.` A worker that still runs an older release because its update was skipped adds `skipped: <why>` to its version line. See [Update the fleet automatically](/simlock/docs/gateway/maintain-workers#update-the-fleet-automatically).
 
 ## Leases
 
@@ -259,6 +260,7 @@ How the gateway picks a worker: [Workers and gateways](/simlock/docs/concepts/wo
 | `incompatible` | Red | Update the older of the worker and the gateway. |
 | `drained` | Amber | **Undrain** once its maintenance is done. |
 | `update failed` | Amber | **Update…** to try again, or read **From**, **To**, **Stage** and **When** first. The worker runs its old version. |
+| `update halted` | Amber | An automatic update stopped. The row names the worker it stopped on, or the gateway; **Cause** says why. Fix that, then **Resume** to let the rollout go on. It is the same as `simlock --gateway update resume`. |
 
 A worker both disconnected and drained shows as two items, since each clears on its own.
 

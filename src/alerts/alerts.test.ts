@@ -129,16 +129,46 @@ describe("alerts", () => {
       module: "host-load",
     });
 
+  const updateFailed = (h: Harness) =>
+    h.eventBus.republish({
+      id: "evt_update_failed",
+      timestamp: 44,
+      event: "daemon.update-failed",
+      payload: {
+        stage: "installing",
+        from: "1.0.0",
+        to: "1.0.1",
+        message: "x",
+        workerId: "wrk_7",
+      } as never,
+      module: "daemon",
+    });
+  const updateHalted = (h: Harness) =>
+    h.emit("fleet.update-halted", {
+      to: "1.0.1",
+      workerId: null,
+      reason: "worker-failed",
+      message: "x",
+    });
+
   it.each([
     ["a gateway-own worker.connected", gatewayOwn, "wrk_1"],
     ["a republished device.quarantine-abandoned", relayed, "wrk_9"],
     ["a republished memory.pressure-changed", pressure, "wrk_8"],
+    ["a republished daemon.update-failed", updateFailed, "wrk_7"],
+    ["a gateway fleet.update-halted", updateHalted, null],
   ])(
     "posts a listed event to a generic destination as the envelope with Content-Type, User-Agent, X-Simlock-Event, X-Simlock-Delivery and a signature that verifies with the secret (%s)",
     async (_name, emitEnvelope, workerId) => {
       const h = harness([
         destination({
-          events: ["worker.connected", "device.quarantine-abandoned", "memory.pressure-changed"],
+          events: [
+            "worker.connected",
+            "device.quarantine-abandoned",
+            "memory.pressure-changed",
+            "daemon.update-failed",
+            "fleet.update-halted",
+          ],
         }),
       ]);
       const envelope = emitEnvelope(h);
@@ -176,7 +206,7 @@ describe("alerts", () => {
     });
   });
 
-  it("each of the twelve events posts its message word for word", async () => {
+  it("each alert event posts its message word for word", async () => {
     const rows: [EventName, Record<string, unknown>, string][] = [
       [
         "worker.connected",
@@ -264,6 +294,67 @@ describe("alerts", () => {
         "memory.pressure-changed",
         { workerId: "wrk_1", from: "warming-paused", to: "none" },
         "✅ Worker wrk_1 is no longer under memory pressure.",
+      ],
+      [
+        "daemon.update-started",
+        { workerId: "wrk_1", from: "1.0.0", to: "1.0.1", forced: false, automatic: true },
+        "🔄 Worker wrk_1 started updating from 1.0.0 to 1.0.1 automatically.",
+      ],
+      [
+        "daemon.update-started",
+        { workerId: "wrk_1", from: "1.0.0", to: "1.0.1", forced: true, automatic: false },
+        "🔄 Worker wrk_1 started updating from 1.0.0 to 1.0.1.",
+      ],
+      [
+        "daemon.update-failed",
+        {
+          workerId: "wrk_1",
+          stage: "restarting",
+          from: "1.0.0",
+          to: "1.0.1",
+          message: "no <heartbeat> & no exit",
+        },
+        "❌ Worker wrk_1 failed to update from 1.0.0 to 1.0.1 while restarting: no &lt;heartbeat&gt; &amp; no exit.",
+      ],
+      [
+        "daemon.update-started",
+        { from: "1.0.0", to: "1.0.1", forced: false, automatic: true },
+        "🔄 The gateway started updating from 1.0.0 to 1.0.1 automatically.",
+      ],
+      [
+        "daemon.update-failed",
+        { stage: "installing", from: "1.0.0", to: "1.0.1", message: "npm failed" },
+        "❌ The gateway failed to update from 1.0.0 to 1.0.1 while installing: npm failed.",
+      ],
+      [
+        "daemon.update-skipped",
+        { to: "1.0.1", reason: "busy", message: "leases are open" },
+        "⏭ The gateway skipped an update to 1.0.1 (busy): leases are open.",
+      ],
+      [
+        "daemon.update-skipped",
+        { workerId: "wrk_1", to: "1.0.1", reason: "busy", message: "leases are open" },
+        "⏭ Worker wrk_1 skipped an update to 1.0.1 (busy): leases are open.",
+      ],
+      [
+        "daemon.update-skipped",
+        { workerId: "wrk_1", to: null, reason: "resolve-failed", message: "network down" },
+        "⏭ Worker wrk_1 skipped an update to an unknown version (resolve-failed): network down.",
+      ],
+      [
+        "fleet.update-halted",
+        { workerId: "wrk_2", to: "1.0.1", reason: "worker-failed", message: "it did not return" },
+        "🛑 The rollout to 1.0.1 halted on worker wrk_2 (worker-failed): it did not return. Run simlock --gateway update resume to go on.",
+      ],
+      [
+        "fleet.update-halted",
+        { workerId: null, to: "1.0.1", reason: "gateway-failed", message: "restart failed" },
+        "🛑 The rollout to 1.0.1 halted on the gateway (gateway-failed): restart failed. Run simlock --gateway update resume to go on.",
+      ],
+      [
+        "fleet.update-finished",
+        { to: "1.0.1", workers: 3 },
+        "✅ The rollout to 1.0.1 finished: 3 workers.",
       ],
     ];
     const events = [...new Set(rows.map(([event]) => event))] as AlertDestination["events"];

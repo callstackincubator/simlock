@@ -55,9 +55,11 @@ import {
   identityGet,
   principalAsRequester,
   runDispatch,
+  runUpdateCall,
   eventsPageAnswer,
   usageAnswer,
   type DispatchSession,
+  type UpdateControl,
   type ErasedHandler,
 } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -155,6 +157,8 @@ export interface GatewayDispatcherOptions {
   readonly update: GatewayUpdate;
   /** why: the gateway's `status.get` carries the rollout's skips and halt as a worker's carries its own (ADR 0125, I6). */
   readonly autoUpdate?: () => AutoUpdateStatus;
+  /** why: ADR 0125 §11; the daemon builds it from the rollout. */
+  readonly updateControl?: UpdateControl;
   // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
   readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];
@@ -278,6 +282,10 @@ export class GatewayDispatcher {
       "alerts.test": this.#alertsTest,
       "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
+      "update.status": this.#updateStatus,
+      "update.pause": this.#updatePause,
+      "update.resume": this.#updateResume,
+      "update.now": this.#updateNow,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
       "baseline.list": this.#baselineList,
@@ -512,6 +520,7 @@ export class GatewayDispatcher {
           now: this.options.clock.now(),
           requests: this.#fleetWaiting(),
           tokens,
+          updateHalt: this.options.updateControl?.status().autoUpdate.halted,
         }),
       ],
     };
@@ -555,6 +564,22 @@ export class GatewayDispatcher {
     health: this.options.health(),
     version: this.options.version,
   });
+
+  #updateControl(): UpdateControl {
+    const control = this.options.updateControl;
+    if (control === undefined) {
+      throw new DispatchError("INTERNAL", "Automatic updates are unavailable");
+    }
+    return control;
+  }
+
+  #updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
+
+  #updatePause: Handler<"update.pause"> = () => runUpdateCall(this.#updateControl(), "pause");
+
+  #updateResume: Handler<"update.resume"> = () => runUpdateCall(this.#updateControl(), "resume");
+
+  #updateNow: Handler<"update.now"> = () => runUpdateCall(this.#updateControl(), "now");
 
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);
