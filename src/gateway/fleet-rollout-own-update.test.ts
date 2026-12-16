@@ -74,6 +74,8 @@ interface Row {
   }>;
   readonly started: readonly string[];
   readonly skip?: "fleet-window";
+  readonly window?: string;
+  readonly halted?: true;
 }
 
 const ROWS: readonly Row[] = [
@@ -149,12 +151,28 @@ const ROWS: readonly Row[] = [
     started: [],
     skip: "fleet-window",
   },
+  {
+    name: "the rollout is halted and a newer release is picked",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
+    halted: true,
+  },
+  {
+    name: "the window is closed",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
+    window: "01:00-02:00",
+  },
 ];
 
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
     "updates itself first, once, to the step the daily check resolved, when the fleet allows: $name",
-    async ({ gateway, releases, workers, started: expected, skip }) => {
+    async ({ gateway, releases, workers, started: expected, skip, window, halted }) => {
       const fleet = buildFleet();
       for (const [index, { version, drained, disconnected }] of workers.entries()) {
         const id = `wrk_${index}`;
@@ -164,7 +182,20 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       }
       const check = await dailyCheck(fleet, gateway, releases);
       const started: string[] = [];
-      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      const file = memoryFile(
+        halted === true
+          ? {
+              halted: {
+                to: gateway,
+                workerId: null,
+                reason: "worker-failed",
+                message: "worker wrk_0 failed to update (restarting): no",
+                at: 1,
+              },
+            }
+          : {},
+      );
+      const rollout = rolloutOver(fleet, 1, file, window, {
         version: gateway,
         step: () => check.pick(),
         update: {
