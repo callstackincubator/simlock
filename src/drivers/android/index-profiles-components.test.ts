@@ -545,5 +545,10 @@ describe("AndroidDriver installed API levels", () => {
     await expect(minorOnly.resolve("Pixel 5", "37", undefined)).rejects.toMatchObject({
       name: "RuntimeMissingError",
     });
+
+    const patchOnly = await fitHarness([["37.1.0", "google_apis", "arm64-v8a"]]);
+    await expect(patchOnly.resolve("Pixel 5", "37.1", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
   });
 });

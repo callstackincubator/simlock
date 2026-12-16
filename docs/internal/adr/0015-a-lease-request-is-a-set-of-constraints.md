@@ -58,7 +58,10 @@ use the contract's names.
 
 ### 2. The OS constraint is one string, parsed at the boundary
 
-`osVersion` stays a string. A bare version is exact. A range is the
+`osVersion` stays a string. A bare version is exact, except that on Android
+a whole number no installed level spells literally selects its `.0` level
+(`37` selects `37.0`, never `37.1`; #2489), in the worker's resolution and
+the gateway's routing alike. A range is the
 node-semver subset the feature names: the comparators `>=`, `>`, `<=`, `<`,
 several joined by spaces, and the hyphen range `A - B`. A partial version
 covers its prefix as node-semver reads it.
