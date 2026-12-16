@@ -303,6 +303,19 @@ const rows: readonly Row[] = [
     request: { allowDownload: true, class: "phone" },
     through: "gateway",
   },
+  {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, routed to the worker, redroid, class, no level, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, class: "phone" },
+    through: "gateway",
+  },
 ];
 
 type Worker = Awaited<ReturnType<typeof worker>>;
