@@ -39,7 +39,7 @@ warm pool: enabled, reserve ios 0 android 0
 | `running 2 + 0 reserved/6` | Devices booted now, plus boots under way, out of the running limit. |
 | `warm 1` | Booted devices that are ready and not leased. |
 | `Running global` | Running devices across both platforms, out of the overall running limit. |
-| `(over limit)` | More devices run than the limit allows, for example after you lowered it. Nothing is stopped; new boots wait. |
+| `(over limit)` | More devices run than the limit allows, for example after you lowered it. On the `RAM budget` line, the RAM counted is over the budget. Nothing is stopped; new boots wait. |
 | `(at RAM budget)` | One more device of this platform would not fit in the RAM budget. |
 | `RAM budget` | RAM counted for existing devices, out of the budget. Shown only with the `resource` strategy. |
 | `warm pool` | Whether the warm pool is on, and the running slots it holds back per platform. See [Make leases start faster](/simlock/docs/worker/warm-pool). |
@@ -198,7 +198,7 @@ A seed is the simulator or emulator Simlock copies to make each device a lease g
 
 **Check:** run it again. It answers `already settled` at once.
 
-- A settle waits while another settle runs, while the machine is under memory pressure, while free disk is below `diskPressure.freeBytesThreshold`, and while no device fits in the capacity limits. Each wait shows as a `waiting:` line.
+- A settle waits while another settle runs, while the machine is under memory pressure, while free disk is below `diskPressure.freeBytesThreshold`, and while no device fits in the capacity limits. Each wait shows as a line: `waiting behind another settle…`, or a `waiting:` line for the others.
 - Ctrl-C stops the command only. The settle goes on in the daemon.
 - After 60 minutes without a settled seed it fails with `SEED_SETTLE_FAILED` (`reason` `timed-out`); a make or settle that fails answers it with `reason` `failed`.
 - It needs the admin role and runs on a worker. A gateway refuses it with `UNSUPPORTED_IN_GATEWAY_MODE`.
