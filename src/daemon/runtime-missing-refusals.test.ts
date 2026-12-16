@@ -343,7 +343,7 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
   });
 }
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
 async function gatewayOver({ dispatcher }: Worker) {
   const gateway = gatewayHarness();
   const link = new ScriptedWorkerClient();
