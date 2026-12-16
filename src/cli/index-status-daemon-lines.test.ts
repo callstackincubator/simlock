@@ -94,6 +94,51 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Host: macOS 15.5 arm64; xcode 16.4 (16F6)\n");
   });
 
+  it.each([["status"], ["daemon", "status"]])(
+    "simlock %s prints a worker's tags and optional modules, each with its state and an unavailable one with its reason, and nothing when it has none",
+    async (...command) => {
+      const print = async (capabilities?: StatusGetOutput["capabilities"]) => {
+        const output = outputCapture();
+        await runCli(
+          command.flat(),
+          output.environmentWith({
+            connectAdmin: async () =>
+              fakeClient({
+                getStatus: () =>
+                  Promise.resolve({
+                    ...EMPTY_STATUS,
+                    ...(capabilities === undefined ? {} : { capabilities }),
+                  }),
+              }),
+          }),
+        );
+        return output.stdout;
+      };
+
+      const none = await print();
+      const listed = await print([
+        { name: "stream", state: "off" },
+        { name: "bank-network", state: "available" },
+        { name: "relay", reason: "no relay\u001b[31m binary", state: "unavailable" },
+      ]);
+
+      expect(none).not.toContain("Capability");
+      expect(
+        listed
+          .split("\n")
+          .filter((line) => line.startsWith("Capability"))
+          .join("\n"),
+      ).toBe(
+        [
+          "Capability stream: off",
+          "Capability bank-network: available",
+          "Capability relay: unavailable (no relay\\u001b[31m binary)",
+        ].join("\n"),
+      );
+      expect(listed.indexOf("Capability stream")).toBeLessThan(listed.indexOf("Queue depth"));
+    },
+  );
+
   describe("the Load line", () => {
     const GIB = 2 ** 30;
     const MIB = 2 ** 20;
