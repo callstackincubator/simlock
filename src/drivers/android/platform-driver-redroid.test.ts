@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   BackendNotRunningError,
@@ -17,19 +17,14 @@ import {
 } from "../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
-import {
-  androidBackendFactories,
-  BackendSupervisor,
-  createAndroidPlatformDriver,
-} from "./index.js";
-import {
-  createRedroidBackend,
-  REDROID_SAVE_REFUSAL,
-  startRedroidBackend,
-} from "./redroid/index.js";
+import { BackendSupervisor, createAndroidPlatformDriver } from "./index.js";
+import { createRedroidBackend, startRedroidBackend } from "./redroid/index.js";
 
-const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
-const LIST = {
+const INFO_MATCH = {
+  command: "docker",
+  args: ["info", "--format", "{{.OSType}} {{.Architecture}}"],
+};
+const LIST_MATCH = {
   command: "docker",
   args: [
     "ps",
@@ -42,7 +37,7 @@ const LIST = {
     '{{.Names}} {{.State}} {{.Label "simlock.device"}} {{.Label "simlock.port"}}',
   ],
 };
-const down = (match: typeof INFO | typeof LIST): ScriptedProcessExpectation => ({
+const down = (match: typeof INFO_MATCH | typeof LIST_MATCH): ScriptedProcessExpectation => ({
   match,
   result: {
     code: 1,
@@ -50,7 +45,7 @@ const down = (match: typeof INFO | typeof LIST): ScriptedProcessExpectation => (
     stdout: "",
   },
 });
-const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
+const linux: ScriptedProcessExpectation = { match: INFO_MATCH, stdoutLines: ["linux aarch64"] };
 const leased: VirtualDriverDevice = {
   address: "127.0.0.1:5700",
   backend: "redroid",
@@ -71,149 +66,173 @@ const redroidSpec: VirtualSpec = {
   physical: false,
   platform: "android",
 };
+const STOP_FAILED = {
+  match: { command: "docker", args: ["stop", "-t", "2", "simlock-01234567-dev1"] },
+  result: {
+    code: 1,
+    stderr:
+      "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n",
+    stdout: "",
+  },
+};
+const START_FAILED = {
+  match: { command: "docker", args: ["start", "simlock-01234567-dev1"] },
+  result: {
+    code: 1,
+    stderr:
+      "failed to connect to the docker API at tcp://10.0.0.5:2375; check if the path is correct and if the daemon is running: dial tcp 10.0.0.5:2375: connect: connection refused\n",
+    stdout: "",
+  },
+};
+const DISCONNECT = {
+  match: { command: "/sdk/adb", args: ["disconnect", "127.0.0.1:5700"] },
+};
+const UNSERVABLE = [DISCONNECT, STOP_FAILED, linux, DISCONNECT, START_FAILED];
+/** why: an expectation as the call it answers, `command arg…`; only a call of plain strings is listed. */
+const callOf = (expectation: ScriptedProcessExpectation): string => {
+  const { command, args } = expectation.match;
+  if (typeof command !== "string" || !args.every((arg) => typeof arg === "string")) return "";
+  return [command, ...args].join(" ");
+};
+/** why: the calls of the row, as `command arg…`, which is what its row lists them by. */
+const AD = "/sdk/adb disconnect 127.0.0.1:5700";
+const STOP = "docker stop -t 2 simlock-01234567-dev1";
+const INFO = `docker ${INFO_MATCH.args.join(" ")}`;
+const PS = `docker ${LIST_MATCH.args.join(" ")}`;
 
-describe("a running Redroid backend whose engine stops goes back to not running, and runs again when the engine answers", () => {
-  it("is down at the failed 30 s check or at a failed docker ps, leaves the running backends, says why once per reason, and is running again at the next answer", async () => {
-    const runner = new ScriptedProcessRunner([
-      linux,
-      down(INFO),
-      down(INFO),
-      linux,
-      down(LIST),
-      down(INFO),
-      linux,
-      { match: { command: "/sdk/adb", args: ["disconnect", "127.0.0.1:5700"] } },
+const SAVE_REFUSAL =
+  "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one";
+
+/** why: one rig per case; `script` holds every call the runner answers, beginning with the `docker info` of the first start, so a row lists what the case does after that start and what the check after it does. */
+function rig(script: readonly ScriptedProcessExpectation[]) {
+  const runner = new ScriptedProcessRunner([linux, ...script]);
+  const clock = new FakeClock();
+  const rejected: BackendRejection["payload"][] = [];
+  const supervisor = new BackendSupervisor({
+    clock,
+    onRejected: (payload) => rejected.push(payload),
+    starters: [
       {
-        match: { command: "docker", args: ["stop", "-t", "2", "simlock-01234567-dev1"] },
-        result: {
-          code: 1,
-          stderr:
-            "Cannot connect to the Docker daemon at unix:///c.sock. Is the docker daemon running?\n",
-          stdout: "",
-        },
+        id: "redroid",
+        imageTags: false,
+        saveRefusal: SAVE_REFUSAL,
+        start: async () =>
+          await startRedroidBackend({
+            adb: "/sdk/adb",
+            adbServerPort: 5038,
+            baseEnv: {},
+            bootTimeoutMs: 60_000,
+            clock,
+            docker: {},
+            idGenerator: { generate: () => "dev1" },
+            instanceId: "0123456789abcdef",
+            processRunner: runner,
+            tcpProbe: new FakeTcpProbe(),
+          }),
       },
-      linux,
-      { match: { command: "/sdk/adb", args: ["disconnect", "127.0.0.1:5700"] } },
-      {
-        match: { command: "docker", args: ["stop", "-t", "2", "simlock-01234567-dev1"] },
-        result: {
-          code: 1,
-          stderr:
-            "failed to connect to the docker API at unix:///c.sock; check if the path is correct and if the daemon is running: dial unix /c.sock: connect: no such file or directory\n",
-          stdout: "",
-        },
-      },
-      linux,
-      {
-        match: { command: "docker", args: ["start", "simlock-01234567-dev1"] },
-        result: {
-          code: 1,
-          stderr:
-            "failed to connect to the docker API at tcp://10.0.0.5:2375; check if the path is correct and if the daemon is running: dial tcp 10.0.0.5:2375: connect: connection refused\n",
-          stdout: "",
-        },
-      },
-    ]);
-    const clock = new FakeClock();
-    const rejected: BackendRejection["payload"][] = [];
-    const onStarted = vi.fn<(backend: string) => void>();
-    const supervisor = new BackendSupervisor({
-      clock,
-      onRejected: (payload) => rejected.push(payload),
-      onStarted,
-      starters: [
-        {
-          id: "redroid",
-          imageTags: false,
-          saveRefusal: REDROID_SAVE_REFUSAL,
-          start: async () =>
-            await startRedroidBackend({
-              adb: "/sdk/adb",
-              adbServerPort: 5038,
-              baseEnv: {},
-              bootTimeoutMs: 60_000,
-              clock,
-              docker: {},
-              idGenerator: { generate: () => "dev1" },
-              instanceId: "0123456789abcdef",
-              processRunner: runner,
-              tcpProbe: new FakeTcpProbe(),
-            }),
-        },
-      ],
-    });
-    const driver = createAndroidPlatformDriver({
-      backends: [],
-      phones: new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" }),
-      supervisor,
-    });
-    const running = (): readonly string[] => {
-      if (driver.backends === undefined) throw new Error("the platform driver lists no backends");
-      return driver.backends();
-    };
-    const tick = async (calls: number) =>
-      await advanceUntil(clock, () => runner.calls.length >= calls, {
-        stepMs: 30_000,
-        withinMs: 30_000,
-      });
-    await supervisor.start();
-    expect(running()).toEqual(["redroid"]);
+    ],
+  });
+  const driver = createAndroidPlatformDriver({
+    backends: [],
+    phones: new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" }),
+    supervisor,
+  });
+  const running = (): readonly string[] => {
+    if (driver.backends === undefined) throw new Error("the platform driver lists no backends");
+    return driver.backends();
+  };
+  /** why: the clock steps in 30 s ticks, the interval of the supervisor's checks, until `until` holds. */
+  const tick = async (until: () => boolean) =>
+    await advanceUntil(clock, until, { stepMs: 30_000, withinMs: 30_000 });
+  const made = () => runner.calls.map((call) => [call.command, ...call.args].join(" "));
+  return { driver, made, rejected, running, supervisor, tick };
+}
 
-    await tick(2);
-    expect(running()).toEqual([]);
-    await expect(driver.provision(redroidSpec)).rejects.toThrow(BackendNotRunningError);
-    expect(rejected.map((payload) => payload.reason)).toEqual(["engine-unreachable"]);
+describe("a running Redroid backend whose engine stops", () => {
+  it.each([
+    {
+      // why: the check runs `docker info` on the running backend; its refusal is the call that finds the engine down, and the next check tries it again.
+      case: "the 30 s check's docker info fails",
+      found: "check" as const,
+      foundCalls: [INFO],
+      script: [down(INFO_MATCH), down(INFO_MATCH)],
+    },
+    {
+      // why: a listing is not a check; it runs `docker ps` itself, before any tick, and the next check starts the backend again.
+      case: "a listing's docker ps fails",
+      found: "listing" as const,
+      foundCalls: [PS],
+      script: [down(LIST_MATCH), linux],
+      verb: async (x: ReturnType<typeof rig>) => await x.driver.listManaged(),
+    },
+    {
+      // why: `shutdown` disconnects adb and stops the container; the engine's refusal of the stop is the call that finds it down, and the next check starts the backend again.
+      case: "shutdown finds the engine down",
+      found: "verb" as const,
+      foundCalls: [AD, STOP],
+      script: [DISCONNECT, STOP_FAILED, linux],
+      verb: async (x: ReturnType<typeof rig>) => await x.driver.shutdown(leased),
+    },
+  ])(
+    "$case takes the backend out of service, leaves it not running, and says engine-unreachable once",
+    async (row) => {
+      const x = rig(row.script);
+      await x.supervisor.start();
+      expect(x.running()).toEqual(["redroid"]);
 
-    await tick(3);
-    expect(rejected).toHaveLength(1);
+      if (row.found === "check") {
+        await x.tick(() => x.made().length >= 2);
+      } else if (row.found === "listing") {
+        expect(await x.driver.listManaged()).toEqual({
+          devices: [],
+          processes: [],
+          unreadableBackends: ["redroid"],
+        });
+      } else {
+        await x.tick(() => x.made().length >= 1);
+        expect(x.running()).toEqual(["redroid"]);
+        await expect(row.verb(x)).rejects.toBeInstanceOf(BackendNotRunningError);
+      }
+      expect(x.running()).toEqual([]);
+      expect(x.rejected.map((payload) => payload.reason)).toEqual(["engine-unreachable"]);
+      await expect(x.driver.provision(redroidSpec)).rejects.toBeInstanceOf(BackendNotRunningError);
+      expect(x.rejected).toHaveLength(1);
 
-    await tick(4);
-    expect(running()).toEqual(["redroid"]);
-    expect(onStarted).toHaveBeenCalledTimes(1);
+      const calls = 1 + row.script.length;
+      await x.tick(() => x.made().length >= calls);
+      expect(x.made(), "the calls the engine saw").toEqual([
+        INFO,
+        ...row.foundCalls,
+        ...row.script.slice(row.foundCalls.length).map(callOf),
+      ]);
+      expect(x.rejected).toHaveLength(1);
+      x.supervisor.stop();
+    },
+  );
+});
 
-    const reality = await driver.listManaged();
-    expect(running()).toEqual([]);
-    expect(reality.unreadableBackends).toEqual(["redroid"]);
-    expect(rejected.map((payload) => payload.reason)).toEqual([
-      "engine-unreachable",
-      "engine-unreachable",
-    ]);
-
-    await tick(6);
-    await tick(7);
-    expect(running()).toEqual(["redroid"]);
-    expect(onStarted).toHaveBeenCalledTimes(2);
-    expect(rejected).toHaveLength(2);
-
+describe("a lease that ends at a Redroid whose engine stopped stays reclaiming and still refuses a save", () => {
+  it("is refused at destroy with the backend down and says engine-unreachable once, and refuses save before and after", async () => {
     // why: a lease that ends between two checks finds the engine down: the device stays `reclaiming` (`BackendNotRunningError`, never a plain failure that quarantines it), the backend is down at once, and `baseline save` is refused with the same words as while it runs.
-    const refusal =
-      "A redroid device cannot be saved as a baseline; lease an emulator (--requires avd) to save one";
-    expect(androidBackendFactories.find((factory) => factory.id === "redroid")?.saveRefusal).toBe(
-      refusal,
-    );
-    const saveRefusal = (): string | undefined => {
-      if (driver.saveRefusal === undefined) throw new Error("the platform driver refuses no save");
-      return driver.saveRefusal(leased);
+    const x = rig(UNSERVABLE);
+    // why: `saveRefusal` is an optional method, so `x.driver.saveRefusal?.(leased)` would pass when the driver drops it; this calls it where a missing one fails.
+    const refusedSave = (): string | undefined => {
+      const save = x.driver.saveRefusal;
+      if (save === undefined) throw new Error("the platform driver refuses no save");
+      return save.call(x.driver, leased);
     };
-    expect(saveRefusal()).toBe(refusal);
-    await expect(driver.destroy(leased)).rejects.toThrow(BackendNotRunningError);
-    expect(running()).toEqual([]);
-    expect(rejected).toHaveLength(3);
-    expect(saveRefusal()).toBe(refusal);
+    await x.supervisor.start();
+    expect(x.running()).toEqual(["redroid"]);
+    expect(refusedSave()).toBe(SAVE_REFUSAL);
 
-    // why: a lease's end is `shutdown` then `destroy`, and a boot is `makeReady`: each verb finds the engine gone the same way, in either wording Docker gives it.
-    const endedBy = [
-      async () => await driver.shutdown(leased),
-      async () => await driver.makeReady(leased, { mode: "full", purpose: "prepare" }),
-    ];
-    for (const verb of endedBy) {
-      await tick(runner.calls.length + 1);
-      expect(running()).toEqual(["redroid"]);
-      await expect(verb()).rejects.toThrow(BackendNotRunningError);
-      expect(running()).toEqual([]);
-    }
-    expect(rejected).toHaveLength(5);
-    supervisor.stop();
+    await x.tick(() => x.made().length >= 1);
+    await expect(x.driver.destroy(leased)).rejects.toBeInstanceOf(BackendNotRunningError);
+
+    expect(x.running()).toEqual([]);
+    expect(x.rejected.map((payload) => payload.reason)).toEqual(["engine-unreachable"]);
+    expect(x.made()).toEqual([INFO, AD, STOP]);
+    expect(refusedSave()).toBe(SAVE_REFUSAL);
+    x.supervisor.stop();
   });
 });
 

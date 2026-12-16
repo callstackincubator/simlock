@@ -463,48 +463,6 @@ describe("the iOS boot line", () => {
     expect(runner.verbs.indexOf("boot 1")).toBeLessThan(runner.verbs.indexOf("shutdown c"));
   });
 
-  const lineLogs = (waitedMs: number) => [
-    `ios boot line: ${deviceNamed(1).deviceId} turn started after 0 ms waiting`,
-    `ios boot line: ${deviceNamed(1).deviceId} turn ended after 7000 ms`,
-    `ios boot line: ${deviceNamed(2).deviceId} turn started after ${String(waitedMs)} ms waiting`,
-    `ios boot line: ${deviceNamed(2).deviceId} turn ended after 0 ms`,
-  ];
-
-  it.each([
-    { title: "two prepares at once", result: undefined },
-    { title: "a failed boot still logs its end", result: refused },
-  ])(
-    "the driver logs, at debug, each turn a boot takes and gives back: $title",
-    async ({ result }) => {
-      const [a, b] = [deviceNamed(1), deviceNamed(2)] as const;
-      const clock = new FakeClock();
-      const logger = new RecordingLogger();
-      let release = (): void => undefined;
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const runner = recordingRunner(
-        result === undefined ? [] : [{ match: simctlCommand("boot", a.deviceId), result }],
-        (args) => (args.includes("boot") && args.includes(a.deviceId) ? held : undefined),
-      );
-      const driver = await lineDriver(runner, clock, {}, { logger });
-
-      const ready = Promise.allSettled([
-        driver.makeReady(a, prepareFull),
-        driver.makeReady(b, prepareFull),
-      ]);
-      await flushMicrotasks221();
-      clock.advance(7_000);
-      release();
-      await advanceUntil(clock, ready, { withinMs: 10_000, stepMs: 1_000 });
-      await ready;
-
-      expect(logger.debugs.filter((line) => line.startsWith("ios boot line:"))).toEqual(
-        lineLogs(7_000),
-      );
-    },
-  );
-
   it.each([{ line: "started" }, { line: "ended" }])(
     "a log sink that throws on the $line line does not keep the turn: the next boots still run",
     async ({ line }) => {

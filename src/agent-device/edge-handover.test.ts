@@ -1,8 +1,6 @@
 import { dirname, join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
-
-import { AttachedMap } from "./front/attached-map.js";
+import { describe, expect, it } from "vitest";
 
 import { RESTORE_HEADER } from "./shared/paths.js";
 import { addressField } from "./shared/selectors.js";
@@ -1164,23 +1162,22 @@ describe("the agent-device front under a handover credential", () => {
     );
   });
 
-  it("B12: the worker forgets a handed-over lease's attached entry, by lease id and grant, when the lease ends, with no open after it", async () => {
-    const forget = vi.spyOn(AttachedMap.prototype, "forget");
-    try {
-      const rig = await setUp();
-      const { grant } = await handedOver(rig);
-      expect(forget).not.toHaveBeenCalled();
+  it("B12: a handed-over lease that ends is no longer served: a later command with its credential is refused 401", async () => {
+    const rig = await setUp();
+    const { grant, secret } = await handedOver(rig);
+    const opened = await envelopeOf(await opens(rig, secret, 1));
+    expect(opened.result).toMatchObject({ ok: true });
 
-      await rig.daemon.dispatch(
-        "lease.release",
-        { leaseId: grant.lease.id },
-        sessionFor(principals.one),
-      );
+    await rig.daemon.dispatch(
+      "lease.release",
+      { leaseId: grant.lease.id },
+      sessionFor(principals.one),
+    );
 
-      expect(forget).toHaveBeenCalledWith(grant.lease.id, grant.lease.grantedAt);
-    } finally {
-      forget.mockRestore();
-    }
+    expect(await leases(rig)).toEqual([]);
+    expect((await runCommand(rig, "snapshot", openId(rig, 1), {}, { token: secret })).status).toBe(
+      401,
+    );
   });
 
   it("B13: after a worker restart nothing is adopted, a heartbeat of the old id answers LEASE_NOT_FOUND, and an open attaches again", async () => {

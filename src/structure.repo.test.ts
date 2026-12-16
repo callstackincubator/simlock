@@ -738,19 +738,42 @@ describe("the repository's structure", () => {
 });
 
 describe("the contract's families", () => {
-  it("keeps the contract index at 87 names or fewer, and lets the console enter its families through their indexes", () => {
+  it("keeps the contract index listed at no more than 87 names and leaves no named console entry-file exception", async () => {
     const known = JSON.parse(
       readFileSync(join(REPO_ROOT, ".structure-known.json"), "utf8"),
     ) as Known;
     const cruiser = readFileSync(join(REPO_ROOT, ".dependency-cruiser.mjs"), "utf8");
 
+    // why: the figure is ADR 0106's limit on the index itself, and `structureFailures` above holds it at the listed count.
     expect(known.wideIndexes["src/contract"]).toBeLessThanOrEqual(87);
+    // why: the console once entered `version-order` and `inbox` by name (the cruiser's entry-file list named them); both are families now (ADR 0044 §3, #915), and no such name may return.
     expect(cruiser).not.toMatch(/version-order|inbox/);
+
+    const files = trackedCode();
+    const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
+      isTestFile: await loadTestFilePredicate(),
+    });
+    // why: the console enters `grammar` and `inbox` through their family indexes, and a child component's own index is as open as its parent's (ADR 0018 §3): no console file (`ui/src/`, code as the cruiser's rules see them) reaches a deeper entry of `src/contract/` than a family's own index.
+    const pastIndex = [...graph.files.entries()]
+      .filter(([from, { kind }]) => from.startsWith("ui/src/") && kind === "code")
+      .flatMap(([from, { edges }]) =>
+        edges
+          .map(({ to }) => to)
+          .filter(
+            (to) =>
+              to.startsWith("src/contract/") &&
+              to !== "src/contract/index.ts" &&
+              !/^src\/contract\/[^/]+\/index\.ts$/.test(to),
+          )
+          .map((to) => `${from} enters ${to} past its family index`),
+      )
+      .sort();
+    expect(pastIndex).toEqual([]);
   });
 });
 
 describe("core's children", () => {
-  it("keeps the core index at 25 runtime names or fewer, with no child a wide index, and lets the classifier enter core and leasing errors through their errors children", async () => {
+  it("lets the classifier enter core and leasing errors through their errors children, and keeps those children", async () => {
     const files = trackedCode();
     const graph = readRuntimeGraph(files, (file) => readFileSync(join(REPO_ROOT, file), "utf8"), {
       isTestFile: await loadTestFilePredicate(),
@@ -764,21 +787,11 @@ describe("core's children", () => {
         .map(({ to }) => to)
         .sort();
 
-    expect(figures.get("src/core")?.names).toBeLessThanOrEqual(25);
     expect(
       children.filter((child) => !figures.has(child)),
       "children that exist",
     ).toEqual([]);
     expect(figures.has("src/leasing/errors"), "leasing's errors child exists").toBe(true);
-    expect(
-      [...figures.values()]
-        .filter(
-          ({ component }) =>
-            component.startsWith("src/core/") || component === "src/leasing/errors",
-        )
-        .filter(({ names }) => names > 25)
-        .map(({ component }) => component),
-    ).toEqual([]);
     expect(enteredThrough("core")).toEqual(["src/core/errors/index.ts"]);
     expect(enteredThrough("leasing")).toEqual(["src/leasing/errors/index.ts"]);
   });

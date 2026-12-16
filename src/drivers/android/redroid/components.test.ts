@@ -91,7 +91,7 @@ function backendOver(
 }
 
 describe("a Redroid lease whose image is missing names redroid-<API level> to pull, and the pull reports a layer at a time and fails with the engine's words", () => {
-  it("names the component for a level it knows and none for one it does not, reports the percent of layers pulled, aims the pull at the operator's context and host, pulls nothing for an image the engine holds, ends a pull its signal stops, and fails with the engine's message for a tag that is not upstream", async () => {
+  it("names the component for a level it knows and none for one it does not", async () => {
     const missing = () => TAGS.map((tag) => inspect(tag, false));
     const request = { model: "Pixel 8", platform: "android" } as const;
     const known = await backendOver(new ScriptedProcessRunner(missing()))
@@ -102,7 +102,24 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       .resolveSpec({ ...request, osVersion: "99" })
       .catch((error: unknown) => error);
     expect(unknown).toMatchObject({ component: undefined, downloadable: false });
+  });
 
+  /** why: the driver the operator's worker runs: the Redroid backend under the platform driver, the seam an install request reaches. */
+  function driverOver(
+    runner: ScriptedProcessRunner,
+    docker: { context?: string; host?: string } = {},
+  ) {
+    return createAndroidPlatformDriver({
+      backends: [{ backend: backendOver(runner, docker), id: "redroid" }],
+      phones: new FakeDriver({
+        availableOsVersions: [],
+        clock: new FakeClock(),
+        platform: "android",
+      }),
+    });
+  }
+
+  it("maps a pull's layer lines to the percentage of layers pulled the requester sees", async () => {
     const progress: ComponentInstallProgress[] = [];
     const runner = new ScriptedProcessRunner([
       inspect(TAGS[2]!, false, COLIMA),
@@ -123,9 +140,12 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       ),
       inspect(TAGS[2]!, true, COLIMA),
     ]);
-    const installed = await backendOver(runner, { context: "colima" }).components!.installComponent(
+    const installed = await driverOver(runner, { context: "colima" }).installComponent(
       "redroid-34",
-      { onProgress: (next) => progress.push(next), signal: new AbortController().signal },
+      {
+        onProgress: (next) => progress.push(next),
+        signal: new AbortController().signal,
+      },
     );
     expect(installed.outcome).toBe("installed");
     expect(progress).toEqual([
@@ -133,62 +153,88 @@ describe("a Redroid lease whose image is missing names redroid-<API level> to pu
       { percent: 66, stage: "downloading" },
       { percent: 100, stage: "downloading" },
     ]);
+  });
 
+  it.each([
+    {
+      name: "ends a pull its signal stops with a message naming the pull",
+      docker: {},
+      script: [inspect(TAGS[2]!, false), pull({ hangs: true })],
+      abort: "ended" as const,
+      error: `docker pull ${IMAGE} was ended before it finished`,
+    },
+    {
+      name: "fails with the engine's message for a tag that is not upstream",
+      docker: {},
+      script: [
+        inspect(TAGS[2]!, false),
+        pull({
+          result: {
+            code: 1,
+            stderr:
+              'Error response from daemon: failed to resolve reference "docker.io/redroid/redroid:14.0.0_64only-240527": docker.io/redroid/redroid:14.0.0_64only-240527: not found\n',
+            stdout: "",
+          },
+        }),
+      ],
+      error: `docker pull ${IMAGE} failed: Error response from daemon: failed to resolve reference "docker.io/redroid/redroid:14.0.0_64only-240527": docker.io/redroid/redroid:14.0.0_64only-240527: not found`,
+    },
+  ] as {
+    name: string;
+    docker: { context?: string; host?: string };
+    script: ScriptedProcessExpectation[];
+    abort?: "ended";
+    error: string;
+  }[])(
+    "pulls a missing image through the driver, $name",
+    async ({ abort, docker, error, script }) => {
+      const runner = new ScriptedProcessRunner([...script]);
+      const stopping = new AbortController();
+      const installing = driverOver(runner, docker).installComponent("redroid-34", {
+        onProgress: () => undefined,
+        signal: abort === "ended" ? stopping.signal : new AbortController().signal,
+      });
+      const settled = installing.catch((caught: unknown) => caught);
+      if (abort === "ended") {
+        // why: the abort counts only once the pull has started; wait for that call, not for a count of turns.
+        await vi.waitFor(() =>
+          expect(runner.calls.some((call) => call.args[0] === "pull")).toBe(true),
+        );
+        stopping.abort();
+      }
+      expect(await settled).toMatchObject({ message: error });
+    },
+  );
+
+  it("aims the pull at the operator's context and host, and pulls nothing for an image the engine holds", async () => {
     const hosted = new ScriptedProcessRunner([
-      inspect(TAGS[2]!, false),
-      pull({ stdoutLines: ["Status: Downloaded"] }),
-      inspect(TAGS[2]!, true),
+      inspect(TAGS[2]!, false, COLIMA),
+      pull({ stdoutLines: ["Status: Downloaded"] }, [...COLIMA, "pull", IMAGE]),
+      inspect(TAGS[2]!, true, COLIMA),
     ]);
-    await backendOver(hosted, { host: "tcp://engine:2375" }).components!.installComponent(
-      "redroid-34",
-      { onProgress: () => undefined, signal: new AbortController().signal },
-    );
-    expect(hosted.calls.find((call) => call.args[0] === "pull")?.options.env).toMatchObject({
+    await expect(
+      driverOver(hosted, { context: "colima", host: "tcp://engine:2375" }).installComponent(
+        "redroid-34",
+        { onProgress: () => undefined, signal: new AbortController().signal },
+      ),
+    ).resolves.toMatchObject({ outcome: "installed" });
+    expect(hosted.calls.map(({ args }) => args.join(" "))).toEqual([
+      `--context colima image inspect redroid/redroid:${TAGS[2]} --format {{.Id}} {{.Size}}`,
+      `--context colima pull ${IMAGE}`,
+      `--context colima image inspect redroid/redroid:${TAGS[2]} --format {{.Id}} {{.Size}}`,
+    ]);
+    expect(hosted.calls[1]?.options.env).toMatchObject({
       DOCKER_HOST: "tcp://engine:2375",
     });
 
     const present = new ScriptedProcessRunner([inspect(TAGS[2]!, true)]);
     await expect(
-      backendOver(present).components!.installComponent("redroid-34", {
+      driverOver(present).installComponent("redroid-34", {
         onProgress: () => undefined,
         signal: new AbortController().signal,
       }),
     ).resolves.toMatchObject({ outcome: "already-installed" });
     expect(present.calls.some((call) => call.args[0] === "pull")).toBe(false);
-
-    const stopping = new AbortController();
-    const hungRunner = new ScriptedProcessRunner([inspect(TAGS[2]!, false), pull({ hangs: true })]);
-    const hung = backendOver(hungRunner).components!.installComponent("redroid-34", {
-      onProgress: () => undefined,
-      signal: stopping.signal,
-    });
-    const settled = hung.catch((error: unknown) => error);
-    for (
-      let turn = 0;
-      turn < 100 && !hungRunner.calls.some((call) => call.args[0] === "pull");
-      turn += 1
-    ) {
-      await Promise.resolve();
-    }
-    expect(hungRunner.calls.some((call) => call.args[0] === "pull")).toBe(true);
-    stopping.abort();
-    expect(await settled).toMatchObject({
-      message: `docker pull ${IMAGE} was ended before it finished`,
-    });
-
-    const notFound =
-      'Error response from daemon: failed to resolve reference "docker.io/redroid/redroid:14.0.0_64only-240527": docker.io/redroid/redroid:14.0.0_64only-240527: not found';
-    await expect(
-      backendOver(
-        new ScriptedProcessRunner([
-          inspect(TAGS[2]!, false),
-          pull({ result: { code: 1, stderr: `${notFound}\n`, stdout: "" } }),
-        ]),
-      ).components!.installComponent("redroid-34", {
-        onProgress: () => undefined,
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow(`docker pull ${IMAGE} failed: ${notFound}`);
   });
 
   describe("through the component installer", () => {

@@ -1022,7 +1022,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     }
   });
 
-  it("logs a warning, with the device id and how long the boot took, when a snapshot boot fell back to a cold boot", () => {
+  it('logs "Android snapshot boot fell back to a cold boot" as a warning, with the device id and how long the boot took, when a snapshot boot fell back to a cold boot', () => {
     const sink = new MemoryLogSink();
 
     logAndroidDiagnostic(new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink }), {
@@ -1032,10 +1032,13 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     });
 
     expect(sink.records).toEqual([
-      expect.objectContaining({
+      {
         fields: { deviceId: "simlock_one", readyAfterMs: 30_000 },
         level: "warn",
-      }),
+        message: "Android snapshot boot fell back to a cold boot",
+        module: "daemon",
+        timestamp: 0,
+      },
     ]);
   });
 

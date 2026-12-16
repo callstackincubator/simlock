@@ -497,19 +497,13 @@ describe("a folder put to a lease's files", () => {
     expect(await filesystem.readdir(await at("keep"))).toEqual(["old.txt"]);
   });
 
-  it("is passed the link's own error when a link fails for another reason than a refused link, and a worker's relay target takes a folder by PUT and GET only", async () => {
-    const { at, files, filesystem, put } = rig();
+  it("is passed the link's own error when a link fails for another reason than a refused link", async () => {
+    const { at, filesystem, put } = rig();
     const body = tarOf([{ linkname: "t", name: "l", type: "symlink" }]);
     expect((await put("ok", body)).status).toBe(201);
     filesystem.defineFailure(`${await at()}/.upload-fixed/l`, "EIO");
 
-    const failed = put("broken", body);
-    const relayed = await files.relayTarget(
-      new Request(`http://worker/files/leases/ci/ok/folder`, { method: "DELETE" }),
-    );
-
-    await expect(failed).rejects.toMatchObject({ code: "EIO" });
-    expect(relayed.status).toBe(400);
+    await expect(put("broken", body)).rejects.toMatchObject({ code: "EIO" });
     expect(await filesystem.readdir(await at())).toEqual(["ok"]);
   });
 
@@ -695,5 +689,35 @@ describe("a folder put to a lease's files", () => {
     expect(await filesystem.readdir(await at())).toEqual(["alias", "built", "my folder"]);
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ error: { code: "UNKNOWN_FILE" } });
+  });
+});
+
+describe("a worker's relay target for a lease's files", () => {
+  it("takes a stored folder by PUT and by GET, and by no other method", async () => {
+    const { at, files, filesystem, putTar } = rig();
+    await putTar("kept", [{ content: "old", name: "old.txt" }]);
+    const folder = (method?: string) =>
+      files.relayTarget(
+        method === undefined
+          ? new Request("http://worker/files/leases/ci/kept/folder")
+          : new Request("http://worker/files/leases/ci/kept/folder", { method }),
+      );
+
+    const replaced = await files.relayTarget(
+      new Request("http://worker/files/leases/ci/kept/folder", {
+        body: tarOf([{ content: "new", name: "new.txt" }]),
+        method: "PUT",
+      }),
+    );
+    const read = await folder();
+    const other = await folder("POST");
+
+    expect(replaced.status).toBe(201);
+    expect(read.status).toBe(200);
+    // why: the tar carries each entry's own header fields, so the body is read back as a tree rather than compared byte for byte.
+    expect(await (await treeOf(read)).readdir("/out")).toEqual(["new.txt"]);
+    expect(other.status).toBe(400);
+    expect(await other.json()).toMatchObject({ error: { code: "BAD_REQUEST" } });
+    expect(await filesystem.readdir(await at("kept"))).toEqual(["new.txt"]);
   });
 });
