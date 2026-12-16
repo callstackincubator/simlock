@@ -43,12 +43,18 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   return {
     async tick() {
+      const isBehind = (view: WorkerView): boolean =>
+        view.version !== undefined && isNewerVersion(version, view.version);
+      // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).
+      for (const view of workers.views()) {
+        if (view.connection !== "incompatible") continue;
+        if (view.drained || !isBehind(view)) sent.delete(view.id);
+        else await send(view);
+      }
       const counted = workers
         .views()
         .filter((view) => view.connection === "connected" && !view.drained);
-      const behind = counted.filter(
-        (view) => view.version !== undefined && isNewerVersion(version, view.version),
-      );
+      const behind = counted.filter(isBehind);
       const back = counted.filter((view) => view.version === version);
       for (const [id, heldAt] of held) {
         const view = behind.find((candidate) => candidate.id === id);
