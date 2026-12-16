@@ -35,7 +35,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 | `daemon.update-started` | A worker or the gateway began an update. The message says from which release to which, and when the daemon started it itself under `update.auto`. |
 | `daemon.update-failed` | An update ended without a new daemon. The message names the worker, both releases and the stage, `installing` or `restarting`. |
 | `daemon.update-skipped` | An automatic update did not start. The message gives the reason. |
-| `fleet.update-halted` | The gateway stopped rolling its fleet to a new release. The message names the worker it stopped on, or the gateway, and the reason. Run `simlock update resume` to go on. |
+| `fleet.update-halted` | The gateway stopped rolling its fleet to a new release. The message names the worker it stopped on, or the gateway, and the reason. Run `simlock --gateway update resume` to go on. |
 | `fleet.update-finished` | The gateway and every worker it counts run the new release. |
 
 A worker's event stamped before that worker's latest connect is in the event history and sends no alert, whether the gateway fetched it at reconnect or the worker's clock is behind. The gateway's own events send alerts as listed.

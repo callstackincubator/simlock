@@ -22,6 +22,11 @@ function pressureCause(cause: unknown): string {
     : `${part(fields.availablePercent)}% of memory available (floor ${part(fields.floorPercent)}%)`;
 }
 
+// why: the gateway's own update events carry no `workerId`, and `worker` is then the text "undefined".
+function updater(p: Payload, worker: string): string {
+  return p.workerId === undefined ? "The gateway" : `Worker ${worker}`;
+}
+
 export const SLACK_MESSAGES: Record<AlertEventName | "alerts.test-sent", Message> = {
   "worker.connected": (p, worker) =>
     p.version === undefined
@@ -50,13 +55,13 @@ export const SLACK_MESSAGES: Record<AlertEventName | "alerts.test-sent", Message
   "component.install-failed": (p, worker) =>
     `❌ Installing ${part(p.platform)} ${part(p.componentId)} on ${worker} failed: ${part(p.error)}.`,
   "daemon.update-started": (p, worker) =>
-    `🔄 Worker ${worker} started updating from ${part(p.from)} to ${part(p.to)}${p.automatic === true ? " automatically" : ""}.`,
+    `🔄 ${updater(p, worker)} started updating from ${part(p.from)} to ${part(p.to)}${p.automatic === true ? " automatically" : ""}.`,
   "daemon.update-failed": (p, worker) =>
-    `❌ Worker ${worker} failed to update from ${part(p.from)} to ${part(p.to)} while ${part(p.stage)}: ${part(p.message)}.`,
+    `❌ ${updater(p, worker)} failed to update from ${part(p.from)} to ${part(p.to)} while ${part(p.stage)}: ${part(p.message)}.`,
   "daemon.update-skipped": (p, worker) =>
-    `⏭ Worker ${worker} skipped an update to ${part(p.to ?? "an unknown version")} (${part(p.reason)}): ${part(p.message)}.`,
+    `⏭ ${updater(p, worker)} skipped an update to ${part(p.to ?? "an unknown version")} (${part(p.reason)}): ${part(p.message)}.`,
   "fleet.update-halted": (p, worker) =>
-    `🛑 The rollout to ${part(p.to)} halted on ${p.workerId === null ? "the gateway" : `worker ${worker}`} (${part(p.reason)}): ${part(p.message)}. Run simlock update resume to go on.`,
+    `🛑 The rollout to ${part(p.to)} halted on ${p.workerId === null ? "the gateway" : `worker ${worker}`} (${part(p.reason)}): ${part(p.message)}. Run simlock --gateway update resume to go on.`,
   "fleet.update-finished": (p) =>
     `✅ The rollout to ${part(p.to)} finished: ${part(p.workers)} workers.`,
   "alerts.test-sent": (p) =>

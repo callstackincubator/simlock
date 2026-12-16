@@ -317,6 +317,21 @@ describe("alerts", () => {
         "❌ Worker wrk_1 failed to update from 1.0.0 to 1.0.1 while restarting: no &lt;heartbeat&gt; &amp; no exit.",
       ],
       [
+        "daemon.update-started",
+        { from: "1.0.0", to: "1.0.1", forced: false, automatic: true },
+        "🔄 The gateway started updating from 1.0.0 to 1.0.1 automatically.",
+      ],
+      [
+        "daemon.update-failed",
+        { stage: "installing", from: "1.0.0", to: "1.0.1", message: "npm failed" },
+        "❌ The gateway failed to update from 1.0.0 to 1.0.1 while installing: npm failed.",
+      ],
+      [
+        "daemon.update-skipped",
+        { to: "1.0.1", reason: "busy", message: "leases are open" },
+        "⏭ The gateway skipped an update to 1.0.1 (busy): leases are open.",
+      ],
+      [
         "daemon.update-skipped",
         { workerId: "wrk_1", to: "1.0.1", reason: "busy", message: "leases are open" },
         "⏭ Worker wrk_1 skipped an update to 1.0.1 (busy): leases are open.",
@@ -329,12 +344,12 @@ describe("alerts", () => {
       [
         "fleet.update-halted",
         { workerId: "wrk_2", to: "1.0.1", reason: "worker-failed", message: "it did not return" },
-        "🛑 The rollout to 1.0.1 halted on worker wrk_2 (worker-failed): it did not return. Run simlock update resume to go on.",
+        "🛑 The rollout to 1.0.1 halted on worker wrk_2 (worker-failed): it did not return. Run simlock --gateway update resume to go on.",
       ],
       [
         "fleet.update-halted",
         { workerId: null, to: "1.0.1", reason: "gateway-failed", message: "restart failed" },
-        "🛑 The rollout to 1.0.1 halted on the gateway (gateway-failed): restart failed. Run simlock update resume to go on.",
+        "🛑 The rollout to 1.0.1 halted on the gateway (gateway-failed): restart failed. Run simlock --gateway update resume to go on.",
       ],
       [
         "fleet.update-finished",

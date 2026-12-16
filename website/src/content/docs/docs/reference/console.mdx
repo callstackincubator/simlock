@@ -260,7 +260,7 @@ How the gateway picks a worker: [Workers and gateways](/simlock/docs/concepts/wo
 | `incompatible` | Red | Update the older of the worker and the gateway. |
 | `drained` | Amber | **Undrain** once its maintenance is done. |
 | `update failed` | Amber | **Update…** to try again, or read **From**, **To**, **Stage** and **When** first. The worker runs its old version. |
-| `update halted` | Amber | An automatic update stopped. The row names the worker it stopped on, or the gateway; **Cause** says why. Fix that, then **Resume** to let the rollout go on. It is the same as `simlock update resume`. |
+| `update halted` | Amber | An automatic update stopped. The row names the worker it stopped on, or the gateway; **Cause** says why. Fix that, then **Resume** to let the rollout go on. It is the same as `simlock --gateway update resume`. |
 
 A worker both disconnected and drained shows as two items, since each clears on its own.
 
