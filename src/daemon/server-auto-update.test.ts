@@ -233,6 +233,54 @@ describe("a worker with update.auto on", () => {
     expect(joined.launcher.launches).toEqual([]);
   });
 
+  it("update.pause makes a lone worker's tick start nothing, update.now starts outside the window, update.resume drops a failed release so the next tick tries it, and a joined worker's updates are its gateway's", async () => {
+    const paused = await rig({ auto: "latest" });
+    const pausedAnswer = await paused.client.request("update.pause", {});
+    paused.clock.advance(DAY_MS);
+    await flush();
+
+    expect(pausedAnswer.payload).toMatchObject({
+      autoUpdate: { paused: true, policy: "latest" },
+      rollout: null,
+    });
+    expect(paused.launcher.launches, "no launch in a day while paused").toEqual([]);
+
+    const closed = await rig({ auto: "latest", window: "02:00-05:00" });
+    closed.clock.advance(30 * 60_000);
+    await flush();
+    expect(closed.launcher.launches, "12:30 is outside the window").toEqual([]);
+    await closed.client.request("update.now", {});
+    await advanceUntil(closed.clock, () => closed.launcher.launches.length > 0, {
+      withinMs: 10 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(closed.launcher.launches).toMatchObject([{ from: "0.11.0", to: "0.12.0" }]);
+
+    const failed = await rig({ auto: "latest" }, undefined, undefined, {
+      autoUpdateFile: JSON.stringify({
+        failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 1 },
+      }),
+    });
+    failed.clock.advance(30 * 60_000);
+    await flush();
+    expect(failed.launcher.launches, "the failed release is held back").toEqual([]);
+    await failed.client.request("update.resume", {});
+    await advanceUntil(failed.clock, () => failed.launcher.launches.length > 0, {
+      withinMs: 10 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(failed.launcher.launches).toMatchObject([{ to: "0.12.0" }]);
+
+    const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
+    await expect(joined.client.request("update.pause", {})).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "BAD_REQUEST",
+        message: "this worker's updates are managed by its gateway",
+      },
+    });
+  });
+
   const off = {
     policy: "off",
     window: null,

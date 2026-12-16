@@ -81,6 +81,7 @@ import {
 import { DaemonServer } from "./server.js";
 import type { Settings } from "./settings.js";
 import { localMinuteOfDay, startAutoUpdate, type AutoUpdate } from "./auto-update.js";
+import { workerUpdateControl } from "./update-control.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -725,7 +726,6 @@ export async function composeWorker(
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
     handovers: auth.handovers,
-    autoUpdateStatus: () => autoUpdate?.status(),
     update: (update = createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
@@ -744,6 +744,11 @@ export async function composeWorker(
       leasing,
       registry,
     })),
+    updateControl: workerUpdateControl({
+      autoUpdate: () => autoUpdate,
+      config,
+      coordinator: update,
+    }),
     version: version,
     converge: convergeStartup,
     settle: async () => {

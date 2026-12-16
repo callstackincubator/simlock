@@ -111,7 +111,9 @@ export class StatusHandlers {
   };
 
   #autoUpdate(): AutoUpdateStatus {
-    return this.options.autoUpdateStatus?.() ?? autoUpdateStatusOf(this.options.config);
+    return (
+      this.options.updateControl?.status().autoUpdate ?? autoUpdateStatusOf(this.options.config)
+    );
   }
 
   #updateFields(): UpdateProgress {
