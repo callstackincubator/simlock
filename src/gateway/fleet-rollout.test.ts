@@ -555,14 +555,7 @@ describe("the fleet rollout's ticks", () => {
     { name: "every 5 minutes", window: "00:05-01:00", act: "advance" },
   ] as const)("runs a tick $name", async ({ window, act }) => {
     const fleet = buildFleet();
-    const inner = rolloutOver(fleet, 1, memoryFile(), window);
-    let ticksRun = 0;
-    const rollout = {
-      tick: async () => {
-        ticksRun += 1;
-        await inner.tick();
-      },
-    };
+    const rollout = rolloutOver(fleet, 1, memoryFile(), window);
     let canary: ScriptedWorkerClient | undefined;
     if (act === "advance") canary = addWorker(fleet, "wrk_a", "0.11.0");
     const ticks = startFleetRolloutTicks({
@@ -585,11 +578,30 @@ describe("the fleet rollout's ticks", () => {
     }
 
     expect(canary?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
-    if (act === "advance") {
-      const afterFirst = ticksRun;
-      fleet.clock.advance(5 * 60_000);
+  });
+
+  it("arms the next tick 5 minutes after each one", async () => {
+    const fleet = buildFleet();
+    let ticksRun = 0;
+    const ticks = startFleetRolloutTicks({
+      clock: fleet.clock,
+      logger: new NoopLogger(),
+      rollout: {
+        tick: async () => {
+          ticksRun += 1;
+        },
+      },
+      workers: fleet.workers,
+    });
+    onTestFinished(() => ticks.dispose());
+
+    for (const expected of [1, 2, 3]) {
+      fleet.clock.advance(5 * 60_000 - 1);
       await tick(64);
-      expect(ticksRun).toBe(afterFirst + 1);
+      expect(ticksRun).toBe(expected - 1);
+      fleet.clock.advance(1);
+      await tick(64);
+      expect(ticksRun).toBe(expected);
     }
   });
 });
