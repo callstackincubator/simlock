@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Driver } from "../driver-api/index.js";
+import { RuntimeMissingError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -50,6 +51,27 @@ describe("Dispatcher: android backends", () => {
       modelClasses: { "Pixel 7": "phone" },
       platform: "android",
     });
+  }
+
+  /** why: the fake names the OS level as the component whatever the model and whatever the tag; this one names a component per model, for a tagged request too, so a test sees which candidate the resolver asked and whether it asked at all. A tagged request is refused too, as a driver that names a component for one would. */
+  function componentPerModel(driver: FakeDriver): FakeDriver {
+    const resolveSpec = driver.resolveSpec.bind(driver);
+    driver.resolveSpec = async (request) => {
+      try {
+        const resolved = await resolveSpec(request);
+        if (request.imageTag !== undefined)
+          throw new RuntimeMissingError(request.platform, request.osVersion ?? "default");
+        return resolved;
+      } catch (error: unknown) {
+        if (error instanceof RuntimeMissingError) {
+          throw new RuntimeMissingError(error.platform, request.osVersion ?? "default", {
+            component: `image-${request.model}`,
+          });
+        }
+        throw error;
+      }
+    };
+    return driver;
   }
 
   function redroidDriver(processRunner: ProcessRunner): Driver {
@@ -618,7 +640,7 @@ describe("Dispatcher: android backends", () => {
       {
         request: { osVersion: "34" },
         message:
-          "Runtime missing for android 34: install it with simlock component install android 34",
+          "Runtime missing for android 34: install it with simlock component install android image-Pixel 7",
       },
       {
         request: { osVersion: "34", imageTag: "google_apis" },
@@ -630,8 +652,19 @@ describe("Dispatcher: android backends", () => {
     const refusals = [];
     for (const row of rows) {
       const { dispatcher } = await buildDispatcher({
-        engine: { modelPreferences: { android: { phone: ["Pixel 7"] } } },
-        extraDrivers: [android([{ id: "avd", runtimes: [] }])],
+        engine: { modelPreferences: { android: { phone: ["Pixel 7", "Pixel 8"] } } },
+        extraDrivers: [
+          componentPerModel(
+            android([
+              {
+                id: "avd",
+                runtimes: [],
+                models: ["Pixel 7", "Pixel 8"],
+                classes: { "Pixel 7": "phone", "Pixel 8": "phone" },
+              },
+            ]),
+          ),
+        ],
       });
       const refusal = await dispatcher
         .dispatch(
