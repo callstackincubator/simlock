@@ -137,6 +137,11 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
       "B 200 Interfaces: I1 cites `/var/folders/x1/T/info.txt`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
     ],
     [
+      "an Existing code row that says to see a log in a folder whose name only starts like the product's",
+      swap("| also reads profiles |", "| also reads profiles, see ~/.simlock-notes/run.log |"),
+      "B 200 Existing code: X1 cites `~/.simlock-notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
       "an Existing code row that says to see a log in the home directory",
       swap("| also reads profiles |", "| also reads profiles, see ~/notes/run.log |"),
       "B 200 Existing code: X1 cites `~/notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",

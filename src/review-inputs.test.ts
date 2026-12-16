@@ -560,9 +560,9 @@ describe(
         expected: () => `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
       },
       {
-        name: "also lists a commit that touched a path:line the report names, or deleted the file, and leaves out a path that was never a file",
+        name: "also lists a commit that touched a path:line the report names, or deleted the file, and leaves out a path outside the repository",
         reproduction: () =>
-          `Seen in src/other.ts:1, src/gone.ts:4 and src/never.ts:2.\nCommit ${sha("hw-a")}`,
+          `Seen in src/other.ts:1, src/gone.ts:4 and /opt/elsewhere/tool.ts:2.\nCommit ${sha("hw-a")}`,
         expected: () =>
           `${sha("hw-c", true)} feat: other moves\n  src/gone.ts\n  src/other.ts\n` +
           `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
