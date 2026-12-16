@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
+import { promiseState } from "../test-support/promise-state.js";
 import type { FleetRolloutRecord } from "./fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
@@ -278,24 +279,26 @@ describe("the fleet rollout's failures", () => {
     at,
   });
 
-  it("halts worker-failed on a failure of the gateway's version dated after the send, once and across a restart, and ignores any other", async () => {
+  it("halts worker-failed on a failure of the gateway's version dated at or after the send, once and across a restart, and ignores any other", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", "0.11.0");
     const next = addWorker(fleet, "wrk_b", "0.11.0");
-    fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure(GATEWAY_VERSION, 500) });
+    fleet.clock.advance(1_000);
+    const sentAt = fleet.clock.now();
+    fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure(GATEWAY_VERSION, sentAt - 1) });
     const file = memoryFile();
     const halts: unknown[] = [];
     fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
     const rollout = rolloutOver(fleet, 1, file);
     await rollout.tick();
+    await rollout.tick();
+    expect(file.record.halted).toBeUndefined();
     fleet.clock.advance(1_000);
     fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure("0.13.0", fleet.clock.now()) });
     await rollout.tick();
     expect(file.record.halted).toBeUndefined();
 
-    fleet.workers.refresh("wrk_a", {
-      lastUpdateFailure: failure(GATEWAY_VERSION, fleet.clock.now()),
-    });
+    fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure(GATEWAY_VERSION, sentAt) });
     await rollout.tick();
     await rollout.tick();
 
@@ -325,7 +328,7 @@ describe("the fleet rollout's gateway failures", () => {
     at: 1,
   });
 
-  it("halts gateway-failed once, with no worker, when the gateway starts with its update pending or its updater reports a failure while it runs, and ignores a failure of another version", async () => {
+  it("halts gateway-failed once, with no worker, when the gateway starts with its update pending or its updater reports a failure while it runs, and ignores a failure of another version and an update that began while it runs", async () => {
     const message = "the gateway failed to update to 0.13.0 (installing)";
     const setups: Array<{
       initial: FleetRolloutRecord;
@@ -335,6 +338,11 @@ describe("the fleet rollout's gateway failures", () => {
       { initial: { pending: { from: GATEWAY_VERSION, to: "0.13.0" } }, halts: true },
       { initial: {}, reported: { failed: gatewayFailure(GATEWAY_VERSION) }, halts: true },
       { initial: {}, reported: { failed: gatewayFailure("0.11.0") }, halts: false },
+      {
+        initial: {},
+        reported: { pending: { from: GATEWAY_VERSION, to: "0.13.0" } },
+        halts: false,
+      },
     ];
     for (const setup of setups) {
       const fleet = buildFleet();
@@ -469,7 +477,12 @@ describe("the fleet rollout's refusals", () => {
     const quietFile = memoryFile();
     const quietRollout = rolloutOver(silent, 1, quietFile);
     const first = quietRollout.tick();
-    await advanceUntil(silent.clock, first, { stepMs: 1_000, withinMs: 90_000 });
+    const firstState = promiseState(first);
+    await tick(64);
+    silent.clock.advance(89_999);
+    await tick(64);
+    expect(firstState.state).toBe("pending");
+    await advanceUntil(silent.clock, first, { stepMs: 1, withinMs: 1 });
     await quietRollout.tick();
     expect(quiet.updateInputs).toHaveLength(1);
     expect(quietFile.record.halted).toBeUndefined();
@@ -511,7 +524,7 @@ describe("the fleet rollout's end", () => {
 });
 
 describe("the fleet rollout's catch-up", () => {
-  it("updates an incompatible worker behind the gateway at once, once, unless it is drained", async () => {
+  it("updates an incompatible worker behind the gateway at once, once, unless it is drained or not behind", async () => {
     const fleet = buildFleet();
     const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
     const clients = new Map<string, ScriptedWorkerClient>();
@@ -522,6 +535,9 @@ describe("the fleet rollout's catch-up", () => {
       fleet.workers.incompatible(id, undefined, protocol, "0.10.0");
     }
     await fleet.workers.setDrained("wrk_b", true);
+    const level = new ScriptedWorkerClient();
+    fleet.directory.add("wrk_c", level);
+    fleet.workers.incompatible("wrk_c", undefined, protocol, GATEWAY_VERSION);
     const rollout = rolloutOver(fleet);
 
     await rollout.tick();
@@ -529,6 +545,7 @@ describe("the fleet rollout's catch-up", () => {
 
     expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
+    expect(level.updateInputs).toEqual([]);
   });
 });
 
@@ -538,7 +555,14 @@ describe("the fleet rollout's ticks", () => {
     { name: "every 5 minutes", window: "00:05-01:00", act: "advance" },
   ] as const)("runs a tick $name", async ({ window, act }) => {
     const fleet = buildFleet();
-    const rollout = rolloutOver(fleet, 1, memoryFile(), window);
+    const inner = rolloutOver(fleet, 1, memoryFile(), window);
+    let ticksRun = 0;
+    const rollout = {
+      tick: async () => {
+        ticksRun += 1;
+        await inner.tick();
+      },
+    };
     let canary: ScriptedWorkerClient | undefined;
     if (act === "advance") canary = addWorker(fleet, "wrk_a", "0.11.0");
     const ticks = startFleetRolloutTicks({
@@ -561,6 +585,12 @@ describe("the fleet rollout's ticks", () => {
     }
 
     expect(canary?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    if (act === "advance") {
+      const afterFirst = ticksRun;
+      fleet.clock.advance(5 * 60_000);
+      await tick(64);
+      expect(ticksRun).toBe(afterFirst + 1);
+    }
   });
 });
 

@@ -79,6 +79,7 @@ interface Row {
   readonly skip?: "fleet-window";
   readonly window?: string;
   readonly halted?: true;
+  readonly busy?: true;
   /** why: workers that connect after the daily check, as at a gateway's start, when the first check runs before any worker dialled in. */
   readonly later?: ReadonlyArray<{ readonly version: string }>;
 }
@@ -134,6 +135,21 @@ const ROWS: readonly Row[] = [
     started: ["0.12.0"],
   },
   {
+    name: "only a disconnected worker on 0.10.0 and a release that serves no worker older than 0.12.0",
+    gateway: "0.11.0",
+    releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.10.0", disconnected: true }],
+    started: ["0.13.0"],
+  },
+  {
+    name: "the gateway's updater is busy with another attempt",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
+    busy: true,
+  },
+  {
     name: "a worker on 0.10.0 behind the gateway: that worker first",
     gateway: "0.11.0",
     releases: { "0.12.0": { oldestWorker: "0.11.0" } },
@@ -185,8 +201,18 @@ const ROWS: readonly Row[] = [
 
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
-    "updates itself first, once, to the step the daily check resolved, when the fleet allows: $name",
-    async ({ gateway, releases, workers, started: expected, skip, window, halted, later }) => {
+    "updates itself first, once, to the step the daily check resolved, when the fleet allows, and says each skip once: $name",
+    async ({
+      gateway,
+      releases,
+      workers,
+      started: expected,
+      skip,
+      window,
+      halted,
+      later,
+      busy,
+    }) => {
       const fleet = buildFleet();
       for (const [index, { version, drained, disconnected }] of workers.entries()) {
         const id = `wrk_${index}`;
@@ -216,19 +242,24 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
         version: gateway,
         step: () => check.pick(),
         update: {
-          ready: () => true,
+          ready: () => busy !== true,
           requireInstall: async () => {},
+          // why: a launch ends only when the daemon stops, so a second tick finds the first still running.
           start: async (to) => {
             started.push(to);
-            return true;
+            return new Promise<boolean>(() => {});
           },
         },
       });
+      const skips: unknown[] = [];
+      fleet.eventBus.subscribe("daemon.update-skipped", (event) => skips.push(event.payload));
 
+      await rollout.tick();
       await rollout.tick();
 
       expect(started).toEqual(expected);
       expect(rollout.status().lastSkip?.reason).toBe(skip);
+      expect(skips).toHaveLength(skip === undefined ? 0 : 1);
     },
   );
 });
@@ -238,6 +269,10 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
     const fleet = buildFleet();
     const worker = addWorker(fleet, "wrk_a", "0.11.0");
     worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    worker.requestLeaseQueue.push({
+      grant: grantFixture({ lease: { ...grantFixture().lease, id: "lse_2" } }),
+      kind: "grant",
+    });
     const updating = {
       forced: false,
       from: "0.11.0",
@@ -268,9 +303,14 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 
     expect(started).toEqual([]);
     expect(rollout.status().lastSkip).toMatchObject({ reason: "fleet-queue", to: "0.12.0" });
+    const another = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
+    const anotherState = promiseState(another);
+    await tick();
+    expect(anotherState.state).toBe("pending");
 
     fleet.workers.refresh("wrk_a", { update: null });
     await waiting;
+    await another;
     await rollout.tick();
 
     expect(started).toEqual(["0.12.0"]);
