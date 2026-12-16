@@ -140,7 +140,14 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   const worker = workerOf(options);
   if (worker !== undefined) {
     await worker.probe.stop();
-    await waitUntilStopped(worker);
+    if (!(await waitUntilStopped(worker))) {
+      // why: the gateway is still running, and so is the worker unless it stops late, so nothing is restored: the old version goes back on disk and the failure is reported at `restarting`.
+      await npm.install(`simlock@${options.from}`);
+      writeLine(options, {
+        failed: { stage: "restarting", message: "the worker did not stop within 10 minutes" },
+      });
+      return 1;
+    }
   }
   await probe.stop();
   if (!(await waitUntilStopped(options, options.pid))) {
