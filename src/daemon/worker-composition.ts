@@ -91,7 +91,12 @@ import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
 import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
-import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
+import {
+  type InstallParts,
+  updateOptionsFor,
+  startHistory,
+  stopForRefusedHistory,
+} from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
@@ -129,6 +134,7 @@ export interface SharedParts {
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
   readonly hostSystem: HostSystem;
+  readonly install: InstallParts;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
   readonly logger: Logger;
@@ -170,6 +176,7 @@ export async function composeWorker(
     eventHistory,
     filesystem,
     hostSystem,
+    install,
     idGenerator,
     ipc,
     logger,
@@ -274,7 +281,9 @@ export async function composeWorker(
   const hostFacts = new HostFactsReader({
     clock,
     drivers,
+    hostName: install.hostName,
     logger: logger.child("host-facts"),
+    packageRoot: install.packageRoot,
     system: hostSystem,
   });
   void hostFacts.refresh();

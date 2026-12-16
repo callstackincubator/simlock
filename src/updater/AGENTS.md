@@ -1,10 +1,10 @@
 # Updater
 
-Does: the process a daemon starts to install a Simlock version with npm and restart the role's daemon, or, with `--restart`, to restart it with no install; it rolls back a version that does not start.
+Does: the process a daemon starts to install a Simlock version with npm and restart the role's daemon (and, with `--with-worker`, its worker), or, with `--restart`, to restart it with no install; it rolls back a version that does not start.
 
 ## Rules
 
-- `main.ts` imports everything statically: the install replaces the files on disk, so the whole updater must be loaded before it starts. A lazy `import()` on the updater's path would load a replaced file.
+- `main.ts` imports everything statically: the install replaces the files on disk, so the whole updater must be loaded before it starts.
 - A failed install leaves the daemon untouched: nothing is stopped before the install succeeds.
 - "Stopped" is a refused connection, and for the old daemon an exited pid, never a failed handshake: a daemon that accepted `daemon.stop` still holds the socket and the databases while it settles. A socket file with nothing behind it is stopped too.
 - `socketHeld` is the one check that a socket still has a daemon behind it. The daemon uses it too, for its shared-install check.

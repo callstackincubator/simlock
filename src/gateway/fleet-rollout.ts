@@ -47,8 +47,8 @@ export type FleetStep =
 /** why: the gateway's own update runs in the daemon's coordinator; the composition hands the rollout this narrow seam. */
 export interface GatewayOwnUpdate {
   ready(): boolean;
-  requireInstall(): Promise<void>;
-  start(to: string): Promise<boolean>;
+  requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
+  start(to: string, options?: { readonly withWorker?: boolean }): Promise<boolean>;
 }
 
 export interface FleetRolloutOptions {
@@ -57,6 +57,8 @@ export interface FleetRolloutOptions {
   readonly directory: Pick<WorkerDirectory, "target">;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly file: FleetRolloutFile;
+  /** why: the gateway's own install id (I7); a worker reporting the same one shares its install. */
+  readonly install?: string | undefined;
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly window: () => string | undefined;
   readonly maxUnavailable: number;
@@ -177,6 +179,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         },
       );
     });
+  // why: ADR 0125 §10: the worker that reports the gateway's install shares its updater, so it takes no part in the rollout's steps and is updated with the gateway.
+  const joinedView = (): WorkerView | undefined =>
+    options.install === undefined
+      ? undefined
+      : workers
+          .views()
+          .find(
+            (view) => view.connection === "connected" && view.host?.install === options.install,
+          );
+  const isCounted = (view: WorkerView): boolean =>
+    view.connection === "connected" && !view.drained && view.id !== joinedView()?.id;
   let lastSkip: AutoUpdateStatus["lastSkip"] = null;
   // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
   const skip = (to: string | null, reason: SkipReason, message: string): void => {
@@ -196,6 +209,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     refusing = false;
     options.coordinator.refuseQueuing(false);
   };
+  // why: the updater stops the joined worker, so its hold lasts as long as the queue refusal: from the launch until the updater is ready again, not only until `start` resolves.
+  const updaterRunning = (): boolean => refusing;
   let startedThisTick = false;
   // why: S1's `now` counts as an open window only while a tick still finds something it may start; a worker skipped or refused this round is not something (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
@@ -211,9 +226,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   // why: with a worker counted, the step the daily check kept for an empty fleet gives way to its nearer release when the first serves no worker as old as the gateway's.
   const stepFor = (picked: Extract<FleetStep, { ok: true }>): Extract<FleetStep, { ok: true }> => {
     const { nearer } = picked;
-    const counting = workers
-      .views()
-      .some((view) => view.connection === "connected" && !view.drained);
+    const counting = workers.views().some(isCounted);
     return counting &&
       nearer !== undefined &&
       picked.oldestWorker !== undefined &&
@@ -232,9 +245,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       }
       return true;
     }
-    const counting = workers
-      .views()
-      .some((view) => view.connection === "connected" && !view.drained);
+    const counting = workers.views().some(isCounted);
     if (
       counting &&
       picked.oldestWorker !== undefined &&
@@ -250,7 +261,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or by the tick a failure starts, and a refused install is skipped.
-  const launchOwn = (to: string): boolean => {
+  const launchOwn = (to: string, joined: WorkerView | undefined): boolean => {
     options.coordinator.refuseQueuing(true);
     refusing = true;
     if (options.coordinator.waitingRequests().length > 0) {
@@ -258,7 +269,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skip(to, "fleet-queue", "a fleet request is waiting for a worker");
       return false;
     }
-    const launch = options.update.start(to).then(
+    const launch = (
+      joined === undefined
+        ? options.update.start(to)
+        : options.update.start(to, { withWorker: true })
+    ).then(
       () => undefined,
       (error: unknown) => skipFor(to, error),
     );
@@ -272,23 +287,71 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .catch(() => undefined);
     return true;
   };
-  const updateSelf = async (): Promise<boolean> => {
-    const kept = options.step();
-    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
-    const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return false;
-    const { to } = picked;
-    try {
-      await options.update.requireInstall();
-    } catch (error: unknown) {
-      skipFor(to, error);
-      return false;
+  const releaseUnsent = (): void => {
+    for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
+      held.delete(id);
+      workers.setHeld(id, false);
     }
-    return live() && launchOwn(to);
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
+  };
+  // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
+  const joinedIdle = (view: WorkerView, to: string): boolean => {
+    // why: a worker's first status read may land after a tick that counted it, and its refused update must not stand for a busy round.
+    if (skipped.get(view.id) === "busy") return false;
+    if (!held.has(view.id)) hold(view);
+    if (leaseCount(view) === 0) return true;
+    if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
+      skipped.set(view.id, "busy");
+      held.delete(view.id);
+      workers.setHeld(view.id, false);
+      skip(
+        to,
+        "busy",
+        `worker ${view.id} shares the gateway's install and was leased for 30 minutes`,
+      );
+    }
+    return false;
+  };
+  const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
+    try {
+      await options.update.requireInstall(joined === undefined ? undefined : { withWorker: true });
+      return true;
+    } catch (error: unknown) {
+      skipFor(to, error);
+      return false;
+    }
+  };
+  // why: the release the gateway's own update may take now, or none while one is launching or the pick is held.
+  const ownPick = (): string | undefined => {
+    const kept = options.step();
+    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return undefined;
+    const picked = stepFor(kept);
+    return ownUpdateHeld(picked) ? undefined : (picked.to ?? undefined);
+  };
+  const updateSelf = async (): Promise<boolean> => {
+    const to = ownPick();
+    if (to === undefined) {
+      if (!updaterRunning()) releaseUnsent();
+      return false;
+    }
+    const joined = joinedView();
+    if (!(await installAllowed(to, joined)) || !live()) {
+      releaseUnsent();
+      return false;
+    }
+    // why: the joined worker stays held only while it waits for its leases to end; any other end of the attempt releases it.
+    if (joined !== undefined && !joinedIdle(joined, to)) return false;
+    if (launchOwn(to, joined)) return true;
+    releaseUnsent();
+    return false;
+  };
+  const releaseJoined = (): void => {
+    const id = joinedView()?.id;
+    if (id === undefined || !held.delete(id)) return;
+    workers.setHeld(id, false);
   };
   const releaseAll = (): void => {
     for (const id of held.keys()) workers.setHeld(id, false);
@@ -443,6 +506,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     });
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
+      if (id === joinedView()?.id) continue;
       const view = behind.find((candidate) => candidate.id === id);
       if (view !== undefined && !(leaseCount(view) > 0 && clock.now() - heldAt >= IDLE_WAIT_MS)) {
         continue;
@@ -466,12 +530,6 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       { to: version, workers: everSent.size },
       "fleet-rollout",
     );
-  };
-  const releaseUnsent = (): void => {
-    for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
-      held.delete(id);
-      workers.setHeld(id, false);
-    }
   };
   const updateOwn = async (): Promise<void> => {
     if (!(await updateSelf()) && launching === undefined) await dropNow();
@@ -542,19 +600,22 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       const open = openNow();
       await catchUpIncompatible();
       if (await checkHealth()) return;
-      const counted = workers
-        .views()
-        .filter((view) => view.connection === "connected" && !view.drained);
+      const counted = workers.views().filter(isCounted);
       const lagging = counted.filter(isBehind);
       const behind = [...lagging, ...unsettledSent(lagging)];
       releaseSettled(behind);
       await announceFinished(behind);
       if (!open) {
-        releaseUnsent();
+        // why: a running updater keeps the joined worker's hold, as it will stop that worker.
+        if (!updaterRunning()) releaseUnsent();
         return;
       }
       if (behind.length === 0) await updateOwn();
-      else await roll(behind, counted.filter(isBack));
+      else {
+        // why: a tick that rolls does not attempt the gateway's own update, so the joined worker's wait for its leases ends with it; a running updater keeps its hold, as it will stop that worker.
+        if (!updaterRunning()) releaseJoined();
+        await roll(behind, counted.filter(isBack));
+      }
     },
   };
 }

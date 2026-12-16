@@ -75,6 +75,7 @@ async function startGateway(
     registryDown?: boolean;
     files?: Readonly<Record<string, string>>;
     npm?: FakeNpmCli;
+    otherRoleRunning?: boolean;
   } = {},
 ) {
   const launcher = new FakeUpdaterLauncher();
@@ -105,7 +106,11 @@ async function startGateway(
       logger: new NoopLogger(),
       npm,
       role: "gateway",
-      updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+      updater: {
+        launcher,
+        otherRoleRunning: async () => options.otherRoleRunning === true,
+        packageRoot: "/opt/simlock",
+      },
       version: "0.3.0",
     } as StartDaemonOptions),
   );
@@ -224,6 +229,35 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(asked(workerNpm)).toEqual([]);
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
   });
+
+  it.each([
+    { name: "names the package root itself", root: "/opt/simlock" },
+    { name: "names a link to the package root", root: "/linked-simlock" },
+  ])(
+    "updates a gateway and the worker on its install together when the worker $name: that worker is never counted, and the one launch names it",
+    async ({ root }) => {
+      // why: the registry is down at the start, so the launch comes from the daily check alone, which steps to 0.5.0 only when the 0.2.0 worker is left out of the count (0.4.0 otherwise); the gateway's shared-install check would refuse the update were the worker not on its install.
+      const gateway = await startGateway({ otherRoleRunning: true, registryDown: true });
+      const workerFilesystem = new MemoryFilesystem();
+      await workerFilesystem.mkdirp("/opt/simlock");
+      workerFilesystem.defineSymlink("/linked-simlock", "/opt/simlock");
+      await joinWorker(gateway, "0.2.0", {
+        filesystem: workerFilesystem,
+        updater: {
+          launcher: new FakeUpdaterLauncher(),
+          otherRoleRunning: async () => true,
+          packageRoot: root,
+        },
+      });
+
+      (gateway.npm as ReleaseNpm).down = false;
+      gateway.clock.advance(DAY_MS);
+
+      await expect
+        .poll(() => (gateway.clock.advance(TICK_MS), gateway.launcher.launches))
+        .toMatchObject([{ to: "0.5.0", withWorker: true }]);
+    },
+  );
 
   it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
     const gateway = await startGateway({

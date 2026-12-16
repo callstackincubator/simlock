@@ -19,6 +19,8 @@ export interface UpdateLaunch extends LaunchBase {
   readonly restart?: undefined;
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0125 §10: a gateway's updater also stops, backs up and starts the worker of its install. */
+  readonly withWorker?: boolean;
 }
 
 /** why: ADR 0099 §6: stop, wait and start again; no version, no install. */
@@ -52,6 +54,7 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
           "--pid",
           String(options.pid),
           ...(options.role === "gateway" ? ["--gateway"] : []),
+          ...(options.restart !== true && options.withWorker === true ? ["--with-worker"] : []),
         ],
         {
           detached: true,

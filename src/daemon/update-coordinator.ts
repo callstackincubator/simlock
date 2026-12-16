@@ -47,11 +47,15 @@ export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
-  requireInstall(): Promise<void>;
+  requireInstall(options?: { readonly withWorker?: boolean }): Promise<void>;
   autoState(): AutoUpdateRecord;
   autoFile(): AutoUpdateFile;
   automaticReady(): boolean;
-  startAutomatic(to: string, proceed: () => boolean): Promise<boolean>;
+  startAutomatic(
+    to: string,
+    proceed: () => boolean,
+    options?: { readonly withWorker?: boolean },
+  ): Promise<boolean>;
   settleAutomatic(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
@@ -107,6 +111,7 @@ interface Run {
   readonly to: string;
   readonly startedAt: number;
   readonly automatic: boolean;
+  readonly withWorker?: boolean;
   forced: boolean;
   stage: UpdateState["stage"];
   leases: number;
@@ -167,8 +172,8 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  requireInstall(): Promise<void> {
-    return this.#requireNpmInstall();
+  requireInstall(options: { readonly withWorker?: boolean } = {}): Promise<void> {
+    return this.#requireNpmInstall(options.withWorker === true);
   }
 
   autoState(): AutoUpdateRecord {
@@ -186,18 +191,24 @@ class Coordinator implements UpdateCoordinator {
   }
 
   // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait. `false` means a run began since the caller looked, and it keeps the hold the run took. `proceed` is asked once the awaits before the launch are over: a daemon that began to stop meanwhile gets `DAEMON_STOPPING` and no updater, since the updater would bring it back up.
-  startAutomatic(to: string, proceed: () => boolean): Promise<boolean> {
-    const result = this.#calls.then(() => this.#automatic(to, proceed));
+  startAutomatic(
+    to: string,
+    proceed: () => boolean,
+    options: { readonly withWorker?: boolean } = {},
+  ): Promise<boolean> {
+    const result = this.#calls.then(() =>
+      this.#automatic(to, proceed, options.withWorker === true),
+    );
     this.#calls = result.catch(() => undefined);
     return result;
   }
 
-  async #automatic(to: string, proceed: () => boolean): Promise<boolean> {
+  async #automatic(to: string, proceed: () => boolean, withWorker: boolean): Promise<boolean> {
     const { clock, eventBus, version: from } = this.options;
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     if (this.#run !== undefined) return false;
     const startedAt = clock.now();
-    await this.#requireNpmInstall();
+    await this.#requireNpmInstall(withWorker);
     if (!proceed()) throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
     const commit = this.#commitPending({ from, to, at: startedAt }, proceed);
     this.#committing = commit.then(
@@ -210,6 +221,7 @@ class Coordinator implements UpdateCoordinator {
       to,
       startedAt,
       automatic: true,
+      ...(withWorker ? { withWorker } : {}),
       forced: false,
       stage: "waiting",
       leases: 0,
@@ -285,7 +297,7 @@ class Coordinator implements UpdateCoordinator {
     if (to === version || (input.version === undefined && !isNewerVersion(to, version))) {
       return { ...this.#outcome(false, to), upToDate: true };
     }
-    await this.#requireNpmInstall();
+    await this.#requireNpmInstall(false);
     await this.#begin(to, input.force === true);
     return this.#outcome(true, to);
   }
@@ -301,7 +313,8 @@ class Coordinator implements UpdateCoordinator {
     return viewed.output;
   }
 
-  async #requireNpmInstall(): Promise<void> {
+  // why: ADR 0125 §10: the updater of a gateway that takes its worker with it is the one updater of the install, so the other role running is no refusal.
+  async #requireNpmInstall(withWorker: boolean): Promise<void> {
     const { npm, filesystem, packageRoot, role, otherRoleRunning } = this.options;
     const install = await checkInstall({ npm, filesystem, packageRoot });
     if (!install.ok) {
@@ -310,7 +323,7 @@ class Coordinator implements UpdateCoordinator {
         `simlock was not installed with npm i -g (found ${install.foundPath}). Update it by hand.`,
       );
     }
-    if (await otherRoleRunning()) {
+    if (!withWorker && (await otherRoleRunning())) {
       const other = role === "worker" ? "gateway" : "worker";
       const flag = role === "worker" ? "--gateway " : "";
       throw new DispatchError(
@@ -362,6 +375,7 @@ class Coordinator implements UpdateCoordinator {
         entry: join(this.options.packageRoot, "dist", "updater", "main.js"),
         from: run.from,
         to: run.to,
+        ...(run.withWorker === true ? { withWorker: true } : {}),
         role: this.options.role,
         pid: this.options.pid,
         simlockHome: this.options.simlockHome,

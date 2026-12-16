@@ -25,6 +25,7 @@ import {
   registryOwner,
   warmPoolOwner,
   baselinesOwner,
+  installId,
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
@@ -132,7 +133,14 @@ import {
   serviceCheckFor,
   type ServiceCheckHost,
 } from "./entry-support.js";
-import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
+import {
+  installFor,
+  type InstallParts,
+  PACKAGE_ROOT,
+  updateOptionsFor,
+  startHistory,
+  stopForRefusedHistory,
+} from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 export interface StartDaemonOptions extends WorkerOptions {
@@ -285,9 +293,14 @@ async function composeDaemon(
     new NodeProcessSupervisor({ platform: process.platform, processRunner });
   // why: ADR 0008 §6: the machine is read once, here. Bounded and never throwing, so a slow or
   // missing `sw_vers` costs a fallback value, not the daemon.
-  const hostSystem = await (
-    options.hostInfo ?? new NodeHostInfo({ platform: process.platform, processRunner })
-  ).read();
+  const hostInfo =
+    options.hostInfo ?? new NodeHostInfo({ platform: process.platform, processRunner });
+  const hostSystem = await hostInfo.read();
+  const install = await installFor(
+    filesystem,
+    hostInfo,
+    options.updater?.packageRoot ?? PACKAGE_ROOT,
+  );
   const eventBus = new EventBus(
     clock,
     config.eventBuffer.capacity,
@@ -372,6 +385,7 @@ async function composeDaemon(
       ...(options.fileSilenceMs === undefined ? {} : { fileSilenceMs: options.fileSilenceMs }),
       ...(options.gatewayUplinks === undefined ? {} : { gatewayUplinks: options.gatewayUplinks }),
       hostSystem,
+      install,
       ...(options.hostLoadProbe === undefined ? {} : { hostLoadProbe: options.hostLoadProbe }),
       idGenerator,
       ipc,
@@ -400,6 +414,7 @@ async function composeDaemon(
       eventHistory,
       filesystem,
       hostSystem,
+      install,
       idGenerator,
       ipc,
       logger,
@@ -436,6 +451,7 @@ interface GatewayDaemonOptions {
   readonly gatewayRelay?: (relay: GatewayRelay) => void;
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   readonly hostSystem: HostSystem;
+  readonly install: InstallParts;
   readonly hostLoadProbe?: HostLoadProbe | null;
   readonly idGenerator: IdGenerator;
   readonly ipc: IpcConnector & IpcListenerFactory;
@@ -623,10 +639,15 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     },
     registry: { snapshot: { leases: [] } },
   });
+  // why: ADR 0125 §10: the worker on the gateway's install is updated with the gateway, so no release is picked for it.
+  const gatewayInstall = installId(options.install.hostName, options.install.packageRoot);
   counted.versions = () =>
     gatewayService.workers
       .views()
-      .filter((view) => view.connection === "connected" && !view.drained)
+      .filter(
+        (view) =>
+          view.connection === "connected" && !view.drained && view.host?.install !== gatewayInstall,
+      )
       .flatMap((view) => (view.version === undefined ? [] : [view.version]));
   // why: set when the stop begins, so an automatic attempt still resolving its install launches no updater into it.
   let stopping = false;
@@ -639,13 +660,14 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           directory: gatewayService,
           eventBus,
           file: update.autoFile(),
+          install: installId(options.install.hostName, options.install.packageRoot),
           localMinuteOfDay,
           maxUnavailable: config.update.maxUnavailable,
           step: () => options.versionCheck.pick(),
           update: {
             ready: () => update.automaticReady(),
-            requireInstall: () => update.requireInstall(),
-            start: (to) => update.startAutomatic(to, () => !stopping),
+            requireInstall: (requireOptions) => update.requireInstall(requireOptions),
+            start: (to, startOptions) => update.startAutomatic(to, () => !stopping, startOptions),
           },
           version: options.version,
           window: () => config.update.window,
@@ -664,7 +686,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     eventHistory,
     health: () => daemon.health,
     version: options.version,
-    host: fitHostFacts({ ...options.hostSystem, tools: [] }),
+    host: fitHostFacts({
+      ...options.hostSystem,
+      install: installId(options.install.hostName, options.install.packageRoot),
+      tools: [],
+    }),
     ...(hostLoad === undefined ? {} : { load: () => fitHostLoad(hostLoad.current()) }),
     leaseIndex,
     latestVersion: () => options.versionCheck.latest(),
