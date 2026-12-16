@@ -216,6 +216,10 @@ export async function createHarness(
         : {
             listCatalog: (platform, listing) =>
               options.catalogReader!.listCatalog(platform, listing),
+            backends: (platform) => catalog.backends(platform),
+            hasBackends: (platform) => catalog.hasBackends(platform),
+            backendTakesImageTags: (platform, backend) =>
+              catalog.backendTakesImageTags(platform, backend),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,
@@ -232,7 +236,7 @@ export async function createHarness(
     lifecycle: options.lifecycle?.(lifecycle, { capacity, claims, registry }) ?? lifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     modelPreferences: options.preferences ?? {},
-    planner: new AcquisitionPlanner(capacity, claims),
+    planner: new AcquisitionPlanner(capacity, claims, () => undefined),
     provisioner,
     queue,
     quarantine,

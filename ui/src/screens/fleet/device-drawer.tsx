@@ -105,6 +105,17 @@ function FactList({
                   ),
                 },
               ]),
+          ...(device.cpuNow === undefined
+            ? []
+            : [{ label: "CPU now", value: <span className="mono">{device.cpuNow}</span> }]),
+          ...(device.firstMinute === undefined
+            ? []
+            : [
+                {
+                  label: "First minute",
+                  value: <span className="mono">{device.firstMinute}</span>,
+                },
+              ]),
           ...(udid === undefined
             ? []
             : [{ label: "UDID", value: <span className="mono">{udid}</span> }]),

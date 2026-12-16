@@ -88,8 +88,13 @@ A gateway records its own events about the fleet, and relays every event from ea
 
 - A relayed event keeps the worker's `id`, `timestamp`, name and `module`, and gets `workerId` added to
   its payload. `seq` is the gateway's own.
-- A gateway relays only what happens while the worker is connected. Events from before it connected,
-  or while it was away, stay on the worker.
+- When a worker connects again, the gateway fetches the events the worker emitted since the last one it
+  relayed and relays them with their real times, up to 20,000 of them. If it cannot fetch them all (the
+  worker no longer keeps them, more were missed, or the worker stopped answering), the gateway's log
+  says some are lost, not which. A worker the gateway has never
+  relayed an event from is relayed live only: its past from before it first joined stays on the worker.
+  An event from before a worker's latest connect is in the gateway's history and sends no
+  [alert](/simlock/docs/gateway/alerts).
 - A relayed event's time is the worker's clock, so a worker whose clock is off shows that in the
   gateway's order.
 - A gateway writes relayed events to its own `history.db`, so `simlock --gateway events --since`
@@ -133,9 +138,10 @@ release and records nothing.
 
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
-| `device.provisioned` | A simulator or emulator was created. | `deviceId`, `spec` (with `baseline` when the device is a copy of a baseline), `driver`, `duration` | Relayed |
+| `device.provisioned` | A simulator or emulator was created. | `deviceId`, `spec` (with `baseline` when the device is a copy of a baseline, and `backend` when the device runs on a backend of its platform), `driver`, `duration` | Relayed |
 | `device.ready` | A device finished booting and is ready to use. `bootDuration` includes any wait for other simulator boots. | `deviceId`, `bootDuration`, `platform` | Relayed |
 | `device.slimmed` | A slim iOS simulator booted with its chosen services turned off, and Simlock checked they are off. | `deviceId`, `address`, `platform`, `categories`, `labelCount`, `durationMs`, `signature`, `unknownLabels` | Relayed |
+| `device.cpu-measured` | A simulator or emulator was watched for its whole first minute after it got ready, and used this much CPU in it. Never sent for a device whose first minute was not seen whole. | `deviceId`, `platform`, `model`, `osVersion`, `mode` (`slim` or `full`), `cpuSeconds`, `windowMs` | Relayed |
 | `device.reclaimed` | A physical device was cleaned after a lease and can be leased again. Never sent for a simulator or emulator: each is deleted when its lease ends (`device.deleted`, initiator `lease-end`). | `deviceId`, `strategy` (`uninstall`), `duration`, `missingApps` | Relayed |
 | `device.purge-failed` | Cleaning a device after a lease failed. `device.quarantined` follows. | `deviceId`, `leaseId`, `attemptedStrategy`, `duration`, `error` | Relayed |
 | `device.quarantined` | A device was set aside after its cleanup failed: no one can lease it, and Simlock retries the cleanup. | `deviceId`, `maxRetries`, `nextRetryAt`, `platform`, `kind` (`purge-failed`, `shutdown-failed`, `delete-failed`, `stalled`), `stalledState` or `message` | Relayed |
@@ -178,7 +184,7 @@ release and records nothing.
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `seed.settle-started` | Simlock began settling a quick seed in the background, or because `simlock seed` asked for it. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `leases` (the leases copied from it), `trigger` (`background` or `operator`) | Relayed |
-| `seed.settle-ended` | A settle that started has ended. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `outcome` (`settled`, `cap` when the device never went idle within 15 minutes and was saved anyway, `failed` or `aborted`), `reason` on `aborted` (`memory-pressure`, `daemon-stopping` or `nuke`), `message` on `failed`, `newSourceId` and `sizeBytes` on `settled` and `cap`, `durationMs` | Relayed |
+| `seed.settle-ended` | A settle that started has ended. | `platform`, `model`, `osVersion`, `imageTag` when the seed has one, `sourceId` (the quick seed), `outcome` (`settled`, `cap` when the device never went idle within 15 minutes (5 minutes for an Android settle that started while the worker was busy) and was saved anyway, `failed` or `aborted`), `reason` on `aborted` (`memory-pressure`, `daemon-stopping`, `nuke` or `seed-make`, a lease that would make a new seed), `message` on `failed`, `newSourceId` and `sizeBytes` on `settled` and `cap`, `durationMs` | Relayed |
 
 ## Workers
 
@@ -210,6 +216,8 @@ as `incompatible` in `simlock --gateway worker list`.
 | `driver.root-rejected` | A platform did not start because of its device folder: the folder failed its ownership check, or (iOS) `drivers.ios.deviceSet` was invalid, conflicted with `ios.simulator.headless: false`, or was switched while simulators were left in the old set. `simlock doctor` says what to fix. Reasons include `invalid-device-set` and `device-set-changed`; `root` is then the configured value or the set that holds the leftovers. | `platform`, `root`, `reason` | Relayed |
 | `driver.sandbox-rejected` | iOS did not start because `ios.sandbox.enabled` is on and the sandbox was not checked on this worker: the Mac is not Apple silicon, the macOS or Xcode major is not one it was checked on, the build lacks its sandbox files, or `drivers.ios.deviceSet` is `default`. Android is not affected. `simlock doctor` says which. | `platform`, `reason` (`not-apple-silicon`, `unchecked-macos`, `unchecked-xcode`, `missing-files`, `device-set`), `detail` | Relayed |
 | `driver.adb-server-rejected` | The adb server Simlock runs for its emulators could not start (see `drivers.android.adbServerPort`), so Android did not start. | `port`, `reason` (`occupied`, `start-failed`, `invalid-port`) | Relayed |
+| `driver.backend-rejected` | A backend you list in `android.virtualDevices` did not start, or one that was running lost its engine (`engine-unreachable`). Its devices are not made, the other backends and the phones keep working, and its id leaves the worker's tags. | `platform` (`android`), `backend`, `reason` (`sdk-incomplete`, `docker-missing`, `context-missing`, `engine-unreachable`, `engine-not-linux`), `message` | Relayed |
+| `driver.backend-started` | A backend that was not running started, so its id is a tag of the worker again. | `platform` (`android`), `backend` | Relayed |
 
 <Aside>
 Running a command on a device and watching its screen record no event. Each screen stream shows in

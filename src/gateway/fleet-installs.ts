@@ -1,4 +1,4 @@
-import { findCatalogModel } from "../contract/catalog/index.js";
+import { findCatalogModel, pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 import type { ComponentProgress } from "../contract/relay/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { DispatchError } from "../dispatch/index.js";
@@ -32,6 +32,10 @@ interface InstallRecord {
   /** why: the worker whose `component.install` is running for this request now. */
   asking: string | undefined;
   readonly asked: Set<string>;
+  /** why: ADR 0126 §4: the workers left out because an older release refused the request as bad; a request that runs out of other workers waits for them to update instead of ending. */
+  readonly skipped: ReadonlySet<string>;
+  /** why: set when no worker was left to ask and workers were left out: the request waits, and the record stops a second start. */
+  exhausted: boolean;
 }
 
 export interface FleetInstallsOptions {
@@ -66,27 +70,70 @@ export class FleetInstalls {
     return this.#records.has(waiter);
   }
 
-  start(waiter: FleetWaiter, version: string, request: RoutableRequest): void {
+  /** why: `skip` holds workers that must not be asked, such as one an older release that refused this request as bad (ADR 0126 §4): installing there would not let the request route. */
+  start(
+    waiter: FleetWaiter,
+    version: string,
+    request: RoutableRequest,
+    skip: ReadonlySet<string> = new Set(),
+  ): boolean {
     const record: InstallRecord = {
-      asked: new Set(),
+      asked: new Set(skip),
       asking: undefined,
+      exhausted: false,
       finished: undefined,
       lastFailure: undefined,
       model: undefined,
       platform: request.platform,
+      skipped: skip,
       version,
     };
+    // why: ADR 0126 §4: with a worker left out, no worker to ask means the request waits as it does without downloads, not that it ends.
+    if (skip.size > 0 && this.#pick(request, record) === undefined) return false;
     this.#records.set(waiter, record);
     // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity.
     this.options.outcomes.holdQueued(waiter);
     this.#askNext(waiter, record, request);
+    return true;
   }
 
-  #askNext(waiter: FleetWaiter, record: InstallRecord, request: RoutableRequest): void {
-    const view = this.options.views
+  /** why: ADR 0126 §4: an install that finished on a worker now left out as too old gives the request no route, so its record goes and the walk starts the install on a current worker, or waits when none can take it. */
+  dropFinishedOn(waiter: FleetWaiter, left: ReadonlyMap<string, unknown> | undefined): void {
+    const finished = this.#records.get(waiter)?.finished;
+    if (finished !== undefined && left?.has(finished.workerId) === true)
+      this.#records.delete(waiter);
+  }
+
+  /** why: ADR 0126 §4: the install ran out of workers while an older one was left out, so the walk waits for an update instead of ending the request. */
+  exhausted(waiter: FleetWaiter): boolean {
+    return this.#records.get(waiter)?.exhausted === true;
+  }
+
+  /** why: ADR 0126 §4: a request that waited for an update asks again once a worker it has not asked can take the install, such as a current worker that joined after; it never asks a worker twice. */
+  reopen(
+    waiter: FleetWaiter,
+    request: RoutableRequest,
+    skip: ReadonlySet<string> = new Set(),
+  ): boolean {
+    const record = this.#records.get(waiter);
+    if (record === undefined) return false;
+    // why: a worker that refused the request as bad after the install began joins the skip set, and it must not be asked either.
+    for (const id of skip) record.asked.add(id);
+    if (!record.exhausted || this.#pick(request, record) === undefined) return false;
+    record.exhausted = false;
+    this.#askNext(waiter, record, request);
+    return true;
+  }
+
+  #pick(request: RoutableRequest, record: InstallRecord): WorkerView | undefined {
+    return this.options.views
       .views()
       .filter((candidate) => this.#askable(candidate, request, record))
       .sort((left, right) => this.#compare(left, right, record))[0];
+  }
+
+  #askNext(waiter: FleetWaiter, record: InstallRecord, request: RoutableRequest): void {
+    const view = this.#pick(request, record);
     if (view === undefined) {
       this.#fail(waiter, record);
       return;
@@ -173,6 +220,13 @@ export class FleetInstalls {
   }
 
   #fail(waiter: FleetWaiter, record: InstallRecord): void {
+    if (record.skipped.size > 0) {
+      // why: ADR 0126 §4: the workers left out may hold the runtime, so the request waits for one to update, as it does without downloads; the walk reads it again.
+      record.exhausted = true;
+      this.options.onSettled();
+      this.#announceWaiting(waiter);
+      return;
+    }
     const failure = record.lastFailure;
     this.#reject(
       waiter,
@@ -203,18 +257,25 @@ export class FleetInstalls {
 
   /**
    * why: ADR 0115 §3: a request gets one finished install. While the installing worker's catalog does
-   * not list the version the request keeps waiting; once it lists it and the walk still finds the
-   * runtime missing, no worker pairs the model with it.
+   * not list the version, or lists it for the request's model only as a level an image tag reaches
+   * (ADR 0118), the request keeps waiting; once the catalog lists it otherwise and the walk still
+   * finds the runtime missing, no worker pairs the model with it.
    */
   recheck(waiter: FleetWaiter): void {
     const record = this.#records.get(waiter);
     if (record?.finished === undefined) return;
     const { version, workerId } = record.finished;
-    const listed = this.options.views
+    const entry = this.options.views
       .view(workerId)
-      ?.catalog?.find((entry) => entry.platform === record.platform)
-      ?.runtimes.includes(version);
-    if (listed !== true) return;
+      ?.catalog?.find((listed) => listed.platform === record.platform);
+    if (entry?.runtimes.includes(version) !== true) return;
+    const model = waiter.request.model;
+    const named = model === undefined ? undefined : findCatalogModel(entry, model);
+    const tagOnly =
+      named !== undefined &&
+      pairedRuntimes(entry, named).includes(version) &&
+      !untaggedRuntimes(entry, named).includes(version);
+    if (tagOnly) return;
     this.#reject(
       waiter,
       record,

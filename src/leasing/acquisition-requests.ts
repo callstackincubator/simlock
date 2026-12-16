@@ -16,7 +16,7 @@ import {
   RuntimeMissingError,
   type VirtualSpec,
 } from "../driver-api/index.js";
-import { pairedRuntimes } from "../contract/catalog/index.js";
+import { pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 
 export function physicalRequestOf(
   request: DeviceRequest,
@@ -61,10 +61,21 @@ export function sameDownloadingProgress(
 export function matchingRuntimes(
   entry: DriverCatalogEntry,
   model: string,
+  request: Pick<DeviceRequest, "imageTag" | "osVersion">,
+  range: OsRange | undefined,
+): string[] {
+  const levels =
+    request.imageTag === undefined ? untaggedRuntimes(entry, model) : pairedRuntimes(entry, model);
+  return inRequest(entry, levels, request, range);
+}
+
+function inRequest(
+  entry: DriverCatalogEntry,
+  levels: readonly string[],
   { imageTag, osVersion }: Pick<DeviceRequest, "imageTag" | "osVersion">,
   range: OsRange | undefined,
 ): string[] {
-  return pairedRuntimes(entry, model).filter(
+  return levels.filter(
     (runtime) =>
       (range === undefined
         ? osVersion === undefined || runtime === osVersion
@@ -72,6 +83,27 @@ export function matchingRuntimes(
       (imageTag === undefined ||
         (entry.images ?? []).some((image) => image.runtime === runtime && image.tag === imageTag)),
   );
+}
+
+/** why: ADR 0118 §3: the refusal for a request no level fits; it names `--image-tag` when a level only a tag reaches would have fitted an untagged one. */
+export function runtimeMissing(
+  entry: DriverCatalogEntry,
+  models: readonly string[],
+  request: DeviceRequest,
+  range: OsRange | undefined,
+  os: string,
+): RuntimeMissingError {
+  const error = new RuntimeMissingError(request.platform, os);
+  const tagOnly =
+    request.imageTag === undefined &&
+    models.some(
+      (model) => inRequest(entry, pairedRuntimes(entry, model), request, range).length > 0,
+    );
+  if (tagOnly) {
+    error.message +=
+      ": only images that need their image tag named fit; list them with simlock catalog and pass --image-tag";
+  }
+  return error;
 }
 
 /** why: the newest runtime `model` pairs with that the request's range accepts, or none installed. */
@@ -82,7 +114,7 @@ export function newestRuntime(
   range: OsRange,
 ): string {
   const newest = matchingRuntimes(entry, model, request, range).sort(compareVersions).at(-1);
-  if (newest === undefined) throw new RuntimeMissingError(request.platform, range.text);
+  if (newest === undefined) throw runtimeMissing(entry, [model], request, range, range.text);
   return newest;
 }
 

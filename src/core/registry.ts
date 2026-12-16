@@ -440,6 +440,20 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
     return cloneDevice(updated);
   }
 
+  /** why: a recovery attempt that was a wait, not a failed reboot, is taken back, so earlier failed ones still count toward the limit. */
+  async forgetRecoveryAttempt(deviceId: string): Promise<DeviceRecord> {
+    const { device, index } = this.#requireDeviceRecord(deviceId);
+    const remaining = (device.recoveryAttempts ?? 0) - 1;
+    if (remaining <= 0) {
+      return this.clearRecovery(deviceId);
+    }
+    const updated = { ...device, recoveryAttempts: remaining };
+    const devices = [...this.#devices];
+    devices[index] = updated;
+    this.#commit(devices, this.#leases);
+    return cloneDevice(updated);
+  }
+
   /** Clears recovery markers once recovery has finished, one way or another. */
   async clearRecovery(deviceId: string): Promise<DeviceRecord> {
     const { device, index } = this.#requireDeviceRecord(deviceId);

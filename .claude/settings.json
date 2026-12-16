@@ -127,6 +127,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/manual-hook.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Read|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/scripts/reread-note.mjs"
+          }
+        ]
       }
     ],
     "SubagentStop": [

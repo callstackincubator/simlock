@@ -30,7 +30,7 @@ const seedLaunch = ["-avd", "simlock", ...seedEmulatorLine];
  * the path back and confirm nothing overwrote it in the meantime.
  */
 class ReadFailureFilesystem extends MemoryFilesystem {
-  armed = true;
+  armed = false;
 
   constructor(
     private readonly failingPath: string,
@@ -56,16 +56,25 @@ describe("AndroidDriver", () => {
       gpu: "auto",
       headless: false,
     };
-    it("launches with the same arguments as before these options existed under the default config", async () => {
-      for (const emulator of [undefined, defaults]) {
-        const harness = await provisionedHarness(emulator === undefined ? {} : { emulator });
+    it("starts the seed's two boots and the copy's with -no-window when android.emulator is unset or headless, and with no window flag when headless is false", async () => {
+      const cases = [
+        { emulator: undefined, window: ["-no-window"] },
+        { emulator: { ...defaults, headless: true }, window: ["-no-window"] },
+        { emulator: defaults, window: [] },
+      ];
+      for (const { emulator, window } of cases) {
+        const harness = await provisionedHarness({
+          ...(emulator === undefined ? {} : { emulator }),
+          emulatorFlags: window,
+        });
 
         await harness.driver.makeReady(harness.device);
 
+        const launch = [...seedLaunch, ...window];
         expect(emulatorLaunchArgs(harness.runner)).toEqual([
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-snapshot", "simlock_boot"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-snapshot", "simlock_boot"],
         ]);
       }
     });
@@ -99,10 +108,37 @@ describe("AndroidDriver", () => {
         "-no-snapshot-load",
       ]);
 
-      const auto = await provisionedHarness({ emulator: { ...defaults, gpu: "auto" } });
+      const auto = await provisionedHarness({
+        emulator: { ...defaults, gpu: "auto" },
+        emulatorFlags: [],
+      });
       await auto.driver.makeReady(auto.device);
       for (const args of emulatorLaunchArgs(auto.runner)) {
         expect(args).not.toContain("-gpu");
+      }
+    });
+
+    it("passes android.dnsServers as -dns-server <servers> on every launch, and passes nothing when unset", async () => {
+      const harness = await provisionedHarness({
+        emulator: defaults,
+        dnsServers: "10.0.0.53,fd00::53",
+        emulatorFlags: ["-dns-server", "10.0.0.53,fd00::53"],
+      });
+      await harness.driver.makeReady(harness.device);
+      const launches = emulatorLaunchArgs(harness.runner);
+      expect(launches).toHaveLength(3);
+      for (const args of launches) {
+        expect(args.slice(0, seedLaunch.length + 2)).toEqual([
+          ...seedLaunch,
+          "-dns-server",
+          "10.0.0.53,fd00::53",
+        ]);
+      }
+
+      const unset = await provisionedHarness({ emulator: defaults, emulatorFlags: [] });
+      await unset.driver.makeReady(unset.device);
+      for (const args of emulatorLaunchArgs(unset.runner)) {
+        expect(args).not.toContain("-dns-server");
       }
     });
   });
@@ -130,7 +166,7 @@ describe("AndroidDriver", () => {
       platform: "android",
     } as const;
 
-    expect(driver.estimate({ operation: "provision" }, spec)).toBe(150_000);
+    expect(driver.estimate({ operation: "provision" }, spec)).toBe(240_000);
     expect(driver.estimate({ operation: "boot" }, spec)).toBe(70_000);
   });
 
@@ -208,13 +244,18 @@ describe("AndroidDriver", () => {
     );
   });
 
-  it("answers virtualLeaseEnvironment with simlock's adb port, and leaseEnvironment for a virtual device equals it", async () => {
+  it("answers virtualLeaseEnvironment with simlock's adb port only, and leaseEnvironment for an emulator adds its address as ANDROID_SERIAL", async () => {
     const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+    const port = { ANDROID_ADB_SERVER_PORT: String(adbServerPort) };
 
-    expect(driver.virtualLeaseEnvironment()).toEqual({
-      ANDROID_ADB_SERVER_PORT: String(adbServerPort),
+    expect(driver.virtualLeaseEnvironment()).toEqual(port);
+    expect(driver.leaseEnvironment({ ...VIRTUAL_DEVICE, address: "emulator-5554" })).toEqual({
+      ...port,
+      ANDROID_SERIAL: "emulator-5554",
     });
-    expect(driver.leaseEnvironment(VIRTUAL_DEVICE)).toEqual(driver.virtualLeaseEnvironment());
+    expect(driver.leaseEnvironment(VIRTUAL_DEVICE), "an emulator with no address yet").toEqual(
+      port,
+    );
   });
 
   it("hands a lease holder of a physical device its serial and the default adb server", async () => {
@@ -278,10 +319,13 @@ describe("AndroidDriver", () => {
     });
     const failureFilesystem = new ReadFailureFilesystem(configPath, permissionError);
     const harness = await provisionedHarness({ filesystem: failureFilesystem });
+    failureFilesystem.armed = true;
 
     await expect(harness.driver.makeReady(harness.device)).rejects.toBe(permissionError);
 
     failureFilesystem.armed = false;
-    await expect(harness.filesystem.readFile(configPath)).resolves.toBe("hw.ramSize=2048\n");
+    await expect(harness.filesystem.readFile(configPath)).resolves.toBe(
+      "hw.ramSize=2048\nsimlock.headless=true\nsimlock.gpu=auto\n",
+    );
   });
 });

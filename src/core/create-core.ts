@@ -1,7 +1,7 @@
 import type { EventBus } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
-import type { Logger } from "../ports/logging/index.js";
+import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
 import type { StateDatabase } from "../state/index.js";
 import {
@@ -29,6 +29,7 @@ import { DeviceProvisioner } from "./device-provisioner.js";
 import {
   Doctor,
   type DoctorConfig,
+  type DoctorOptions,
   type OptionalModuleFinding,
   type ServiceCheck,
 } from "./doctor.js";
@@ -54,7 +55,9 @@ import { StartupConverger } from "./startup-converger.js";
 import { stableError } from "../shared/stable-error/index.js";
 import { readStartup, type StartupRead } from "./startup-read.js";
 import { BaselineService } from "./baselines.js";
+import { createDeviceCpu, type DeviceCpu } from "./device-cpu/index.js";
 import { createSeedSettler, type SeedSettler } from "./seed-settle/index.js";
+import type { ProcessTable } from "../ports/supervision/index.js";
 import { WarmPool } from "./warm-pool/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
@@ -79,6 +82,8 @@ interface CoreOptions {
    */
   readonly decisions: SerializedDecision;
   readonly drivers: readonly Driver[];
+  /** why: the host's process list for the device CPU figures; without it no device has figures. */
+  readonly processTable?: ProcessTable | undefined;
   readonly driverRejections?: readonly DriverRejection[] | undefined;
   /** why: drivers over the set a refused platform left behind; only nuke reaches them (#2118). */
   readonly refusedDrivers?: readonly Driver[] | undefined;
@@ -102,6 +107,10 @@ interface CoreOptions {
   readonly registry: Registry;
   readonly state: StateDatabase;
   readonly systemStats: SystemStats;
+  /** why: the ids of every backend the registry defines and the operator's tag lists, so doctor can name a tag equal to a backend this worker does not run. */
+  readonly backendTags?: DoctorOptions["backendTags"];
+  /** why: the RAM of a device of each backend that has its own figure; a backend without a figure counts the platform's. */
+  readonly backendBytesPerDevice?: Readonly<Record<string, number>> | undefined;
 }
 
 export interface CorePorts {
@@ -154,6 +163,8 @@ export interface Core {
   readonly nuke: NukeService;
   /** why: ADR 0090: the daemon stops it before the drivers are disposed, and the operator's `seed` command settles through it. */
   readonly seedSettler: SeedSettler;
+  /** why: the CPU figures of running virtual devices; absent on a worker with no process table (Windows). */
+  readonly deviceCpu: DeviceCpu | undefined;
   readonly provisioner: DeviceProvisioner;
   readonly quarantine: QuarantineCoordinator;
   readonly reclaim: ReclaimCoordinator;
@@ -161,6 +172,11 @@ export interface Core {
   connect(ports: CorePorts): void;
   readStartup(): Promise<StartupRead>;
   converge(read: StartupRead): Promise<void>;
+  /**
+   * why: a backend that was not running has started: runs startup's four steps for that backend's
+   * devices only, which `converge` skipped while its devices could not be listed.
+   */
+  resumeBackend(platform: Platform, backend: string): Promise<void>;
   /**
    * why: Runs a warm pool pass now. Leasing calls it once a backgrounded reclaim has given up its
    * claim: `device.reclaimed` fires while that claim is still held, so the pass it triggers sees
@@ -189,6 +205,19 @@ const NO_MEMORY_PRESSURE: MemoryPressureReader = {
   onReading: () => () => undefined,
 };
 
+/** why: a worker with no process table (Windows) builds no sampler, and its devices have no CPU figures. */
+function buildDeviceCpu(options: CoreOptions, registry: Registry): DeviceCpu | undefined {
+  if (options.processTable === undefined) return undefined;
+  return createDeviceCpu({
+    clock: options.clock,
+    drivers: options.drivers,
+    eventBus: options.eventBus,
+    logger: options.logger ?? new NoopLogger(),
+    processTable: options.processTable,
+    registry,
+  });
+}
+
 export function createCore(options: CoreOptions): Core {
   const { decisions, registry } = options;
   const memoryPressure = options.memoryPressure ?? NO_MEMORY_PRESSURE;
@@ -214,7 +243,11 @@ export function createCore(options: CoreOptions): Core {
 
   const capacity = new CapacityCoordinator(
     servingOnly(
-      createCapacityStrategy(options.config.capacity, options.systemStats),
+      createCapacityStrategy(
+        options.config.capacity,
+        options.systemStats,
+        options.backendBytesPerDevice,
+      ),
       (platform) =>
         options.drivers.some((driver) => driver.platform === platform) ||
         (options.driverRejections ?? []).some((rejection) => rejection.platform === platform),
@@ -243,7 +276,7 @@ export function createCore(options: CoreOptions): Core {
     logger: options.logger,
     preferences: options.modelPreferences,
     virtualDevices: {
-      android: options.config.android.virtualDevices,
+      android: options.config.android.virtualDevices !== false,
       ios: options.config.ios.virtualDevices,
     },
   });
@@ -384,8 +417,10 @@ export function createCore(options: CoreOptions): Core {
     ...(options.diskPath === undefined ? {} : { diskPath: options.diskPath }),
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     memoryPressure,
+    notifyAvailability,
     registry,
   });
+  const deviceCpu = buildDeviceCpu(options, registry);
   const nuke = new NukeService({
     acquisition: {
       // why: closing acquisition first makes the pool skip every new action; then a boot or shutdown it
@@ -411,6 +446,7 @@ export function createCore(options: CoreOptions): Core {
   });
   const doctor = new Doctor({
     baselines,
+    ...(options.backendTags === undefined ? {} : { backendTags: options.backendTags }),
     // why: Without this, a backgrounded reclaim -- which holds its device in `reclaiming` for a full
     // erase, and is now how every release purges -- reads as a stalled transition.
     claims,
@@ -436,6 +472,7 @@ export function createCore(options: CoreOptions): Core {
     claims,
     decisions,
     idleDeletion: {
+      backends: drivers.drainedBackends("android"),
       // why: a failed shutdown or delete must not stop the daemon from starting: the device stays in the state it reached and the next start tries again (ADR 0084 §2).
       deleteIdle: async (device) => {
         try {
@@ -518,6 +555,7 @@ export function createCore(options: CoreOptions): Core {
     nuke,
     provisioner,
     seedSettler,
+    deviceCpu,
     quarantine,
     reclaim,
     registry,
@@ -537,7 +575,18 @@ export function createCore(options: CoreOptions): Core {
       }
       warmPool.start();
       seedSettler.start();
+      deviceCpu?.start();
       capacityObserver.start();
+    },
+    async resumeBackend(platform, backend) {
+      const driver = options.drivers.find((candidate) => candidate.platform === platform);
+      if (driver === undefined) return;
+      const read = await readStartup({
+        clock: options.clock,
+        drivers: [driver],
+        logger: options.logger,
+      });
+      await startup.converge(read.forBackend(platform, backend));
     },
     async passWarmPool() {
       await warmPool.pass();
@@ -574,6 +623,7 @@ export function createCore(options: CoreOptions): Core {
     dispose() {
       warmPool.dispose();
       quarantine.dispose();
+      deviceCpu?.dispose();
     },
   };
 }

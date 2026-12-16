@@ -195,7 +195,7 @@ What you will see:
 - **`## Decision taken` comments**: a choice a user would notice that
   nobody made. The run takes the conservative option, notes it in the
   issue body as pending you, and says how to reverse it. It does not stop
-  to ask.
+  to ask. Reverse one within a week; after that it stands (rule 21).
 - **A parked issue with a `## Handoff` comment**: the run stops only for a
   contradiction with a rule or an accepted ADR, a blocking review finding
   whose fix did not hold or that is open after the last round, a review
@@ -250,17 +250,44 @@ ADRs to _Accepted_ (delivery rule 10) is yours too, unless delivery did it.
 with the one action it needs: triage reports to read, blockers, PRs to
 review or merge, issues with no state label, work that starts in a
 session (a request to sort, a spec to finish), work an agent may start
-(`deliver`, or `make-change` on a request labelled `fast-track`),
+(`deliver`, or `make-change` on a request labelled `fast-track`; label
+one `queued` and the next Dispatch run starts it on a free machine), claimed
+work whose run died (`stalled`: `start #<n>` restarts it),
 and decisions delivery took that are still marked pending. `--save` records the list, and the next run marks
 what is new.
 
-T3 Code tasks use it. **Inbox** (hourly) labels unlabelled reports `bug:new`
-or `request:new`, posts 08-16 on a change and at 08 the `--digest`; reply
-with numbers to start them. **Start ready work** runs `deliver` on each new
-`feature:planned`, `*:ready`, and **Start sweep** hourly on what it held,
-while under 3 run (`runnable.mjs --start`, `--next`). **Bug sweep** runs
-`deliver` hourly on the oldest unassigned `fast-track` `bug:ready`, else the
-oldest untriaged `bug:new`, one bug at a time.
+You do not read it yourself. One T3 Code task uses it: **Dispatch**,
+hourly on the one machine you gave the task, through the `dispatch`
+skill. It labels unlabelled
+reports, starts what is `queued`, then what `runnable.mjs --next` allows
+(at most 3 deliveries), then the oldest untriaged bug, each as a thread
+on the least loaded machine (`pick-machine.mjs`) with a worktree of its
+own from `origin/main`.
+
+Then it brings you what only you decide (delivery rule 21), as **Asks**:
+for each item that waits on you with none, an agent writes one on the
+issue (`ask.mjs`, the `ask-owner` skill), and the post is the open Asks,
+oldest first, at most five: what happened, one question, lettered options
+with their effect and undo, a recommendation, what silence does. It posts
+08-16 when an Ask is new, and at 08 with yesterday's merges, decisions
+and red runs. Reply in the thread: `1A 2B` answers, `1 go` or `go` takes
+the recommendation; `start #<n>`, `queue #<n>`, `list <section>`, `now`.
+An answer is recorded on the issue as `## Answer` and starts the thread
+that takes the work up. Setting up a machine and the task:
+[toolchain.md](agent-rules/toolchain.md), "A machine that runs agents".
+
+**A pull request from outside** (its branch is in a fork) runs on no
+machine until you call its commit safe (delivery rule 22). The dispatch
+run screens it through GitHub alone (`screen-pr.mjs`) and its Ask tells
+you what it touches, what in it needs a careful read, and links the diff
+at that commit. Answer A and that exact commit is copied to `adopt/<pr>`
+here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
+on top of the author's commits and takes it to the merge gate. A push
+after your answer is asked about again.
+
+No session coordinates the others: a standing one pays for its whole
+conversation at every turn. The `desk` skill answers from the inbox for
+one conversation, starts work as threads of its own and keeps nothing.
 
 ## Watching the pipeline
 
@@ -272,7 +299,7 @@ weeks' rejected findings, to read when a review's confirmation rate drops. `deli
 <date>` prints the per-PR counters the process review judges delivery
 changes by (CI lines sent to fix runs, stack syncs, empty builds, fix runs
 that changed nothing, tests per Tests line), and `instruction-reads.mjs`
-how often each role opens each rule, brief and manual, loads each skill, and edits a skill's paths without it; `ci-flake.mjs`, CI flakes on `main`. Change one thing in
+how often each role opens each rule, brief and manual, loads each skill, and edits a skill's paths without it; `ci-flake.mjs`, CI flakes on `main`. `ask.mjs counts` says how the week's Asks went: how many, how many you answered as recommended, how long an answer took and how many you put off; the Monday post carries it. Change one thing in
 the pipeline at a time and compare the rows before and after.
 
 Weekly routines keep the suite, the reviews and the notes in shape:
@@ -298,8 +325,10 @@ A release is cut by hand from the Release workflow
 breaking change, else `patch`). There is no semantic versioning. The run
 checks that main's CI passed on the commit, builds both packages (`simlock`
 and `@simlock/e2e`, one version) on macOS so both iOS capture programs ship,
-pushes the release commit (both `package.json` files, `CHANGELOG.md`) and the
-tag `v0.X.Y`, publishes the same tarballs to npm, `@simlock/e2e` first,
+pushes the release commit (both `package.json` files, `CHANGELOG.md`), the
+tag `v0.X.Y` and, after the tag, a `chore(release): record` commit that
+records the release for the fleet window (ADR 0126; `plan` and the CI check
+skip it), publishes the same tarballs to npm, `@simlock/e2e` first,
 through trusted publishing with provenance (a re-run skips a package whose
 version is already on npm), creates the GitHub release with both tarballs
 attached, and deploys the website from the release commit.

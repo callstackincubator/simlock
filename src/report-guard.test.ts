@@ -18,6 +18,7 @@ const REVIEWS =
   "Spec review: 1 findings (0 blocking)  Code review: 2 findings (1 blocking)  Claims review: skipped";
 const CWD = mkdtempSync(join(tmpdir(), "report-guard-"));
 writeFileSync(join(CWD, "findings.json"), '{"findings": []}');
+writeFileSync(join(CWD, "the findings.json"), '{"findings": []}');
 const REVIEWER = `PR: #456  Round: 2  Kind: full  Commit: abc\nAssessment: complete\nRisk: routine — x\n${REVIEWS}\nFix: none\nRerun: none\nFindings file: findings.json`;
 
 function stop(agentType: string, lastMessage: string, extra: object = {}): string {
@@ -75,6 +76,32 @@ function reviewerRun(
   const file = join(mkdtempSync(join(tmpdir(), "report-guard-run-")), "agent-a1.jsonl");
   writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n"));
   return { agent_id: "a1", agent_transcript_path: file };
+}
+
+// why: a reviewer run as Codex records it: the prompt is encrypted, an agent is started by a
+// `spawn_agent` call that names its type, and a refused stop comes back as a user message.
+function rolloutRun(agentTypes: readonly string[], sentBack: readonly string[] = []) {
+  const item = (payload: object) => ({ type: "response_item", payload });
+  const lines = [
+    { type: "session_meta", payload: { id: "c1", thread_source: "subagent" } },
+    ...agentTypes.map((type) =>
+      item({
+        type: "function_call",
+        name: "spawn_agent",
+        arguments: JSON.stringify({ agent_type: type, fork_turns: "none", message: "gAAAA" }),
+      }),
+    ),
+    ...sentBack.map((reason) =>
+      item({
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: `<hook_prompt>${reason}</hook_prompt>` }],
+      }),
+    ),
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "report-guard-rollout-")), "rollout-c1.jsonl");
+  writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n"));
+  return { agent_id: "c1", agent_transcript_path: file };
 }
 
 interface Fix {
@@ -359,6 +386,13 @@ describe("report-guard.mjs", () => {
     expect(JSON.parse(check([], "complete", [reason])).decision).toBe("block");
   });
 
+  it("lets the close-out stop with no lens, though its fix changed a code line", () => {
+    const closeOut = fixCheck(CODE, CHANGED, { prompt: "\nclose-out: true" });
+
+    expect(closeOut([])).toBe("");
+    expect(JSON.parse(fixCheck(CODE, CHANGED)([])).decision).toBe("block");
+  });
+
   it.each([
     ["a comment", { "src/a.ts": "// b\nexport const a = 1;\n" }],
     ["a comment block", { "src/a.ts": "/**\n * b\n */\nexport const a = 1;\n" }],
@@ -524,6 +558,19 @@ describe("report-guard.mjs", () => {
     expect(JSON.parse(stop("reviewer", complete, again)).reason).toContain("ran no lens");
   });
 
+  it("reads a Codex rollout: a round stops once its run started a lens agent, and is sent back when it started none, once when it says incomplete", () => {
+    const [, incomplete] = NO_LENS["before-2 #77, round 1, incomplete"];
+    const [, complete] = NO_LENS["PR #1862, round 1, complete"];
+
+    expect(stop("reviewer", complete, rolloutRun(["explorer", "code-reviewer"]))).toBe("");
+    expect(JSON.parse(stop("reviewer", complete, rolloutRun(["explorer"]))).reason).toContain(
+      "Round 1 ran no lens",
+    );
+    const first = JSON.parse(stop("reviewer", incomplete, rolloutRun([]))).reason as string;
+    expect(first).toContain("Round 1 ran no lens");
+    expect(stop("reviewer", incomplete, rolloutRun([], [first]))).toBe("");
+  });
+
   it("judges no lenses when the run's transcript cannot be read", () => {
     const [, report] = NO_LENS["PR #1862, round 1, complete"];
 
@@ -569,6 +616,10 @@ describe("report-guard.mjs", () => {
       REVIEWER.replace("findings.json", "findings.json (unchanged; no new entries)"),
     ],
     ["the findings file in backticks", REVIEWER.replace("findings.json", "`findings.json`.")],
+    [
+      "a findings file with a space, in backticks",
+      REVIEWER.replace("findings.json", "`the findings.json`."),
+    ],
     [
       "no findings file and an incomplete assessment",
       REVIEWER.replace(

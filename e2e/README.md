@@ -11,11 +11,12 @@ recovery. Anything provable in-process belongs in a unit test instead.
 
 ## Lanes
 
-| Lane    | Command                  | What it uses                                               | Where it runs             |
-| ------- | ------------------------ | ---------------------------------------------------------- | ------------------------- |
-| fast    | `pnpm run test:e2e`      | scriptable fake driver, no SDKs                            | `pnpm run test`, CI       |
-| slow    | `pnpm run test:e2e:slow` | real `simctl` / `adb` / emulators                          | manual, pre-release       |
-| release | the `release-e2e` skill  | the packed tarball, real devices; briefs in `e2e/release/` | by hand, before a release |
+| Lane         | Command                      | What it uses                                                                                                  | Where it runs                                                               |
+| ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| fast         | `pnpm run test:e2e`          | scriptable fake driver, no SDKs                                                                               | `pnpm run test`, CI                                                         |
+| slow         | `pnpm run test:e2e:slow`     | real `simctl` / `adb` / emulators                                                                             | manual, pre-release                                                         |
+| release      | the `release-e2e` skill      | the packed tarball, real devices; briefs in `e2e/release/`                                                    | by hand, before a release                                                   |
+| fleet window | `pnpm run test:fleet-window` | this branch's gateway and a worker built from the oldest recorded release (`e2e/fleet-window/`), fake drivers | the `fleet-window` CI job; `FLEET_WINDOW_REF=<ref>` runs it against any ref |
 
 The slow lane runs with vitest's `default` reporter: under an agent vitest's minimal reporter drops
 the console output of a passing test, and a slow flow's step and `device.ready` lines are what its log is

@@ -153,7 +153,7 @@ none
 
 ## Completion conditions
 
-- The worker keeps the profile.
+- The worker keeps the profile (B1, S1).
 
 ## Open questions
 
@@ -163,17 +163,17 @@ none
 
 ## Behaviours
 
-| Id | Behaviour (invoker, action, what it sees) | Seam | Cases | Task |
+| Id | Behaviour (invoker, action, what it sees) | Seam (reached: n/n) | Cases | Task |
 | -- | --- | --- | --- | --- |
-| B1 | An operator's config is read | \`loadConfig\` | \`2\`; \`{}\`; \`0\` refused | ${tasks[0]} |
-| B2 | An operator sees the path of a config that does not parse | \`loadConfig\` | bad JSON | ${tasks[0]} |
-| B3 | A caller reads the profile over the socket | dispatcher | present; absent | ${tasks[1]} |
+| B1 | An operator's config is read | \`loadConfig\`; reached: 3/3 | \`2\`; \`{}\`; \`0\` refused (today: accepted) | ${tasks[0]} |
+| B2 | An operator sees the path of a config that does not parse | \`loadConfig\`; reached: 1/1 | bad JSON (today: no path) | ${tasks[0]} |
+| B3 | A caller reads the profile over the socket | dispatcher; reached: 2/2 | present; absent (today: unknown method) | ${tasks[1]} |
 
 ## Stored state
 
-| Id | What and where | Created, changed, deleted by | Listed or swept by | A restart mid-step leaves | Schema step | Task | Used by |
-| -- | --- | --- | --- | --- | --- | --- | --- |
-| S1 | Table \`profiles\`, read in \`src/core/config/config.ts:1\` | created at start | doctor | nothing | \`registry +1\` | ${tasks[0]} | ${tasks[1]} |
+| Id | What and where | Created, changed, deleted by | Listed or swept by | A restart mid-step leaves | Written by the old version, or under the old default | Absent or pruned | Schema step | Task | Used by |
+| -- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S1 | Table \`profiles\`, read in \`src/core/config/config.ts:1\` | created at start | doctor | nothing | no table: created empty | — | \`registry +1\` | ${tasks[0]} | ${tasks[1]} |
 
 ## Interfaces
 
@@ -185,7 +185,7 @@ none
 
 Commit ${SHA.slice(0, 9)}.
 
-Searches: \`loadConfig\` (2 hits).
+Searches: \`loadConfig\` → 2 hits: 1 rows, 1 unaffected.
 
 | Id | Code (path:line) | Today | With this feature | Handled by |
 | -- | --- | --- | --- | --- |

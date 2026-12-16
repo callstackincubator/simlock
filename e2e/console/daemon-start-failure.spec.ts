@@ -52,3 +52,23 @@ test("a daemon start that cannot bind its HTTP port reports the port conflict", 
     await daemon.dispose();
   }
 });
+
+// why: reproduces #2406. `startDaemon` retries a start that lost its port on a new one, and the
+// failed attempt's cleanup ran before the test had used its page; the port is held for every
+// attempt here, so each of them fails and cleans up.
+test("a daemon start that cannot bind its HTTP port leaves the test's page open", async ({
+  page,
+}) => {
+  const held = await holdLoopbackPort();
+  let failure: unknown;
+  try {
+    await startDaemon("worker", { config: { http: { port: held.port } } });
+  } catch (error: unknown) {
+    failure = error;
+  } finally {
+    await held.release();
+  }
+
+  expect(reported(failure)).toContain("EADDRINUSE");
+  expect(page.isClosed(), "the test's page after the failed start").toBe(false);
+});

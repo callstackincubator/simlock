@@ -820,7 +820,7 @@ describe("Android physical handler: independence from emulator calls", () => {
       {
         hangs: true,
         match: {
-          args: [/^-avd$/, "simlock", ...Array.from({ length: 11 }, () => /.*/)],
+          args: [/^-avd$/, "simlock", ...Array.from({ length: 12 }, () => /.*/)],
           command: binaries.emulator,
         },
       },

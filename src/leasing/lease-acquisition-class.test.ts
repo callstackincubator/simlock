@@ -638,6 +638,132 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
   });
 
+  describe("levels only an image tag can reach", () => {
+    const pixel9 = (options: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}) =>
+      new FakeDriver({
+        availableOsVersions: ["35", "36"],
+        clock: new FakeClock(1_000),
+        knownModels: ["Pixel 9"],
+        modelClasses: { "Pixel 9": "phone" },
+        modelRuntimes: { "Pixel 9": ["35", "36"] },
+        platform: "android",
+        tagOnlyRuntimes: { "Pixel 9": ["36"] },
+        ...options,
+      });
+
+    it("picks an untagged class or range lease's level among the levels it can use, and a tagged or default-tagged one among every paired level", async () => {
+      const images = [
+        { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
+        { abi: "arm64-v8a", runtime: "36", tag: "aosp_atd" },
+      ];
+      const twoModels = () =>
+        new FakeDriver({
+          availableOsVersions: ["34", "36"],
+          clock: new FakeClock(1_000),
+          knownModels: ["Pixel 9", "Pixel 7"],
+          modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+          modelRuntimes: { "Pixel 7": ["34"], "Pixel 9": ["36"] },
+          platform: "android",
+          tagOnlyRuntimes: { "Pixel 9": ["36"] },
+        });
+      const cases = [
+        {
+          driver: pixel9(),
+          expected: { model: "Pixel 9", osVersion: "35" },
+          request: { class: "phone", osVersion: ">=35", platform: "android" },
+        },
+        {
+          driver: pixel9(),
+          expected: { model: "Pixel 9", osVersion: "35" },
+          request: { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+        },
+        {
+          driver: twoModels(),
+          expected: { model: "Pixel 7" },
+          request: { class: "phone", platform: "android" },
+        },
+        {
+          driver: pixel9({ images }),
+          expected: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "36" },
+          request: { class: "phone", imageTag: "aosp_atd", platform: "android" },
+        },
+        {
+          defaultImageTags: { android: "aosp_atd" },
+          driver: pixel9({ images }),
+          expected: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "36" },
+          request: { class: "phone", osVersion: ">=36", platform: "android" },
+        },
+      ] as const;
+
+      for (const { driver, expected, request, ...rest } of cases) {
+        const harness = await createHarness({
+          ...rest,
+          drivers: [driver],
+          maxDevices: 2,
+          maxRunning: 2,
+          preferences: { android: { phone: ["Pixel 9", "Pixel 7"] } },
+        });
+
+        const granted = await harness.coordinator.request(request, owner("agent"));
+
+        expect(granted.device.spec).toMatchObject(expected);
+      }
+    });
+
+    it("refuses with the message naming --image-tag when only tag-only levels match, and as before when no level matches", async () => {
+      const tagOnlyMessage =
+        "only images that need their image tag named fit; list them with simlock catalog and pass --image-tag";
+      const phones = { android: { phone: ["Pixel 9", "Pixel 7"] } };
+      const refusals = [
+        {
+          driver: pixel9(),
+          message: `Runtime missing for android >=36: ${tagOnlyMessage}`,
+          request: { model: "Pixel 9", osVersion: ">=36", platform: "android" },
+        },
+        {
+          driver: pixel9(),
+          message: "Runtime missing for android >=40",
+          request: { model: "Pixel 9", osVersion: ">=40", platform: "android" },
+        },
+        {
+          driver: new FakeDriver({
+            availableOsVersions: ["34", "36"],
+            clock: new FakeClock(1_000),
+            knownModels: ["Pixel 9", "Pixel 7"],
+            modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+            modelRuntimes: { "Pixel 7": ["34"], "Pixel 9": ["36"] },
+            platform: "android",
+            tagOnlyRuntimes: { "Pixel 9": ["36"] },
+          }),
+          message: `Runtime missing for android >=36: ${tagOnlyMessage}`,
+          request: { class: "phone", osVersion: ">=36", platform: "android" },
+        },
+        {
+          driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
+          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          request: { class: "phone", platform: "android" },
+        },
+      ] as const;
+
+      const accepted = await (
+        await classHarness(pixel9(), phones)
+      ).coordinator.request(
+        { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+        owner("agent"),
+      );
+      expect(accepted.device.spec).toMatchObject({ osVersion: "35" });
+      for (const { driver, message, request } of refusals) {
+        const harness = await classHarness(driver, phones);
+
+        await expect(harness.coordinator.request(request, owner("agent"))).rejects.toMatchObject({
+          downloadable: false,
+          message,
+          name: "RuntimeMissingError",
+        });
+      }
+    });
+  });
+
   describe("creating a device for a class", () => {
     it("creates the first name on the class's list the catalog lists, and device.provisioned carries that model", async () => {
       const harness = await classHarness();

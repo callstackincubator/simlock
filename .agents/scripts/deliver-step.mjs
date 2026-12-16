@@ -10,8 +10,9 @@
 //   --decision <text>  the choice taken on the `decide:` it printed for this report; the next
 //                      prompt carries it as a `decision:` line. Repeat it per choice.
 //   --restart          the maintainer resolved the park it printed: the budgets that ended it
-//                      (fix runs in a row, fix-checks, the gate's red runs and fix, lane
-//                      failures, incomplete reviews, builds with no cycle) start again; an
+//                      (fix runs in a row, the gate's red runs and fix, lane failures,
+//                      incomplete reviews, builds with no cycle) start again, and the review
+//                      gets one more check, never a new cap; an
 //                      incomplete review runs again, and a delivery with no PR builds again.
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
@@ -44,9 +45,11 @@
 // The path it walks (delivery rules 14 to 16, REVIEW.md "Synthesis and convergence"): build,
 // again while its report lists `remaining` and built a cycle since the last; audit; review round
 // 1; a fix run and the check its `Rerun:` names while a report has Fix lines, up to round 1, round
-// 2, one fix-check and, when no `Spec needs` is open, one more. Past that cap it goes on for three
-// more fix-checks while no finding but a claims one stays open from one check to the next, and for
-// two more again while every open finding is a claims one; the slow lane when the
+// 2 and fix-checks, two checks after round 1 in all (round 2 is one of them; four when a review's
+// `Risk:` said `high`; one once a `Spec needs` is open). Findings still open at that cap get one
+// last fix run and a close-out: a fix-check with `close-out: true`, which the coordinator makes
+// alone, with no lens, and which the cap does not count. A finding open at two checks in a row at
+// the cap, or anything open after the close-out, parks; the slow lane when the
 // audit named `hardware` lines, with a hardware-fix run per lane run that failed on a `reach` or
 // `unsorted` Evidence line (only those go to it), six such runs at most, and one fix-check over
 // the loop; then the gate. A lane run that failed only on `base`, `flaky` or `load` tests spends
@@ -55,13 +58,25 @@
 // failures ci-triage calls `reach`, an `unknown` one red at two steps, and `mergeable false` join
 // the next fix run, or get one of their own. A check that reports `Assessment: incomplete` runs
 // once more: for what it left out (`missing:`) when a lens ran and the head has not moved, else
-// whole. An implementer report that says it is incomplete, a spec need, or a build that built no
+// whole. A gate that refuses for external findings nobody answered (merge-pr.sh) gets one
+// fix-check with `external: true`, whose findings get a fix run and the close-out. An implementer report that says it is incomplete, a spec need, or a build that built no
 // cycle since its last run is a `decide:`; one that counts none built one when it lists fewer lines. It parks on the second such build in a row, a check
 // incomplete twice, findings open past the cap, a lane that cannot run or gave up, and at
 // the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
 // gate run), a conflict after its one fix run, and anything else the gate refuses. A stacked PR
 // (`--base`, `--stacked`, or a PR based on a branch other than main) waits in its stack; sent
 // back from the stack's gate, it syncs and gates the stack's top PR.
+//
+// It writes no local path into the PR (delivery rule 12): what it reads from a report, a script or
+// the command line passes local-paths.mjs first, so a path inside a checkout is relative to it and
+// any other is its file name. The findings file a review reports lies outside the checkout and
+// later stages read it, so a copy is kept beside the pending file below, in
+// `deliver-step/<pr>-findings.json` of the git directory every worktree of this clone shares.
+// The State line holds that name, the prompts and the `review-ledger.mjs` line its full path, and
+// the copy is deleted when a gate report says this PR merged (a PR that merged in another's stack
+// keeps its copy). A State line that still holds a full path, as older
+// versions wrote it, is read the same way, and this run's write cleans it. A findings file that is
+// not on this machine is a `note:`, and no prompt names it.
 //
 // A report counts once per file: the same `--report` file again prints the same answer. The
 // delivery is the one the command names, never the one a report claims: a report of another
@@ -83,12 +98,15 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
+import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
 import { parsed } from "./transcripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -97,9 +115,6 @@ const USAGE =
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-const CAP = 2;
-const PAST_CAP = 3;
-const PAST_CAP_CLAIMS = 2;
 const REVIEW_KEYS = [
   "Assessment",
   "Risk",
@@ -230,6 +245,7 @@ const REPORTS = [
         ledger: s.Ledger,
         specNeeds: s["Spec needs"],
         rerun: /^(round 2|fix-check)/.exec(s.Rerun[0] ?? "")?.[1] ?? "none",
+        highRisk: /^(?:Risk:\s*)?high\b/i.test(s.Risk[0] ?? ""),
         findings: s["Findings file"][0] ?? null,
       };
     },
@@ -336,6 +352,9 @@ const EMPTY = {
   ids: [],
   again: [],
   capFrom: 0,
+  oneMore: false,
+  lifted: 0,
+  highRisk: false,
   specNeeds: [],
   findings: null,
   next: null,
@@ -447,7 +466,6 @@ function leftBy(state, r, lenses) {
 const FINDING = /(?:^|[.;]\s+)\(?(R\d+)(?::?\s+\(?(spec|code|claims)\b|:)/g;
 const found = (line) => [...line.matchAll(FINDING)].map(([, id, role]) => ({ id, role }));
 const keptLines = (lines, before) => (lines.length > 0 ? lines : before);
-const isClaims = (line) => found(line).length > 0 && found(line).every((f) => f.role === "claims");
 // why: a claims finding open again never parks, so only the others are compared.
 const idsOf = (lines) => [
   ...new Set(lines.flatMap((l) => found(l).flatMap((f) => (f.role === "claims" ? [] : [f.id])))),
@@ -495,6 +513,8 @@ const ABSORB = {
       commit: r.commit,
       checkedBase: state.reviewBase ?? shas.base,
       rerun: r.rerun,
+      // why: one check that saw ownership, destruction or a trust boundary keeps the PR high risk.
+      highRisk: state.highRisk || r.highRisk === true,
       fixes: r.fixes,
       ledger: r.ledger,
       ids: idsOf(r.fixes),
@@ -603,14 +623,19 @@ function implementer(state, env, mode, extra, summary) {
 }
 
 function fixRun(state, env, fixes, next) {
-  const after = next.round === "1" ? "review round 1" : roundName(next.round);
+  const after =
+    next.trigger === CLOSE_OUT
+      ? "the close-out"
+      : next.round === "1"
+        ? "review round 1"
+        : roundName(next.round);
   const answer = implementer(
     state,
     env,
     "fix",
     [
       ...optional("previous", state.partial?.commit ?? state.commit),
-      ...optional("findings", state.findings),
+      ...optional("findings", env.findingsAt(state.findings)),
       ...list("fixes", fixes),
       ...list("resolution-ledger", state.ledger),
     ],
@@ -641,9 +666,10 @@ function reviewer(state, env, round, trigger) {
       `round: ${round}`,
       ...shaLines(env.shas),
       ...(later ? optional("previous", state.commit) : []),
+      ...kindOf(state, round, trigger),
       ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
       ...missing(state, env),
-      ...(carries ? optional("findings", state.findings) : []),
+      ...(carries ? optional("findings", env.findingsAt(state.findings)) : []),
       ...(carries ? list("resolution-ledger", state.ledger) : []),
     ],
     summary: `review ${roundName(round)}`,
@@ -675,20 +701,21 @@ function gateLines(state, env) {
   return [`.agents/scripts/stack-sync.sh ${top}`, `.agents/scripts/merge-pr.sh ${top}`];
 }
 
-function ledgerLine(state) {
+function ledgerLine(state, env) {
+  const findings = env.findingsAt(state.findings) ?? "<file>";
   const rounds = state.rounds.map((r) => `--round ${r}`).join(" ");
   const skipped = state.adr
     ? " --skipped code,claims"
     : state.branch?.startsWith("refactor/")
       ? " --skipped spec"
       : "";
-  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${state.findings ?? "<file>"} ${rounds}${skipped}`;
+  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}`;
 }
 
 function finish(state, env, hold) {
   const commands = [
     "tick every Done when line in the PR body",
-    ledgerLine(state),
+    ledgerLine(state, env),
     `gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
@@ -720,34 +747,11 @@ function afterReviewPass(state, env) {
   return verifier(state);
 }
 
-const fixChecks = (state) => state.rounds.filter((r) => r.startsWith("fix-check:review:")).length;
-
-// why: the cap (REVIEW.md, "Synthesis and convergence"): null when another check is allowed, else
-// the park's reason. Of 11 deliveries parked at the cap of two, 9 had only findings no check had
-// seen before and passed within three more; a finding whose fix did not hold is a design problem.
-function pastCap(state) {
-  const owed = fixChecks(state) - state.capFrom + 1;
-  const open = `${state.fixes.length + state.specNeeds.length} blocking findings open after the last check`;
-  if (owed <= 1) return null;
-  if (state.specNeeds.length > 0) return open;
-  if (owed <= CAP) return null;
-  const claims = state.fixes.every(isClaims);
-  if (owed > CAP + PAST_CAP + (claims ? PAST_CAP_CLAIMS : 0)) return open;
-  if (state.again.length === 0) return null;
-  return `${state.again.join(", ")} still open after its fix, past the cap`;
-}
-
-function checkAfterFixes(state) {
-  if (state.round === "1") return state.rerun === "round 2" ? "2" : "fix-check";
-  if (state.round === "2") return "fix-check";
-  return pastCap(state) === null ? "fix-check" : null;
-}
-
 // why: a fix run nobody planned here (a resumed PR) is checked as its last review would ask.
 function checkOwed(state, trigger = "review") {
   if (state.next !== null) return state.next;
   if (state.commit === null) return { round: "1", trigger };
-  return { round: checkAfterFixes(state) ?? "fix-check", trigger };
+  return { round: checkAfterFixes(state).round ?? "fix-check", trigger };
 }
 
 function afterIncompleteReview(state, env) {
@@ -846,10 +850,10 @@ const PLAN = {
       return decide(state.specNeeds.join("; "));
     const open = [...state.fixes, ...decided(state, state.specNeeds)];
     if (open.length === 0) return afterReviewPass(state, env);
-    const round = checkAfterFixes(state);
-    if (round === null) return park(pastCap(state));
+    const next = checkAfterFixes(state);
+    if (next.park !== undefined) return park(next.park);
     const fixes = [...open, ...ciFixes(state, env).lines];
-    return fixRun(state, env, fixes, { round, trigger: "review" });
+    return fixRun(state, env, fixes, next);
   },
   hardware(state, env) {
     const hw = state.hw;
@@ -869,6 +873,11 @@ const PLAN = {
       return { type: "done", text: state.gate.merged, summary: "nothing" };
     const refusal = state.gate.refusal ?? "the gate printed no result";
     if (/CI not green/.test(refusal)) return afterRedGate(state, env, refusal);
+    if (/nobody answered/.test(refusal) && (state.gate.external ?? 0) === 0) {
+      const answer = reviewer(state, env, "fix-check", EXTERNAL);
+      const gate = { ...state.gate, external: 1 };
+      return { ...answer, state: { ...answer.state, gate }, summary: "the external findings" };
+    }
     if (/not mergeable/.test(refusal) && state.gate.fixes === 0)
       return gateFix(state, env, [`stack: merge origin/${env.shas.baseRef}`], "merge");
     return park(refusal);
@@ -916,8 +925,9 @@ function afterRedGate(state, env, refusal) {
 }
 
 // why: a park the maintainer resolved starts the budgets that ended it again: the fix runs in a
-// row, the fix-checks past the cap, the gate's red runs and fix, the lane's failures, the
-// incomplete reviews, the builds with no cycle.
+// row, the gate's red runs and fix, the lane's failures, the incomplete reviews, the builds with
+// no cycle. The review gets one more check, not a new cap: twelve checks on one PR came from a
+// cap each restart started again.
 function restarted(state) {
   return {
     ...state,
@@ -925,8 +935,10 @@ function restarted(state) {
     progress: true,
     stuck: 0,
     incomplete: {},
-    capFrom: fixChecks(state),
-    gate: { ...state.gate, red: 0, fixes: 0 },
+    capFrom: laterChecks(state),
+    oneMore: true,
+    lifted: state.rounds.length,
+    gate: { ...state.gate, red: 0, fixes: 0, external: 0 },
     lane: { ...state.lane, fails: 0 },
   };
 }
@@ -952,6 +964,7 @@ function askedFixRun(state, env, fixes) {
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
 const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
+const isNew = (report, digest, before) => report !== null && digest !== before.last;
 const digestOf = (source) =>
   createHash("sha1")
     .update(source ?? `${Date.now()}:${Math.random()}`)
@@ -962,13 +975,44 @@ const planned = (state, env, restart) =>
   again(state, env, restart) ??
   (PLAN[state.done ?? "start"] ?? noPath)(state, env);
 
+// why: what a State line holds in place of a path: `deliver-step/` is the folder the copy lies in.
+const KEPT = /^deliver-step\/\d+-findings\.json$/;
+const keptName = (pr) => `deliver-step/${pr}-findings.json`;
+// why: stands for the file of the report at hand until the step says whether the state takes it; an
+// incomplete check no lens ran for leaves the earlier file in place.
+const REPORTED = "reported";
+
+const onDisk = (reported) =>
+  reportedPaths(reported).find((f) => statSync(f, { throwIfNoEntry: false })?.isFile()) ?? null;
+// why: a check that found nothing may say `n/a` or `not written`, which names no file.
+const namesFile = (reported) => /^\S*(?:\.\w+|[\\/]\S*[\\/]\S*)(?:\s|[`'"]|$)/.test(reported);
+
+// why: the copy is made when the Status is written (`write`), so a step that fails changes nothing;
+// until then `from` is the file it will hold.
+function adopted(holder, name) {
+  const reported = holder?.findings ?? null;
+  if (reported === null || KEPT.test(reported)) return { holder, from: null, lost: null };
+  const from = onDisk(reported);
+  return {
+    holder: { ...holder, findings: from === null ? null : name },
+    from,
+    lost: from === null && namesFile(reported) ? reported : null,
+  };
+}
+
+// why: Git Bash, which runs the printed commands on Windows, takes a backslash as an escape.
+function keptFile(store, name) {
+  const path = join(store, basename(name));
+  return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+}
+
 // why: a report is the same one again only when it comes from the same file (an agent's output
 // file, a gate run's output file): two runs that print the same text are two reports.
 export function step(before, input) {
   const { report, source, lenses = null, decisions = [], fixes = [], restart = false, env } = input;
   const start = restart ? restarted(before) : before;
   const digest = report === null ? null : digestOf(source);
-  const fresh = report !== null && digest !== before.last;
+  const fresh = isNew(report, digest, before);
   const state = fresh
     ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
     : { ...start, decisions: [...start.decisions, ...decisions] };
@@ -1085,33 +1129,73 @@ function notesFor(env, pr) {
   ];
 }
 
+// why: the findings file through one step: `state` and `report` with a name in place of a path, `at`
+// the path a prompt gives for a name, and `settled` what the planned state leaves to copy or to miss.
+function findingsOf(stored, report, store) {
+  const kept = keptName(stored.pr ?? report?.pr);
+  const path = keptFile(store, kept);
+  const old = adopted(stored, kept);
+  const now = adopted(report, REPORTED);
+  const there = old.from !== null || existsSync(path);
+  return {
+    state: old.holder,
+    report: now.holder,
+    at: (name) => (name === REPORTED || (name !== null && there) ? path : null),
+    settled(state) {
+      if (state.findings === REPORTED)
+        return {
+          state: { ...state, findings: kept },
+          copy: { from: now.from, to: path },
+          lost: null,
+        };
+      const holds = state.findings !== null;
+      const copy = holds && old.from !== null ? { from: old.from, to: path } : null;
+      const missing = holds && !there ? state.findings : null;
+      return { state, copy, lost: now.lost ?? old.lost ?? missing };
+    },
+  };
+}
+
 // why: everything between the reading and the writing: the Status text, the report file's text
 // and the two scripts' output in, the answer's lines and the new Status text out.
 export function answerTo(input) {
-  const { report, lenses } = reportOf(input.raw ?? null);
-  const before = stateFrom(input, report);
-  owned(before, report);
-  const env = { shas: parseShas(input.shas ?? ""), triage: parseTriage(input.triage ?? "") };
-  readable(report?.pr ?? before.pr, env.shas);
-  const asked = {
-    decisions: input.decisions ?? [],
-    fixes: input.fixes ?? [],
-    restart: input.restart ?? false,
-  };
-  const { state, answer } = step(stacking(before, env), {
-    report,
-    source: input.source ?? null,
+  const { report: reported, lenses } = reportOf(input.raw ?? null);
+  const stored = stateFrom(input, reported);
+  owned(stored, reported);
+  const { source = null, decisions = [], fixes = [], restart = false } = input;
+  const fresh = isNew(reported, digestOf(source), stored);
+  const findings = findingsOf(stored, fresh ? reported : null, input.store);
+  const clean = (value) => withoutLocalPaths(value, input.projects ?? projectDirs());
+  const triage = parseTriage(clean(input.triage ?? ""));
+  const env = { shas: parseShas(input.shas ?? ""), triage, findingsAt: findings.at };
+  readable(reported?.pr ?? stored.pr, env.shas);
+  const { state: after, answer } = step(stacking(clean(findings.state), env), {
+    report: clean(findings.report),
+    source,
     lenses,
-    ...asked,
+    decisions: clean(decisions),
+    fixes: clean(fixes),
+    restart,
     env,
   });
+  const { state, copy, lost } = findings.settled(after);
+  const merged = answer.type === "done";
   return {
     pr: state.pr,
     issue: state.issue,
-    lines: [...notesFor(env, state.pr), ...render(answer)],
+    lines: [...lostNote(merged ? null : lost), ...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
+    copy,
+    merged,
   };
 }
+
+const lostNote = (lost) =>
+  lost === null
+    ? []
+    : [
+        `note: no findings file at ${lost}; where a command says <file>, write one from the Ledger lines (REVIEW.md, "Measurement")`,
+      ];
 
 function readable(pr, shas) {
   if (pr !== null && [shas.base, shas.head].includes("unknown"))
@@ -1168,9 +1252,9 @@ const fromFile = (name) => {
 // why: before an issue has a PR its state has no Status to live in; this checkout keeps it.
 function pendingFile(issue) {
   const dir = option("--state-dir");
-  if (dir !== null) return join(dir, `${issue}.md`);
+  if (dir !== null) return resolve(dir, `${issue}.md`);
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
-  return join(common.trim(), "deliver-step", `${issue}.md`);
+  return resolve(common.trim(), "deliver-step", `${issue}.md`);
 }
 
 // why: a section that is not there is a PR no step has run on; any other failure is no answer.
@@ -1234,6 +1318,7 @@ function rerunJobs(triage) {
 // before; a park keeps it, so a restart still knows the delivery's flags.
 function write(out) {
   const pending = pendingFile(out.issue);
+  keepFindings(out);
   if (out.pr === null) {
     mkdirSync(dirname(pending), { recursive: true });
     return writeFileSync(pending, `${out.status}\n`);
@@ -1242,6 +1327,15 @@ function write(out) {
   if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
   else writeStatus(out.pr, out.status);
   rmSync(pending, { force: true });
+  if (out.merged) rmSync(keptFile(dirname(pending), keptName(out.pr)), { force: true });
+}
+
+// why: read whole before it is written, since a later report may name the copy itself.
+function keepFindings({ copy }) {
+  if (copy === null) return;
+  const text = readFileSync(copy.from);
+  mkdirSync(dirname(copy.to), { recursive: true });
+  writeFileSync(copy.to, text);
 }
 
 function writeStatus(pr, text) {
@@ -1272,7 +1366,8 @@ function main() {
   let out;
   try {
     inputs = read(argv[0], raw);
-    out = answerTo({ n: argv[0], raw, source, ...inputs, ...asked });
+    const store = dirname(pendingFile(argv[0]));
+    out = answerTo({ n: argv[0], raw, source, store, ...inputs, ...asked });
   } catch (error) {
     fail(
       `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,

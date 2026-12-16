@@ -59,7 +59,7 @@ class ReversedReaddirFilesystem extends MemoryFilesystem {
 // why: a part of a decomposed module (ADR 0063) is tested through its own surface: these build
 // `Catalog` directly over a memory filesystem and a scripted `avdmanager`.
 describe("Catalog", () => {
-  it("resolves the newest installed matching image", async () => {
+  it("resolves the newest installed matching image to a spec of the avd backend, with or without an image tag", async () => {
     const filesystem = await androidFilesystem({
       images: [
         ["34", "google_apis", "x86_64"],
@@ -73,6 +73,7 @@ describe("Catalog", () => {
     const part = createPart(filesystem, runner);
 
     await expect(part.resolveSpec({ model: "Pixel 5", platform: "android" })).resolves.toEqual({
+      backend: "avd",
       physical: false,
       model: "Pixel 5",
       osVersion: "35",
@@ -131,6 +132,31 @@ describe("Catalog", () => {
       models: [...libraryModels, "Pixel 5"],
       runtimes: ["34", "35"],
     });
+  });
+
+  it("lists per model the levels where every fitting image is an automated test device image, and still pairs the model with them", async () => {
+    const listed = async (images: [string, string, string][]) => {
+      const filesystem = await androidFilesystem({ images });
+      const runner = new ScriptedProcessRunner([
+        processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
+      ]);
+      return createPart(filesystem, runner).listCatalog();
+    };
+
+    const atdBesideGoogleApis = await listed([
+      ["35", "google_apis", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesideGoogleApis.tagOnlyRuntimes?.["Pixel 9"]).toEqual(["36"]);
+    expect(atdBesideGoogleApis.modelRuntimes["Pixel 9"]).toEqual(["35", "36"]);
+    expect(atdBesideGoogleApis.defaultRuntime).toBe("36");
+
+    const atdBesidePlay = await listed([
+      ["36", "google_apis_playstore", "arm64-v8a"],
+      ["36", "aosp_atd", "arm64-v8a"],
+    ]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 6"]).toEqual(["36"]);
+    expect(atdBesidePlay.tagOnlyRuntimes?.["Pixel 9"]).toBeUndefined();
   });
 
   it("pairs a model with an installed API level whose only image has a foreign ABI, when the image fits", async () => {
@@ -237,6 +263,7 @@ describe("Catalog", () => {
     for (const { model, name } of names) {
       for (const spelling of [name.toUpperCase(), name.toLowerCase()]) {
         await expect(part.resolveSpec({ model: spelling, platform: "android" })).resolves.toEqual({
+          backend: "avd",
           physical: false,
           model,
           osVersion: "36",
@@ -527,7 +554,11 @@ describe("Catalog", () => {
           model: "Pixel 5",
           platform: "android",
         }),
-      ).resolves.toMatchObject({ imageTag: "google_apis_playstore", osVersion: "34" });
+      ).resolves.toMatchObject({
+        backend: "avd",
+        imageTag: "google_apis_playstore",
+        osVersion: "34",
+      });
     });
 
     it("with the worker's default tag counts only images of that tag built for the host CPU, and an explicit tag still takes another CPU's", async () => {

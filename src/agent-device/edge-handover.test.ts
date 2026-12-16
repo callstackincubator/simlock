@@ -553,6 +553,16 @@ describe("the agent-device front under a handover credential", () => {
     const diagnostics = `/sessions/${String(tenant)}%3As1/requests/r1/diagnostics`;
     await send(rig, diagnostics, token);
     expect(rig.fake.requests.at(-1)).toMatchObject({ path: diagnostics, tenant });
+    // why: agent-device 0.22 serves an artifact only to the tenant and lease id that made it: the open's tenant, and the id its reply named.
+    await send(rig, "/artifacts/a1", {
+      headers: { "x-agent-device-lease-id": attachedId },
+      ...token,
+    });
+    expect(rig.fake.requests.at(-1)).toMatchObject({
+      leaseHeader: attachedId,
+      path: "/artifacts/a1",
+      tenant,
+    });
     await forwarded(rig, () => runCommand(rig, "session_list", undefined, {}, token));
     expect(lastTenant()).toBe(tenant);
     await forwarded(rig, () =>

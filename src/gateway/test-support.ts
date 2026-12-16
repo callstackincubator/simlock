@@ -283,12 +283,15 @@ export class ScriptedWorkerClient {
    * -- the workerViewSchema field's own optionality is `config === undefined`, exercised at
    * `WorkerRegistry`'s own level in `worker-registry.test.ts`, not through this fake. */
   leaseMaxTtlMs = 24 * 60 * 60_000;
+  /** why: the version this session negotiated with the gateway, as the real client keeps it; a test sets an older one to model a worker of the last release. */
+  protocolVersion: number | undefined = PROTOCOL_VERSION_RANGE.max;
   readonly calls: string[] = [];
   failWith: unknown;
   subscribeDespiteFailure = false;
   closed = false;
   readonly hangingCalls = new Set<string>();
   #statusHold: Promise<void> | undefined;
+  #subscribeHold: Promise<void> | undefined;
   /** why: Makes the closure `subscribeEvents` returns hang forever instead of resolving -- the exact
    * shape of D2's `events.unsubscribe` round trip that never answers. Read at call time, not
    * captured when the closure is created, so a test can flip this after the worker is already
@@ -364,6 +367,18 @@ export class ScriptedWorkerClient {
     return this as unknown as GatewayWorkerClient;
   }
 
+  /** why: `events.subscribe` registers its listener, then answers only once the returned function is called, as a worker whose subscribe answer is still on the wire. */
+  holdSubscribe(): () => void {
+    let release!: () => void;
+    this.#subscribeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      this.#subscribeHold = undefined;
+      release();
+    };
+  }
+
   holdStatus(): () => void {
     let release!: () => void;
     this.#statusHold = new Promise<void>((resolve) => {
@@ -396,6 +411,51 @@ export class ScriptedWorkerClient {
     if (this.hangingCalls.has("daemon.update")) return new Promise<never>(() => {});
     if (this.updateFailWith !== undefined) throw this.updateFailWith;
     return this.updateAnswer;
+  }
+
+  /** why: how each `worker.drain` and `worker.undrain` call is answered, one outcome per call in the order sent; a call with none is answered at once. */
+  readonly drainOutcomes: (
+    | { readonly kind: "hang" }
+    | { readonly kind: "error"; readonly error: unknown }
+    | { readonly kind: "hold"; readonly answered: Promise<void> }
+  )[] = [];
+
+  /** why: the next drain call is answered only once the test ends it, as a worker whose answer is still on the wire; `fail` ends it as a connection that closed under the call. */
+  holdNextDrainCall(): { readonly release: () => void; readonly fail: (error: unknown) => void } {
+    let release!: () => void;
+    let fail!: (error: unknown) => void;
+    const answered = new Promise<void>((resolve, reject) => {
+      release = resolve;
+      fail = reject;
+    });
+    this.drainOutcomes.push({ kind: "hold", answered });
+    return { fail, release };
+  }
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async drainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: true;
+  }> {
+    await this.#answerDrainCall("worker.drain");
+    return { drained: true, workerId: input.workerId };
+  }
+
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
+  async undrainWorker(input: { readonly workerId: string }): Promise<{
+    readonly workerId: string;
+    readonly drained: false;
+  }> {
+    await this.#answerDrainCall("worker.undrain");
+    return { drained: false, workerId: input.workerId };
+  }
+
+  async #answerDrainCall(name: "worker.drain" | "worker.undrain"): Promise<void> {
+    this.calls.push(name);
+    const outcome = this.drainOutcomes.shift();
+    if (outcome?.kind === "hang") return new Promise<never>(() => {});
+    if (outcome?.kind === "error") throw outcome.error;
+    await outcome?.answered;
   }
 
   async getStatus(): Promise<StatusGetOutput> {
@@ -550,12 +610,38 @@ export class ScriptedWorkerClient {
     };
   }
 
+  /** why: the worker's own history, oldest first, which `events.replay` pages through newest first as a real worker does. */
+  readonly replayLog: EventEnvelope[] = [];
+  /** why: makes the n-th `events.replay` call (counted from 1) throw `error`; every other call answers. */
+  failReplayAt: { readonly call: number; readonly error: unknown } | undefined;
+  /** why: makes the n-th `events.replay` call (counted from 1) never answer, as a worker that stopped replying. */
+  hangReplayAt: number | undefined;
+  /** why: the input of each `events.replay` call, to see where a catch-up asked back to. */
+  readonly replayRequests: Array<{ readonly beforeId?: string; readonly limit?: number }> = [];
+
+  async replayEvents(input: {
+    readonly beforeId?: string;
+    readonly limit?: number;
+  }): Promise<EventEnvelope[]> {
+    this.calls.push("events.replay");
+    this.replayRequests.push(input);
+    if (this.failReplayAt?.call === this.replayRequests.length) throw this.failReplayAt.error;
+    if (this.hangReplayAt === this.replayRequests.length) return new Promise<never>(() => {});
+    this.#throwIfFailing();
+    const end =
+      input.beforeId === undefined
+        ? this.replayLog.length
+        : this.replayLog.findIndex((event) => event.id === input.beforeId);
+    return this.replayLog.slice(Math.max(0, end - (input.limit ?? 100)), end);
+  }
+
   async subscribeEvents(
     listener: (push: { event: EventEnvelope }) => void,
   ): Promise<() => Promise<void>> {
     this.calls.push("events.subscribe");
     if (!this.subscribeDespiteFailure) this.#throwIfFailing();
     this.#eventListener = listener;
+    await this.#subscribeHold;
     return async () => {
       if (this.hangUnsubscribe) return new Promise<never>(() => {});
       this.#eventListener = undefined;

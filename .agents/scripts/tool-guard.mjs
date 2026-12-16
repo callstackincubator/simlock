@@ -48,6 +48,16 @@
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
 //              for anything but `status` (delivery rule 16).
+//   whole file the main session, a `spec-checker` or a `spec-explorer` prints more than 400
+//              lines of one code file in one go: `cat <file>`, `sed -n '<a>,<b>p' <file>` or
+//              `head -n <N> <file>` (file-reads.mjs says what counts as a read; a pipe that cuts
+//              the output does not). Only a file git tracks under `src/`, `ui/`, `e2e/`,
+//              `scripts/` or `.agents/scripts/` that ends in `.ts`, `.tsx`, `.mjs`, `.js`, `.sh`,
+//              `.swift` or `.kt`: never a doc, a skill, a rule file or JSON. The refusal names
+//              the outline command (toolchain.md, "Code search"). The agents that explore are
+//              covered, where whole-file reads carried most tokens; an implementer rewrites the
+//              file it reads and a review lens judges a changed file whole, so for them a
+//              refusal costs a turn and the file is read anyway.
 //
 //   repair     not a refusal: the guard makes the one known fix, returns the call as
 //              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
@@ -68,11 +78,25 @@
 //              A prompt that already carries the text is left alone.
 //
 // A refusal exits 2 with the reason on stderr, which the agent reads.
+//
+// On Codex (codex-hook.mjs runs this with `SIMLOCK_HARNESS=codex`) a hook cannot change a call,
+// so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
+// test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
+// shows a hook no agent's prompt (the header of codex-hook.mjs).
+//
+// On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
+// timeout to set: one that outlasts its wait goes on in the background and Antigravity tells the
+// agent when it ends. So a test run is left as it is, and the `waiting` refusals say that in
+// place of naming a timeout. The other repairs are made. Of the `prompt` row, three things
+// differ: every agent there starts in the background and wakes its parent with a message, so a
+// sub-agent's helper is not refused; a stage agent's file pins no model, so any `Model` but
+// `inherit` is refused; and no model there is Opus, so a strict area routes no code review.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
@@ -136,6 +160,10 @@ const SLOW_LANE_SCRIPTS = new Set([
   "test:e2e:physical",
   "test:e2e:physical-manual",
 ]);
+const READ_LINES = 400;
+const RANGE_READERS = new Set(["spec-checker", "spec-explorer"]);
+const CODE_FILE = /\.(?:ts|tsx|mjs|js|sh|swift|kt)$/;
+const CODE_DIRS = /^(?:src|ui|e2e|scripts|\.agents\/scripts)\//;
 const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
 const PUSH_VALUE_FLAGS = new Set(["--repo", "--receive-pack", "--exec", "-o", "--push-option"]);
 // why: the projects `pnpm typecheck` compiles (package.json); any other is not its to check.
@@ -166,6 +194,10 @@ const TSC_RUN =
 const TIMEOUT_NOTE =
   "The tool guard set `timeout: 600000` on this Bash call: a test run under the default 120 s " +
   "moves to the background.";
+const FOREGROUND = "Run the command in the foreground with `timeout: 600000` on the Bash call.";
+const OWN_WAIT =
+  "Antigravity moves a command that outlasts its wait to the background and tells you when it " +
+  "ends: there is nothing to poll.";
 const TYPECHECK_NOTE =
   "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
   'check agents run (toolchain.md, "Tests agents run").';
@@ -214,18 +246,22 @@ const AGENT_RULES = [
   {
     when: (c) => Boolean(args.isolation) && STAGES.has(c.type),
     reason: (c) =>
-      `Refused: pass no \`isolation\` to the ${c.type}. Every stage of a task works in ` +
+      `Refused: pass no ${antigravity ? '`Workspace: "branch"`' : "`isolation`"} to the ` +
+      `${c.type}. Every stage of a task works in ` +
       "the task's one worktree (`.agents/scripts/worktree.sh <branch>`), one stage after " +
-      "another. Start the agent again without `isolation`.",
+      `another. Start the agent again without ${antigravity ? "`Workspace`" : "`isolation`"}.`,
   },
   {
     when: (c) => STAGES.has(c.type) && typeof args.model === "string" && args.model !== "",
     reason: (c) =>
-      `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter pins. ` +
-      "Start the agent again without `model`.",
+      antigravity
+        ? `Refused: pass no \`Model\` to the ${c.type}: it runs on the model of the session ` +
+          "that starts it. Start the agent again without `Model`."
+        : `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter ` +
+          "pins. Start the agent again without `model`.",
   },
   {
-    when: () => subAgent && args.run_in_background !== false,
+    when: () => subAgent && !antigravity && args.run_in_background !== false,
     reason:
       "Refused: a helper agent runs in the foreground: pass `run_in_background: false`. A " +
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
@@ -261,7 +297,7 @@ function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
   const tagged = taggedPrompt(ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  if (ctx.type === "code-reviewer" && !antigravity) strictAreaCheck(tagged.prompt);
   const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
   if (text === "" && tagged.note === undefined) return;
   const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
@@ -472,12 +508,44 @@ function commandRules(raw) {
   const commands = parseShell(raw);
   shimRules(raw, commands);
   if (REVIEWERS.has(input.agent_type ?? "")) checkoutRules(commands);
+  if (!subAgent || RANGE_READERS.has(input.agent_type ?? "")) wholeFileRules(raw);
   const state = { dir: cwd };
   for (const cmd of commands) {
     const { words, dynamic } = commandWords(cmd);
     if (words.length > 0 && !changesDirectory(state, words, dynamic))
       commandStep(state, words, dynamic);
   }
+}
+
+function wholeFileRules(raw) {
+  for (const { name, file, from, to } of fileReads(raw, cwd)) {
+    if (to - from < READ_LINES || !CODE_FILE.test(file)) continue;
+    const lines = lineCount(file);
+    if (Math.min(to, lines) - from < READ_LINES || !isTrackedCode(file)) continue;
+    refuse(
+      `Refused: this prints more than ${READ_LINES} lines of \`${name}\` (${lines} lines) into ` +
+        `your context in one go. Outline it first: \`pnpm exec ast-grep outline ${name}\`. Then ` +
+        `read the range you need, at most ${READ_LINES} lines at a time: ` +
+        `\`sed -n '<from>,<to>p' ${name}\`.`,
+    );
+  }
+}
+
+function lineCount(file) {
+  const text = readOrNull(file) ?? "";
+  return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
+}
+
+// why: git names a tracked file from its checkout's top folder, and nothing for any other file.
+function isTrackedCode(file) {
+  const tracked = gitOutput(path.dirname(file), [
+    "ls-files",
+    "--full-name",
+    "--error-unmatch",
+    "--",
+    path.basename(file),
+  ]);
+  return CODE_DIRS.test(tracked);
 }
 
 // why: the `gh` on PATH (`.agents/shims/gh`) checks a body and a sub-agent's labels; a call that
@@ -1077,7 +1145,7 @@ function stageCall(raw) {
   }
   const fixed = { ...args };
   const notes = [];
-  const typecheck = asTypecheck(raw);
+  const typecheck = codex ? null : asTypecheck(raw);
   if (typecheck !== null) {
     fixed.command = typecheck;
     notes.push(TYPECHECK_NOTE);
@@ -1085,7 +1153,7 @@ function stageCall(raw) {
   const command = fixed.command ?? "";
   const shell = code(command);
   if (!/slow-e2e\.sh|\.exit\b/.test(command)) {
-    if (TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
+    if (!codex && !antigravity && TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
       fixed.timeout = 600000;
       notes.push(TIMEOUT_NOTE);
     }
@@ -1108,13 +1176,16 @@ function waitingRules(raw, shell) {
     refuse(
       "Refused: nothing runs in the background in a delivery stage. A background job holds " +
         "your report until it ends or hits its 30-minute cap, and polling it costs the turn. " +
-        "Run the command in the foreground with `timeout: 600000` on the Bash call.",
+        (antigravity ? `Run the command itself, with no \`&\`. ${OWN_WAIT}` : FOREGROUND),
     );
   }
   if (SLEEP_LOOP.test(shell)) {
     refuse(
-      "Refused: no loop that sleeps. Nothing you started runs in the background, so there is " +
-        "nothing to wait for: run the command itself in the foreground with `timeout: 600000`.",
+      antigravity
+        ? `Refused: no loop that sleeps. Run the command itself. ${OWN_WAIT}`
+        : "Refused: no loop that sleeps. Nothing you started runs in the background, so there " +
+            "is nothing to wait for: run the command itself in the foreground with " +
+            "`timeout: 600000`.",
     );
   }
   if (BARE_CAT.test(raw)) {
@@ -1196,16 +1267,6 @@ function hasTypecheck(dir) {
 
 // why: `code` without moving anything: a heredoc body and a quoted string keep their length, so
 // a match's index is its index in the command.
-function blanked(command) {
-  const fill = (text) => text.replace(/[^\n]/g, "_");
-  return command
-    .replace(
-      /(<<-?\s*(['"]?)(\w+)\2[^\n]*\n)([\s\S]*?\n\s*\3)(?=\n|$)/g,
-      (_all, head, _quote, _word, body) => head + fill(body),
-    )
-    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, fill);
-}
-
 function code(command) {
   // why: a heredoc body is data (a script fed to python or cat), not commands the shell runs.
   // why: so is a quoted string (a commit message, a PR title, a sed script).
@@ -1275,6 +1336,8 @@ const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const tool = input.tool_name;
 const args = input.tool_input ?? {};
 const subAgent = typeof input.agent_id === "string";
+const codex = process.env.SIMLOCK_HARNESS === "codex";
+const antigravity = process.env.SIMLOCK_HARNESS === "antigravity";
 const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 
 if (tool === "Agent" || tool === "Task") agentRules();

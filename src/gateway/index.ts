@@ -15,6 +15,13 @@ export { drainedWorkersOwner, StateDrainStore } from "./drain-store.js";
 export { endedLeaseIdsOwner, MemoryEndedLeaseIds, StateEndedLeaseIds } from "./ended-lease-ids.js";
 // fallow-ignore-next-line unused-type -- public port shape for anyone supplying their own store.
 export type { DrainStore } from "./drain-store.js";
+export {
+  historyRelayCursor,
+  memoryRelayCursors,
+  relayCursorsOwner,
+  stateRelayCursors,
+} from "./relay-cursors.js";
+export { isGatewayOwnEventName } from "./worker-link.js";
 export { GatewayDispatcher } from "./dispatcher.js";
 export { GatewayService, type GatewayServiceOptions } from "./service.js";
 export type { WorkerDirectory } from "./fleet-ports.js";
@@ -31,3 +38,4 @@ export { GatewayOwnerRoutedFacts } from "./owner-routed-facts.js";
 export { GatewayRelay } from "./relay.js";
 export type { TwoWayRelay } from "./relay.js";
 export type { GatewayWorkerClient } from "./worker-client.js";
+export { workerProtocolRange } from "./protocol-window.js";

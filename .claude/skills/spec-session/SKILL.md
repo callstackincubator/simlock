@@ -21,6 +21,11 @@ and read its file when it starts, not earlier.
 | 4. Design    | `design.md`                    | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
 | 5. Tasks     | `tasks.md`                     | every task is `task:ready` and the feature `feature:planned`                                                |
 
+Stage 5 may start in a new session: once the design is settled and
+posted, everything it needs is on the issue, and a new session does not
+pay for the interview and the checks at every turn. Attended, offer it
+in one line and go on if the maintainer says nothing; unattended, go on.
+
 Two rules hold in every stage:
 
 - **One home for each fact.** A design fact is written once, in the

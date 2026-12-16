@@ -35,7 +35,7 @@ export class Dispatcher {
    *
    * ADR 0012: a worker answers the fleet operations as a fleet of one. `worker.list` returns
    * this host as its only worker; the operations that act on a gateway's workers refuse with
-   * `UNSUPPORTED_IN_WORKER_MODE`, so adding a gateway operation still makes the compiler ask
+   * `UNSUPPORTED_IN_WORKER_MODE` (ADR 0122: `worker.drain` and `worker.undrain` accept the gateway's uplink session), so adding a gateway operation still makes the compiler ask
    * what a worker answers.
    */
   readonly #handlers: Record<WorkerOperationName, ErasedHandler>;
@@ -118,8 +118,8 @@ export class Dispatcher {
       "daemon.restart": this.#admin.daemonRestart,
       "daemon.update": this.#admin.daemonUpdate,
       "worker.list": this.#fleet.workerList,
-      "worker.drain": unsupportedOnWorker("worker.drain"),
-      "worker.undrain": unsupportedOnWorker("worker.undrain"),
+      "worker.drain": this.#fleet.workerDrain,
+      "worker.undrain": this.#fleet.workerUndrain,
       "worker.remove": unsupportedOnWorker("worker.remove"),
       "worker.update": unsupportedOnWorker("worker.update"),
       "worker.install-component": unsupportedOnWorker(

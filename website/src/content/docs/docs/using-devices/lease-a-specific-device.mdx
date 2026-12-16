@@ -143,10 +143,20 @@ The grant reports them beside the mode, on any device but a physical one:
 simlock lease --platform android --device "Pixel 8" --image-tag google_apis_playstore
 ```
 
-- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level.
+- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level, never an automated test device image.
 - With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag.
 - An image tag never downloads. If no image with that tag fits the API level and model, the lease fails with `RUNTIME_MISSING`.
 - Play Store images refuse `adb root` and `adb remount`. If you need them, pass `--image-tag google_apis`.
+
+### Pick how an Android device is made
+
+A worker lists the ways it makes Android devices in `android.virtualDevices`; the standard emulator is `avd`. `simlock catalog` shows each running one as a tag of the worker's Android devices. Name one with `--requires` to lease from it, and without it you get the first listed way that can make your request.
+
+```bash
+simlock lease --platform android --device "Pixel 8" --requires avd
+```
+
+A name that is not a tag of a running way fails with `CAPABILITY_MISSING`. An image tag works only on `avd`.
 
 ### When the worker sets a default image tag
 

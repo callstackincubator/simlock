@@ -42,8 +42,9 @@ class PortAllocator {
    * port it leaves free is then probed: an emulator another Simlock instance started is in
    * neither this process's reservations nor this server's list, but it holds its console
    * port and the adb port above it on the machine, and an emulator told to take either
-   * exits at once. Each probe is one loopback connect, refused at once on a free port and
-   * bounded by the probe's own timeout otherwise; the walk stops at the first free port, so
+   * is not reachable there (emulator 37.2.13 kept running, unreachable or bound elsewhere).
+   * Each probe is one loopback connect, refused at once on a free port and bounded by the
+   * probe's own timeout otherwise; the walk stops at the first free port, so
    * the wait is at most one probe pair per console port in the range.
    *
    * The probe sees only an emulator that is running now. A port handed out but not booted on

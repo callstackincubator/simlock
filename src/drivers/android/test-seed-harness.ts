@@ -103,12 +103,15 @@ export const seedEmulatorLine = [
   "-WiFiPacketStream",
 ];
 
+/** why: the window flag of the launch settings a test leaves unset: `android.emulator.headless` defaults to true. */
+export const defaultWindowFlags: readonly string[] = ["-no-window"];
+
 export function bootingAt(
   folder: string,
   launch: readonly string[],
   hangs: boolean,
   notReadyPolls = 0,
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ) {
   const serial = "emulator-5586";
   const notReady = Array.from({ length: notReadyPolls }, () =>
@@ -142,7 +145,7 @@ export function bootingAt(
 export function seedStages(
   home = defaultSeedHome,
   emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ) {
   const serial = "emulator-5586";
   return {
@@ -188,7 +191,7 @@ export function seedStages(
 export function makingTheSeed(
   home = defaultSeedHome,
   emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ): ScriptedProcessExpectation[] {
   const stage = seedStages(home, emulatorVersion, flags);
   return [
@@ -210,7 +213,7 @@ export function makingTheSeed(
 export function makingTheSeedAgain(
   home = defaultSeedHome,
   emulatorVersion = "Android emulator version 36.1.9",
-  flags: readonly string[] = [],
+  flags: readonly string[] = defaultWindowFlags,
 ): ScriptedProcessExpectation[] {
   return makingTheSeed(home, emulatorVersion, flags).slice(1);
 }
@@ -318,7 +321,7 @@ export function copyBootExpectations(options: {
           "-avd",
           "simlock",
           ...seedEmulatorLine,
-          ...(options.emulatorFlags ?? []),
+          ...(options.emulatorFlags ?? defaultWindowFlags),
           ...(options.launch ?? ["-snapshot", "simlock_boot"]),
         ],
         command: binaries.emulator,
@@ -587,4 +590,14 @@ export async function taggedHarness(
   ]);
   const driver = await build(filesystem, runner, { hostAbi, ids: ["one", "two"] });
   return { driver, filesystem, runner };
+}
+
+/** why: the hash a version before the record stored: FNV-1a over the parts it took, because no public surface writes an old hash. */
+export function legacyHash(parts: readonly string[]): string {
+  let hash = 0x811c9dc5;
+  for (const character of parts.join("\u0000")) {
+    hash ^= character.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }

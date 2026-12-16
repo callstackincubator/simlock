@@ -112,6 +112,46 @@ describe("fitPlatformCatalog", () => {
     expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
   });
 
+  it("carries tagOnlyRuntimes through the schema, and cuts models, names and levels to the bounds the schema holds", () => {
+    const carried = { ...entry(["Pixel 9"]), tagOnlyRuntimes: { "Pixel 9": ["36"] } };
+    expect(platformCatalogSchema.parse(carried).tagOnlyRuntimes).toEqual({ "Pixel 9": ["36"] });
+    const accepts = (tagOnlyRuntimes: Record<string, string[]>) =>
+      platformCatalogSchema.safeParse({ ...entry([]), tagOnlyRuntimes }).success;
+    const modelsOf = (count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [`m${index}`, ["36"]]));
+    expect(accepts(modelsOf(4096))).toBe(true);
+    expect(accepts({ ["x".repeat(256)]: ["36"] })).toBe(true);
+    expect(accepts({ "Pixel 9": Array.from({ length: 1024 }, (_, index) => `${index}`) })).toBe(
+      true,
+    );
+    expect(accepts({ "Pixel 9": ["x".repeat(256)] })).toBe(true);
+    expect(accepts(modelsOf(4097))).toBe(false);
+    expect(accepts({ ["x".repeat(257)]: ["36"] })).toBe(false);
+    expect(accepts({ "Pixel 9": Array.from({ length: 1025 }, (_, index) => `${index}`) })).toBe(
+      false,
+    );
+    expect(accepts({ "Pixel 9": ["x".repeat(257)] })).toBe(false);
+
+    const manyModels = Object.fromEntries(
+      Array.from({ length: 4097 }, (_, index) => [`m${index}`, ["36"]]),
+    );
+    const fitted = fitPlatformCatalog({
+      ...entry([]),
+      tagOnlyRuntimes: {
+        ["x".repeat(257)]: ["36"],
+        "Long Level": ["x".repeat(257), "36"],
+        "Many Levels": Array.from({ length: 1025 }, (_, index) => `${index}`),
+        ...manyModels,
+      },
+    });
+
+    expect(Object.keys(fitted.tagOnlyRuntimes ?? {})).toHaveLength(4096);
+    expect(fitted.tagOnlyRuntimes).not.toHaveProperty(["x".repeat(257)]);
+    expect(fitted.tagOnlyRuntimes?.["Long Level"]).toEqual(["36"]);
+    expect(fitted.tagOnlyRuntimes?.["Many Levels"]).toHaveLength(1024);
+    expect(() => platformCatalogSchema.parse(fitted)).not.toThrow();
+  });
+
   it("leaves an entry that already fits as it is", () => {
     const fits = entry(["My Tablet"]);
 

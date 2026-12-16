@@ -281,6 +281,31 @@ describe("androidPrerequisites", () => {
     expect(missing[0]?.message).not.toContain("Please set it.");
   });
 
+  it.each([
+    ["a complete SDK", [] as const],
+    ["an SDK that has adb but no emulator", ["emulator"] as const],
+    ["an SDK that has adb but no command-line tools", ["cmdline-tools"] as const],
+    ["an SDK that has adb alone", ["emulator", "cmdline-tools"] as const],
+  ])(
+    "reports nothing for %s when the worker lists no avd, and runs no sdkmanager or emulator",
+    async (_name, without) => {
+      const runner = new ScriptedProcessRunner([]);
+      const filesystem = await sdkFilesystem(without);
+
+      const missing = await androidPrerequisites({
+        emulators: false,
+        env: { ANDROID_HOME: sdk },
+        filesystem,
+        homeDirectory: home,
+        platform: "linux",
+        processRunner: runner,
+      }).check();
+
+      expect(missing).toEqual([]);
+      expect(runner.calls).toEqual([]);
+    },
+  );
+
   it("rejects when `sdkmanager --version` times out, and reports nothing as missing", async () => {
     // why: A `null` exit code is how the runner reports a process its timeout ended.
     const runner = new ScriptedProcessRunner([

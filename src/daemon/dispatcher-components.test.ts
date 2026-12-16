@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
-import { RuntimeMissingError } from "../driver-api/index.js";
+import { BackendNotRunningError, RuntimeMissingError } from "../driver-api/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
@@ -735,6 +735,52 @@ describe("Dispatcher: component.remove", () => {
 
     expect(classifyError(error)).toBe("COMPONENT_NOT_OWNED");
     expect(driverCalls(driver, "removeComponent")).toBe(0);
+  });
+
+  it("answers a removal that meets a Redroid engine that is not running as CAPABILITY_MISSING naming redroid and what to do, never INTERNAL", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    vi.spyOn(components, "remove").mockRejectedValue(
+      new BackendNotRunningError("android", "redroid"),
+    );
+
+    const error = await dispatcher
+      .dispatch("component.remove", { platform: "android", version: "redroid-34" }, admin())
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DispatchError);
+    expect(error).toMatchObject({
+      code: "CAPABILITY_MISSING",
+      details: { capabilities: ["redroid"] },
+      message: expect.stringMatching(/redroid.*not running.*start.*again/is) as unknown,
+    });
+    expect(classifyError(error)).toBe("CAPABILITY_MISSING");
+  });
+
+  it("answers a removal whose Docker failure is unrecognised as CAPABILITY_MISSING with Docker's first line, bounded and free of control characters, and never says the engine is not running", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    const remove = vi.spyOn(components, "remove");
+
+    const messageOf = async (reason: string): Promise<string> => {
+      remove.mockRejectedValue(new BackendNotRunningError("android", "redroid", reason));
+      const error = await dispatcher
+        .dispatch("component.remove", { platform: "android", version: "redroid-34" }, admin())
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({
+        code: "CAPABILITY_MISSING",
+        details: { capabilities: ["redroid"] },
+      });
+      return (error as DispatchError).message;
+    };
+
+    const plain = await messageOf("docker image rm x failed: Error response from daemon: odd");
+    expect(plain).toContain("docker image rm x failed: Error response from daemon: odd");
+    expect(plain).not.toMatch(/not running/i);
+    expect(plain).toMatch(/redroid-34.*again/is);
+
+    const hostile = await messageOf(`bad\u001b[31m\u0007 text${"x".repeat(5_000)}`);
+    expect(hostile).toContain("bad");
+    expect(hostile).not.toMatch(/\p{Cc}/u);
+    expect(hostile.length).toBeLessThan(600);
   });
 
   it("refuses a component a leased device uses with COMPONENT_IN_USE, carrying both counts as details", async () => {

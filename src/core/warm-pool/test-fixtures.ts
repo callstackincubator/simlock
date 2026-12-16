@@ -122,7 +122,10 @@ export function waiter(spec: VirtualSpec, inFlight = false): WaitingDemand {
 }
 
 export type BaselineFixture = Partial<
-  Pick<CurrentBaseline, "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason">
+  Pick<
+    CurrentBaseline,
+    "backend" | "imageTag" | "mode" | "model" | "osVersion" | "platform" | "staleReason"
+  >
 > & { readonly version: number };
 
 type PressureReading = ReturnType<MemoryPressureReader["current"]>;
@@ -191,8 +194,15 @@ export function harness(
     onAdmit?: (deviceId: string) => void;
     /** why: the current version of each baseline by name; a baseline not listed is removed. */
     baselines?: Readonly<Record<string, BaselineFixture>>;
+    /** why: the ids of the platform's running backends, in order; by default none, as a platform with one way to make devices. */
+    backends?: readonly string[];
+    /** why: the running backends that take no image tag; by default every backend takes tags. */
+    tagless?: readonly string[];
     /** why: what a platform's catalog read answers; by default a catalog that lists nothing. */
-    catalog?: (platform?: Platform) => Promise<readonly PlatformCatalog[]>;
+    catalog?: (
+      platform?: Platform,
+      options?: { readonly backend?: string },
+    ) => Promise<readonly PlatformCatalog[]>;
     /** why: the worker's memory pressure; by default none, so no step is held. */
     memoryPressure?: MemoryPressureReader;
   } = {},
@@ -322,7 +332,12 @@ export function harness(
         };
       },
     },
-    catalog: { listCatalog: options.catalog ?? (async () => []), virtualDevices: () => true },
+    catalog: {
+      backendTakesImageTags: (_platform, backend) => options.tagless?.includes(backend) !== true,
+      backends: () => options.backends ?? [],
+      listCatalog: options.catalog ?? (async () => []),
+      virtualDevices: () => true,
+    },
     claims: {
       claim: (id) => claims.claim(id),
       isClaimed: (id) => claims.isClaimed(id),

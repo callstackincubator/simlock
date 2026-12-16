@@ -48,7 +48,7 @@ export function specMode(spec: DeviceSpec): DeviceMode {
 
 /**
  * why: Spec identity as every selection path means it: same type (physical or virtual), platform,
- * model, OS version, mode, and image tag. A spec with no tag and a spec with one never match, so
+ * model, OS version, mode, image tag, and backend. A spec with no tag and a spec with one never match, so
  * neither pool serves the other, and a physical spec never matches a virtual one.
  */
 export function sameSpec(left: DeviceSpec, right: DeviceSpec): boolean {
@@ -59,6 +59,7 @@ export function sameSpec(left: DeviceSpec, right: DeviceSpec): boolean {
     left.osVersion === right.osVersion &&
     specMode(left) === specMode(right) &&
     left.imageTag === right.imageTag &&
+    left.backend === right.backend &&
     sameBaseline(left.baseline, right.baseline)
   );
 }
@@ -171,6 +172,8 @@ export interface DeviceRequirement {
     | { readonly kind: "class"; readonly class: DeviceClass };
   readonly osVersion: OsRequirement;
   readonly imageTag: string | undefined;
+  /** why: the backend a device must come from; absent for a request no backend is named for, which a device of any backend serves. */
+  readonly backend?: string | undefined;
   /** why: the baseline version a device must be a copy of; absent for a plain request, which no baseline copy serves. */
   readonly baseline?: BaselineRef | undefined;
 }
@@ -194,6 +197,7 @@ export interface WaitingDemand {
 /** why: The requirement an exact request has once its driver resolved it: that spec's model, OS and tag. */
 export function exactRequirement(spec: VirtualSpec): DeviceRequirement {
   return {
+    backend: spec.backend,
     baseline: spec.baseline,
     imageTag: spec.imageTag,
     osVersion: { kind: "exact", version: spec.osVersion },
@@ -213,6 +217,7 @@ export interface FittableSpec {
   readonly model: string;
   readonly osVersion: string;
   readonly imageTag?: string | undefined;
+  readonly backend?: string | undefined;
   readonly baseline?: BaselineRef | undefined;
 }
 
@@ -225,6 +230,7 @@ export function fits(
   if (
     requirement.platform !== spec.platform ||
     requirement.imageTag !== spec.imageTag ||
+    (requirement.backend !== undefined && requirement.backend !== spec.backend) ||
     !sameBaseline(requirement.baseline, spec.baseline)
   ) {
     return false;

@@ -9,7 +9,10 @@
 # fast-track.mjs's exit check passes for every bug it fixes, the one its `bug/<n>` branch names and
 # each its body closes (delivery rule 17); its body
 # passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
-# the agent footer); every CI check passed or was skipped; from a `refactor/<n>` branch,
+# the agent footer); external-findings.mjs counts no CodeRabbit finding nobody answered, as its
+# review threads stand at that moment (the gate waits for no review; a read of the threads that
+# GitHub refuses stops nothing and prints `merge-pr: #<pr> review threads not read, ...` on
+# stderr); every CI check passed or was skipped; from a `refactor/<n>` branch,
 # refactor-check.mjs passes (delivery rule 18); and GitHub calls it mergeable. The gates before CI,
 # and whether agents are paused (paused.mjs), are read again right before the merge; a PR whose
 # head is not the commit its checks were read on is not merged. A single PR's merge names that
@@ -39,7 +42,8 @@ fail() {
 }
 
 # why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr`, `gh issue` and
-# `gh repo view` use, so this script calls repo-scoped REST only.
+# `gh repo view` use, so this script calls repo-scoped REST only. The one exception is the read
+# of the review threads (external-findings.mjs), which REST cannot answer and may fail.
 nwo=${GH_REPO:-$(git remote get-url origin | sed -E 's#\\#/#g; s#\.git$##; s#.*[/:]([^/:]+/[^/]+)$#\1#')}
 api() {
   at=$1
@@ -142,6 +146,16 @@ holds() {
       fail "PR #$pr is held by the fast track (above)"
   done
   node "$(dirname "$0")/pr-body-check.mjs" "$pr" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+  # why: nothing else makes anyone read what the review bot found. A read GitHub refuses (a cloud
+  # session's proxy refuses GraphQL) must not leave every PR unmergeable, so it only says so.
+  if unanswered=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" --count 2>&1); then
+    [ "$unanswered" -eq 0 ] || fail "PR #$pr has $unanswered CodeRabbit finding(s) nobody answered:" \
+      'reply to each thread with "fixed in <sha>", "filed #<n>" or "not so: <evidence>" and resolve it' \
+      "(list: node .agents/scripts/external-findings.mjs $pr)"
+  else
+    echo "merge-pr: #$pr review threads not read, so unanswered CodeRabbit findings are not checked:" \
+      "$(echo "$unanswered" | sed -n '1s/^.*review threads not read: //p')" >&2
+  fi
 }
 
 gates() {

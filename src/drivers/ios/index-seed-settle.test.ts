@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BootTimeoutError, DriverCrashError } from "../../driver-api/index.js";
+import { BootTimeoutError, DriverCrashError, type Driver } from "../../driver-api/index.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { FakeProcessTable, type ProcessEntry } from "../../ports/supervision/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
@@ -394,6 +394,8 @@ describe("IosSimctlDriver settleSeed", () => {
       } = await settleWorld(settleCase);
       const settle = driver.settleSeed?.(quickSourceId, { signal: new AbortController().signal });
       expect(settle, "an iOS driver given a process table settles seeds").toBeDefined();
+      const offered: Driver = driver;
+      expect(offered.settlesSeedsEarly, "an iOS seed keeps the quiet rule").toBeUndefined();
 
       await runToEnd(
         settle as Promise<unknown>,

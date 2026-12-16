@@ -20,6 +20,7 @@ import type {
   WarmPoolReader,
 } from "../core/index.js";
 import type { Config } from "../core/config/index.js";
+import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import type { LatestPresence } from "../core/presence/index.js";
 import type { PhysicalDevice, Platform, Driver } from "../driver-api/index.js";
 import type { DeviceModeReader, LeaseCommands, QueueControl } from "../leasing/index.js";
@@ -46,6 +47,8 @@ export interface DispatcherOptions {
   readonly capacity: CapacityReader;
   readonly warmPool: WarmPoolReader;
   readonly catalog: CatalogReader;
+  /** why: the ids of every backend the registry defines, running or not, so a configured tag equal to one names that backend (ADR 0102 §5). */
+  readonly backendIds?: readonly string[];
   readonly clock: Clock;
   readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
   readonly config: Config;
@@ -61,7 +64,7 @@ export interface DispatcherOptions {
   /** why: `warm.forget`'s one way into the warm pool's learned record; optional so tests that never forget need no pool. */
   readonly warmKinds?: WarmKindForgetter;
   /** why: the baselines' one way in; optional so tests that never save need none. */
-  readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
+  readonly baselines?: Pick<BaselineService, "current" | "list" | "remove" | "save">;
   /** why: `seed.make`'s one way in: the settler and the lease's resolution; optional so tests that never make a seed need none. */
   readonly seeds?: SeedMaking;
   readonly enrollment?: {
@@ -89,6 +92,8 @@ export interface DispatcherOptions {
   readonly execEnv?: NodeJS.ProcessEnv;
   readonly queue: QueueControl;
   readonly presence?: (driverDeviceId: string) => LatestPresence | undefined;
+  /** why: the CPU figures of a running virtual device, absent when it has none; a worker without a process table passes none. */
+  readonly deviceCpu?: (deviceId: string) => DeviceCpuFigures | undefined;
   readonly reaper: CleanupReaper;
   readonly registry: Registry;
   readonly stalls?: {

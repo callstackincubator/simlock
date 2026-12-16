@@ -48,6 +48,13 @@ that adds its brief or the review protocol to its prompt.
 One hop: nothing a role must obey on every run sits a link further away,
 and a session in none of those roles opens none of those files.
 
+## On Codex and Antigravity
+
+Both read this file and the same skills. Which guards run there, what a
+skill's Claude Code tool names mean and what does not work yet:
+[toolchain.md, Codex](docs/internal/agent-rules/toolchain.md#codex) and
+[Antigravity](docs/internal/agent-rules/toolchain.md#antigravity).
+
 ## Code search
 
 Search for a code shape (a call form, a construct, a helper's body written

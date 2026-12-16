@@ -33,6 +33,8 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 | `memory.pressure-changed` | A worker paused warming, paused new devices, or is no longer short of memory. |
 | `component.install-failed` | Installing a runtime or system image on a worker failed. |
 
+A worker's event stamped before that worker's latest connect is in the event history and sends no alert, whether the gateway fetched it at reconnect or the worker's clock is behind. The gateway's own events send alerts as listed.
+
 Each event's payload: [Events](/simlock/docs/reference/events).
 
 ## Add a destination

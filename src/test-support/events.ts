@@ -122,6 +122,15 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     tags: [],
   },
   "device.tags-changed": { deviceId: "dev_test", platform: "ios", tags: [] },
+  "device.cpu-measured": {
+    deviceId: "dev_test",
+    platform: "ios",
+    model: "iPhone",
+    osVersion: "18.0",
+    mode: "full",
+    cpuSeconds: 0,
+    windowMs: 60_000,
+  },
   "device.slimmed": {
     deviceId: "dev_test",
     address: "dev_test",
@@ -230,6 +239,13 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
   "driver.root-rejected": { platform: "ios", root: "/test", reason: "test" },
   "driver.sandbox-rejected": { platform: "ios", reason: "test", detail: "test" },
   "driver.adb-server-rejected": { port: 5037, reason: "test" },
+  "driver.backend-rejected": {
+    platform: "android",
+    backend: "avd",
+    reason: "sdk-incomplete",
+    message: "test",
+  },
+  "driver.backend-started": { platform: "android", backend: "avd" },
 };
 
 /** why: a test names only the fields it depends on; every other required field takes its default. */

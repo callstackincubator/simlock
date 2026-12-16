@@ -119,6 +119,9 @@ jobs:
 
   timing:
     name: Timing tests
+    needs: changes
+    # Runs unless Changes said there is nothing to test, so a broken Changes job runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.timing != 'false' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -170,12 +173,68 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: pnpm exec vitest run --project e2e --tags-filter='!slow' --shard="$SHARD/3"
 
+  # why: ADR 0126 §5: a gateway built from this branch must still serve the last release's worker. The
+  # record in src/contract/protocol/last-release.ts decides: closed, the job says why and passes; open, it
+  # builds the oldest worker's tag beside this tree and runs one scenario against it. A break needs the
+  # `Fleet-window: broken (<reason>)` trailer, which the protocol-bump job's check holds to the record.
+  fleet-window:
+    name: Fleet window
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the record
+        id: record
+        run: |
+          node --input-type=module -e '
+            import { readFileSync, appendFileSync } from "node:fs";
+            const text = readFileSync("src/contract/protocol/last-release.ts", "utf8");
+            const closed = /LAST_RELEASE[^=]*=\s*\{\s*closed:\s*"([^"]+)"/.exec(text);
+            const oldest = /LAST_RELEASE[^=]*=\s*\{[^}]*oldest:\s*"([^"]+)"/.exec(text);
+            if (closed === null && oldest === null) throw new Error("last-release.ts records neither closed nor oldest");
+            const out = closed !== null ? `closed=${closed[1]}\n` : `oldest=${oldest[1]}\n`;
+            appendFileSync(process.env.GITHUB_OUTPUT, out);
+          '
+      - name: The window is closed
+        if: ${{ steps.record.outputs.closed != '' }}
+        env:
+          REASON: ${{ steps.record.outputs.closed }}
+        run: 'echo "fleet window closed: $REASON"'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.record.outputs.closed == '' }}
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
+      - name: Install dependencies
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      # why: the checkout is shallow, so the oldest worker's tag is fetched by name.
+      - name: Fetch the oldest worker's tag
+        if: ${{ steps.record.outputs.closed == '' }}
+        env:
+          OLDEST: ${{ steps.record.outputs.oldest }}
+        run: git fetch --depth=1 origin tag "v$OLDEST"
+      - name: Fleet window scenario
+        if: ${{ steps.record.outputs.closed == '' }}
+        run: pnpm run test:fleet-window
+
   # why: the Swift tests are the only proof of the capture program's lifecycle (stop on a dead
   # daemon, the envelope, the panel follower), and `swift test` builds every target of the package,
   # including the one that links CoreDevice symbols first shipped with Xcode 27, so only the
   # xcode-27 image builds it (as in release.yml).
   swift:
     name: Swift tests
+    needs: changes
+    # Runs unless Changes said there is nothing to test, so a broken Changes job runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.swift != 'false' }}
     runs-on: xcode-27
     permissions:
       contents: read
@@ -189,10 +248,10 @@ jobs:
 
   # why: branch protection requires the check named Quality, so this job stands for all of the
   # above. `always()` makes it report a failure when a job it needs fails, where a job skipped
-  # by a failed need would count as passed; a Windows job skipped by Changes leaves it green.
+  # by a failed need would count as passed; a job skipped by Changes leaves it green.
   quality:
     name: Quality
-    needs: [static, unit, windows-unit, timing, e2e, swift]
+    needs: [static, unit, windows-unit, timing, e2e, fleet-window, swift]
     if: always()
     runs-on: ubuntu-24.04
     permissions: {}
@@ -210,9 +269,10 @@ jobs:
             esac
           done
 
-  # Decides whether the Console lane and the Windows unit job have work to do. A workflow-level
-  # `paths` filter would leave a required check pending forever on a PR it skips; a job skipped
-  # by `if` reports success instead. Pushes to main always run both.
+  # Decides which of the Console lane, the Windows unit job, the Swift tests and the timing tests
+  # have work to do. A workflow-level `paths` filter would leave a required check pending forever
+  # on a PR it skips; a job skipped by `if` reports success instead, under its own name, except a
+  # matrix job, which reports once under its unexpanded name. Pushes to main always run them all.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
@@ -223,13 +283,15 @@ jobs:
       console: ${{ steps.filter.outputs.console }}
       drivers: ${{ steps.filter.outputs.drivers }}
       windows: ${{ steps.filter.outputs.windows }}
+      swift: ${{ steps.filter.outputs.swift }}
+      timing: ${{ steps.filter.outputs.timing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # A pull_request run checks out the merge commit; its first parent is the base.
           fetch-depth: 2
-      - name: Files the console lane and the Windows unit job depend on
+      - name: Files each conditional job depends on
         id: filter
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
@@ -237,6 +299,8 @@ jobs:
             echo "browsers=all" >>"$GITHUB_OUTPUT"
             echo "windows=true" >>"$GITHUB_OUTPUT"
             echo "drivers=true" >>"$GITHUB_OUTPUT"
+            echo "swift=true" >>"$GITHUB_OUTPUT"
+            echo "timing=true" >>"$GITHUB_OUTPUT"
             exit 0
           fi
           # The daemon and the CLI the console fixtures start reach almost all of src/, so any
@@ -264,6 +328,22 @@ jobs:
           fi
           if printf '%s\n' "$changed" | grep -q '^src/drivers/'; then drivers=true; else drivers=false; fi
           echo "drivers=$drivers" >>"$GITHUB_OUTPUT"
+          # The Swift package names no file outside its own folder; .gitattributes sets how that
+          # folder checks out.
+          if printf '%s\n' "$changed" | grep -q -E \
+            '^(vendor/screen-capture/|\.gitattributes$|\.github/workflows/ci\.yml$)'; then
+            echo "swift=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "swift=false" >>"$GITHUB_OUTPUT"
+          fi
+          # The timing tests import only src/ and packages/. This list names what they cannot
+          # read (docs, the website, agent config, root Markdown), so any other file runs them.
+          if printf '%s\n' "$changed" | grep -q -v -E \
+            '^(docs/|website/|\.agents/|\.claude/|[^/]+\.md$)'; then
+            echo "timing=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "timing=false" >>"$GITHUB_OUTPUT"
+          fi
 
   console-lane:
     name: Console (${{ matrix.shard }}/2)

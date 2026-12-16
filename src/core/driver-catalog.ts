@@ -1,6 +1,6 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
-import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
+import { classCandidates, pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 import {
   DEVICE_CLASSES,
   type DeviceClass,
@@ -257,9 +257,29 @@ export class DriverCatalog {
     return this.get(request.platform).resolveSpec(request);
   }
 
+  /** why: the running backends of a platform's driver, in order; none for a platform with no driver or one way to make devices. */
+  backends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.backends?.() ?? [];
+  }
+
+  /** why: whether the platform's driver chooses among backends at all; one that does and runs none cannot make a virtual device (`NO_DRIVER`). */
+  hasBackends(platform: Platform): boolean {
+    return this.#drivers.get(platform)?.backends !== undefined;
+  }
+
+  /** why: ADR 0102 §5: whether a lease request may name an image tag on a running backend of the platform. */
+  backendTakesImageTags(platform: Platform, backend: string): boolean {
+    return this.#drivers.get(platform)?.backendTakesImageTags?.(backend) ?? true;
+  }
+
+  /** why: the backends of a platform's driver that are loaded for cleanup only, whose idle devices startup deletes. */
+  drainedBackends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.drainedBackends?.() ?? [];
+  }
+
   async listCatalog(
     platform?: Platform,
-    options?: { readonly fresh?: boolean },
+    options?: { readonly fresh?: boolean; readonly backend?: string },
   ): Promise<readonly PlatformCatalog[]> {
     const listed = await Promise.all(
       this.select(platform).map(async (driver): Promise<PlatformCatalog | undefined> => {
@@ -295,7 +315,10 @@ export class DriverCatalog {
         deviceClass,
         this.#preferences[platform]?.[deviceClass] ?? [],
       );
-      const chosen = counted.find((model) => pairedRuntimes(entry, model).length > 0) ?? counted[0];
+      const chosen =
+        counted.find((model) => untaggedRuntimes(entry, model).length > 0) ??
+        counted.find((model) => pairedRuntimes(entry, model).length > 0) ??
+        counted[0];
       if (chosen !== undefined) defaults[deviceClass] = chosen;
     }
     return defaults;

@@ -6,7 +6,7 @@ import type {
   DeviceReleaseContext,
   DeviceRequest,
 } from "@e2e-dev/mobile";
-import type { createAgentDeviceClient, Lease, LeaseScopedOptions } from "agent-device";
+import type { createAgentDeviceClient, LeaseScopedOptions } from "agent-device";
 
 import type { ProviderOptions } from "./options.js";
 import { DeviceSetupFailed, installAll, limiter, type Installation } from "./install.js";
@@ -18,6 +18,7 @@ import { startRenewal } from "./renew.js";
 
 type AgentDeviceClientFactory = typeof createAgentDeviceClient;
 type Client = ReturnType<AgentDeviceClientFactory>;
+type Lease = Awaited<ReturnType<Client["leases"]["allocate"]>>;
 type ClientConfig = NonNullable<Parameters<AgentDeviceClientFactory>[0]>;
 
 // why: the agent-device client wants a tenant; simlock overwrites it with one made from the token and the lease.

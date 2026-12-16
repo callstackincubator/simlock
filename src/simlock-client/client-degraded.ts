@@ -22,6 +22,7 @@ export function buildDegradedClient(
   const rejected = <T>(): Promise<T> => Promise.reject(error);
   const client: SimlockAdminClient & RelayClientMethods = {
     principal,
+    protocolVersion: undefined,
     role: admin ? "admin" : "agent",
     daemonVersion: error.details.daemonVersion,
 

@@ -83,6 +83,7 @@ class FakeDirectory implements WorkerDirectory {
     return {
       client: () => (hasClient ? client.asClient() : undefined),
       reachable,
+      tellDrained: async () => undefined,
       refresh: async (options) => {
         this.refreshCalls.push(workerId);
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);
@@ -184,6 +185,8 @@ export function connectWorker(
     readonly freeDiskBytes?: number;
     /** why: the runtimes each model pairs with, when they differ from every listed runtime. */
     readonly modelRuntimes?: Readonly<Record<string, string[]>>;
+    /** why: the levels each model reaches only through an image tag (ADR 0118). */
+    readonly tagOnlyRuntimes?: Readonly<Record<string, string[]>>;
     /** why: what `downloads.timeoutMs` the view reports; unset, the view reports none, as a worker not yet read. */
     readonly downloadsTimeoutMs?: number;
   } = {},
@@ -199,6 +202,9 @@ export function connectWorker(
         ...(overrides.modelRuntimes === undefined
           ? {}
           : { modelRuntimes: overrides.modelRuntimes }),
+        ...(overrides.tagOnlyRuntimes === undefined
+          ? {}
+          : { tagOnlyRuntimes: overrides.tagOnlyRuntimes }),
         ...(overrides.modes === undefined ? {} : { modes: [...overrides.modes] }),
         platform: overrides.platform ?? "ios",
         runtimes: [...(overrides.runtimes ?? ["26.0"])],

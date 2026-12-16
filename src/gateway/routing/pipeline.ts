@@ -26,6 +26,7 @@ export type CapacityReason =
 export type WorkerReasonCode =
   | "disconnected"
   | "incompatible"
+  | "worker-too-old"
   | "not-ready"
   | "unhealthy"
   | "drained"

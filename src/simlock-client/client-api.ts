@@ -191,8 +191,8 @@ export interface SimlockAdminClient extends SimlockClient {
   listTokens(): Promise<TokenListOutput>;
   revokeToken(input: TokenRevokeInput): Promise<TokenRevokeOutput>;
 
-  /** why: ADR 0005 §23. A worker lists itself as its only worker; `drainWorker`, `undrainWorker`, `removeWorker` and
-   * `updateWorker` (a gateway updating one of its workers, ADR 0042 §2) reject on a worker with `UNSUPPORTED_IN_WORKER_MODE` (ADR 0012). */
+  /** why: ADR 0005 §23. A worker lists itself as its only worker; `removeWorker` and `updateWorker` (a gateway updating one of its
+   * workers, ADR 0042 §2) reject on a worker with `UNSUPPORTED_IN_WORKER_MODE` (ADR 0012); so do `drainWorker` and `undrainWorker`, except from the uplink session of the worker's own gateway (ADR 0122). */
   listWorkers(): Promise<WorkerListOutput>;
   drainWorker(input: WorkerDrainInput): Promise<WorkerDrainOutput>;
   undrainWorker(input: WorkerDrainInput): Promise<WorkerUndrainOutput>;
@@ -255,6 +255,8 @@ export type OperationOutput<Name extends OperationName> = z.infer<
 // why: not part of `SimlockAdminClient`, so `simlock/admin` does not export it (ADR 0026).
 
 export interface RelayClientMethods {
+  /** why: the version the gateway's `hello` negotiated with this worker; undefined on the degraded client of a mismatch. */
+  readonly protocolVersion: number | undefined;
   relayRequest(
     input: OperationInput<"relay.request">,
     hooks: Pick<CallHooks, "onRelayHead" | "onRelayInvalid">,

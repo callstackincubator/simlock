@@ -22,7 +22,7 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
 
-// why: the real worker takes its host platform from `process.platform`, and on a Mac its runner build would send `simctl` into a scripted runner that expects exactly the daemons' calls.
+// why: the real worker takes its host platform from `process.platform`, so its runner build would take part in these cases on a Mac and nowhere else; they are about the daemons alone.
 const noRunnerPrebuild = { run: () => Promise.resolve(), stop: () => Promise.resolve() };
 
 describe("startDaemon with the agent-device edge", () => {
@@ -404,7 +404,8 @@ describe("startDaemon with the agent-device edge", () => {
     await expect(daemon.dispatch("lease.request", lease, agent)).resolves.toMatchObject({
       lease: { id: expect.any(String) },
     });
-    expect(runner.calls).toEqual([]);
+    // why: the device CPU read of the leased device is the one command the worker runs unasked.
+    expect(runner.calls.filter((call) => call.command !== "ps")).toEqual([]);
   });
 
   // why: the supervisor retries on clock timers, so a ps it would defer never runs under real time; the fake clock is moved past its retry.

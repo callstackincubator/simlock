@@ -1,14 +1,17 @@
 // `node .agents/scripts/worktree-gc.mjs [--apply]`: removes the worktrees delivery left behind,
 // so the disk the slow lane needs does not fill up with finished work.
 //
-// It looks only at the worktrees worktree.sh makes: the ones under
-// <main checkout>/.claude/worktrees/, and the detached `wt-<commit>.*` folders of a review lens
-// or a probe. The main checkout, the worktree it runs from, a locked worktree and any other
-// tool's worktrees are never listed. A worktree goes when it holds nothing of its own:
+// It looks at the worktrees worktree.sh makes (the ones under <main checkout>/.claude/worktrees/,
+// and the detached `wt-<commit>.*` folders of a review lens or a probe) and at the ones T3 Code
+// makes for a thread (a folder under `.t3/worktrees/`), which archiving the thread leaves on
+// disk. The main checkout, the worktree it runs from, a locked worktree and any other tool's
+// worktrees are never listed. A worktree goes when it holds nothing of its own:
 //
 //   - nothing uncommitted and nothing untracked, and
 //   - a branch whose pull request merged at least an hour ago, with no commit the pull request
-//     lacks; or a branch with no commit `origin/main` lacks, or a detached folder, idle for a day.
+//     lacks; or a branch with no commit `origin/main` lacks, or a detached folder, idle for a
+//     day. A thread's worktree waits a week instead: a thread that has committed nothing yet
+//     may still be read and answered.
 //
 // Everything else is kept, with the reason. The branch itself is never deleted: a removed
 // worktree comes back with `worktree.sh <branch>`.
@@ -20,7 +23,7 @@
 // and the script exits 1. The repo is GH_REPO, else the origin remote's owner/name.
 import { execFile, execFileSync } from "node:child_process";
 import { statSync, statfsSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -29,7 +32,9 @@ import { repository } from "./cli-args.mjs";
 const HOUR = 60 * 60 * 1000;
 const MERGED_FOR = HOUR;
 const IDLE_FOR = 24 * HOUR;
+const THREAD_IDLE_FOR = 7 * 24 * HOUR;
 const LENS_FOLDER = /^wt-[0-9a-f]{9}\./;
+const THREAD_FOLDER = "/.t3/worktrees/";
 
 export function plan(worktrees, now) {
   return worktrees.map((w) => {
@@ -60,7 +65,8 @@ function decideIdle(w, now) {
   const what = w.branch === null ? "detached" : "no commit of its own";
   if (w.branch !== null && !w.inMain) return ["keep", "commits with no pull request"];
   const idle = Math.floor((now - w.lastActivity) / HOUR);
-  if (now - w.lastActivity < IDLE_FOR) return ["keep", `${what}, used ${idle} h ago`];
+  const wait = w.thread === true ? THREAD_IDLE_FOR : IDLE_FOR;
+  if (now - w.lastActivity < wait) return ["keep", `${what}, used ${idle} h ago`];
   return ["remove", `${what}, idle ${idle} h`];
 }
 
@@ -93,10 +99,20 @@ function listed(porcelain) {
     });
 }
 
-function ours(w, mainRoot, here) {
-  if (w.path === mainRoot || w.path === here) return false;
-  if (w.path.startsWith(join(mainRoot, ".claude", "worktrees") + sep)) return true;
-  return w.branch === null && LENS_FOLDER.test(basename(w.path));
+// why: git prints a worktree's path with forward slashes on every system, Windows too.
+const slashed = (path) => path.replaceAll("\\", "/");
+
+export function candidates(worktrees, mainRoot, here) {
+  const kit = `${slashed(mainRoot)}/.claude/worktrees/`;
+  return worktrees
+    .filter((w) => slashed(w.path) !== slashed(mainRoot) && slashed(w.path) !== slashed(here))
+    .map((w) => ({ ...w, thread: slashed(w.path).includes(THREAD_FOLDER) }))
+    .filter(
+      (w) =>
+        w.thread ||
+        slashed(w.path).startsWith(kit) ||
+        (w.branch === null && LENS_FOLDER.test(slashed(w.path).split("/").pop())),
+    );
 }
 
 async function pullRequest(repo, branch) {
@@ -182,9 +198,9 @@ async function main() {
   }).trim();
   const mainRoot = dirname(common);
   const porcelain = execFileSync("git", ["worktree", "list", "--porcelain"], { encoding: "utf8" });
-  const candidates = listed(porcelain).filter((w) => ours(w, mainRoot, here));
+  const found = candidates(listed(porcelain), mainRoot, here);
   const repo = repository();
-  const decisions = plan(await inBatches(candidates, 8, (w) => inspect(w, repo)), Date.now());
+  const decisions = plan(await inBatches(found, 8, (w) => inspect(w, repo)), Date.now());
   const removals = decisions.filter((d) => d.action === "remove");
   console.log(
     `worktree-gc: ${decisions.length} worktrees, ${removals.length} to remove, ` +

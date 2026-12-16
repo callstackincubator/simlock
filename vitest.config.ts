@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
@@ -45,6 +45,8 @@ export default defineConfig({
         test: {
           name: "e2e",
           include: ["e2e/**/*.test.ts"],
+          // why: the fleet-window lane builds a second release and has its own project and CI job.
+          exclude: [...configDefaults.exclude, "e2e/fleet-window/**"],
           setupFiles: ["e2e/helpers/setup.ts"],
           // why: Each flow gets its own temp SIMLOCK_HOME, so its config, state, socket and log
           // are its own and files can run side by side. Four workers keep a CI runner's
@@ -58,6 +60,16 @@ export default defineConfig({
           // why: Teardown is a hook: stopping the daemon and waiting its process out can take ~35s,
           // and a real-SDK flow's teardown then empties its iOS device set (up to 45s more).
           hookTimeout: 120_000,
+        },
+      },
+      {
+        test: {
+          name: "fleet-window",
+          include: ["e2e/fleet-window/**/*.test.ts"],
+          setupFiles: ["e2e/helpers/setup.ts"],
+          // why: the open path installs and builds another release first, minutes before the scenario starts.
+          testTimeout: 900_000,
+          hookTimeout: 900_000,
         },
       },
     ],

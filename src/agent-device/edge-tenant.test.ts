@@ -45,6 +45,27 @@ describe("the agent-device front gives each lease its own tenant on a worker", (
     expect(tenants("agent_device.lease.release")).toEqual([tenantOf(1)]);
   });
 
+  it("an artifact download and a diagnostics `GET` reach agent-device naming the lease the client named in `x-agent-device-lease-id`, each its own of two leases on one token", async () => {
+    const rig = await setUp();
+    await granted(rig, 1);
+    await granted(rig, 2);
+    const diagnostics = `/sessions/${leaseTenant(principals.one, 1)}:s1/requests/r1/diagnostics`;
+
+    await send(rig, "/artifacts/a2", { headers: { "x-agent-device-lease-id": hex(2) } });
+    await send(rig, diagnostics, { headers: { "x-agent-device-lease-id": hex(1) } });
+    const received = (path: string) =>
+      rig.fake.requests
+        .filter((request) => request.path === path)
+        .map(({ leaseHeader, tenant }) => ({ leaseHeader, tenant }));
+
+    expect(received("/artifacts/a2")).toEqual([
+      { leaseHeader: hex(2), tenant: leaseTenant(principals.one, 2) },
+    ]);
+    expect(received(diagnostics)).toEqual([
+      { leaseHeader: hex(1), tenant: leaseTenant(principals.one, 1) },
+    ]);
+  });
+
   it("a principal long enough to pass 128 characters gets a tenant cut with a hash that agent-device accepts, and its two leases get two tenants", async () => {
     const rig = await setUp();
     const as = { token: longSecret };

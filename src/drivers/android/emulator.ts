@@ -9,12 +9,19 @@ import {
 import type { Clock, TimerHandle } from "../../ports/clock/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessHandle, ProcessResult, ProcessRunner } from "../../ports/process/index.js";
+import type { ProcessTable } from "../../ports/supervision/index.js";
 import type { TcpProbe } from "../../ports/tcp/index.js";
+import { errorMessage } from "../../shared/error-message/index.js";
 import { AdbRegistrar } from "./adb-registrar.js";
 import { deviceIdOf, type AdbTools } from "./adb-tools.js";
 import { GRPC_PORT_OFFSET } from "./console-ports.js";
 import type { AndroidDriverData } from "./data.js";
 import { androidDriverConfig, type AndroidEmulatorLaunchOptions } from "./definition.js";
+import { readRecordedGraphics, type Graphics } from "./avd-config.js";
+import { AdapterWatch, NO_WATCH, type TrialWatch } from "./adapter-watch.js";
+import { adapterWatchLimit, type AdapterTrial, type HostGpu } from "./host-gpu.js";
+import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
+import { EmulatorExitedError } from "./emulator-failures.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { emulatorHelpLists } from "./sdk-paths.js";
 
@@ -65,24 +72,28 @@ export interface EmulatorOptions {
   readonly deviceRoot: string;
   readonly emulator: string;
   readonly emulatorLaunch: AndroidEmulatorLaunchOptions | undefined;
+  /** why: the worker's `android.dnsServers`, passed as `-dns-server` on every launch. */
+  readonly dnsServers?: readonly string[] | undefined;
   readonly filesystem: Filesystem;
+  readonly hostGpu: HostGpu;
   readonly onDiagnostic: ((diagnostic: SnapshotColdBootDiagnostic) => void) | undefined;
   readonly ownership: Ownership;
   readonly processRunner: ProcessRunner;
+  readonly processTable: ProcessTable | undefined;
   readonly bootTimeoutMs: number;
   readonly tcpProbe: TcpProbe;
 }
 
 export class Emulator {
   readonly #options: EmulatorOptions;
-  readonly #flags: readonly string[];
   readonly #registrar: AdbRegistrar;
+  /** why: a refused delete leaves its pids here by AVD folder, so the retry, which finds no serial in adb, waits for them too. */
+  readonly #refused = new Map<string, readonly number[]>();
   #acceptsCrashReportMode: Promise<readonly string[]> | undefined;
   #version: { readonly answer: Promise<string>; readonly binary: string } | undefined;
 
   constructor(options: EmulatorOptions) {
     this.#options = options;
-    this.#flags = emulatorLaunchFlags(options.emulatorLaunch);
     this.#registrar = new AdbRegistrar({
       serverPort: options.adbServerPort,
       tcp: options.tcpProbe,
@@ -154,24 +165,50 @@ export class Emulator {
   async stopUnowned(data: AndroidDriverData): Promise<void> {
     const { settledSerials } = await this.#options.adbTools.scanSerials();
     const serials = await this.#options.ownership.serialsRunningAvd(data, settledSerials);
+    const watched = await this.#pidsOf(
+      data,
+      serials.map((serial) => Number(/^emulator-(\d+)$/.exec(serial)?.[1])),
+    );
     for (const serial of serials) {
       await this.#options.processRunner.run(this.#options.adb, ["-s", serial, "emu", "kill"], {
         env: this.#options.adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
       });
     }
-    await this.#waitForEmulatorsToExit(data, serials);
+    await this.#waitForEmulatorsToExit(data, serials, watched);
   }
 
-  async #waitForEmulatorsToExit(data: AndroidDriverData, serials: string[]): Promise<void> {
+  /** why: with no process handle adb dropping a serial is not the emulator's exit, since the serial can leave before the process ends (#2358): the folder waits for the `qemu-system` pids recorded before `emu kill` too, and a table that cannot be read counts as running. */
+  async #pidsOf(data: AndroidDriverData, ports: readonly number[]): Promise<readonly number[]> {
+    const table = this.#options.processTable;
+    if (table === undefined || ports.length === 0) return [];
+    const processes = await table.list().catch((error: unknown) => {
+      throw new DriverCrashError(
+        `Refusing to delete ${deviceIdOf(data)}: the process table could not be read: ${errorMessage(error)}`,
+      );
+    });
+    return ports.flatMap((port) => emulatorPidsOnPort(processes, port));
+  }
+
+  async #waitForEmulatorsToExit(
+    data: AndroidDriverData,
+    serials: string[],
+    recorded: readonly number[],
+  ): Promise<void> {
+    const folder = this.#options.adbTools.avdFolder(data);
+    const watched = [...new Set([...(this.#refused.get(folder) ?? []), ...recorded])];
+    this.#refused.set(folder, watched);
     const startedAt = this.#options.clock.now();
     let remaining = serials;
-    while (remaining.length > 0) {
-      remaining = await this.#stillAttached(remaining);
-      if (remaining.length === 0) return;
+    while (true) {
+      remaining = remaining.length > 0 ? await this.#stillAttached(remaining) : [];
+      if (remaining.length === 0 && !(await anyRunning(this.#options.processTable, watched))) {
+        this.#refused.delete(folder);
+        return;
+      }
       if (this.#options.clock.now() - startedAt >= EMULATOR_EXIT_TIMEOUT_MS) {
         throw new DriverCrashError(
-          `Refusing to delete ${deviceIdOf(data)}: its emulator on ${remaining.join(", ")} did not exit`,
+          `Refusing to delete ${deviceIdOf(data)}: its emulator${remaining.length > 0 ? ` on ${remaining.join(", ")}` : ""} did not exit`,
         );
       }
       await this.#options.adbTools.delay(PORT_POLL_INTERVAL_MS);
@@ -192,7 +229,7 @@ export class Emulator {
   }
 
   /** why: bounded, since an emulator that ran a while may have written a lot before it exited. */
-  async #logTail(logPath: string): Promise<string> {
+  async #logLines(logPath: string): Promise<readonly string[]> {
     try {
       const { size } = await this.#options.filesystem.stat(logPath);
       const text = await this.#options.filesystem.readFileFrom(
@@ -202,11 +239,52 @@ export class Emulator {
       return text
         .split(/\r?\n/)
         .filter((line) => line.trim() !== "")
-        .slice(-EMULATOR_LOG_TAIL_LINES)
-        .join("\n");
+        .slice(-EMULATOR_LOG_TAIL_LINES);
     } catch {
-      return "(the emulator's log could not be read)";
+      return ["(the emulator's log could not be read)"];
     }
+  }
+
+  /** why: ADR 0120 §5: the first boot of a host GPU trial is also watched for the adapter its log names, which ends the wait when the GPU is not one. Its limit counts from the emulator's own start, not from the `-help` probe before it. */
+  #adapterWatch(
+    trial: AdapterTrial,
+    logPath: string,
+    spawnedAt: number,
+    signal: AbortSignal | undefined,
+  ): AdapterWatch {
+    return new AdapterWatch({
+      clock: this.#options.clock,
+      delay: (milliseconds, abort) => this.#options.adbTools.delay(milliseconds, abort),
+      limitMs: adapterWatchLimit(this.#options.bootTimeoutMs),
+      readLog: () => this.#readLog(logPath),
+      signal,
+      startedAt: spawnedAt,
+      tail: () => this.#logLines(logPath),
+      trial,
+    });
+  }
+
+  /** why: the whole log, `undefined` when it cannot be read: the trial reads it again and again while the emulator runs. */
+  async #readLog(logPath: string): Promise<string | undefined> {
+    try {
+      return await this.#options.filesystem.readFile(logPath);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** why: a snapshot that did not load cold-boots the same disk, which the diagnostic `snapshot-cold-boot` shows. */
+  async #reportColdBoot(
+    data: AndroidDriverData,
+    logPath: string,
+    readyAfterMs: number,
+  ): Promise<void> {
+    if (await this.#snapshotLoaded(logPath)) return;
+    this.#options.onDiagnostic?.({
+      deviceId: deviceIdOf(data),
+      kind: "snapshot-cold-boot",
+      readyAfterMs,
+    });
   }
 
   /** why: an unreadable log counts as loaded, since a diagnostic about a snapshot must never fail a boot that succeeded. */
@@ -330,10 +408,47 @@ export class Emulator {
   /** why: the boot's deadline error carries no account of why it stalled; the emulator's own log does, and a failed seed make deletes the file. */
   async #withLogTail(error: unknown, data: AndroidDriverData, logPath: string): Promise<unknown> {
     if (!(error instanceof BootTimeoutError)) return error;
+    const logLines = await this.#logLines(logPath);
     return new BootTimeoutError(
       data.avdName,
-      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${await this.#logTail(logPath)}`,
+      `did not finish within ${this.#options.bootTimeoutMs} ms; the emulator's log ends:\n${logLines.join("\n")}`,
     );
+  }
+
+  /** why: the window and GPU a source was made under are read from the AVD this start boots, since its snapshot loads only under them; an AVD with no record takes the wanted ones. */
+  async #graphicsOf(data: AndroidDriverData): Promise<Graphics> {
+    return (
+      (await readRecordedGraphics(
+        this.#options.filesystem,
+        this.#options.adbTools.avdFolder(data),
+      )) ?? (await this.#options.hostGpu.launchGraphics())
+    );
+  }
+
+  async #exitedBeforeBoot(
+    data: AndroidDriverData,
+    logPath: string,
+    result: ProcessResult,
+  ): Promise<EmulatorExitedError> {
+    const termination =
+      result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
+    const logLines = await this.#logLines(logPath);
+    return new EmulatorExitedError(
+      `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${logLines.join("\n")}`,
+      termination,
+      logLines,
+    );
+  }
+
+  /** why: an emulator that dies after `boot_completed` fails an adb probe before its exit is read; the probe's error is a symptom, and the exit is the cause a caller acts on. */
+  async #causeOf(
+    error: unknown,
+    exitResult: ProcessResult | undefined,
+    data: AndroidDriverData,
+    logPath: string,
+  ): Promise<unknown> {
+    if (exitResult === undefined || error instanceof EmulatorExitedError) return error;
+    return await this.#exitedBeforeBoot(data, logPath, exitResult);
   }
 
   async start(
@@ -341,12 +456,15 @@ export class Emulator {
     launchArgs: readonly string[],
     fromSnapshot: boolean,
     signal?: AbortSignal,
+    trial?: AdapterTrial,
   ): Promise<ProcessHandle> {
     const startedAt = this.#options.clock.now();
     const logPath = this.#logPath(data);
     await this.#options.filesystem.writeFileInPlace(logPath, "", { mode: 0o600 });
     // why: a stop that landed during the log write must not start `emulator -help`, which holds for 30 s and has no signal of its own; one that lands during it ends this wait at once, and the shared answer is kept for the next start.
     const crashReportFlags = await this.#untilAborted(() => this.#crashReportFlags(), signal);
+    signal?.throwIfAborted();
+    const graphics = await this.#graphicsOf(data);
     signal?.throwIfAborted();
     // why: the output goes to a file so a launch that dies at once leaves its own error line to quote (#1199); `unref()` because an emulator outlives the daemon by design
     // (`AndroidDriver` adopts it after a restart) and is reaped through adb and
@@ -365,7 +483,10 @@ export class Emulator {
         String(data.port + GRPC_PORT_OFFSET),
         "-grpc-use-token",
         ...crashReportFlags,
-        ...this.#flags,
+        ...emulatorLaunchFlags(this.#options.emulatorLaunch, graphics),
+        ...(this.#options.dnsServers === undefined
+          ? []
+          : ["-dns-server", this.#options.dnsServers.join(",")]),
         ...launchArgs,
       ],
       // why: on Windows a kill otherwise ends `emulator.exe` alone, and its qemu child keeps
@@ -374,6 +495,7 @@ export class Emulator {
       { env: this.#env(data), killChildren: true, outlivesCaller: true, stdio: { file: logPath } },
     );
     handle.unref();
+    const spawnedAt = this.#options.clock.now();
     // why: No announcement here, deliberately. adb answers `host:emulator:<port>` by connecting
     // *out* to that port, and the emulator has not opened it yet a millisecond after the
     // spawn -- so a call here could only ever fail, and with the scanner off nothing drains
@@ -382,38 +504,37 @@ export class Emulator {
 
     // why: an emulator that exits before it boots never will; waiting out the boot timeout for it hides the reason it left in its log.
     let waiting = true;
+    let exitResult: ProcessResult | undefined;
     const exited = handle.wait().then(async (result): Promise<never> => {
       if (!waiting) return new Promise<never>(() => undefined);
-      const termination =
-        result.signal === undefined ? `code ${result.code ?? "none"}` : `signal ${result.signal}`;
-      throw new DriverCrashError(
-        `The emulator for ${data.avdName} exited (${termination}) before it booted:\n${await this.#logTail(logPath)}`,
-      );
+      exitResult = result;
+      throw await this.#exitedBeforeBoot(data, logPath, result);
     });
     exited.catch(() => undefined);
     const readiness = this.waitForReadiness(data, startedAt, () => !waiting, signal);
     readiness.catch(() => undefined);
+    const watch: TrialWatch =
+      trial === undefined ? NO_WATCH : this.#adapterWatch(trial, logPath, spawnedAt, signal);
+    const refusal = watch.run(() => waiting);
+    refusal.catch(() => undefined);
     try {
-      await Promise.race([readiness, exited]);
+      await Promise.race([readiness, exited, refusal]);
+      await watch.conclude(undefined);
     } catch (error: unknown) {
       waiting = false;
+      const cause = await this.#causeOf(error, exitResult, data, logPath);
       handle.kill("SIGKILL");
       await this.waitForExit(handle, SIGKILL_REAP_TIMEOUT_MS);
       // why: a probe of the abandoned loop that still runs would start an adb command after an adb server that stopped, which starts one on its port again (#1200).
       if (signal?.aborted === true) await readiness.catch(() => undefined);
       if (signal?.aborted === true) throw signal.reason;
-      throw await this.#withLogTail(error, data, logPath);
+      await watch.conclude(cause);
+      throw await this.#withLogTail(cause, data, logPath);
     }
     waiting = false;
 
-    const readyAfterMs = this.#options.clock.now() - startedAt;
-    if (fromSnapshot && !(await this.#snapshotLoaded(logPath))) {
-      this.#options.onDiagnostic?.({
-        deviceId: deviceIdOf(data),
-        kind: "snapshot-cold-boot",
-        readyAfterMs,
-      });
-    }
+    if (fromSnapshot)
+      await this.#reportColdBoot(data, logPath, this.#options.clock.now() - startedAt);
     return handle;
   }
 
@@ -435,12 +556,12 @@ export class Emulator {
     handle: ProcessHandle | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    const killed = await this.#killIfOwn(data, signal);
+    const killed = await this.#killIfOwn(data, signal, handle === undefined);
     if (handle === undefined) {
       // why: an emulator of an earlier daemon has no handle to wait on, and adb lists its serial for
       // a moment after the kill. The `destroy` that follows asks every listed serial for its AVD
       // path, and one that no longer answers refuses the delete (#1759).
-      if (killed) await this.#waitForEmulatorsToExit(data, [data.serial]);
+      if (killed !== undefined) await this.#waitForEmulatorsToExit(data, [data.serial], killed);
       return;
     }
 
@@ -451,7 +572,7 @@ export class Emulator {
     let exited = await this.waitForExit(handle, WRAPPER_GRACE_MS);
     // why: `adb devices` is a command, so a stop that landed in the grace starts none.
     if (!exited) signal?.throwIfAborted();
-    if (!exited && !(killed && (await this.#serialLeft(data)))) {
+    if (!exited && !(killed !== undefined && (await this.#serialLeft(data)))) {
       signal?.throwIfAborted();
       exited = await this.waitForExit(handle, EMULATOR_EXIT_TIMEOUT_MS - WRAPPER_GRACE_MS);
     }
@@ -461,17 +582,22 @@ export class Emulator {
     }
   }
 
-  /** why: true when `emu kill` was sent; the probe and the kill are commands, so a stop that lands before either starts none. */
-  async #killIfOwn(data: AndroidDriverData, signal: AbortSignal | undefined): Promise<boolean> {
-    if (data.port <= 0) return false;
+  /** why: the pids it watches when `emu kill` was sent (read before it, for a device with no handle), else undefined; the probe and the kill are commands, so a stop that lands before either starts none. */
+  async #killIfOwn(
+    data: AndroidDriverData,
+    signal: AbortSignal | undefined,
+    watch: boolean,
+  ): Promise<readonly number[] | undefined> {
+    if (data.port <= 0) return undefined;
     signal?.throwIfAborted();
-    if (!(await this.#options.ownership.serialIsOwn(data))) return false;
+    if (!(await this.#options.ownership.serialIsOwn(data))) return undefined;
     signal?.throwIfAborted();
+    const watched = watch ? await this.#pidsOf(data, [data.port]) : [];
     await this.#options.processRunner.run(this.#options.adb, ["-s", data.serial, "emu", "kill"], {
       env: this.#options.adbTools.env(),
       timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
     });
-    return true;
+    return watched;
   }
 
   /** why: a wait on work that has no signal of its own (the shared flag probe) ends with the signal's reason as soon as it aborts. */
@@ -513,13 +639,15 @@ function bootPollIntervalMs(ageMs: number, afterWindowMs: number): number {
 }
 
 function emulatorLaunchFlags(
-  launch: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
+  configured: AndroidEmulatorLaunchOptions = DEFAULT_EMULATOR_LAUNCH,
+  graphics: Graphics,
 ): string[] {
+  const launch = { ...configured, ...graphics };
   return [
     // why: #1586: a copy restores its seed's Wi-Fi MAC from the snapshot, so on netsim's one shared Wi-Fi network every copy but one is dropped; with the packet stream off each emulator has its own Wi-Fi router.
     ...WIFI_PER_EMULATOR_FLAGS,
     ...(launch.headless ? ["-no-window"] : []),
-    ...(launch.gpu === DEFAULT_EMULATOR_LAUNCH.gpu ? [] : ["-gpu", launch.gpu]),
+    ...(launch.gpu === "auto" ? [] : ["-gpu", launch.gpu]),
     ...(launch.audio ? [] : ["-no-audio"]),
     ...(launch.bootAnimation ? [] : ["-no-boot-anim"]),
   ];

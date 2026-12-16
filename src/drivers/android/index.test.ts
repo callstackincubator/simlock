@@ -205,6 +205,31 @@ describe("AndroidDriver.create", () => {
       signals: [],
       recordKept: true,
     },
+    {
+      // why: B29: a Redroid container outlives the daemon like an emulator, and its serial would be lost with the server.
+      attached: "a Redroid serial is connected",
+      devices: "List of devices attached\n127.0.0.1:5700\tdevice\n",
+      signals: [],
+      recordKept: true,
+    },
+    {
+      attached: "a loopback serial just above the Redroid range is a device",
+      devices: "List of devices attached\n127.0.0.1:5800\tdevice\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
+    {
+      attached: "a loopback serial just below the Redroid range is a device",
+      devices: "List of devices attached\n127.0.0.1:5699\tdevice\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
+    {
+      attached: "a Redroid serial is listed offline",
+      devices: "List of devices attached\n127.0.0.1:5700\toffline\n",
+      signals: [{ pid: adbServerPid, signal: "SIGTERM" }],
+      recordKept: false,
+    },
   ])(
     "when the daemon disposes of the adb server it adopted and $attached, the server gets $signals and the record is kept: $recordKept",
     async ({ devices, listening, recordKept, signals }) => {
@@ -573,5 +598,44 @@ describe("AndroidDriver listComponents()", () => {
         message: expect.stringMatching(/timed out after 300000ms/),
       });
     });
+  });
+});
+
+describe("AndroidDriver redroidBackendOptions", () => {
+  it.each([
+    {
+      name: "carries the engine the operator named and the limits it set",
+      redroid: { bytesPerDevice: 1, context: "colima", cpus: 2, memoryMiB: 4096 },
+      docker: { context: "colima" },
+      limits: { cpus: 2, memoryMiB: 4096 },
+    },
+    {
+      name: "carries a host and no limits when none is set",
+      redroid: { bytesPerDevice: 1, host: "tcp://10.0.0.5:2375" },
+      docker: { host: "tcp://10.0.0.5:2375" },
+      limits: {},
+    },
+  ])("$name, and the one tunnel holder every start shares", async ({ docker, limits, redroid }) => {
+    const driver = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]), {
+      redroid,
+    });
+
+    const options = driver.redroidBackendOptions();
+
+    expect(options.docker).toStrictEqual(docker);
+    expect(options.limits).toStrictEqual({ cpus: limits.cpus, memoryMiB: limits.memoryMiB });
+    expect(options.tunnels).toBeDefined();
+    expect(driver.redroidBackendOptions().tunnels).toBe(options.tunnels);
+  });
+  it("carries android.dnsServers as the list of servers, and none when unset", async () => {
+    const withServers = await createDriver(
+      await androidFilesystem(),
+      new EmulatorExitingRunner([]),
+      { dnsServers: "10.0.0.53,fd00::53" },
+    );
+    const unset = await createDriver(await androidFilesystem(), new EmulatorExitingRunner([]));
+
+    expect(withServers.redroidBackendOptions().dnsServers).toStrictEqual(["10.0.0.53", "fd00::53"]);
+    expect("dnsServers" in unset.redroidBackendOptions()).toBe(false);
   });
 });
