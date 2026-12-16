@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import { createClient, createHarness, hello, leaseIdOf, stopTestDaemons } from "./test-server.js";
 import { eventPayload } from "../test-support/events.js";
@@ -285,4 +286,65 @@ describe("DaemonServer lease request mode", () => {
     expect(response.error).toMatchObject({ code: "BAD_REQUEST" });
     await client.close();
   });
+});
+
+describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => {
+  it.each([
+    ["lease.release-run from another connection", "lease.release-run", { runId: "rc-run-05" }],
+    ["lease.cancel, as a held command's signal sends it", "lease.cancel", { requesterId: "rc-b" }],
+  ] as const)(
+    "answers a waiting lease.request cancelled by %s with CANCELLED, and logs no error for it",
+    async (_label, operation, input) => {
+      const sink = new MemoryLogSink();
+      const harness = await createHarness({
+        logger: new JsonLinesLogger({ clock: new FakeClock(0), sink }),
+      });
+      const holder = await createClient(harness.socketPath);
+      const waiter = await createClient(harness.socketPath);
+      const canceller = await createClient(harness.socketPath);
+      await hello(holder);
+      await hello(waiter);
+      await hello(canceller);
+      const ask = { model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
+      await expect(
+        holder.request("lease.request", { ...ask, requesterId: "rc-a" }),
+      ).resolves.toMatchObject({ ok: true });
+
+      const waiting = waiter.request("lease.request", {
+        ...ask,
+        requesterId: "rc-b",
+        runId: "rc-run-05",
+      });
+      await expect
+        .poll(async () => {
+          const status = await canceller.request("status.get", {});
+          return (status.payload as { waiting?: readonly { requesterId: string }[] }).waiting;
+        })
+        .toMatchObject([{ requesterId: "rc-b" }]);
+
+      await expect(canceller.request(operation, input)).resolves.toMatchObject({ ok: true });
+
+      const answer = await waiting;
+      expect(answer.ok).toBe(false);
+      expect(answer.error).toMatchObject({
+        code: "CANCELLED",
+        message: expect.stringMatching(/^Lease request cancelled: req_\S+$/) as string,
+      });
+      expect(
+        sink.records.filter((record) => record.level === "error").map((record) => record.message),
+      ).toEqual([]);
+      expect(
+        sink.records.find(
+          (record) =>
+            record.message === "operation" &&
+            record.fields?.["operation"] === "lease.request" &&
+            record.fields["requesterId"] === "rc-b",
+        ),
+      ).toMatchObject({
+        fields: { code: "CANCELLED", requesterId: "rc-b" },
+        level: "info",
+      });
+      await Promise.all([holder.close(), waiter.close(), canceller.close()]);
+    },
+  );
 });
