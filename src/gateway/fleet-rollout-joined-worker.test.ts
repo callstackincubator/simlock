@@ -50,5 +50,17 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     leased.fleet.workers.refresh("wrk_joined", { leases: [] });
     await leased.rollout.tick();
     expect(leased.launches, "lease ended").toEqual([{ to: "0.12.0", withWorker: true }]);
+
+    const busy = scenario("0.11.0", { ok: true, to: "0.12.0" }, { version: "0.11.0", leases: 1 });
+    await busy.rollout.tick();
+    busy.fleet.clock.advance(30 * 60_000);
+    await busy.rollout.tick();
+    await busy.rollout.tick();
+    expect(busy.launches, "leased for 30 minutes").toEqual([]);
+    expect(busy.fleet.workers.view("wrk_joined")?.held, "hold released").toBe(false);
+    expect(busy.rollout.status().lastSkip, "skipped busy").toMatchObject({
+      reason: "busy",
+      to: "0.12.0",
+    });
   });
 });
