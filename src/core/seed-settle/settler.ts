@@ -100,13 +100,17 @@ interface Running {
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
   /** why: the image tag of that seed, which a call that named none leaves out of the target's kind. */
-  imageTag?: string;
+  imageTag?: string | undefined;
   done: Promise<void>;
 }
 
 interface Held {
   release(): void;
 }
+
+/** why: a field `exactOptionalPropertyTypes` lets a caller leave out, never set to undefined. */
+const tagField = (imageTag: string | undefined): { imageTag?: string } =>
+  imageTag === undefined ? {} : { imageTag };
 
 export function createSeedSettler(options: SeedSettlerOptions): SeedSettler {
   return new SeedSettlerImpl(options);
@@ -739,7 +743,7 @@ class SeedSettlerImpl implements SeedSettler {
         outcome: "already-settled",
         sourceId: ensured.sourceId,
         ...(ensured.sizeBytes === undefined ? {} : { sizeBytes: ensured.sizeBytes }),
-        ...(ensured.imageTag === undefined ? {} : { imageTag: ensured.imageTag }),
+        ...tagField(ensured.imageTag),
       });
       return undefined;
     }
@@ -748,10 +752,7 @@ class SeedSettlerImpl implements SeedSettler {
     if (running.abortReason !== undefined || this.#pressureStep() !== "none") {
       throw new Requeue();
     }
-    operator.onProgress({
-      stage: "settling",
-      ...(ensured.imageTag === undefined ? {} : { imageTag: ensured.imageTag }),
-    });
+    operator.onProgress({ stage: "settling", ...tagField(ensured.imageTag) });
     return ensured;
   }
 
@@ -761,7 +762,7 @@ class SeedSettlerImpl implements SeedSettler {
     if (driver.settleSeed === undefined) return;
     const startedAt = this.options.clock.now();
     running.sourceId = sourceId;
-    if (chosen.imageTag !== undefined) running.imageTag = chosen.imageTag;
+    running.imageTag = chosen.imageTag;
     this.#emit("seed.settle-started", target, chosen, {
       leases,
       trigger: operator === undefined ? "background" : "operator",
@@ -792,7 +793,7 @@ class SeedSettlerImpl implements SeedSettler {
       settledAfterMs: result.settledAfterMs,
       sourceId: result.sourceId,
       ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
-      ...(answerTag === undefined ? {} : { imageTag: answerTag }),
+      ...tagField(answerTag),
     };
     operator?.resolve(answer);
     for (const joined of this.#joined(running, operator)) joined.resolve(answer);
@@ -831,7 +832,7 @@ class SeedSettlerImpl implements SeedSettler {
       model: target.kind.model,
       osVersion: target.kind.osVersion,
       platform: target.platform,
-      ...(imageTag === undefined ? {} : { imageTag }),
+      ...tagField(imageTag),
     });
     const sourceId = target.sourceId ?? running.sourceId;
     if (sourceId !== undefined) {
