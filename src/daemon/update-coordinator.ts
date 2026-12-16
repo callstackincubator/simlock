@@ -127,7 +127,11 @@ class Coordinator implements UpdateCoordinator {
   readonly #autoFile: AutoUpdateFile;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
-    this.#autoFile = createAutoUpdateFile(options.filesystem, options.dataDirectory);
+    this.#autoFile = createAutoUpdateFile(
+      options.filesystem,
+      options.dataDirectory,
+      options.logger,
+    );
     const leaseEnded = (): void => {
       void this.#leaseEnded();
     };

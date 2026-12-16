@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import type { Filesystem } from "../ports/filesystem/index.js";
 import { isMissingPathError } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 
 const FILE = "auto-update.json";
 const FILE_MODE = 0o600;
@@ -30,6 +32,7 @@ export interface AutoUpdateFile {
 export function createAutoUpdateFile(
   filesystem: Pick<Filesystem, "readFile" | "writeFileAtomic">,
   dataDirectory: string,
+  logger: Logger,
 ): AutoUpdateFile {
   const path = `${dataDirectory}/${FILE}`;
   return {
@@ -41,7 +44,12 @@ export function createAutoUpdateFile(
         if (isMissingPathError(error)) return {};
         throw error;
       }
-      return recordSchema.parse(JSON.parse(contents));
+      try {
+        return recordSchema.parse(JSON.parse(contents));
+      } catch (error: unknown) {
+        logger.warn("Could not read auto-update.json", { message: errorMessage(error) });
+        return {};
+      }
     },
     async write(record) {
       await filesystem.writeFileAtomic(path, JSON.stringify(record), { mode: FILE_MODE });
