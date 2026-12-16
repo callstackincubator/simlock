@@ -2,7 +2,7 @@ import type { EventBus } from "../bus/index.js";
 import { inWindow } from "../core/config/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
-import type { AutoUpdateStatus } from "../contract/index.js";
+import type { AutoUpdateStatus, UpdateStatus } from "../contract/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -80,6 +80,7 @@ export interface FleetRollout {
   now(): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
+  report(): NonNullable<UpdateStatus["rollout"]>;
   status(): FleetRolloutStatus;
   tick(): Promise<void>;
 }
@@ -581,6 +582,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       record = kept;
       await file.write(record);
     },
+    report: () => ({ to: version, step: "done", workers: [], halted: null }),
     status: () => ({
       halted: record?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),

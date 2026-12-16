@@ -5,7 +5,7 @@ import type { AlertDestination, GatewayDownloads } from "../core/config/index.js
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { DispatchError, type DispatchSession } from "../dispatch/index.js";
+import { DispatchError, type DispatchSession, type UpdateControl } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";
@@ -20,6 +20,7 @@ import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { indexLiveLeases } from "../daemon/live-leases.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy } from "./routing.js";
+import type { RolloutFleet } from "./test-fleet-rollout.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 import { WorkerRegistry } from "./worker-registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
@@ -179,6 +180,8 @@ export function harness(
     readonly load?: ConstructorParameters<typeof GatewayDispatcher>[0]["load"];
     /** why: the daemon's composition of the rollout's skips and halt into the gateway's `status.get`; none leaves the option out. */
     readonly autoUpdate?: GatewayDispatcherOptions["autoUpdate"];
+    /** why: the daemon's update control over the harness's own registry, directory and clock; none leaves the option out. */
+    readonly updateControl?: (fleet: RolloutFleet) => UpdateControl;
     /** why: real alerts over a fake poster, wired as `testDestination`; none leaves the option out. */
     readonly alertDestinations?: readonly AlertDestination[];
     /** why: replaces the fake poster behind `alertDestinations`, for a case that needs a real connection. */
@@ -259,6 +262,17 @@ export function harness(
     host: GATEWAY_HOST,
     ...(options.load === undefined ? {} : { load: options.load }),
     ...(options.autoUpdate === undefined ? {} : { autoUpdate: options.autoUpdate }),
+    ...(options.updateControl === undefined
+      ? {}
+      : {
+          updateControl: options.updateControl({
+            clock,
+            coordinator,
+            directory,
+            eventBus,
+            workers,
+          }),
+        }),
     leaseIndex,
     errorCode: (error) => (error instanceof DispatchError ? error.code : undefined),
     logger: new JsonLinesLogger({ clock, module: "gateway", sink: logSink }),
