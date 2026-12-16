@@ -37,7 +37,9 @@ const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 if (!input.session_id || NO_MANUAL_AGENTS.has(input.agent_type)) process.exit(0);
 
 const tool = input.tool_input ?? {};
-const text = [tool.command, tool.path, tool.pattern, tool.glob]
+// why: a Windows path names its directories with "\\", which the scan below reads only as "/"
+const where = typeof tool.path === "string" ? tool.path.replaceAll("\\", "/") : undefined;
+const text = [tool.command, where, tool.pattern, tool.glob]
   .filter((value) => typeof value === "string")
   .join(" ");
 let cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
