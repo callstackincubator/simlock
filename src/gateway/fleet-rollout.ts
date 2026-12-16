@@ -20,6 +20,7 @@ function leaseCount(view: WorkerView): number {
 }
 
 const SOAK_MS = 10 * 60_000;
+const IDLE_WAIT_MS = 30 * 60_000;
 
 function byLeasesThenId(left: WorkerView, right: WorkerView): number {
   return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
@@ -27,7 +28,8 @@ function byLeasesThenId(left: WorkerView, right: WorkerView): number {
 
 export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const { clock, directory, maxUnavailable, version, workers } = options;
-  const held = new Set<string>();
+  const held = new Map<string, number>();
+  const skipped = new Set<string>();
   const sent = new Set<string>();
   let firstBackAt: number | undefined;
   const send = async (view: WorkerView): Promise<void> => {
@@ -36,7 +38,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     await directory.target(view.id)?.client()?.updateDaemon({ version });
   };
   const hold = (view: WorkerView): void => {
-    held.add(view.id);
+    held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
   };
   return {
@@ -48,8 +50,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         (view) => view.version !== undefined && isNewerVersion(version, view.version),
       );
       const back = counted.filter((view) => view.version === version);
-      for (const id of held) {
-        if (behind.some((view) => view.id === id)) continue;
+      for (const [id, heldAt] of held) {
+        const view = behind.find((candidate) => candidate.id === id);
+        if (view !== undefined && !(leaseCount(view) > 0 && clock.now() - heldAt >= IDLE_WAIT_MS)) {
+          continue;
+        }
+        if (view !== undefined) skipped.add(id);
         held.delete(id);
         sent.delete(id);
         workers.setHeld(id, false);
@@ -61,7 +67,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
       const room = soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight.length;
       for (const view of behind
-        .filter((candidate) => !held.has(candidate.id))
+        .filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id))
         .sort(byLeasesThenId)
         .slice(0, Math.max(0, room))) {
         hold(view);
