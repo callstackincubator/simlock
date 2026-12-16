@@ -47,6 +47,7 @@ export type SeedSettleProgress =
 export interface SeedSettleResult {
   readonly sourceId: string;
   readonly sizeBytes?: number;
+  readonly imageTag?: string;
   readonly outcome: "settled" | "already-settled";
   readonly settledAfterMs?: number;
 }

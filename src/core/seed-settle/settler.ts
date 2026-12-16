@@ -737,6 +737,7 @@ class SeedSettlerImpl implements SeedSettler {
         outcome: "already-settled",
         sourceId: ensured.sourceId,
         ...(ensured.sizeBytes === undefined ? {} : { sizeBytes: ensured.sizeBytes }),
+        ...(ensured.imageTag === undefined ? {} : { imageTag: ensured.imageTag }),
       });
       return undefined;
     }
@@ -779,11 +780,13 @@ class SeedSettlerImpl implements SeedSettler {
       outcome: result.reason === "cap" ? "cap" : "settled",
       ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
     });
+    const answerTag = chosen.imageTag ?? target.kind.imageTag;
     const answer: SeedSettleResult = {
       outcome: "settled",
       settledAfterMs: result.settledAfterMs,
       sourceId: result.sourceId,
       ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
+      ...(answerTag === undefined ? {} : { imageTag: answerTag }),
     };
     operator?.resolve(answer);
     for (const joined of this.#joined(running, operator)) joined.resolve(answer);
