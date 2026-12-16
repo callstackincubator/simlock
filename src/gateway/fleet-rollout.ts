@@ -25,7 +25,7 @@ export interface FleetRolloutOptions {
   readonly file: FleetRolloutFile;
   readonly maxUnavailable: number;
   readonly version: string;
-  readonly workers: Pick<WorkerRegistry, "views" | "setHeld">;
+  readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
 }
 
 export interface FleetRollout {
@@ -38,28 +38,86 @@ function leaseCount(view: WorkerView): number {
 
 const SOAK_MS = 10 * 60_000;
 const IDLE_WAIT_MS = 30 * 60_000;
+const HEALTH_MS = 30 * 60_000;
 
 function byLeasesThenId(left: WorkerView, right: WorkerView): number {
   return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
 }
 
 export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
-  const { clock, directory, maxUnavailable, version, workers } = options;
+  const { clock, directory, eventBus, file, maxUnavailable, version, workers } = options;
+  let record: FleetRolloutRecord | undefined;
   const held = new Map<string, number>();
   const skipped = new Set<string>();
-  const sent = new Set<string>();
+  const sent = new Map<string, { readonly at: number; backAt?: number }>();
   let firstBackAt: number | undefined;
   const send = async (view: WorkerView): Promise<void> => {
     if (sent.has(view.id) || leaseCount(view) > 0) return;
-    sent.add(view.id);
+    sent.set(view.id, { at: clock.now() });
     await directory.target(view.id)?.client()?.updateDaemon({ version });
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
   };
+  const releaseAll = (): void => {
+    for (const id of held.keys()) workers.setHeld(id, false);
+    held.clear();
+  };
+  const halt = async (
+    reason: FleetHalt["reason"],
+    workerId: string | null,
+    message: string,
+  ): Promise<void> => {
+    releaseAll();
+    record = {
+      ...(await file.read()),
+      halted: { to: version, workerId, reason, message, at: clock.now() },
+    };
+    await file.write(record);
+    eventBus.emit(
+      "fleet.update-halted",
+      { to: version, workerId, reason, message },
+      "fleet-rollout",
+    );
+  };
+  // why: a sent worker must be back on the gateway's version within 30 minutes and then stay connected for the 10-minute soak (ADR 0125 §7); a worker past both is no longer watched.
+  const checkHealth = async (): Promise<boolean> => {
+    for (const [id, entry] of sent) {
+      const view = workers.view(id);
+      const now = clock.now();
+      if (view?.connection === "connected" && view.version === version) {
+        entry.backAt ??= now;
+        if (now - entry.backAt >= SOAK_MS) sent.delete(id);
+      } else if (entry.backAt !== undefined) {
+        if (now - entry.backAt >= SOAK_MS) {
+          sent.delete(id);
+          continue;
+        }
+        await halt(
+          "worker-unhealthy",
+          id,
+          `worker ${id} disconnected within 10 minutes of updating to ${version}`,
+        );
+        return true;
+      } else if (now - entry.at >= HEALTH_MS) {
+        await halt(
+          "worker-unhealthy",
+          id,
+          `worker ${id} was not back on ${version} within 30 minutes`,
+        );
+        return true;
+      }
+    }
+    return false;
+  };
   return {
     async tick() {
+      record ??= await file.read();
+      if (record.halted !== undefined) {
+        releaseAll();
+        return;
+      }
       const isBehind = (view: WorkerView): boolean =>
         view.version !== undefined && isNewerVersion(version, view.version);
       // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).
@@ -68,6 +126,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         if (view.drained || !isBehind(view)) sent.delete(view.id);
         else await send(view);
       }
+      if (await checkHealth()) return;
       const counted = workers
         .views()
         .filter((view) => view.connection === "connected" && !view.drained);
@@ -78,9 +137,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         if (view !== undefined && !(leaseCount(view) > 0 && clock.now() - heldAt >= IDLE_WAIT_MS)) {
           continue;
         }
-        if (view !== undefined) skipped.add(id);
+        if (view !== undefined) {
+          skipped.add(id);
+          sent.delete(id);
+        }
         held.delete(id);
-        sent.delete(id);
         workers.setHeld(id, false);
       }
       if (behind.length === 0) return;
