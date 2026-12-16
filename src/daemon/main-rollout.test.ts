@@ -230,24 +230,34 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
   });
 
-  it("updates a gateway and the worker on its install together: that worker is held, never counted, and the one launch names it", async () => {
-    // why: the worker's own package root is the gateway's, so both report one install id; the gateway's shared-install check would refuse the update were the worker not on it.
-    const gateway = await startGateway({ otherRoleRunning: true });
-    const workerFilesystem = new MemoryFilesystem();
-    await workerFilesystem.mkdirp("/opt/simlock");
-    await joinWorker(gateway, "0.2.0", {
-      filesystem: workerFilesystem,
-      updater: {
-        launcher: new FakeUpdaterLauncher(),
-        otherRoleRunning: async () => true,
-        packageRoot: "/opt/simlock",
-      },
-    });
+  it.each([
+    { name: "names the package root itself", root: "/opt/simlock" },
+    { name: "names a link to the package root", root: "/linked-simlock" },
+  ])(
+    "updates a gateway and the worker on its install together when the worker $name: that worker is never counted, and the one launch names it",
+    async ({ root }) => {
+      // why: the registry is down at the start, so the launch comes from the daily check alone, which steps to 0.5.0 only when the 0.2.0 worker is left out of the count (0.4.0 otherwise); the gateway's shared-install check would refuse the update were the worker not on its install.
+      const gateway = await startGateway({ otherRoleRunning: true, registryDown: true });
+      const workerFilesystem = new MemoryFilesystem();
+      await workerFilesystem.mkdirp("/opt/simlock");
+      workerFilesystem.defineSymlink("/linked-simlock", "/opt/simlock");
+      await joinWorker(gateway, "0.2.0", {
+        filesystem: workerFilesystem,
+        updater: {
+          launcher: new FakeUpdaterLauncher(),
+          otherRoleRunning: async () => true,
+          packageRoot: root,
+        },
+      });
 
-    await expect
-      .poll(() => (gateway.clock.advance(TICK_MS), gateway.launcher.launches))
-      .toMatchObject([{ to: "0.5.0", withWorker: true }]);
-  });
+      (gateway.npm as ReleaseNpm).down = false;
+      gateway.clock.advance(DAY_MS);
+
+      await expect
+        .poll(() => (gateway.clock.advance(TICK_MS), gateway.launcher.launches))
+        .toMatchObject([{ to: "0.5.0", withWorker: true }]);
+    },
+  );
 
   it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
     const gateway = await startGateway({
