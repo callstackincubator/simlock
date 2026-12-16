@@ -262,7 +262,6 @@ function addCatalogEntry(
   addModelModes(bucket.modelModes, entry);
   addCustomModels(bucket.customModels, entry);
   bucket.phonesOnly &&= entry.virtualDevices === false;
-  for (const tag of entry.virtualTags ?? []) annotate(bucket.virtualTags, tag, workerId);
   for (const category of entry.slimCategories ?? []) bucket.slimCategories.add(category);
   if (entry.modes === undefined) bucket.anyServesBoth = true;
   for (const mode of entry.modes ?? []) bucket.modes.add(mode);
@@ -275,6 +274,7 @@ function addCatalogEntry(
 function addNames(bucket: CatalogBucket, entry: PlatformCatalog, workerId: string): void {
   for (const model of entry.models) annotate(bucket.models, model, workerId);
   for (const runtime of entry.runtimes) annotate(bucket.runtimes, runtime, workerId);
+  for (const tag of entry.virtualTags ?? []) annotate(bucket.virtualTags, tag, workerId);
   for (const model of entry.models) addPairings(bucket.modelRuntimes, entry, model);
   for (const model of entry.models) addAliases(bucket.modelAliases, entry, model);
 }
