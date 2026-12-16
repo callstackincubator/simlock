@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { SimlockError } from "../contract/errors/index.js";
+import { advanceUntil } from "../test-support/advance-until.js";
 import { createFleetRollout, type FleetRolloutRecord } from "./fleet-rollout.js";
 import { buildFleet, connectWorker } from "./test-fleet.js";
 import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
@@ -361,6 +363,73 @@ describe("the fleet rollout's failures", () => {
     await rolloutOver(fleet, 1, file).tick();
     expect(next.updateInputs).toEqual([]);
     expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+  });
+});
+
+describe("the fleet rollout's refusals", () => {
+  it.each([
+    "UPDATE_UNSUPPORTED_INSTALL",
+    "UPDATE_SHARED_INSTALL",
+    "UPDATE_RESOLVE_FAILED",
+  ] as const)(
+    "skips a worker that refuses its update with %s, halts nothing and takes the next",
+    async (code) => {
+      const fleet = buildFleet();
+      const refusing = addWorker(fleet, "wrk_a", "0.11.0");
+      refusing.updateFailWith = new SimlockError(code, "domain", "not here", {});
+      const next = addWorker(fleet, "wrk_b", "0.11.0");
+      const file = memoryFile();
+      const rollout = rolloutOver(fleet, 1, file);
+
+      await rollout.tick();
+      await rollout.tick();
+
+      expect(file.record.halted).toBeUndefined();
+      expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+      expect(fleet.workers.view("wrk_b")?.held).toBe(true);
+      expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+      expect(refusing.updateInputs).toHaveLength(1);
+    },
+  );
+
+  it("sends again next tick after DAEMON_STOPPING, halts worker-failed on INTERNAL and counts a call that times out at 90 s as sent", async () => {
+    const stopping = buildFleet();
+    const client = addWorker(stopping, "wrk_a", "0.11.0");
+    client.updateFailWith = new SimlockError("DAEMON_STOPPING", "transport", "stopping", {});
+    const again = rolloutOver(stopping);
+    await again.tick();
+    client.updateFailWith = undefined;
+    await again.tick();
+    expect(client.updateInputs).toHaveLength(2);
+    expect(stopping.workers.view("wrk_a")?.held).toBe(true);
+
+    const broken = buildFleet();
+    addWorker(broken, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
+      "INTERNAL",
+      "domain",
+      "boom",
+      {},
+    );
+    const file = memoryFile();
+    await rolloutOver(broken, 1, file).tick();
+    expect(file.record.halted).toMatchObject({
+      workerId: "wrk_a",
+      reason: "worker-failed",
+      message: "worker wrk_a refused its update (INTERNAL): boom",
+    });
+    expect(broken.workers.view("wrk_a")?.held).not.toBe(true);
+
+    const silent = buildFleet();
+    const quiet = addWorker(silent, "wrk_a", "0.11.0");
+    quiet.hangingCalls.add("daemon.update");
+    const quietFile = memoryFile();
+    const quietRollout = rolloutOver(silent, 1, quietFile);
+    const first = quietRollout.tick();
+    await advanceUntil(silent.clock, first, { stepMs: 1_000, withinMs: 90_000 });
+    await quietRollout.tick();
+    expect(quiet.updateInputs).toHaveLength(1);
+    expect(quietFile.record.halted).toBeUndefined();
+    expect(silent.workers.view("wrk_a")?.held).toBe(true);
   });
 });
 
