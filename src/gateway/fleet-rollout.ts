@@ -1,9 +1,11 @@
 import type { EventBus } from "../bus/index.js";
 import { inWindow } from "../core/config/index.js";
+import { isSimlockError } from "../contract/errors/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { Clock } from "../ports/clock/index.js";
-import type { WorkerDirectory } from "./fleet-ports.js";
+import { isUplinkLost, type WorkerDirectory } from "./fleet-ports.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
 
 export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
@@ -46,6 +48,13 @@ function leaseCount(view: WorkerView): number {
 const SOAK_MS = 10 * 60_000;
 const IDLE_WAIT_MS = 30 * 60_000;
 const HEALTH_MS = 30 * 60_000;
+// why: above the worker's own npm `view` and `root -g` (30 s each), as `worker.update`'s bound is; at it the call counts as sent and the next tick reads the view (ADR 0125, I6).
+const UPDATE_BOUND_MS = 90_000;
+const SKIPPING_CODES: ReadonlySet<string> = new Set([
+  "UPDATE_UNSUPPORTED_INSTALL",
+  "UPDATE_SHARED_INSTALL",
+  "UPDATE_RESOLVE_FAILED",
+]);
 
 function byLeasesThenId(left: WorkerView, right: WorkerView): number {
   return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
@@ -75,8 +84,41 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (sent.has(view.id) || leaseCount(view) > 0) return;
     sent.set(view.id, { at: clock.now() });
     everSent.add(view.id);
-    await directory.target(view.id)?.client()?.updateDaemon({ version });
+    try {
+      await within(UPDATE_BOUND_MS, directory.target(view.id)?.client()?.updateDaemon({ version }));
+    } catch (error: unknown) {
+      sent.delete(view.id);
+      everSent.delete(view.id);
+      const code = isSimlockError(error) ? error.code : undefined;
+      if (code !== undefined && SKIPPING_CODES.has(code)) {
+        skipped.add(view.id);
+        held.delete(view.id);
+        workers.setHeld(view.id, false);
+      } else if (code === "DAEMON_STOPPING" || (isSimlockError(error) && isUplinkLost(error))) {
+        return;
+      } else {
+        await halt(
+          "worker-failed",
+          view.id,
+          `worker ${view.id} refused its update (${code ?? "unknown"}): ${errorMessage(error)}`,
+        );
+      }
+    }
   };
+  const within = (delayMs: number, call: Promise<unknown> | undefined): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const timer = clock.setTimer(delayMs, resolve);
+      void Promise.resolve(call).then(
+        () => {
+          clock.cancel(timer);
+          resolve();
+        },
+        (error: unknown) => {
+          clock.cancel(timer);
+          reject(error);
+        },
+      );
+    });
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
