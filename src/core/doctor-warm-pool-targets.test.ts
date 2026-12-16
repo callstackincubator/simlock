@@ -154,6 +154,52 @@ describe("Doctor: warm pool targets", () => {
     ]);
   });
 
+  it.each([
+    {
+      message: "iOS 15.5 is not installed, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "15.5",
+      platform: "ios",
+      remedy: "install iOS 15.5 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "iOS 15 is not installed, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "15",
+      platform: "ios",
+      remedy: "install iOS 15 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "iOS 16.0 is not installed",
+      osVersion: "16.0",
+      platform: "ios",
+      remedy: "run simlock component install ios 16.0",
+    },
+    {
+      message: "Android 15 is not installed",
+      osVersion: "15",
+      platform: "android",
+      remedy: "run simlock component install android 15",
+    },
+  ] as const)(
+    "names Xcode, not component install, for a missing $platform $osVersion target below the iOS download floor of 16.0",
+    async ({ message, osVersion, platform, remedy }) => {
+      const model = platform === "ios" ? "iPhone 13" : "Pixel 9";
+      const found = await findings({
+        figures: figuresOf([{ model, osVersion, platform, short: "runtime-missing" }]),
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / ${osVersion} / full`,
+        },
+      ]);
+    },
+  );
+
   it("names <platform>.virtualDevices for a configured target on a phones-only platform, and keeps today's findings with the key true or on the other platform", async () => {
     const androidTarget = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
     const target = "Pixel 9 / 36 / full";
