@@ -75,6 +75,7 @@ async function startGateway(
     registryDown?: boolean;
     files?: Readonly<Record<string, string>>;
     npm?: FakeNpmCli;
+    otherRoleRunning?: boolean;
   } = {},
 ) {
   const launcher = new FakeUpdaterLauncher();
@@ -105,7 +106,11 @@ async function startGateway(
       logger: new NoopLogger(),
       npm,
       role: "gateway",
-      updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+      updater: {
+        launcher,
+        otherRoleRunning: async () => options.otherRoleRunning === true,
+        packageRoot: "/opt/simlock",
+      },
       version: "0.3.0",
     } as StartDaemonOptions),
   );
@@ -223,6 +228,25 @@ describe("a gateway's rollout composed by startDaemon", () => {
     await expect.poll(() => asked(gateway.npm)).not.toEqual([]);
     expect(asked(workerNpm)).toEqual([]);
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
+  });
+
+  it("updates a gateway and the worker on its install together: that worker is held, never counted, and the one launch names it", async () => {
+    // why: the worker's own package root is the gateway's, so both report one install id; the gateway's shared-install check would refuse the update were the worker not on it.
+    const gateway = await startGateway({ otherRoleRunning: true });
+    const workerFilesystem = new MemoryFilesystem();
+    await workerFilesystem.mkdirp("/opt/simlock");
+    await joinWorker(gateway, "0.2.0", {
+      filesystem: workerFilesystem,
+      updater: {
+        launcher: new FakeUpdaterLauncher(),
+        otherRoleRunning: async () => true,
+        packageRoot: "/opt/simlock",
+      },
+    });
+
+    await expect
+      .poll(() => (gateway.clock.advance(TICK_MS), gateway.launcher.launches))
+      .toMatchObject([{ to: "0.5.0", withWorker: true }]);
   });
 
   it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
