@@ -198,9 +198,10 @@ describe("scripts/release.mjs record-release", () => {
       "0.12.0",
     );
     expect(run(cwd, ["record-release", "0.12.0"]).status).toBe(0);
+    // why: node_modules/.bin/oxfmt is a .cmd shim on Windows, which spawnSync cannot start without a shell.
     const checked = spawnSync(
-      join(repo, "node_modules", ".bin", "oxfmt"),
-      ["--check", join(cwd, RECORD_PATH)],
+      process.execPath,
+      [join(repo, "node_modules", "oxfmt", "bin", "oxfmt"), "--check", join(cwd, RECORD_PATH)],
       { cwd, encoding: "utf8" },
     );
     expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
