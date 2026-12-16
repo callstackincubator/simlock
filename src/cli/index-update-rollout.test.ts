@@ -102,3 +102,53 @@ describe("simlock update status", () => {
     );
   });
 });
+
+describe("simlock update pause, resume and now", () => {
+  it.each([
+    { command: "pause", method: "pauseUpdates", word: "paused" },
+    { command: "resume", method: "resumeUpdates", word: "workers" },
+    { command: "now", method: "updateNow", word: "canary" },
+  ] as const)(
+    "update $command calls its operation once and prints the status it answers, and --json prints the answer",
+    async ({ command, method, word }) => {
+      const answer: UpdateStatusOutput = {
+        autoUpdate: AUTO,
+        rollout: {
+          to: "0.12.0",
+          step: word === "paused" ? "paused" : word,
+          halted: null,
+          workers: [],
+        },
+      };
+      const calls: string[] = [];
+      const run = async (flags: readonly string[]) => {
+        const output = outputCapture();
+        const code = await runCli(
+          ["update", command, ...flags],
+          output.environmentWith({
+            clock: new FakeClock(NOW),
+            connectAdmin: async () =>
+              fakeClient({
+                updateStatus: async () => {
+                  calls.push("updateStatus");
+                  return { autoUpdate: AUTO, rollout: null };
+                },
+                [method]: async () => {
+                  calls.push(method);
+                  return answer;
+                },
+              }),
+          }),
+        );
+        return { code, stdout: output.stdout };
+      };
+
+      const text = await run([]);
+
+      expect(calls).toEqual([method]);
+      expect(text.code).toBe(0);
+      expect(text.stdout).toContain(`Rollout to 0.12.0: ${word}, 0 of 0 done\n`);
+      expect((await run(["--json"])).stdout).toBe(`${JSON.stringify(answer)}\n`);
+    },
+  );
+});
