@@ -16,13 +16,13 @@ How one lease request becomes one concrete device, virtual or physical.
 | Served modes | `ios.modes` (both) | A worker refuses a lease, target or learned kind of an unlisted iOS mode, `MODE_UNAVAILABLE` |
 | Operator preference lists | `ios.defaultModels`, `android.defaultModels` | Merged once at start |
 | Built-in preference lists | `Driver.defaultModels` of each driver | Merged once at start, after the operator's |
-| Catalog | `DriverCatalog.listCatalog` → `Driver.listCatalog` | Per class or range request; built on every read (Android keeps only its `avdmanager list device` answer, below) |
+| Catalog | `DriverCatalog.listCatalog` → `Driver.listCatalog` | Per class or range request, and for an exact model after a `ModeUnavailableError`; iOS keeps its `simctl list` read for 60 s, until an install or removal through Simlock or a `findComponent` that finds a runtime, and a request about to be refused, or refused for its mode, lists again with `fresh` (`drivers/ios/catalog.ts`, `leasing/acquisition-spec-resolver.ts`); Android keeps only its `avdmanager list device` answer, below |
 | Android profile library (16) | `drivers/android/profiles/` | Static |
 | Android SDK profiles | `avdmanager list device`, kept in `AvdmanagerDeviceList` | Asked by each catalog, each resolve of a model the library lacks, each library provision (seed); run again only when the sdklib jar, the tools' `source.properties`, the user's devices.xml, an image's or add-on's devices.xml, or an `extras/<vendor>/<item>` extra's devices.xml or `source.properties` changed size or modified time, appeared or went, or an image was installed or removed; 30 s limit |
 | Android devices.xml | `$ANDROID_USER_HOME/devices.xml`, else `.android/devices.xml` | Each catalog; a resolve no earlier source answered |
 | Android system images | `<sdk>/system-images/android-*/<tag>/<abi>` holding a `package.xml` or a `source.properties` (a folder with neither, as an interrupted download leaves, is no image) | Each resolve, catalog, provision |
 | Android fit rule | `drivers/android/image-fit.ts` `fits` | With every image read |
-| iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog |
+| iOS device types and runtimes | `simctl list -j devicetypes runtimes` | Each resolve, catalog, unless kept (Catalog row) |
 | Existing devices | registry snapshot | Each plan |
 | Enrolled physical devices | registry snapshot; presence from `Driver.listPresentPhysical` | Each physical plan; presence before each grant |
 | Warm targets | `warmPool.targets` (`core/warm-pool/config.ts`), and the kinds the pool learned from leases (`core/warm-pool/learned.ts`, `state.db`) | Every warm-pool pass, downloads off |
@@ -36,9 +36,9 @@ In `AcquisitionSpecResolver` (`leasing/acquisition-spec-resolver.ts`), a part of
 
 1. `physical: true` → skip to the physical branch.
    A virtual Android request with no `imageTag` on a worker with `android.defaultImageTag` is tried first as if it named that tag, with downloads off and `defaultTag` set so only host-CPU images count; a `RuntimeMissingError` runs steps 2 to 9 again on the request as it came (ADR 0078).
-2. Mode = request's, else the platform default. An iOS mode `ios.modes` leaves out is refused (`ModeUnavailableError`) here, before step 3 reads or downloads anything; a baseline's mode is checked the same way, and the slim-to-full fallback of step 8 is checked once more (ADR 0082).
+2. Mode = request's, else the platform default. An iOS mode `ios.modes` leaves out is refused (`ModeUnavailableError`) here, before step 3 reads or downloads anything; a baseline's mode is checked the same way, and the slim-to-full fallback of step 8 is checked once more (ADR 0082). Any `ModeUnavailableError` except a baseline's runs steps 2 to 9 once more with fresh listings; a mode the worker does not serve is refused again at step 2, before a listing.
 3. Shape of the request:
-   - exact model, no range → used as is; no catalog read.
+   - exact model, no range → used as is; no catalog read, except that the retry after a `ModeUnavailableError` (step 2) lists `fresh` first, so the driver resolves its OS from a current listing (`leasing/acquisition-spec-resolver.ts`).
    - no model, no range → class (none named = `phone`).
    - range → with a model, the model must be listed in the catalog; without, class.
 4. Class → `classCandidates` (`contract/catalog/catalog-match.ts`): each preference name the catalog lists
@@ -46,6 +46,7 @@ In `AcquisitionSpecResolver` (`leasing/acquisition-spec-resolver.ts`), a part of
    a paired runtime the request accepts wins. None listed → `UnknownModelError`; none paired → `RuntimeMissingError`.
 5. Range → newest paired runtime in range, passed on as an exact version. A range never installs.
 6. Image tag → only runtimes whose catalog `images` carry the tag count.
+   No image tag → `untaggedRuntimes`: the catalog's `tagOnlyRuntimes` (levels only an ATD image serves) do not count, in steps 4 and 5 and in a gateway's `matchRequest`; when only they match, the refusal names `--image-tag` (ADR 0118).
 7. `driver.resolveSpec(exact)`. `RuntimeMissingError` with `downloadable` and `component`, and
    `allowDownload` → `ComponentInstaller` installs, then resolve once more.
 8. `checkedSpec`: tag must equal the request's; a non-slim request gets `fullSpec`.
@@ -61,9 +62,10 @@ Warm targets go through the same steps (`resolve`) with `allowDownload: false`; 
 2. Scan installed images.
 3. With `imageTag`: images of that tag (at the requested level); none → `RuntimeMissingError`,
    never downloadable. Level = requested, else newest that fits.
-4. Without: fitting API levels; level = requested, else newest. No fit →
-   `RuntimeMissingError`; downloadable only for an exact level with no image at all and a
-   `google_apis` image that would fit.
+4. Without: fitting API levels, automated test device (ATD) images left out; level = requested,
+   else newest. No fit → `RuntimeMissingError`; downloadable only for an exact level with no
+   image but ATD ones and a `google_apis` image that would fit. When only ATD images fit, the
+   reason says so and names `--image-tag` (ADR 0118).
 5. The profile is cached for `provision`. `mode` is ignored: the spec is full.
 
 ## iOS `resolveSpec`
@@ -97,7 +99,7 @@ class or range request whenever its OS satisfies it.
 Android `provision`:
 1. Profile from the `resolveSpec` cache, else resolved again.
 2. Image: installed, fitting, at the spec's level. Order host-ABI `google_apis` → host ABI →
-   `google_apis` → any. With a tag: that tag only, host ABI first.
+   `google_apis` → any, over images that are not ATD. With a tag: that tag only, host ABI first.
 3. `avdmanager create avd -d <seed>`: an SDK profile's own id, else the first
    `avdmanager list device` entry. Then devices.xml `hw.*` keys, or the library profile's
    keys and `boot.prop`, are written over it.

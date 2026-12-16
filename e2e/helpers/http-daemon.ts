@@ -23,14 +23,18 @@ export async function withHttpDaemon(
       throw new Error(`daemon start exited ${String(started.code)}: ${started.stderr}`);
     }
     let outcome: "listening" | "port-taken" | undefined;
+    let log = "";
     await waitFor(
       async () => {
-        const log = await readLog(env);
+        log = await readLog(env);
         if (log.includes("EADDRINUSE")) outcome = "port-taken";
         else if (log.includes('"HTTP gateway listening"')) outcome = "listening";
         return outcome !== undefined;
       },
-      { label: `the daemon's HTTP listener on port ${String(port)}` },
+      {
+        label: () =>
+          `the daemon's HTTP listener on port ${String(port)}; daemon log: ${log.trim() || "(empty)"}`,
+      },
     );
     if (outcome === "listening") return { env, port };
   }

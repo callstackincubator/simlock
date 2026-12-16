@@ -4,6 +4,7 @@ import {
   booleanValue,
   invalidValue,
   objectValidator,
+  positiveInteger,
   positiveNumber,
   stringArray,
   type Validator,
@@ -32,6 +33,8 @@ export interface IosDriverConfig {
     readonly createTimeoutMs: number;
     /** why: `false` shows each simulator Simlock boots in DeviceHub or Simulator.app; it needs `drivers.ios.deviceSet: default`. */
     readonly headless: boolean;
+    /** why: ADR 0117: this many simulator boots run together; the rest wait their turn, first come first served. Optional so a caller that writes a whole section stays valid. */
+    readonly maxConcurrentBoots?: number;
   };
   readonly sandbox: {
     /** why: ADR 0103 §1: a worker sandboxes every simulator it leases only when its operator turns this on. */
@@ -76,7 +79,7 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
   defaults: {
     slim: { bootTimeoutMs: 600_000 },
     full: { bootTimeoutMs: 300_000 },
-    simulator: { audio: true, createTimeoutMs: 30_000, headless: true },
+    simulator: { audio: true, createTimeoutMs: 30_000, headless: true, maxConcurrentBoots: 1 },
     sandbox: { enabled: false, reversePorts: DEFAULT_REVERSE_PORTS },
   },
   // why: ADR 0083 §1: the two lists are checked on the merged config, because the file and the overrides are validated one layer at a time.
@@ -99,6 +102,7 @@ export const iosDriverConfig: DriverConfigEntry<IosDriverConfig> = {
       audio: booleanValue,
       createTimeoutMs: positiveNumber,
       headless: booleanValue,
+      maxConcurrentBoots: positiveInteger,
     }),
     sandbox: objectValidator({ enabled: booleanValue, reversePorts }),
   },

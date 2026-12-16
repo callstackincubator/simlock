@@ -106,3 +106,29 @@ describe("GatewayDispatcher: lease.request requires a worker's tag", () => {
     expect(without.lease.id).toBe(withEmpty.lease.id);
   });
 });
+
+describe("GatewayDispatcher: lease.request allowDownload", () => {
+  it("hands allowDownload on to the coordinator: a request for an exact version no worker has, refused by the gateway's policy, is answered RUNTIME_MISSING with a reason and the install command, and no worker is asked", async () => {
+    const { dispatcher, directory, workers } = harness({ downloads: { policy: "never" } });
+    const worker = new ScriptedWorkerClient();
+    directory.add("wrk_a", worker);
+    connectWorker(workers, "wrk_a");
+
+    const refused = await dispatcher
+      .dispatch("lease.request", { ...ask, allowDownload: true, osVersion: "16.4" }, agent)
+      .catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({
+      code: "RUNTIME_MISSING",
+      details: {
+        downloadable: false,
+        osVersion: "16.4",
+        platform: "ios",
+        reason: "gateway-policy",
+      },
+      message:
+        "Runtime missing for ios 16.4: this gateway does not let lease requests start installs; an operator can install it with: simlock --gateway component install ios 16.4 --worker wrk_a",
+    });
+    expect(worker.calls).toEqual([]);
+  });
+});

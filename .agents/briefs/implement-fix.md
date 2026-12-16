@@ -30,7 +30,11 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
      the code the diff touches and what it calls, then make the mechanism
      hold in one place they all go through (one function, a wrapper, a
      type), or delete the code that needs it. The spec rules out both:
-     `open`, as `spec needs: <what it would have to allow>`;
+     `open`, as `spec needs: <what it would have to allow>`. A second
+     sibling of the same finding means the cases were never listed: before
+     the fix, write the table of input classes that reach the mechanism
+     (each state, flag, order and absent value, one row each) as the
+     cases of one table test, and make every row pass;
    - a line ending in `(record as Assumption: ...)`: also add that
      assumption to the PR body;
    - a slow-lane Evidence line is a failing test: fix the code, not the
@@ -58,4 +62,5 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
 4. One commit per finding or closely related group. Then the incremental audit
    (`implement-audit.md`, `previous..new-head`, with the affected sweep) and the test check on every test
    the fix touched or added. Recheck affected assumptions and record actual impacts, fix commit and
-   evidence against each stable ID. Never label assertion edits mechanical.
+   evidence against each stable ID, with the test that proves the fix
+   (file and title): the close-out runs it. Never label assertion edits mechanical.

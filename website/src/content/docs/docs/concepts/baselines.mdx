@@ -36,6 +36,16 @@ agents:              lease --baseline checkout
 - **The baseline fixes the device.** Platform, model, OS version, iOS mode and Android image tag come from the baseline. A lease cannot change them.
 - **Busy baselines start faster with the warm pool on.** The warm pool is off by default and deprecated. With `warmPool.enabled` set to `true`, a baseline leased several times within a day is kept booted and ready in the [warm pool](/simlock/docs/concepts/warm-pool), like any other device kind.
 
+## Leasing in bursts
+
+When many agents lease at once, each one that installs its app competes with the others' boots for CPU, so the burst is slower than it needs to be.
+
+Save the baseline once with the app already installed, and lease with `--baseline`. Agents then start with the app in place and install nothing.
+
+- **Save on every worker that serves the burst.** A lease that names a baseline goes only to a worker that holds it.
+- **Seen with iOS simulators.** The gain was seen there. A lone lease gains little, because nothing else is booting.
+- **One build.** The baseline holds one build of the app. A new build needs a new [version](#versions), saved again.
+
 ## Versions
 
 Saving again under the same name makes the next version: `checkout v1`, then `checkout v2`.
@@ -53,6 +63,8 @@ Behind a gateway, each worker holds its own baselines. Simlock does not copy the
 ## When a baseline stops working
 
 A baseline depends on the iOS runtime, Android system image and emulator it was saved with. When one of them is removed or changed on the worker, the baseline is **stale**. Leases that name it fail with `BASELINE_STALE` until the runtime is back or a new version is saved.
+
+An Android baseline also keeps the window and GPU settings (`android.emulator.headless` and `gpu`) it was saved under. Changing them leaves it usable: its copies start under its own settings until you save it again. Changing `android.emulator.cores` makes it stale.
 
 ## Limits
 

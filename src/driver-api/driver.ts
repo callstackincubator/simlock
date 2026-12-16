@@ -1,7 +1,9 @@
 import type { EventMap } from "../bus/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { ProcessEntry } from "../ports/supervision/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
 import type { DeviceInputFactory } from "./io/input/index.js";
+import type { AppFiles } from "./io/app-files/index.js";
 import type { DeviceTcp } from "./io/tcp/index.js";
 import type { ScreenCapture } from "./io/screen/index.js";
 import type {
@@ -28,6 +30,8 @@ export interface ExactDeviceRequest {
   readonly osVersion?: string;
   readonly mode?: DeviceMode;
   readonly imageTag?: string;
+  /** why: the Android backend the request names (`[a-z][a-z0-9-]{0,31}`); absent on iOS and phones, and on a request that names none. */
+  readonly backend?: string;
   readonly except?: readonly string[];
   /** why: set only by leasing's attempt with a worker's default image tag, never from the wire; the Android driver then counts only images built for its host CPU (ADR 0078 §2). */
   readonly defaultTag?: true;
@@ -48,6 +52,8 @@ export interface DriverDevice {
   readonly driverData: unknown;
   readonly address: string;
   readonly mode?: DeviceMode;
+  /** why: the backend its record's spec names, so a platform driver of several backends sends a verb to the one that made it. */
+  readonly backend?: string;
 }
 
 export type VirtualDriverDevice = DriverDevice & { readonly physical: false };
@@ -92,7 +98,11 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
         physical: true,
       }
-    : { ...base, physical: false };
+    : {
+        ...base,
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
+        physical: false,
+      };
 }
 
 export function uninstallPlan(
@@ -141,6 +151,11 @@ export interface ObservedDevice extends DriverDevice {
 export interface DriverReality {
   readonly devices: readonly ObservedDevice[];
   readonly processes: readonly DriverDevice[];
+  /**
+   * why: a backend of this platform whose devices could not be listed (its engine is down): a device
+   * whose spec names it is neither running nor missing, so core leaves it alone.
+   */
+  readonly unreadableBackends?: readonly string[];
 }
 
 export interface ReclaimResult {
@@ -170,6 +185,8 @@ export interface DriverCatalogEntry {
   readonly runtimes: readonly string[];
   readonly defaultRuntime: string | undefined;
   readonly modelRuntimes: Readonly<Record<string, readonly string[]>>;
+  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` where every fitting image needs its tag named, so an untagged lease must not take them; absent when no model has one. */
+  readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
   readonly modelAliases: Readonly<Record<string, readonly string[]>>;
   readonly modelClasses: Readonly<Record<string, DeviceClass>>;
   readonly images?: readonly DriverCatalogImage[];
@@ -178,6 +195,8 @@ export interface DriverCatalogEntry {
   readonly modelDetails?: Readonly<Record<string, DriverModelDetail>>;
   /** why: ADR 0066 §5: the iOS driver names the categories it slims, so a gateway routes an `except` lease by them. */
   readonly slimCategories?: readonly string[];
+  /** why: `false` from a platform driver none of whose virtual backends runs, so its phones still route (ADR 0084 §3). */
+  readonly virtualDevices?: false;
 }
 
 export interface DriverModelDetail {
@@ -276,6 +295,8 @@ export interface DriverSettleResult {
 }
 
 export interface Driver {
+  /** why: ADR 0119 §1: a driver whose background settle skips the quiet rule and starts after the seed's first lease; core names no platform for it. */
+  readonly settlesSeedsEarly?: boolean;
   /** why: a ready virtual device the driver cannot tell is still alive from its record (an Android emulator adb dropped) is confirmed with `makeReady` purpose `confirm` before it is granted. */
   readonly confirmReadyBeforeGrant?: boolean;
   /** why: a driver that can show a lease's label as its simulator's name offers this, so a warm device is named without a boot; it never rejects for a rename that fails. */
@@ -284,6 +305,8 @@ export interface Driver {
     | undefined;
   /** why: ADR 0105 §4: a driver that can keep a lease's needs on answers whether a slim boot on this worker turns off a service of any of them, so a ready device is booted again only then. */
   readonly slimTurnsOff?: ((needs: readonly string[]) => boolean) | undefined;
+  /** why: ADR 0061 §4: the words that refuse `baseline save` for a device of a backend that keeps no sources, asked before the lease ends so the lease goes on; absent or `undefined` saves. */
+  saveRefusal?(device: VirtualDriverDevice): string | undefined;
   readonly platform: Platform;
   readonly defaultModels: Readonly<Partial<Record<DeviceClass, readonly string[]>>>;
   readonly deviceRoot: string;
@@ -305,12 +328,20 @@ export interface Driver {
       readonly signal: AbortSignal;
     },
   ): Promise<ComponentInstallResult>;
-  readonly componentFootprint: { readonly path: string; readonly bytes: number };
+  /** why: the disk an install of this component reserves and where; undefined reserves nothing, as a component that lives outside the host's disk. */
+  componentFootprint(
+    component: string,
+  ): { readonly path: string; readonly bytes: number } | undefined;
   /**
    * why: Counting `foreignDevices` is the only place a driver looks at devices outside its own root;
    * it reads them and never writes there (safety rule 1).
    */
-  listComponents(): Promise<readonly DriverComponent[]>;
+  listComponents(options?: {
+    /** why: a display listing may leave out the components of a part that cannot be read; a removal's count never may, so the default rejects. */
+    readonly partial?: boolean;
+    /** why: a removal reads only the part that owns this component id, so another part that cannot be read does not decide it. */
+    readonly component?: string;
+  }): Promise<readonly DriverComponent[]>;
   removeComponent(
     receipt: ComponentReceipt,
     options: { readonly signal: AbortSignal },
@@ -326,14 +357,22 @@ export interface Driver {
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
   /**
+   * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
+   */
+  cpuRoot?(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined;
+  /**
    * why: ADR 0090 §3: boots a copy of the ready quick seed `sourceId`, waits until the copy's own
    * processes are idle, saves it as the kind's new seed and deletes the quick seed. Absent on a
    * driver that does not settle, which core never asks. Rejects with the signal's reason when aborted.
    */
   settleSeed?(
     sourceId: string,
-    options: { readonly signal: AbortSignal },
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult>;
+  /**
+   * why: ADR 0123: whether a provision of `spec` with no source would make a new seed now, so core stops a background settle for it. Reads only: takes no lock, deletes nothing, starts no make. Absent on a driver without seeds.
+   */
+  needsSeedMake?(spec: VirtualSpec): Promise<boolean>;
   /** why: ADR 0090 §4: the kind's fresh ready seed, made as a provision would if it is missing or stale. */
   ensureSeed?(spec: VirtualSpec): Promise<{
     readonly sourceId: string;
@@ -383,7 +422,21 @@ export interface Driver {
   listPresentPhysical(enrolled: readonly EnrolledPhysical[]): Promise<readonly PresentPhysical[]>;
   /** why: a read made beyond enrolled IDs; canonical IDs of the phones on USB in any state, sorted, no duplicates, and a throw (never an empty list) when the platform cannot be read. */
   listAttachedPhysical(): Promise<readonly string[]>;
-  listCatalog(): Promise<DriverCatalogEntry>;
+  /**
+   * why: a driver may keep its answer for a while; `fresh` reads the host again, for a caller about to refuse a request from the listing. `backend` answers that backend's own entry; without it a driver of several backends answers the merged one.
+   */
+  listCatalog(options?: {
+    readonly fresh?: boolean;
+    readonly backend?: string;
+  }): Promise<DriverCatalogEntry>;
+  /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
+  readonly backends?: (() => readonly string[]) | undefined;
+
+  /** why: ADR 0102 §4: the ids of backends the operator took off the list while records name them, loaded for cleanup only; they make no devices and are in no catalog. */
+  drainedBackends?(): readonly string[];
+
+  /** why: whether a lease request may name an image tag on this running backend; a driver that leaves it out takes tags on every backend. */
+  backendTakesImageTags?(backend: string): boolean;
   estimate(
     estimate: DriverEstimate & { readonly operation: "boot"; readonly device: DriverDevice },
     spec: DeviceSpec,
@@ -407,6 +460,8 @@ export interface Driver {
   readonly input?: DeviceInputFactory | undefined;
   // why: optional like `input`: a platform whose device cannot reach a port on the worker leaves it out, and a tunnel is then refused as unsupported.
   readonly deviceTcp?: DeviceTcp | undefined;
+  // why: optional like `deviceTcp`: a platform whose devices cannot take a copy into or out of an app's data container leaves it out, and a lease's push or pull is then refused as unsupported.
+  readonly appFiles?: AppFiles | undefined;
   /** why: `device.exec` has no pseudo-terminal (ADR 0005 §19c), so a driver may refuse there what it allows locally. */
   passthrough?(
     tool: string,
@@ -549,6 +604,26 @@ export type DriverRejection =
   | DriverRefusal<"driver.adb-server-rejected">
   | DriverRefusal<"driver.sandbox-rejected">;
 
+/** why: ADR 0102 §7: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
+export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
+
+/** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
+export class BackendRejectedError extends Error {
+  constructor(
+    readonly reason: BackendRejectionReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "BackendRejectedError";
+  }
+}
+
+/** why: the fact of a listed backend that did not start, which the daemon emits as `driver.backend-rejected` once it serves; the platform itself is not rejected, so `doctor` does not name it unavailable. */
+export interface BackendRejection {
+  readonly event: "driver.backend-rejected";
+  readonly payload: EventMap["driver.backend-rejected"];
+}
+
 export type ComponentReceipt = Readonly<Record<string, string>>;
 
 export function sameReceipt(left: ComponentReceipt, right: ComponentReceipt): boolean {
@@ -559,9 +634,16 @@ export function sameReceipt(left: ComponentReceipt, right: ComponentReceipt): bo
   );
 }
 
+/** why: the backend and OS version (API level) of the devices a component makes possible; no backend on iOS. */
+export interface ComponentServes {
+  readonly backend?: string;
+  readonly osVersion: string;
+}
+
 export interface InstalledComponent {
   readonly version: string;
   readonly receipt: ComponentReceipt;
+  readonly serves: ComponentServes;
 }
 
 export interface DriverComponent extends InstalledComponent {
@@ -606,6 +688,9 @@ export async function removeListedComponent<Listed extends DriverComponent>(opti
   if ((await options.list()).some((listed) => sameReceipt(listed.receipt, receipt))) {
     throw new DriverCrashError(
       `${platform} ${target.version} is still installed after it was removed`,
+      {
+        answered: true,
+      },
     );
   }
   return {
@@ -741,9 +826,41 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  readonly answered: boolean;
+
+  constructor(message: string, options: { readonly answered?: boolean } = {}) {
+    super(message);
+    this.answered = options.answered === true;
+    this.name = "DriverCrashError";
+  }
+}
+
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+export class DriverTimeoutError extends DriverCrashError {
   constructor(message: string) {
     super(message);
-    this.name = "DriverCrashError";
+    this.name = "DriverTimeoutError";
+  }
+}
+
+/**
+ * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
+ * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
+ * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
+ */
+export class BackendNotRunningError extends Error {
+  constructor(
+    readonly platform: Platform,
+    readonly backend: string,
+    readonly reason?: string,
+  ) {
+    super(
+      reason === undefined
+        ? `The ${backend} backend of ${platform} is not running`
+        : `The ${backend} backend of ${platform} could not be read: ${reason}`,
+    );
+    this.name = "BackendNotRunningError";
   }
 }
 

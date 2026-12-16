@@ -16,7 +16,7 @@ import {
   type PhysicalAutoEnrollment,
 } from "../core/index.js";
 import { type Config } from "../core/config/index.js";
-import { type DriverRejection } from "../driver-api/index.js";
+import { type BackendRejection, type DriverRejection } from "../driver-api/index.js";
 import {
   type LeaseHealthMonitor,
   type PhysicalDeviceWatcher,
@@ -53,6 +53,7 @@ export interface DaemonServerEngineOptions {
   readonly warmPool: WarmPoolReader;
   readonly deviceModes: DeviceModeReader;
   readonly catalog: CatalogReader;
+  readonly backendIds?: DispatcherOptions["backendIds"];
   readonly components: Pick<ComponentInstaller, "install" | "inProgress" | "list" | "remove">;
   readonly doctor?: Doctor;
   readonly eventHistory: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
@@ -63,6 +64,7 @@ export interface DaemonServerEngineOptions {
   readonly instanceId: string;
   readonly queue: QueueControl;
   readonly presence?: DispatcherOptions["presence"];
+  readonly deviceCpu?: DispatcherOptions["deviceCpu"];
   readonly reaper: CleanupReaper;
   readonly healthMonitor?: LeaseHealthMonitor | undefined;
   readonly physicalDeviceWatcher?: PhysicalDeviceWatcher | undefined;
@@ -70,7 +72,7 @@ export interface DaemonServerEngineOptions {
   readonly enrollment?: DispatcherOptions["enrollment"];
   readonly nuke?: Nuke;
   readonly warmKinds?: WarmKindForgetter;
-  readonly baselines?: Pick<BaselineService, "list" | "remove" | "save">;
+  readonly baselines?: Pick<BaselineService, "current" | "list" | "remove" | "save">;
   readonly seeds?: DispatcherOptions["seeds"];
   readonly passthrough?: PassthroughResolver;
   readonly inputs?: DispatcherOptions["inputs"];
@@ -96,6 +98,8 @@ export interface DaemonServerCommonOptions {
    * refusal lands as an event in the ring buffer here.
    */
   readonly driverRejections?: readonly DriverRejection[];
+  /** why: a listed backend that did not start is a fact of the daemon, not a refusal of its platform: it lands as an event and `doctor` does not call the platform unavailable. */
+  readonly backendRejections?: readonly BackendRejection[];
   readonly eventBus: EventBus;
   readonly host: ConnectionHost;
   readonly hostLoad?: { start(): void; dispose(): void };
@@ -216,6 +220,7 @@ export function buildDispatcher(
     capacity: options.capacity,
     warmPool: options.warmPool,
     catalog: options.catalog,
+    ...(options.backendIds === undefined ? {} : { backendIds: options.backendIds }),
     deviceModes: options.deviceModes,
     clock: options.clock,
     components: options.components,
@@ -246,6 +251,7 @@ export function buildDispatcher(
     ...(options.execEnv === undefined ? {} : { execEnv: options.execEnv }),
     queue: options.queue,
     ...(options.presence === undefined ? {} : { presence: options.presence }),
+    ...(options.deviceCpu === undefined ? {} : { deviceCpu: options.deviceCpu }),
     reaper: options.reaper,
     registry: options.registry,
     ...(options.stalls === undefined ? {} : { stalls: options.stalls }),

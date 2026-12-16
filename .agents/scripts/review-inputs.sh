@@ -4,6 +4,9 @@
 #
 #   .agents/scripts/review-inputs.sh <pr> [<previous commit> [<previous base>]]
 #
+# A PR whose branch is in a fork is refused, exit 66: nothing of an outside commit is checked out
+# or installed before the maintainer calls it safe (delivery rule 22; screen-pr.mjs asks).
+#
 # A previous commit that is no ancestor of the head (the branch was rebased or the stack synced)
 # is mapped to its rebased equivalent when its base is given: the same number of commits from
 # the new base, each with the same patch-id as its old counterpart. Any difference (a conflict
@@ -36,7 +39,8 @@
 #   issue.md               the issue the PR closes: the second segment of a <kind>/<n> branch
 #                          (feature/<n>-adr[-suffix] is the feature <n>), else the first "Closes #n" in the PR body
 #   feature.md             the issue's parent: its GitHub parent, else its "Part of #n" line
-#   triage.md              a bug's triage report: the last comment with a Simplest fix section
+#   triage.md              a bug's triage report: the last comment with a Simplest fix section,
+#                          then every comment with a Decision section, in thread order
 #   spec/                  every ADR that issue.md, feature.md, triage.md or the diff's ADR hunks
 #                          name, as the base has it; every rule file listed under Rules in play;
 #                          and, when there is an issue, always-in-scope.md
@@ -46,11 +50,19 @@
 #                          failing test, or a bug's reproduction), but a `test:` commit that
 #                          only adds lines; with a previous commit, only those after it
 #   assumptions.md         the PR body's `Assumption:` lines (coding rule 2)
+#   external-findings.md   always, in every round: what external-findings.mjs lists for the PR
+#                          as it is now, the unresolved review threads a review bot (CodeRabbit)
+#                          opened that nobody answered, each with an id (E1, E2), its thread's
+#                          node id, its path:line and the bot's text, quoted as data; one line
+#                          saying none when there is none, that the read failed when GitHub
+#                          refused it (the review is valid without the list), or that a replay
+#                          reads none
 #
 # Nothing else: never the rest of the PR body, commit messages, or any other comment. Rules, ADRs
 # and briefs come from the base branch, so a PR cannot rewrite what it is judged by. REVIEW_HEAD,
 # REVIEW_BASE and REVIEW_RULES (below) replay a frozen snapshot. Whatever it looks
-# for and cannot find, it says on stderr, with one summary line at the end. The repo is GH_REPO,
+# for and cannot find, it says on stderr, with one summary line at the end, which also counts the
+# external findings (`unread` when the read failed, `replay` in a replay). The repo is GH_REPO,
 # else the origin remote's owner/name.
 set -eu
 
@@ -66,7 +78,8 @@ esac
 say() { echo "review-inputs: $*" >&2; }
 
 # why: a cloud session's GitHub proxy refuses GraphQL, which `gh pr`, `gh issue` and
-# `gh repo view` use, so this script calls repo-scoped REST only.
+# `gh repo view` use, so this script calls repo-scoped REST only. The one exception is the read
+# of the review threads (external-findings.mjs), which REST cannot answer and may fail.
 nwo=${GH_REPO:-$(git remote get-url origin | sed -E 's#\\#/#g; s#\.git$##; s#.*[/:]([^/:]+/[^/]+)$#\1#')}
 api() {
   at=$1
@@ -76,6 +89,14 @@ api() {
 head_ref=$(api "pulls/$pr" -q .head.ref)
 base_ref=$(api "pulls/$pr" -q .base.ref)
 pr_body=$(api "pulls/$pr" -q '.body // ""' | tr -d '\r')
+
+# why: a review's worktree is prepared with `pnpm install`, which runs what the PR's own
+# package.json says. A fork's commit runs on no machine before the maintainer calls it safe.
+outside=$(api "pulls/$pr" -q 'if (.head.repo.full_name // "") == (.base.repo.full_name // "") then "" else (.head.repo.full_name // "a deleted fork") end')
+if [ -n "$outside" ]; then
+  say "PR $pr comes from $outside: no review runs on an outside commit (delivery rule 22). Ask first: node .agents/scripts/screen-pr.mjs $pr --ask"
+  exit 66
+fi
 
 # why: The PR head through GitHub's pull ref, which outlives a deleted branch. The temporary ref is
 # per PR, so two reviews running at once do not overwrite each other's.
@@ -226,16 +247,23 @@ if [ -n "$issue" ]; then
   if printf '%s\n' "$labels" | grep -q '^bug:'; then
     # why: `gh api --paginate` follows Link headers to numeric-ID repository URLs, which the
     # proxy also refuses, so pages are requested by number. Each page prints its length first.
-    page=1 triage=
+    page=1 triage= decisions=
     while :; do
       got=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q 'length,
         ([.[] | select((.body // "") | test("(^|\n)## Simplest fix"))] | last | .body // empty)')
       last=$(printf '%s\n' "$got" | tail -n +2)
       [ -z "$last" ] || triage=$last
+      # why: each element ends in \001 because command substitution strips trailing newlines, which
+      # would join the last decision of one page to the first of the next; the marks go after.
+      more=$(api "issues/$issue/comments" -f per_page=100 -f page="$page" -q '
+        [.[] | select((.body // "") | test("(^|\n)## Decision[ \t]*(\r?\n|$)")) | "\n" + .body + "\n\u0001"] | join("")')
+      decisions=$decisions$more
       [ "$(printf '%s\n' "$got" | head -n 1)" -ge 100 ] || break
       page=$((page + 1))
     done
-    [ -z "$triage" ] || printf '%s\n' "$triage" | tr -d '\r' >"$out/triage.md"
+    if [ -n "$triage" ]; then
+      { printf '%s\n' "$triage"; printf '%s' "$decisions" | tr -d '\001'; } | tr -d '\r' >"$out/triage.md"
+    fi
     if [ ! -s "$out/triage.md" ]; then
       rm -f "$out/triage.md"
       say "bug #$issue has no triage report (no comment with a '## Simplest fix' section)"
@@ -337,7 +365,23 @@ else
   say "no 'test:' commit on $head_ref: no tests-after-red.patch"
 fi
 
+# why: the threads are the PR's as it is today, which says nothing of a frozen snapshot; and a
+# review without the bot's findings is still a review, so a refused read fails nothing.
+if [ -n "${REVIEW_HEAD:-}" ]; then
+  external=replay
+  echo "The external review findings of PR #$pr are not read in a replay." >"$out/external-findings.md"
+elif ! external=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" \
+  --out "$out/external-findings.md" 2>"$out/external-findings.err"); then
+  why=$(sed -n '1s/^.*review threads not read: //p' "$out/external-findings.err")
+  say "the review threads of #$pr were not read (${why:-no reason given}): no external findings"
+  external=unread
+  echo "The external review findings of PR #$pr were not read (${why:-no reason given}); the review is valid without them." \
+    >"$out/external-findings.md"
+fi
+rm -f "$out/external-findings.err"
+
 say "#$pr at $(git rev-parse --short "$head"): issue ${issue:-none}, parent ${parent:-none}," \
   "ADRs $(ls "$out/spec" | grep -c '^[0-9]'), rules in play:${rules:- none}," \
-  "assumptions $assumed, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)"
+  "assumptions $assumed, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)," \
+  "external findings $external ($out/external-findings.md)"
 echo "$out"

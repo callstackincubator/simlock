@@ -14,6 +14,10 @@ export interface InstallerProcessOptions {
   readonly signal: AbortSignal;
   /** why: Written to stdin, then closed: `sdkmanager --licenses`'s `y` answers. */
   readonly input?: string;
+  /** why: `docker pull` takes its engine from the environment (`DOCKER_HOST`), which the installers of the SDKs do not. */
+  readonly env?: NodeJS.ProcessEnv;
+  /** why: `docker pull` prints no percentage, only a line per layer, so its caller reads each line itself; the default reads a `%`. */
+  readonly progressOf?: (line: string) => number | undefined;
 }
 
 /**
@@ -47,6 +51,7 @@ export async function runInstallerProcess(
   const handle = runner.spawn(command, args, {
     lineEnd: "carriage-return-too",
     ...(options.input === undefined ? {} : { input: options.input }),
+    ...(options.env === undefined ? {} : { env: options.env }),
   });
   let killTimer: ReturnType<Clock["setTimer"]> | undefined;
   const stop = (): void => {
@@ -57,8 +62,8 @@ export async function runInstallerProcess(
   };
   options.signal.addEventListener("abort", stop, { once: true });
   const reading = Promise.all([
-    reportProgress(handle.stdout, options.onProgress),
-    reportProgress(handle.stderr, options.onProgress),
+    reportProgress(handle.stdout, options.onProgress, options.progressOf ?? parseProgressPercent),
+    reportProgress(handle.stderr, options.onProgress, options.progressOf ?? parseProgressPercent),
   ]);
   try {
     const result = await handle.wait();
@@ -86,9 +91,10 @@ function parseProgressPercent(line: string): number | undefined {
 async function reportProgress(
   lines: AsyncIterable<string>,
   onProgress: (progress: ComponentInstallProgress) => void,
+  progressOf: (line: string) => number | undefined,
 ): Promise<void> {
   for await (const line of lines) {
-    const percent = parseProgressPercent(line);
+    const percent = progressOf(line);
     if (percent !== undefined) onProgress({ percent, stage: "downloading" });
   }
 }

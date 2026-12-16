@@ -21,6 +21,11 @@
 //     trigger, and so is an `extension:` line over `AUTOMATIC_EXTENSIONS`;
 //   - `## Assumptions` holds lines other than `none` or `- Assumption: <q> — <choice>` (coding
 //     rule 2);
+//   - any line, a code block's too, holds an absolute local path as local-paths.mjs finds them
+//     (rule 12). One name in `/tmp` or `/var/tmp` passes (an example command's file, a lock, a
+//     folder the OS makes): it says nothing of the machine. In the `### Status` of a PR opened before STATUS_PATHS_FAIL_FROM it is a warning:
+//     a delivery started before deliver-step.mjs kept paths out may still run the older script,
+//     and the next run of today's rewrites the section;
 //   - the prose runs over 200 words: everything outside code blocks, checklist lines and the
 //     Status, Assumptions and Review sections (rule 12);
 //   - with a PR number, on a <kind>/<n> branch: a `## Done when` bullet of issue <n> matches no
@@ -59,9 +64,11 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { localPaths, withoutLocalPaths } from "./local-paths.mjs";
 
 const BUDGET = 200;
-const AUTOMATIC_EXTENSIONS = 4;
+const AUTOMATIC_EXTENSIONS = 3;
+const STATUS_PATHS_FAIL_FROM = "2026-12-16T00:00:00Z";
 const HERE = dirname(fileURLToPath(import.meta.url));
 // why: the check catches a line the PR never walked, not paraphrase; half the words is enough.
 const MATCH = 0.5;
@@ -216,6 +223,8 @@ if (
 if (prNumber !== null && DELIVERY_BRANCH.test(branch)) checkDoneWhen();
 checkDiff();
 
+checkLocalPaths();
+
 const words = budgetedWords(lines);
 if (words > BUDGET) {
   failures.push(
@@ -229,6 +238,23 @@ for (const f of failures) {
   console.log(`${gh ? (draftOk ? "::warning::" : "::error::") : "pr-body: "}${f}`);
 }
 process.exit(failures.length > 0 && !draftOk ? 1 : 0);
+
+// why: the message names the line and the file, never the path: a CI log is as public as the body.
+function checkLocalPaths() {
+  const oldStatus =
+    pull !== null && (pull.created_at ?? STATUS_PATHS_FAIL_FROM) < STATUS_PATHS_FAIL_FROM;
+  let inStatus = false;
+  body.split("\n").forEach((line, at) => {
+    if (/^#{1,3} /.test(line)) inStatus = /^### Status\s*$/.test(line);
+    const found = localPaths(line).filter((p) => !p.oneName);
+    if (found.length === 0) return;
+    const names = [...new Set(found.map((p) => `"${withoutLocalPaths(p.path, [])}"`))].join(", ");
+    const held = `line ${at + 1} holds a local path, ending ${names}: write it relative to the project directory (\`src/a.ts\`), or only its file name; in an example the user is a placeholder: \`/Users/<user>/...\`, \`~/...\` (delivery rule 12)`;
+    const rerun = `; \`node .agents/scripts/deliver-step.mjs ${prNumber ?? "<pr>"}\` from a checkout of main rewrites the Status without it`;
+    const said = line.startsWith("State: ") ? `${held}${rerun}` : held;
+    (inStatus && oldStatus ? warnings : failures).push(said);
+  });
+}
 
 function checkLedger(text) {
   for (const f of ledgerFindings(text).filter((f) => f.outcome === "open")) {
@@ -245,7 +271,7 @@ function checkLedger(text) {
   const extension = Number(/^extension: (\d+)\s*$/m.exec(text)?.[1] ?? 0);
   if (extension > AUTOMATIC_EXTENSIONS) {
     warnings.push(
-      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic, a maintainer or claims-only findings allow the rest (REVIEW.md, the cap)`,
+      `the ledger has ${extension} review fix-checks past the first; ${AUTOMATIC_EXTENSIONS} are automatic and only after a Risk line said high, a restart by the maintainer allows the rest (REVIEW.md, the cap)`,
     );
   }
 }
@@ -266,7 +292,7 @@ function ledgerRounds(text) {
   const rounds = [];
   for (const l of text.split("\n").filter((l) => l.startsWith("Round "))) {
     const round =
-      /^Round (?:(1|2): ([0-9a-f]{40})|(fix-check): ([0-9a-f]{40})(?: (ci|merge|review|hardware))?)\s*$/.exec(
+      /^Round (?:(1|2): ([0-9a-f]{40})|(fix-check): ([0-9a-f]{40})(?: (ci|merge|review|hardware|close-out|external))?)\s*$/.exec(
         l,
       );
     if (round === null) {

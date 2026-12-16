@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +34,15 @@ const fail = () => {
   process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\\n");
   process.exit(9);
 };
+if (args[0] === "api" && args[1] === "graphql" && args.includes("number=7")) {
+  if (github.threads === null) {
+    process.stderr.write("gh: Bad credentials (HTTP 401)\\n");
+    process.exit(1);
+  }
+  const reviewThreads = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: github.threads };
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads } } } }));
+  process.exit(0);
+}
 if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "GET") fail();
 const fields = {};
 let filter;
@@ -81,22 +97,41 @@ beforeAll(() => {
 const comment = (body: string) => ({ body });
 const plain = (n: number) => Array.from({ length: n }, (_, i) => comment(`Comment ${i}.`));
 
+// why: a review thread as GraphQL answers it; null for the list is a read GitHub refuses.
+const botThread = (path: string) => ({
+  id: `T-${path}`,
+  isResolved: false,
+  isOutdated: false,
+  path,
+  line: 3,
+  originalLine: 3,
+  comments: { nodes: [{ author: { login: "coderabbitai" }, body: "Finding." }] },
+});
+
 function inputs(
   issue: object,
   comments: readonly { body: string }[],
   previous?: string,
   base = "main",
   head = "bug/12",
+  threads: readonly object[] | null = [],
+  replay: NodeJS.ProcessEnv = {},
+  repos: object = {},
 ) {
   const file = join(mkdtempSync(join(root, "gh-")), "github.json");
   writeFileSync(
     file,
     JSON.stringify({
-      "repos/o/r/pulls/7": { head: { ref: head }, base: { ref: base }, body: null },
+      "repos/o/r/pulls/7": {
+        head: { ref: head, ...("head" in repos ? { repo: repos.head } : {}) },
+        base: { ref: base, ...("base" in repos ? { repo: repos.base } : {}) },
+        body: null,
+      },
       "repos/o/r/issues/12": issue,
       "repos/o/r/issues/12/comments": comments,
       "repos/o/r/issues/5": { body: "Feature\r\nfive." },
       "repos/o/r/issues/602": FEATURE,
+      threads,
     }),
   );
   writeFakeCommand(dirname(file), "gh", FAKE_GH);
@@ -105,6 +140,7 @@ function inputs(
     ...fakeCommandEnv(dirname(file)),
     FAKE_GH_FILE: file,
     TMPDIR: root,
+    ...replay,
   };
   delete env.GH_REPO;
   const stdout = execFileSync(
@@ -130,6 +166,18 @@ const FEATURE = {
 const BUG = { body: "The bug.", labels: [{ name: "bug:ready" }], parent_issue_url: null };
 
 describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
+  it("builds inputs for a PR from this repository's own branch, and refuses one from a fork or from a fork that is gone", () => {
+    const ours = { full_name: "o/r" };
+    const from = (head: object | null) =>
+      inputs(BUG, [], undefined, "main", "bug/12", [], {}, { head, base: ours });
+
+    expect(from(ours).read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(() => from({ full_name: "guest/r" })).toThrow(
+      /PR 7 comes from guest\/r: no review runs on an outside commit/,
+    );
+    expect(() => from(null)).toThrow(/PR 7 comes from a deleted fork/);
+  });
+
   it("writes the issue the branch names, and its parent from parent_issue_url", () => {
     const parented = { ...BUG, parent_issue_url: "https://api.github.com/repos/o/r/issues/5" };
     const result = inputs(parented, []);
@@ -171,6 +219,22 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
   it("keeps page 1's triage report when page 2 has none", () => {
     const comments = [...plain(99), comment("## Simplest fix\nold"), comment("Thanks.")];
     expect(inputs(BUG, comments).read("triage.md")).toBe("## Simplest fix\nold\n");
+  });
+
+  it("puts every Decision comment of a bug after the triage report in triage.md, page 2 included", () => {
+    const comments = [
+      ...plain(98),
+      comment("## Reproduction\nred\n\n## Simplest fix\na flat 2 s"),
+      comment("## Decision\n\nA tenth of the age instead."),
+      comment("Thanks."),
+      comment("## Decision taken\n\nNot a decision to follow."),
+      comment("## Decision\n\nFollow-up: capped at 2 s."),
+    ];
+    expect(inputs(BUG, comments).read("triage.md")).toBe(
+      "## Reproduction\nred\n\n## Simplest fix\na flat 2 s\n" +
+        "\n## Decision\n\nA tenth of the age instead.\n" +
+        "\n## Decision\n\nFollow-up: capped at 2 s.\n",
+    );
   });
 
   it("writes no triage.md for a bug with no triage report", () => {
@@ -229,6 +293,13 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     git(work, "commit", "-q", "-m", "test: fix");
     git(work, "push", "-q", "origin", "stack-base", "bug/12:refs/pull/7/head");
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
+    const stranger = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(stranger, "commit"), "0".repeat(40));
+    writeFileSync(join(stranger, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(stranger, newer, newer);
     const result = inputs(BUG, [], previous, "stack-base");
     expect(result.read("base")).toBe(`${previous}\n`);
     expect(result.read("merge-base")).toBe(`${previous}\n`);
@@ -236,6 +307,7 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(result.read("commit")).toBe(`${head}\n`);
     expect(result.read("fix.patch")).toContain("+fixed assertion");
     expect(result.read("diff.patch")).toBeNull();
+    expect(result.read("findings.json")).toBeNull();
     const first = inputs(BUG, [], undefined, "stack-base");
     expect(first.read("diff.patch")).toContain("fix.test.ts");
     expect(first.read("diff.patch")).not.toContain("a.test.ts");
@@ -327,6 +399,36 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     }
   });
 
+  it("writes the PR's unanswered bot findings as external-findings.md in every round, and says so when there are none or the read failed", () => {
+    const head = execFileSync("git", ["rev-parse", "bug/12"], { cwd: work, encoding: "utf8" });
+    const found = [botThread("src/a.ts"), botThread("src/b.ts")];
+    const first = inputs(BUG, [], undefined, "main", "bug/12", found).read("external-findings.md");
+    const later = inputs(BUG, [], head.trim(), "main", "bug/12", found);
+
+    expect(first).toContain("## E2 src/b.ts:3\n\n- thread: T-src/b.ts\n");
+    expect(later.read("fix.patch")).toBe("");
+    expect(later.read("external-findings.md")).toBe(first);
+    expect(inputs(BUG, []).read("external-findings.md")).toBe(
+      "No external review finding on PR #7 of o/r: no unresolved review thread a bot opened is unanswered.\n",
+    );
+    expect(inputs(BUG, [], undefined, "main", "bug/12", null).read("external-findings.md")).toBe(
+      "The external review findings of PR #7 were not read (gh: Bad credentials (HTTP 401)); the review is valid without them.\n",
+    );
+  });
+
+  it("reads no review thread in a replay", () => {
+    const sha = (ref: string) =>
+      execFileSync("git", ["rev-parse", ref], { cwd: work, encoding: "utf8" }).trim();
+    const replay = { REVIEW_HEAD: sha("bug/12"), REVIEW_BASE: sha("main") };
+
+    const result = inputs(BUG, [], undefined, "main", "bug/12", [botThread("src/a.ts")], replay);
+
+    expect(result.read("commit")).toBe(`${replay.REVIEW_HEAD}\n`);
+    expect(result.read("external-findings.md")).toBe(
+      "The external review findings of PR #7 are not read in a replay.\n",
+    );
+  });
+
   it("copies the findings file the check of the previous commit left in its inputs, and no other", () => {
     const revParse = () =>
       execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8" }).trim();
@@ -340,19 +442,18 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const first = commit("round-one");
     const roundOne = inputs(BUG, []);
     writeFileSync(join(roundOne.out, "findings.json"), '{"findings": [{"id": "R1"}]}');
-    const other = inputs(BUG, []);
-    writeFileSync(join(other.out, "commit"), "0".repeat(40));
-    writeFileSync(join(other.out, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    const other = mkdtempSync(join(root, "review-7."));
+    writeFileSync(join(other, "commit"), "0".repeat(40));
+    writeFileSync(join(other, "findings.json"), '{"findings": [{"id": "OTHER"}]}');
+    // why: the script tries the newest inputs directory first and ls breaks a time tie by name,
+    // so the stranger is made strictly newer than the right one instead of left to a race.
+    const newer = new Date(Date.now() + 60_000);
+    utimesSync(other, newer, newer);
     const second = commit("round-two");
 
     const later = inputs(BUG, [], first);
 
     expect(later.read("commit")).toBe(`${second}\n`);
     expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
-    const beforeFirst = execFileSync("git", ["rev-parse", `${first}^`], {
-      cwd: work,
-      encoding: "utf8",
-    }).trim();
-    expect(inputs(BUG, [], beforeFirst).read("findings.json")).toBeNull();
   });
 });

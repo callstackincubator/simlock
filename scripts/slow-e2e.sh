@@ -4,6 +4,11 @@
 #   scripts/slow-e2e.sh [vitest args...]    e.g. scripts/slow-e2e.sh e2e/slow-ios-slim.test.ts
 #   scripts/slow-e2e.sh --physical <files>          the phone lane (tag `physical`, no person)
 #   scripts/slow-e2e.sh --physical-manual <files>   the phone lane with a person (tag `physical-manual`)
+#   scripts/slow-e2e.sh --commit <full sha> [--physical ...] <files>
+#                                 the same run, only when the checkout's HEAD is that full SHA:
+#                                 else exits 65 naming both, before the lock; the run's log and
+#                                 `status` then name the commit. First argument; a name such as
+#                                 HEAD or a branch never matches
 #   scripts/slow-e2e.sh status    the running lane: its tests so far, the one running, how long
 #                                 the log has been quiet; or the last run's log and exit code;
 #                                 then `failed:` for a suite or file that failed outside a
@@ -334,6 +339,10 @@ elif command == "status":
     count = {state: sum(f" SLOW END {state} " in l for l in ends) for state in ("passed", "failed", "skipped")}
     quiet = (time.time() - os.path.getmtime(log)) / 60
     print(f"{'running: pid ' + pid if pid else 'ended: exit ' + read(log + '.exit', '?')}, log {log}")
+    for l in lines:
+        if " SLOW COMMIT " in l:
+            print(f"commit: {l.split(' SLOW COMMIT ', 1)[1]}")
+            break
     print(f"tests: {count['passed']} passed, {count['failed']} failed, {count['skipped']} skipped")
     starts = [l for l in lines if " SLOW START " in l]
     if pid and len(starts) > len(ends):
@@ -354,6 +363,19 @@ case "${1:-}" in
   status | stop | clean | check) helper "$@"; exit $? ;;
   triage) shift; exec node "$agent_scripts/slow-lane-triage.mjs" "$@" ;;
 esac
+
+commit=
+if [ "${1:-}" = --commit ]; then
+  commit=${2:-}
+  shift
+  [ "$#" -gt 0 ] && shift
+  # why: a caller that names the commit it means to test gets that commit or nothing; HEAD and a branch name prove nothing, so only the full SHA matches.
+  head=$(git rev-parse HEAD)
+  if [ "$commit" != "$head" ]; then
+    echo "wrong checkout: HEAD is $head, not $commit; start the lane from the checkout of $commit" >&2
+    exit 65
+  fi
+fi
 
 script=test:e2e:slow
 case "${1:-}" in
@@ -406,7 +428,7 @@ echo "$log" > "$lock.last"
 mkdir -p "$lane_tmp"
 platforms=$(helper platforms)
 
-SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py - "$lock" "$log" "$root" "$script" "$platforms" "$@" <<'EOF'
+SLOW_COMMIT="$commit" SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py - "$lock" "$log" "$root" "$script" "$platforms" "$@" <<'EOF'
 import json, os, subprocess, sys, threading, time
 lock, log, root, script, platforms, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
 child = os.fork()
@@ -432,6 +454,8 @@ def sample_load(fd):
 
 with open(log, "w") as out:
     os.write(out.fileno(), stamp("ARGS " + json.dumps(args)))
+    if os.environ.get("SLOW_COMMIT"):
+        os.write(out.fileno(), stamp("COMMIT " + os.environ["SLOW_COMMIT"]))
     for line in platforms.splitlines():
         os.write(out.fileno(), stamp(f"PLATFORM {line}"))
     threading.Thread(target=sample_load, args=(out.fileno(),), daemon=True).start()

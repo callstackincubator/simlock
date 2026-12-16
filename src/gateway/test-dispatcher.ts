@@ -1,7 +1,7 @@
 import { MemoryEndedLeaseIds } from "./ended-lease-ids.js";
 import { createAlerts } from "../alerts/index.js";
 import { EventBus } from "../bus/index.js";
-import type { AlertDestination } from "../core/config/index.js";
+import type { AlertDestination, GatewayDownloads } from "../core/config/index.js";
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
@@ -11,6 +11,7 @@ import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";
 import { FakeWebhookPoster } from "../ports/http/testing.js";
 import type { HandoverOperations, HandoverRecord, TokenOperations } from "../auth/index.js";
+import { isGatewayOwnEventName } from "./worker-link.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
 import type { AdmissionOptions } from "./admission.js";
@@ -115,6 +116,11 @@ class FakeDirectory implements WorkerDirectory {
   /** why: what a worker reports when the gateway reads its view again; none leaves the view as it is; it may take a tick, as a real read does. */
   readonly onRefresh = new Map<string, () => void | Promise<void>>();
 
+  /** why: the workers the gateway told their drain answer, in order. */
+  readonly drainTold: string[] = [];
+  /** why: how a worker's `tellDrained` ends; none ends it at once, one the test holds or never ends shows what the command waits for. */
+  readonly onTellDrained = new Map<string, () => Promise<void>>();
+
   add(workerId: string, client: ScriptedWorkerClient): void {
     this.clients.set(workerId, client);
   }
@@ -125,6 +131,10 @@ class FakeDirectory implements WorkerDirectory {
     return {
       client: () => client.asClient(),
       reachable: true,
+      tellDrained: async () => {
+        this.drainTold.push(workerId);
+        await this.onTellDrained.get(workerId)?.();
+      },
       refresh: async (options) => {
         this.refreshCalls.push(workerId);
         if (options?.includeCatalog === true) this.catalogRefreshCalls.push(workerId);
@@ -159,6 +169,7 @@ class ScriptedUpdate {
 export function harness(
   options: {
     readonly admission?: AdmissionOptions;
+    readonly downloads?: GatewayDownloads;
     readonly eventHistory?: Pick<EventHistoryHandle, "replay" | "replayPage" | "status">;
     readonly historyPath?: string;
     readonly tokenRecords?: readonly { id: string; label?: string }[];
@@ -189,6 +200,7 @@ export function harness(
   const leaseIndex = new FleetLeaseIndex(GATEWAY_REQUESTER_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
     ...(options.admission === undefined ? {} : { admission: options.admission }),
+    ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
     clock,
     endedLeaseIds: new MemoryEndedLeaseIds({ clock: clock, retentionMs: 86_400_000 }),
     directory,
@@ -222,6 +234,7 @@ export function harness(
           idGenerator: { generate: () => "sample-id" },
           logger: new JsonLinesLogger({ clock, module: "alerts", sink: logSink }),
           poster: options.webhookPoster ?? poster,
+          isRelayedName: (name) => !isGatewayOwnEventName(name),
           version: "9.9.9",
           workerLabel: () => undefined,
         });

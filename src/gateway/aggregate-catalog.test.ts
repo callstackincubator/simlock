@@ -344,7 +344,7 @@ describe("aggregateCatalog", () => {
     expect(catalog.platforms[0]?.models).toEqual(["iPhone 17"]);
   });
 
-  it("pairs a model with a runtime when at least one connected worker pairs them", () => {
+  it("pairs a model with a runtime when at least one connected worker pairs them, and carries no tag-only levels of any worker (ADR 0118)", () => {
     const iosOnC = {
       modelAliases: {},
       classDefaults: {},
@@ -360,6 +360,17 @@ describe("aggregateCatalog", () => {
     ]);
 
     expect(catalog.platforms[0]?.modelRuntimes).toEqual({ "iPhone 17": ["25.4", "26.0"] });
+
+    const tagOnly = aggregateCatalog([
+      view({ catalog: [iosOnA], id: "wrk_a" }),
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+    ]);
+
+    expect(tagOnly.platforms[0]?.modelRuntimes).toEqual({ "iPhone 17": ["25.4", "26.0"] });
+    expect(tagOnly.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
   });
 
   it("does not pair a model with a runtime that only another model has", () => {

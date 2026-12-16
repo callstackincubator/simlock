@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { connect } from "node:net";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, realpath, writeFile } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
@@ -153,6 +153,27 @@ async function onlineEmulators(adbServerPort: number, any = false): Promise<stri
     .map((line) => line.trim())
     .filter((line) => (any ? line.startsWith("emulator-") : line.endsWith("device")))
     .map((line) => line.split(/\s+/)[0] as string);
+}
+
+/**
+ * why: ADR 0119: with the pool off an early settle may keep an emulator online after a release. Its copy boots under `<root>/sources/` (both paths through `realpath`, as the driver's ownership check does, because the test home is under macOS's `/var` link); an emulator that is gone by the time it is asked is not counted either. Any other emulator is the lease's.
+ */
+async function emulatorsOutsideSettles(env: TestEnv, adbServerPort: number): Promise<string[]> {
+  const sources = await realpath(join(env.home, "devices", "android", "sources")).catch(() =>
+    join(env.home, "devices", "android", "sources"),
+  );
+  const outside: string[] = [];
+  for (const serial of await onlineEmulators(adbServerPort)) {
+    const answer = await runSdkTool(
+      requireAndroidSdk().adb,
+      ["-P", String(adbServerPort), "-s", serial, "emu", "avd", "path"],
+      { timeout: QUERY_TIMEOUT },
+    ).catch(() => undefined);
+    if (answer === undefined) continue;
+    const path = await realpath(answer.stdout.split("\n")[0]?.trim() ?? "").catch(() => "");
+    if (!path.startsWith(`${sources}${sep}`)) outside.push(serial);
+  }
+  return outside;
 }
 
 function newest(versions: readonly string[]): string | undefined {
@@ -539,7 +560,7 @@ async function expectSecondBootsRunning(
     )?.state,
   ).toBe("Booted");
   expect(
-    (await onlineEmulators(adbServerPort)).length,
+    (await emulatorsOutsideSettles(env, adbServerPort)).length,
     "the emulator booted again and is online",
   ).toBeGreaterThan(0);
 }
@@ -684,7 +705,7 @@ describe(
             ),
           );
           await step("no emulator is online", 2 * MINUTE, () =>
-            waitFor(async () => (await onlineEmulators(adbServerPort)).length === 0, {
+            waitFor(async () => (await emulatorsOutsideSettles(env, adbServerPort)).length === 0, {
               interval: 1000,
               label: "no emulator is online on Simlock's adb server",
               timeout: MINUTE,
@@ -701,7 +722,10 @@ describe(
             ),
             "the simulator is still gone from simctl",
           ).toBe(false);
-          expect(await onlineEmulators(adbServerPort), "no emulator came back online").toEqual([]);
+          expect(
+            await emulatorsOutsideSettles(env, adbServerPort),
+            "no emulator came back online",
+          ).toEqual([]);
 
           // why: the next lease creates and boots a new device: it waits on a boot, is granted, and its device really is running.
           // Each platform has exactly one record, the released device, deleted.

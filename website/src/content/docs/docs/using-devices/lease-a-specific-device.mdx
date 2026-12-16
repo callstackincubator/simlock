@@ -143,10 +143,20 @@ The grant reports them beside the mode, on any device but a physical one:
 simlock lease --platform android --device "Pixel 8" --image-tag google_apis_playstore
 ```
 
-- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level.
+- Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level, never an automated test device image.
 - With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag.
 - An image tag never downloads. If no image with that tag fits the API level and model, the lease fails with `RUNTIME_MISSING`.
 - Play Store images refuse `adb root` and `adb remount`. If you need them, pass `--image-tag google_apis`.
+
+### Pick how an Android device is made
+
+A worker lists the ways it makes Android devices in `android.virtualDevices`; the standard emulator is `avd`. `simlock catalog` shows each running one as a tag of the worker's Android devices. Name one with `--requires` to lease from it, and without it you get the first listed way that can make your request.
+
+```bash
+simlock lease --platform android --device "Pixel 8" --requires avd
+```
+
+A name that is not a tag of a running way fails with `CAPABILITY_MISSING`. An image tag works only on `avd`.
 
 ### When the worker sets a default image tag
 
@@ -182,7 +192,7 @@ simlock lease --platform ios --device "iPhone 16" --os 26.2 --allow-download
 - **The worker's policy decides.** `downloads.policy` `never` downloads nothing, even with `--allow-download`. `always` downloads without the flag. The default, `on-request`, downloads only with the flag.
 - **Android licences.** An Android image downloads only when the operator set `downloads.acceptAndroidLicenses` to `true`.
 - **Impossible pairs**, such as an OS older than the model supports, fail at once and download nothing.
-- **Through a gateway**, `--allow-download` does nothing: only OS versions already installed on a worker count.
+- **Through a gateway**, `--allow-download` makes the gateway ask one worker to install the exact version first, when its `gateway.downloads.policy` allows it and you did not pass `--no-wait`; your lease then waits as `installing` and is routed once the install ends. Otherwise the request fails with `RUNTIME_MISSING` and a `reason`. See [Maintain workers](/simlock/docs/gateway/maintain-workers#install-runtimes-and-images-on-workers).
 
 ## Other kinds of lease
 

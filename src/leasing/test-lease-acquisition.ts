@@ -91,6 +91,7 @@ export async function createHarness(
     readonly defaultImageTags?: Readonly<Partial<Record<Platform, string>>>;
     readonly defaultModes?: Readonly<Partial<Record<Platform, DeviceMode>>>;
     readonly drivers?: readonly Driver[];
+    readonly servedModes?: LeaseAcquisitionCoordinatorOptions["servedModes"];
     readonly freeDiskBytes?: number;
     readonly lifecycle?: (
       lifecycle: ManagedDeviceLifecycle,
@@ -213,7 +214,12 @@ export async function createHarness(
       options.catalogReader === undefined
         ? catalog
         : {
-            listCatalog: (platform) => options.catalogReader!.listCatalog(platform),
+            listCatalog: (platform, listing) =>
+              options.catalogReader!.listCatalog(platform, listing),
+            backends: (platform) => catalog.backends(platform),
+            hasBackends: (platform) => catalog.hasBackends(platform),
+            backendTakesImageTags: (platform, backend) =>
+              catalog.backendTakesImageTags(platform, backend),
             virtualDevices: (platform) => catalog.virtualDevices(platform),
           },
     claims,
@@ -221,7 +227,7 @@ export async function createHarness(
     decisions,
     defaultImageTags: options.defaultImageTags ?? {},
     defaultModes: options.defaultModes ?? {},
-    servedModes: {},
+    servedModes: options.servedModes ?? {},
     drivers: catalog,
     endLease: async () => undefined,
     eventBus: bus,
@@ -230,7 +236,7 @@ export async function createHarness(
     lifecycle: options.lifecycle?.(lifecycle, { capacity, claims, registry }) ?? lifecycle,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     modelPreferences: options.preferences ?? {},
-    planner: new AcquisitionPlanner(capacity, claims),
+    planner: new AcquisitionPlanner(capacity, claims, () => undefined),
     provisioner,
     queue,
     quarantine,

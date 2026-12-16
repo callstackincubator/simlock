@@ -53,6 +53,11 @@ ast-grep`. Claude Code also loads ast-grep's two skills, from the plugin
 | A file's structure, before reading it     | `pnpm exec ast-grep outline <file>`                            |
 | How ast-grep read a pattern               | add `--debug-query=pattern`, or `=ast` for the code's tree     |
 
+The tool guard refuses the main session, a `spec-checker` and a
+`spec-explorer` a read of more than 400 lines of one code file in one go,
+and its refusal names the outline command (the header of
+`.agents/scripts/tool-guard.mjs`, "whole file").
+
 A zero result proves nothing until the same pattern or rule matches a
 sample file that holds the shape, and a count is trusted only after a
 broader search (the bare call, or grep) shows what it left out. Traps,
@@ -116,7 +121,11 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   tests on Windows in three shards, the timing tests, the e2e lane in three
   shards); the Quality check passes only when all of them do. The Windows
   shards run on every push to `main`, and on a pull request whose change
-  can give another result on Windows (list in `ci.yml`). A contributor on Windows
+  can give another result on Windows (list in `ci.yml`). The Swift tests and
+  the timing tests also run on every push to `main`; on a pull request the
+  Swift tests run when it changes `vendor/screen-capture/`, `.gitattributes`
+  or `ci.yml`, and the timing tests unless it changes only docs, the website,
+  agent config or root Markdown files. A contributor on Windows
   runs the tests from Git Bash with Python 3 and jq installed, never PowerShell. A
   failure only a `Unit tests (Windows) (n/3)` job shows is reproduced by
   rerunning that job on the base commit's CI run (`gh run rerun <run> --job
@@ -170,16 +179,19 @@ the ending below. `check-upstream` only comments on `upstream` issues, and
 skips it too. `refactor` opens one `refactor:new` issue from a
 measured target and, when delivery rule 18's three conditions hold, sets
 it ready and runs `deliver` on it, whose gate ends it instead. Every other routine ends the same way; its skill adds
-only what it changes:
+only what it changes, and direct work (delivery rule 19) ends this way
+too, through the `make-change` skill:
 
 1. `reviewer` with the PR number, round 1, started as the `review` skill
    starts it. Fix each Fix line yourself, within the routine's kind of
    edit, then the check its `Rerun` names: `reviewer` with that round,
    `previous <Commit>` and the complete resolution ledger. `Rerun: none`
    with findings open: leave the PR in draft and report them.
-2. Add the `## Review` section as the `deliver` skill's step 4 shapes it,
-   `skipped` for each review the diff's kind left out, a fix-check passed
-   to `review-ledger.mjs` as `--round fix-check:review:<Commit>`.
+2. Write the `## Review` section with
+   `node .agents/scripts/review-ledger.mjs <M> --findings <the report's Findings file> --round 1:<Commit>`:
+   `--skipped <roles>` for each review the diff's kind left out, a
+   fix-check as `--round fix-check:review:<Commit>`. Its header lists the
+   other options.
 3. `gh pr ready <M>`, then `.agents/scripts/merge-pr.sh <M>`. Anything but
    a merge: leave the PR open and report.
 
@@ -226,7 +238,8 @@ envelope from stills (`e2e/console/screen-capture.ts`), named by the fake
 driver's `screenCaptureCommand`. On a Mac with Xcode, `swift test
 --package-path vendor/screen-capture` runs the Swift tests (the envelope's
 size changes, the log-line parser, the panel follower and its watchdog, a
-dead daemon, the registration record); CI's `Swift tests` job runs it too. A
+dead daemon, the registration record); CI's `Swift tests` job runs it too,
+on a pull request only when the package, `.gitattributes` or `ci.yml` changes. A
 change to the Swift program that reads a real screen is checked by
 hand on a machine with a simulator, where
 `node vendor/screen-capture/scripts/unframe.mjs <capture> out.264` turns the
@@ -282,6 +295,11 @@ Tests that start real simulators or emulators. Run them only through
   is deleted (`SIMLOCK_E2E_LOG_DIR`); a flow in the lane's reused home
   (`keepSeeds`, see `e2e/README.md`) gets `simlock-lane-home-<6 hex digits>/`.
 - Exit 75: another run holds the lock; the script prints the holder.
+- `--commit <full sha>` as the first argument: the run starts only when the
+  checkout's `HEAD` is that SHA, else exit 65 naming both, before the lock.
+  The run's log and `status` name the commit (`commit: <sha>`). Start a
+  PR's run from its worktree with the PR's head; a branch that predates the
+  flag hands it to vitest, which refuses it.
 - Exit 69: the machine is unfit (low disk, a Simlock worker outside the
   lane holding the machine, or the pinned agent-device not installed);
   the script prints why.
@@ -342,6 +360,125 @@ the tool's docs alone.
 | simlock's own CLI | `main` | `pnpm build`, then `node dist/cli/main.js <command> --help` or the command itself |
 | systemd (Linux service units) | tag `v255` (Ubuntu 24.04 LTS); CI's fast lane runs on Linux (`ubuntu-24.04`), the slow lane does not | `gh api 'repos/systemd/systemd/contents/<path>?ref=v255' -H 'Accept: application/vnd.github.raw'` |
 | launchd, launchctl, plutil (macOS) | the installed ones | run them: a throwaway LaunchAgent under a `com.callstack.simlock.probe*` label, booted out afterwards |
+
+## A machine that runs agents
+
+Every thread starts in a worktree of its own, cut from `origin/main`. The
+clone's main checkout is only what they copy from: nobody edits a tracked
+file or commits there (`.agents/scripts/main-checkout.mjs`, run by the
+pre-commit hook and the edit hook; its header says what it lets through).
+Its T3 Code project has three settings, set once per machine:
+
+- Auto pull on, so the main checkout follows `origin/main`.
+- New threads start in a worktree.
+- A script that runs when a worktree is created, in that worktree:
+  `.agents/scripts/worktree.sh --prepare "${T3CODE_WORKTREE_PATH:-$PWD}"`.
+
+One machine, the maintainer's choice, also has the hourly Dispatch task,
+which starts the work on all of them and posts what waits on the
+maintainer: the `dispatch` skill, "The task on a machine". Its run pulls
+that machine's main checkout itself. Threads T3 Code archived leave their worktrees on disk;
+`.agents/scripts/worktree-gc.mjs` removes them with delivery's own.
+
+## Codex
+
+A Codex session works in this repository. Nothing routes work to one yet:
+the `dispatch` skill starts every thread on the model it runs on.
+
+- **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
+  through `.agents/skills`, a link to `.claude/skills`. It reads a skill's
+  `name` and `description`; `model` and `effort` mean nothing to it.
+- **Tool names.** The skills name Claude Code's tools. On Codex,
+  `AskUserQuestion` is a question in the chat with the recommendation
+  first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
+  `spawn_agent` with the agent's name in `agent_type` and
+  `fork_turns: "none"`, and `wait_agent` waits for the agent.
+- **Stage agents.** `.codex/agents/<name>.toml` is the Codex form of
+  `.claude/agents/<name>.md`. `node .agents/scripts/codex-agents.mjs`
+  writes them, and its header says what a Codex agent does not get; run
+  it after a change to an agent file. A Codex agent runs on the model of
+  the session that starts it.
+- **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
+  whose header says which script runs on which event: the refusal of an
+  edit in a shared main checkout, the rules and skills of a path with its
+  first edit, the module manuals, the tool guard, the budget guard, the
+  refusal of a stage agent started with its parent's conversation, and
+  the report guard when a stage agent stops. The commit and push hooks are git's and run
+  under any tool.
+- **Once per machine.** Codex runs a project's hooks only after it was
+  shown them: in the main checkout start `codex`, accept the trust
+  prompt, type `/hooks` and trust the handlers that name
+  `codex-hook.mjs`; again whenever `.codex/hooks.json` changes. In a
+  worktree Codex reads the main checkout's `.codex/hooks.json`, never the
+  worktree's (measured on 0.177.1), so a change to the hooks takes effect
+  once `main` has it.
+- **Not on Codex.** Codex shows a hook an agent's prompt encrypted, and
+  writes it encrypted in the session's rollout. So the tool guard checks
+  no stage agent's prompt there (the ledger tag, the `mode:` line) and
+  adds no brief, protocol or rule text to one: the agent opens the file
+  its definition names. And the review ledger, `instruction-reads.mjs`
+  and `delivery-counters.mjs`, which find a run by its prompt's tag,
+  count Claude Code's runs only; `node .agents/scripts/usage.mjs
+  <rollout>` does print what a Codex session used. The `gh` shim and
+  `ensure-pnpm.sh` are not started, because `session-env.sh` reaches the
+  shell through Claude Code's environment file.
+- **Not tried.** A whole delivery on Codex. Each piece above was measured
+  alone, on Codex 0.177.1.
+
+## Antigravity
+
+An Antigravity session (the `agy` CLI, the IDE, a T3 Code thread) works
+in this repository. Nothing routes work to one yet.
+
+- **Instructions.** Antigravity reads the root `AGENTS.md` and finds the
+  skills through `.agents/skills`. It reads a skill's `name` and
+  `description`; `model` and `effort` mean nothing to it. It never reads
+  a module's `AGENTS.md` on its own: the manual hook sends it, after a
+  read with the file tool too.
+- **Tool names.** The skills name Claude Code's tools. On Antigravity
+  `Bash` is `run_command`, `Read` is `read_file`, `Write` and `Edit` are
+  `write_file` and `edit_file`, `AskUserQuestion` is `ask_question`, and
+  the `Agent` tool is `invoke_subagent`, whose agent always runs in the
+  background and messages its parent. Loading a skill is opening its
+  `SKILL.md`. A command has no timeout: one that outlasts its wait, 10 s
+  at most, goes on in the background, and Antigravity tells the agent
+  when it ends.
+- **Stage agents.** `.agents/agents/<name>.md` is the Antigravity form
+  of `.claude/agents/<name>.md`. `node .agents/scripts/agy-agents.mjs`
+  writes them, and its header says which tools an Antigravity agent
+  gets; run it after a change to an agent file. An Antigravity agent
+  runs on the model of the session that starts it, and reports by
+  `send_message` to the agent that started it.
+- **Guards.** `.agents/hooks.json` runs `.agents/scripts/agy-hook.mjs`,
+  whose header says which script runs on which event and how each answer
+  is put in Antigravity's form: the refusal of an edit in a shared main
+  checkout, the rules and skills of a path with its first edit, the
+  module manuals, the tool guard and its repairs, the `gh` shim, put on
+  PATH in each command that names `gh` or a kit script, the checks of a
+  stage agent's prompt with its ledger tag, brief, protocol and rule
+  text, the report guard when a stage agent stops, and the budget guard
+  on every tool call but `send_message`. A hook's text
+  reaches the model before its next call, not with the tool's result.
+  The commit and push hooks are git's and run under any tool.
+- **No trust step.** Antigravity runs the hooks of the checkout it works
+  in, a worktree's own included, without asking (measured on 1.5.31). So
+  a branch's change to `.agents/hooks.json` binds in its worktree at
+  once, and a pull request from outside that changes it is read before
+  any Antigravity session opens its branch (`screen-pr.mjs` lists a
+  change under `.agents/`). A hook that fails lets the call through: a
+  guard there refuses mistakes, and the merge gate is what holds.
+- **Not on Antigravity.** `ensure-pnpm.sh` is not started. The review
+  ledger, `instruction-reads.mjs` and `delivery-counters.mjs` read
+  Claude Code's transcripts and count no Antigravity run;
+  `node .agents/scripts/usage.mjs <log>` does print what an Antigravity
+  session used, from the log of any of its conversations and without
+  thinking tokens, which no log holds. The budget guard's hard limit
+  blocks and kills nothing. No model there is Opus, so a strict area
+  routes no code review (the tool guard's header). The `spec-reviewer`
+  has no search tool. A main session that runs `deliver` gets the module
+  manuals it would not get on Claude Code.
+- **Not tried.** A whole delivery on Antigravity. Each piece above was
+  measured alone, on Antigravity CLI 1.5.31.
 
 ## Project checks
 

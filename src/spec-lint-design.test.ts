@@ -124,7 +124,7 @@ describe("spec-lint.mjs on a feature with design tables", () => {
       "Existing code that says none without its searches",
       (body: string) =>
         body.replace(
-          /Searches: `loadConfig` \(2 hits\)\.\n\n\| Id \| Code[\s\S]*?\| S1 \|\n/,
+          /Searches: `loadConfig` → 2 hits: 1 rows, 1 unaffected\.\n\n\| Id \| Code[\s\S]*?\| S1 \|\n/,
           "none\n",
         ),
       WORLD,
@@ -158,7 +158,7 @@ describe("spec-lint.mjs on a feature with design tables", () => {
     ],
     [
       "Existing code with no searches",
-      swap("Searches: `loadConfig` (2 hits).\n\n| Id | Code", "| Id | Code"),
+      swap("Searches: `loadConfig` → 2 hits: 1 rows, 1 unaffected.\n\n| Id | Code", "| Id | Code"),
       WORLD,
       "B 200 Existing code: no `Searches:` line; name the searches that found the list",
     ],
@@ -178,7 +178,7 @@ describe("spec-lint.mjs on a feature with design tables", () => {
       "one schema step taken by two tasks",
       swap(
         "| `registry +1` | #100 | #102 |\n",
-        "| `registry +1` | #100 | #102 |\n| S2 | Column `devices.profile` | at provision | list | nothing | `registry +1` | #102 | — |\n",
+        "| `registry +1` | #100 | #102 |\n| S2 | Column `devices.profile` | at provision | list | nothing | — | — | `registry +1` | #102 | — |\n",
       ),
       WORLD,
       "B 200 Stored state: S1 and S2 both take `registry +1` in different tasks; give the later task the next step",

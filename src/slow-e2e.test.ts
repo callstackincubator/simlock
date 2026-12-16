@@ -310,6 +310,51 @@ describe("scripts/slow-e2e.sh", () => {
     },
   );
 
+  forks(
+    "a run given --commit starts only when that full SHA is the checkout's HEAD, and status then names it; for any other value it exits 65 naming both and starts no lane",
+    async () => {
+      const host = machine();
+      const { env } = laneWith(host, "#!/bin/sh\n");
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], {
+          cwd: host.repo,
+          encoding: "utf8",
+        }).trim();
+      git("commit", "-q", "--allow-empty", "-m", "main");
+      const main = git("rev-parse", "HEAD");
+      git("commit", "-q", "--allow-empty", "-m", "the PR");
+      const tested = git("rev-parse", "HEAD");
+      const file = "e2e/slow-android-smoke.test.ts";
+
+      // why: HEAD names whatever is checked out, so it proves nothing about which commit that is.
+      const refused = [main, "HEAD"].map((asked) => {
+        const { status, stdout, stderr } = host.runWith(env, "--commit", asked, file);
+        return { asked, status, stdout, stderr };
+      });
+      const logsAfterRefusals = readdirSync(env.TMPDIR);
+
+      expect(refused).toEqual(
+        [main, "HEAD"].map((asked) => ({
+          asked,
+          status: 65,
+          stdout: "",
+          stderr: `wrong checkout: HEAD is ${tested}, not ${asked}; start the lane from the checkout of ${asked}\n`,
+        })),
+      );
+      expect(logsAfterRefusals).toEqual([]);
+      expect(existsSync(host.lock)).toBe(false);
+
+      const log = host.runWith(env, "--commit", tested, file).stdout.trim();
+      await until(() => existsSync(`${log}.exit`));
+
+      expect(readFileSync(log, "utf8")).toContain(`SLOW ARGS ["${file}"]\n`);
+      expect(host.runWith(env, "status").stdout.split("\n").slice(0, 2)).toEqual([
+        `ended: exit 0, log ${log}`,
+        `commit: ${tested}`,
+      ]);
+    },
+  );
+
   it.runIf(process.platform === "darwin" && process.arch === "arm64")(
     "on a Mac, an xcrun with no simctl is a missing iOS, and a simctl that is there and fails is not: its skipped tests are skipped by their file",
     async () => {

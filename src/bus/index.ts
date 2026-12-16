@@ -212,6 +212,15 @@ export interface EventMap {
     readonly platform: string;
     readonly tags: readonly string[];
   };
+  "device.cpu-measured": {
+    readonly deviceId: string;
+    readonly platform: "ios" | "android";
+    readonly model: string;
+    readonly osVersion: string;
+    readonly mode: "slim" | "full";
+    readonly cpuSeconds: number;
+    readonly windowMs: number;
+  };
   "device.slimmed": {
     readonly deviceId: string;
     readonly address: string;
@@ -278,7 +287,7 @@ export interface EventMap {
     readonly imageTag?: string;
     readonly sourceId: string;
     readonly outcome: "settled" | "cap" | "failed" | "aborted";
-    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke";
+    readonly reason?: "memory-pressure" | "daemon-stopping" | "nuke" | "seed-make";
     readonly message?: string;
     readonly newSourceId?: string;
     readonly sizeBytes?: number;
@@ -432,6 +441,18 @@ export interface EventMap {
     readonly detail: string;
   };
   "driver.adb-server-rejected": { readonly port: number; readonly reason: string };
+  "driver.backend-rejected": {
+    readonly platform: "android";
+    readonly backend: string;
+    readonly reason:
+      | "sdk-incomplete"
+      | "docker-missing"
+      | "context-missing"
+      | "engine-unreachable"
+      | "engine-not-linux";
+    readonly message: string;
+  };
+  "driver.backend-started": { readonly platform: "android"; readonly backend: string };
 }
 
 export type EventName = keyof EventMap;

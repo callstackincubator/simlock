@@ -8,7 +8,7 @@ import { FakeHttpJsonClient, FakeHttpStreamClient } from "../ports/http/index.js
 import { FakeTcpListenerFactory, FakeTcpStreamConnector } from "../ports/tcp/index.js";
 import { FakeWebSocketClientConnector } from "../ports/websocket/index.js";
 import { FakeParentWatch } from "../ports/supervision/index.js";
-import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryFilesystem, NodeTreeArchive } from "../ports/filesystem/index.js";
 import type { SimlockAdminClient } from "../simlock-client/client.js";
 import { runCli, type CliEnvironment } from "./index.js";
 
@@ -89,6 +89,7 @@ describe("CLI: simlock lease while it connects", () => {
       webSocket: new FakeWebSocketClientConnector(),
       httpJson: new FakeHttpJsonClient(),
       httpStream: new FakeHttpStreamClient(),
+      archive: new NodeTreeArchive(new MemoryFilesystem()),
       tcpListeners: new FakeTcpListenerFactory(),
       tcpStreams: new FakeTcpStreamConnector(),
     };

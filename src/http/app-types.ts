@@ -58,6 +58,7 @@ export interface HttpLeaseFiles {
     identity: Identity,
     lease: HttpLeaseSocketLease,
     name: string | undefined,
+    action?: "file" | "folder" | "push" | "pull",
   ): Promise<Response>;
 }
 

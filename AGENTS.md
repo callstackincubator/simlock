@@ -3,6 +3,16 @@
 Simlock leases iOS simulators and Android emulators to parallel coding
 agents.
 
+## Starting work
+
+Asked for work that no skill and no ready issue names ("add", "change",
+"fix", "improve", "do #N"): load the `route-work` skill before the first
+edit or issue. It sorts the work into its lane (feature, small change,
+bug, refactor, agent kit, upkeep) and starts that lane's skill; a small
+change needs no issue and no spec session
+([delivery rule 19](docs/internal/agent-rules/delivery.md)). A pipeline
+role and a routine are in their lane already.
+
 ## Every change
 
 - [always-in-scope.md](docs/internal/agent-rules/always-in-scope.md) is
@@ -37,6 +47,13 @@ spec writer) takes its files from its own definition and from the hook
 that adds its brief or the review protocol to its prompt.
 One hop: nothing a role must obey on every run sits a link further away,
 and a session in none of those roles opens none of those files.
+
+## On Codex and Antigravity
+
+Both read this file and the same skills. Which guards run there, what a
+skill's Claude Code tool names mean and what does not work yet:
+[toolchain.md, Codex](docs/internal/agent-rules/toolchain.md#codex) and
+[Antigravity](docs/internal/agent-rules/toolchain.md#antigravity).
 
 ## Code search
 

@@ -230,6 +230,7 @@ describe("AndroidDriver", () => {
 
       const spec = await harness.resolve("Custom A");
       expect(spec).toEqual({
+        backend: "avd",
         physical: false,
         model: "Custom A",
         osVersion: "35",
@@ -270,6 +271,7 @@ describe("AndroidDriver", () => {
         await harness.driver.provision(spec);
 
         expect(spec).toEqual({
+          backend: "avd",
           model: "Pixel 9",
           osVersion: "35",
           physical: false,
@@ -306,7 +308,7 @@ describe("AndroidDriver", () => {
     });
 
     it("writes android.emulator.cores into a new seed's config.ini over the profile's own count, from any profile source, and leaves the profile's count when unset", async () => {
-      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: true };
       const cases = [
         { source: "built-in profile", model: "Pixel 9", cores: 2, expected: "2" },
         { source: "SDK profile", model: "Pixel 5", cores: 2, expected: "2" },
@@ -457,7 +459,7 @@ describe("AndroidDriver", () => {
       const filesystem = await androidFilesystem();
       const driver = await createDriver(filesystem, new EmulatorExitingRunner([]));
 
-      expect(driver.componentFootprint).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
+      expect(driver.componentFootprint()).toEqual({ bytes: 2 * 1024 ** 3, path: sdk });
     });
   });
 });

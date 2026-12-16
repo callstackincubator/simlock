@@ -42,6 +42,21 @@
 // row's Used by reaches the row's task through Depends on; over the open sub-issues, each
 // Depends on number exists, a closed one is a note, an open issue of another feature is a
 // `depends-outside` note, a cycle blocks, and `chain <k> of <t> tasks` is printed.
+// The evidence a feature body shows (spec-lint-evidence.mjs):
+//   - every Behaviours row's Seam cell holds `reached: <n>/<n>`, both numbers the same, and its
+//     Cases cell a `today: <result>`;
+//   - every Completion conditions line names a design row id (`B3`, `S1`, `I2`, `X4`) that is a
+//     row;
+//   - every search of Existing code, on the `Searches:` line (several split by `;`) or in a
+//     bullet under it, is `<pattern> → <n> hits: <k> rows, <m> unaffected` with k + m = n, or
+//     `<pattern> → 0 hits`;
+//   - a Stored state table has the columns `Written by the old version, or under the old
+//     default` and `Absent or pruned`, with no empty cell (`—` says nothing applies);
+//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`, `docker`,
+//     `devicectl`, `xcrun`, or `emulator` in a code span, and holds no `ran:`.
+// These run only on a body whose Behaviours header has the `Seam (reached: n/n)` cell or whose
+// Stored state header has one of the two columns; a body from the older template gets one note
+// instead. A task is never checked for them.
 //
 // A refactor (refactor template, delivery rule 18): `## Why`, `## Target shape`, `## Out of
 // bounds`, `## Done when`, in that order, each with text; no leftovers; the footer. Nothing else
@@ -76,6 +91,7 @@ import {
   tables,
   taskNumbers,
 } from "./spec-body.mjs";
+import { evidenceFindings } from "./spec-lint-evidence.mjs";
 import {
   BECAUSE,
   BUMP,
@@ -534,6 +550,7 @@ function lintFeature() {
     "##",
   );
   checkDesign();
+  for (const f of evidenceFindings(parsed)) add(f.level, f.section, f.text);
   if (lacksMermaid(section(parsed, "How it works for the user", 2))) {
     add("B", "How it works for the user", "no ```mermaid block; add the user's flow");
   }

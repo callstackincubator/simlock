@@ -35,6 +35,12 @@ export const deviceStateSchema = z.enum([
 
 export const absentReasonSchema = z.enum(["locked", "untrusted", "not-present"]);
 
+/** why: the CPU a running virtual device's process tree uses; each figure is bounded because a gateway parses it from a worker (safety rule 10). */
+const deviceCpuSchema = z.object({
+  cores: z.number().min(0).max(4096).optional(),
+  firstMinuteSeconds: z.number().min(0).max(1_000_000).optional(),
+});
+
 const devicePresenceSchema = z.discriminatedUnion("present", [
   z.object({ present: z.literal(true) }),
   z.object({ present: z.literal(false), reason: absentReasonSchema }),
@@ -142,12 +148,16 @@ export const baselineEntrySchema = z.object({
 
 export type BaselineEntry = z.infer<typeof baselineEntrySchema>;
 
+/** why: a backend id as `VirtualSpec.backend` carries it: lower-case, digits and dashes, at most 32 characters. */
+const backendSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 const deviceSpecSchema = z.object({
   physical: z.boolean(),
   platform: platformSchema,
   model: z.string(),
   osVersion: z.string(),
   imageTag: imageTagSchema.optional(),
+  backend: backendSchema.optional(),
   baseline: z.object({ name: baselineNameSchema, version: z.number().int().min(1) }).optional(),
 });
 
@@ -249,6 +259,7 @@ export const deviceRecordSchema = z
     stalled: z.boolean().optional(),
     servesDefaultMode: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
     tags: deviceTagsSchema.optional(),
   })
   .superRefine((device, context) => checkDeviceType(device, context, true));
@@ -279,6 +290,7 @@ export const statusDeviceSchema = z
     transitionAgeMs: z.number().optional(),
     stalled: z.boolean().optional(),
     presence: devicePresenceSchema.optional(),
+    cpu: deviceCpuSchema.optional(),
     workerId: z.string().optional(),
     tags: deviceTagsSchema.optional(),
   })

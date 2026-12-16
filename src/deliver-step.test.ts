@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +23,18 @@ const BASE = "b".repeat(40);
 const sha = (n: number) => String(n).repeat(40);
 const SHAS = (head: string, mergeable = "true", baseRef = "main", stack = "") =>
   `base ${BASE}\nmerge-base ${BASE}\nhead ${head}\nbase-ref ${baseRef}\nmergeable ${mergeable}\ndraft true\nci pending for ${head}\n${stack}`;
+
+const PATHS = mkdtempSync(join(tmpdir(), "deliver-step-findings-"));
+// why: the file a reviewer's report names, and the two copies the script keeps of such a file: the
+// folder's own name is what it stores, the path is what it prints.
+const REPORTED = join(PATHS, "findings.json");
+// why: the temporary folder may hold a space, and the script quotes such a path in a command.
+const cited = (path: string) => (/\s/.test(path) ? `"${path}"` : path);
+const STORE = join(PATHS, "deliver-step");
+const KEPT = join(STORE, "9-findings.json").replaceAll("\\", "/");
+mkdirSync(STORE);
+for (const file of [REPORTED, join(STORE, "9-findings.json"), join(STORE, "8-findings.json")])
+  writeFileSync(file, '{"findings":[]}');
 
 interface Given {
   readonly report?: string;
@@ -79,6 +99,8 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
       status,
       raw: raw ?? null,
       source: `/out/${files}.output`,
+      store: STORE,
+      projects: [],
       shas: given.shas ?? SHAS(head, mergeable, baseRef, stack),
       triage,
       ...asked,
@@ -106,6 +128,8 @@ interface Review {
   readonly rerun?: string;
   readonly assessment?: string;
   readonly needs?: string;
+  readonly findings?: string;
+  readonly risk?: string;
 }
 const review = (round: string, commit: string, r: Review = {}) =>
   [
@@ -113,11 +137,12 @@ const review = (round: string, commit: string, r: Review = {}) =>
     `Assessment: ${r.assessment ?? "complete"}`,
     "Spec review: 0 findings (0 blocking)  Code review: 1 findings (1 blocking)  Claims review: skipped",
     `Fix: ${r.fix ?? "none"}`,
+    ...(r.risk === undefined ? [] : [`Risk: ${r.risk}`]),
     "Ledger: R1 code, probe fails, open",
     `Spec needs: ${r.needs ?? "none"}`,
     `Rerun: ${r.rerun ?? "none"}`,
     "Why: the fix needs a check",
-    "Findings file: /tmp/review-9/findings.json",
+    `Findings file: ${r.findings ?? REPORTED}`,
   ].join("\n");
 const R1_FIX = "R1 code: src/x.ts:12 the lease is freed twice [testing 2] behavior";
 const hardware = (result: string, rest = "Lines: 3 pass\nEvidence: none") =>
@@ -133,7 +158,7 @@ function reviewed(hardwareLine = "hardware: none\n") {
 
 // why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
 // the two scripts' output are files in a folder of the case's own.
-function command(branch = "task/7", pr = "9", opened = false) {
+function command(branch = "task/7", pr = "9", opened = false, cwd = process.cwd()) {
   const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
   const file = (name: string, text: string) => {
     writeFileSync(join(dir, name), text);
@@ -150,7 +175,7 @@ function command(branch = "task/7", pr = "9", opened = false) {
     const out = spawnSync(
       process.execPath,
       [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
-      { encoding: "utf8" },
+      { cwd, encoding: "utf8" },
     );
     return {
       status: out.status,
@@ -169,7 +194,25 @@ function command(branch = "task/7", pr = "9", opened = false) {
     },
     status: () => read(join(dir, "status.md")) ?? "",
     pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
+    kept: join(dir, "pending", "9-findings.json"),
   };
+}
+
+// why: a clone of the case's own with a second worktree, so no result rests on where this checkout
+// lies. Its root is the folder's one real name, as git prints it: on Windows the temporary folder
+// also has a short form.
+function clone() {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "deliver-step-clone-")));
+  const main = join(root, "main");
+  const other = join(root, "other");
+  mkdirSync(main);
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=a", "-c", "user.email=a@b.c", ...args], { cwd: main });
+  git("init", "-q");
+  git("config", "core.autocrlf", "true");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  git("worktree", "add", "-q", "--detach", other);
+  return { root, main, other };
 }
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
@@ -250,7 +293,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         `merge-base: ${BASE}`,
         `head: ${sha(1)}`,
         `previous: ${sha(1)}`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "fixes:",
         `  ${R1_FIX}`,
         "resolution-ledger:",
@@ -271,7 +314,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         `merge-base: ${BASE}`,
         `head: ${sha(2)}`,
         `previous: ${sha(1)}`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "resolution-ledger:",
         "  R1 code, probe fails, open",
       ].join("\n"),
@@ -427,7 +470,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         .split("\n")
         .slice(2),
     ).toEqual([
-      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --skipped code,claims`,
+      `2. node .agents/scripts/review-ledger.mjs 8 --issue 5 --findings ${cited(KEPT.replace("/9-", "/8-"))} --round 1:${sha(1)} --skipped code,claims`,
       "3. gh pr ready 8",
       "4. the PR waits in its feature's stack: no gate",
     ]);
@@ -483,105 +526,89 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.answer({ report: review("1", sha(1)), triage })).toContain(
       "mode: fix\n" +
         `base-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
-        "findings: /tmp/review-9/findings.json\nfixes:\n  ci: src/a.test.ts > frees (CI run 5)",
+        `findings: ${KEPT}\nfixes:\n  ci: src/a.test.ts > frees (CI run 5)`,
     );
   });
 
   const finding = (id: string, role = "code") => R1_FIX.replace("R1 code", `${id} ${role}`);
   // why: a delivery whose round 1 and round 2 each found something, and then one fix-check per list
-  // of finding lines; the answers to the fix-checks.
-  function fixChecks(...checks: readonly (readonly string[])[]) {
+  // of finding lines: the answers to the fix-checks, and the reviewer prompt each one ran on.
+  function checksAfter(first: Review, ...checks: readonly (readonly string[])[]) {
     const d = delivery();
     d.answer({ report: BUILD });
     d.answer({ report: AUDIT });
     d.answer({
-      report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2" }),
+      report: review("1", sha(1), { fix: finding("R1"), rerun: "round 2", ...first }),
     });
-    d.answer({ report: FIX });
+    const second = d.answer({ report: FIX });
     d.answer({
       report: review("2", sha(1), { fix: finding("R2"), rerun: "fix-check" }),
     });
+    const prompts = [second];
     const answers = checks.map((lines) => {
-      d.answer({ report: FIX });
+      prompts.push(d.answer({ report: FIX }));
       const fix = lines.length === 0 ? "none" : `\n- ${lines.join("\n- ")}`;
       return d.next({ report: review("fix-check", sha(1), { fix }) });
     });
-    return { ...d, answers };
+    return { ...d, answers, prompts };
   }
+  const fixChecks = (...checks: readonly (readonly string[])[]) => checksAfter({}, ...checks);
   const GOES_ON = "spawn: implementer fix fix-check";
+  const LEFT_OPEN = "park: 1 blocking findings open after the last check, the close-out";
+  const marks = (prompt: string | undefined) =>
+    /^(?:last|close-out|external): true$/m.exec(prompt ?? "")?.[0] ?? "none";
 
-  it("goes on past the cap for three more fix-checks while every finding is a new one, and parks at the next", () => {
-    const { answers } = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
+  it("gives a new finding at the cap one fix run and a close-out, and parks on what that leaves open", () => {
+    const { answers, prompts } = fixChecks([finding("R3")], [finding("R4")]);
 
-    expect(answers).toEqual([
-      GOES_ON,
-      GOES_ON,
-      GOES_ON,
-      GOES_ON,
-      "park: 1 blocking findings open after the last check",
-    ]);
+    expect(answers).toEqual([GOES_ON, LEFT_OPEN]);
+    expect(prompts.map(marks)).toEqual(["none", "last: true", "close-out: true"]);
+  });
+
+  it("goes to the gate when the close-out finds nothing open", () => {
+    const { answers } = fixChecks([finding("R3")], []);
+
+    expect(answers).toEqual([GOES_ON, reviewed().passed]);
   });
 
   it.each([
-    ["one line each", [finding("R5"), finding("R4")]],
-    ["several on one line", [`${finding("R5")}. ${finding("R4")}`]],
-    ["its role in parentheses", [finding("R5"), finding("R4").replace("R4 code:", "R4 (code):")]],
-    ["its role after a colon", [finding("R5"), finding("R4").replace("R4 code:", "R4: code")]],
+    ["one line each", [finding("R5"), finding("R2")]],
+    ["several on one line", [`${finding("R5")}. ${finding("R2")}`]],
+    ["its role in parentheses", [finding("R5"), finding("R2").replace("R2 code:", "R2 (code):")]],
+    ["its role after a colon", [finding("R5"), finding("R2").replace("R2 code:", "R2: code")]],
+    ["beside a claims one", [`${finding("R8", "claims")}. ${finding("R2")}`]],
   ])(
-    "parks past the cap on a finding two checks in a row found open, its lines written as %s",
+    "parks at the cap on a finding two checks in a row found open, its lines written as %s",
     (_name, again) => {
-      expect(fixChecks([finding("R3")], [finding("R4")], again).answers).toEqual([
-        GOES_ON,
-        GOES_ON,
-        "park: R4 still open after its fix, past the cap",
-      ]);
+      expect(fixChecks(again).answers).toEqual(["park: R2 still open after its fix, past the cap"]);
     },
   );
 
-  it("fixes a finding two checks in a row found open within the cap", () => {
-    expect(fixChecks([finding("R2")]).answers).toEqual([GOES_ON]);
+  it("closes out a claims finding two checks in a row found open, where a code one parks", () => {
+    expect(fixChecks([finding("R2", "claims")]).answers).toEqual([GOES_ON]);
   });
 
-  it("gives findings that are all claims two more fix-checks than any other, even one found open twice", () => {
-    const claims = [finding("R9", "claims")];
-    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+  it("allows two more checks before the close-out once a review's Risk line says high", () => {
+    const fresh = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
+    const { answers, prompts } = checksAfter({ risk: "high — the change moves a lock" }, ...fresh);
 
-    expect(fixChecks(...code, claims, claims, claims).answers).toEqual([
-      ...Array.from({ length: 6 }, () => GOES_ON),
-      "park: 1 blocking findings open after the last check",
+    expect(answers).toEqual([GOES_ON, GOES_ON, GOES_ON, LEFT_OPEN]);
+    expect(prompts.map(marks)).toEqual(["none", "none", "none", "last: true", "close-out: true"]);
+  });
+
+  it("gives a restart that lifted a park one more check and a close-out, not a new cap", () => {
+    const d = fixChecks([finding("R3")], [finding("R4")]);
+    d.answer({ restart: true, fixes: [finding("R4")] });
+    const check = d.answer({ report: FIX });
+    const open = d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) });
+    const closeOut = d.answer({ report: FIX });
+
+    expect([marks(check), open, marks(closeOut)]).toEqual([
+      "last: true",
+      GOES_ON,
+      "close-out: true",
     ]);
-    expect(fixChecks(...code, [finding("R8"), ...claims]).answers.at(-1)).toBe(
-      "park: 2 blocking findings open after the last check",
-    );
-  });
-
-  it("counts a line that holds a claims finding and a code one as a code line", () => {
-    const code = ["R3", "R4", "R5", "R6"].map((id) => [finding(id)]);
-    const mixed = [`${finding("R8", "claims")}. ${finding("R9")}`];
-    const noId = [finding("R8", "claims"), "src/y.ts:3 the same, with no id"];
-
-    expect(fixChecks(...code, mixed).answers.at(-1)).toBe(
-      "park: 1 blocking findings open after the last check",
-    );
-    expect(fixChecks(...code, noId).answers.at(-1)).toBe(
-      "park: 2 blocking findings open after the last check",
-    );
-  });
-
-  it("goes on past the cap when the one finding open twice in a row is a claims one, beside a new code one", () => {
-    const claims = finding("R9", "claims");
-
-    expect(
-      fixChecks([finding("R3")], [finding("R4"), claims], [finding("R5"), claims]).answers,
-    ).toEqual([GOES_ON, GOES_ON, GOES_ON]);
-  });
-
-  it("counts the cap from the restart that lifted its park", () => {
-    const d = fixChecks(...["R3", "R4", "R5", "R6", "R7"].map((id) => [finding(id)]));
-    d.answer({ restart: true, fixes: [finding("R7")] });
-    d.answer({ report: FIX });
-
-    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R8") }) })).toBe(GOES_ON);
+    expect(d.next({ report: review("fix-check", sha(1), { fix: finding("R9") }) })).toBe(LEFT_OPEN);
   });
 
   it("follows review findings with a fix run and the check its Rerun line names", () => {
@@ -601,17 +628,30 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       found("2", 2, "fix-check"),
       fixed(3),
       found("fix-check", 3, "none"),
-      fixed(4),
-      found("fix-check", 4, "none"),
     ]).toEqual([
       "spawn: implementer fix 1",
       "spawn: reviewer review 2",
       "spawn: implementer fix 2",
       "spawn: reviewer review fix-check",
-      "spawn: implementer fix fix-check",
-      "spawn: reviewer review fix-check",
       "park: R1 still open after its fix, past the cap",
     ]);
+  });
+
+  it("answers CodeRabbit findings nobody answered at the gate with one check, a fix run and a close-out", () => {
+    const d = reviewed();
+    const refusal = "not merged: PR #9 has 2 CodeRabbit finding(s) nobody answered: reply to each";
+
+    const check = d.answer({ report: refusal });
+    const fix = d.next({ report: review("fix-check", sha(1), { fix: finding("R2") }) });
+    const closeOut = d.answer({ report: FIX });
+
+    expect([marks(check), fix, marks(closeOut)]).toEqual([
+      "external: true",
+      GOES_ON,
+      "close-out: true",
+    ]);
+    expect(d.next({ report: review("fix-check", sha(1)) })).toBe(d.passed);
+    expect(d.next({ report: refusal })).toBe(`park: ${refusal}`);
   });
 
   it("takes no extension past the first fix-check while a Spec needs is open", () => {
@@ -693,7 +733,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     (round) => {
       const carried = [
         `missing: incomplete — the claims lens left src/a.ts unread`,
-        "findings: /tmp/review-9/findings.json",
+        `findings: ${KEPT}`,
         "resolution-ledger:",
         "  R1 code, probe fails, open",
       ];
@@ -833,7 +873,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       const fix = d.answer({ restart: true, fixes: [R1_FIX], head: sha(2) });
 
       expect(fix).toContain(`previous: ${sha(2)}`);
-      expect(fix).toContain("findings: /tmp/review-9/findings.json");
+      expect(fix).toContain(`findings: ${KEPT}`);
       expect(fix).toContain("resolution-ledger:\n  R1 code, probe fails, open");
       const check = d.answer({ report: FIX, head: sha(3) });
       expect(check).toContain(`\nround: ${round}\n`);
@@ -871,7 +911,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       [
         "finish:",
         "1. tick every Done when line in the PR body",
-        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings /tmp/review-9/findings.json --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
+        `2. node .agents/scripts/review-ledger.mjs 9 --issue 7 --findings ${cited(KEPT)} --round 1:${sha(1)} --round fix-check:review:${sha(2)}`,
         "3. gh pr ready 9",
         "4. .agents/scripts/merge-pr.sh 9",
       ].join("\n"),
@@ -943,7 +983,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(d.answer({ report: hardware("fail", evidence) })).toContain(
       `mode: hardware-fix\nbase-sha: ${BASE}\nmerge-base: ${BASE}\nhead: ${sha(1)}\nprevious: ${sha(1)}\n` +
         "fixes:\n  boots once: expected 1 to be 2\n" +
-        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+        "  load: e2e/slow-a.test.ts, 4 min, log l.log, load 2.1 on 12 cores before the run",
     );
     expect(d.answer({ report: fixed, head: sha(2) })).toContain(
       'lines: 3\nattempt: 2\nknown:\n  e2e/slow-b.test.ts "x" at bbb #12',
@@ -1044,7 +1084,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       expect(out).toContain("mode: hardware-fix");
       expect(out.split("fixes:\n")[1]?.split("\n")).toEqual([
         ...sent.map((l) => `  ${l}`),
-        "  load: e2e/slow-a.test.ts, 4 min, log /tmp/l.log, load 2.1 on 12 cores before the run",
+        "  load: e2e/slow-a.test.ts, 4 min, log l.log, load 2.1 on 12 cores before the run",
       ]);
       expect(laneOf(c)).toMatchObject({ runs: 1, fails: 1, ok: false });
     },
@@ -1260,6 +1300,138 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
 
     expect(c.pending(7)).toBeNull();
     expect(c.status()).toContain('"stacked":true');
+  });
+
+  it("as a command, writes no local path into the Status: one inside the checkout is relative to it, any other is cut to its file name", () => {
+    const { main: checkout } = clone();
+    const c = command("task/7", "9", false, checkout);
+    const log = "/home/jane/logs/lane.log";
+    const fix = `R1 code: ${join(checkout, "src", "x.ts")}:12 leaks, see ${log}`;
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", implementer("audit", "hardware: 3\n")));
+    c.run("7", "--report", c.file("r1.txt", review("1", sha(1), { fix, rerun: "fix-check" })));
+
+    const status = c.status().split("\n");
+    expect(status.slice(0, 4)).toEqual([
+      "Implement: audit done  Review: round 1 at 1111111, 1 fixes open  Hardware: lines 3 not run  Gate: not run",
+      "Next: implement fix, then fix-check",
+      "Fix:",
+      `- R1 code: ${join("src", "x.ts")}:12 leaks, see lane.log`,
+    ]);
+    expect(c.status()).toContain('"findings":"deliver-step/9-findings.json"');
+
+    c.run("7", "--report", c.file("fix.txt", FIX));
+    c.run("7", "--report", c.file("fc.txt", review("fix-check", sha(1))));
+    const lane = hardware(
+      "fail",
+      `Lines: 3 fail\nEvidence: unsorted boots: no C:\\Users\\jane\\AppData\\out.png`,
+    ).replace("/tmp/l.log", log);
+    c.run("7", "--report", c.file("hw.txt", lane));
+    expect(readState(c.status()).hw).toMatchObject({
+      ran: "e2e/slow-a.test.ts, 4 min, log lane.log, load 2.1 on 12 cores before the run",
+      evidence: ["unsorted boots: no out.png"],
+    });
+
+    const refused = `not merged: CI not green, log ${log}`;
+    c.run("7", "--decision", `keep ${log}`, "--report", c.file("gate.txt", refused));
+    c.run("7", "--report", c.file("gate2.txt", refused.replace("CI not green", "held")));
+    expect(c.status()).toContain("\nNext: parked: not merged: held, log lane.log\n");
+    const red = c.file("red.txt", `unknown ${log} > boots (CI run 5)\n`);
+    c.run("7", "--report", c.file("gate3.txt", refused), "--triage-file", red);
+    expect(readState(c.status()).unknown).toEqual(["lane.log > boots (CI run 5)"]);
+    c.run("7", "--decision", `keep ${log}`);
+    expect(readState(c.status()).decisions).toEqual(["keep lane.log"]);
+    expect(c.status()).not.toContain("jane");
+  });
+
+  it("as a command, names the same kept findings file in another worktree of the clone", () => {
+    const { root, main, other } = clone();
+    const file = (name: string, text: string) => {
+      writeFileSync(join(root, name), text);
+      return join(root, name);
+    };
+    const given = ["--status-file", join(root, "status.md"), "--branch", "task/7", "--pr", "9"];
+    given.push("--shas-file", file("shas.txt", SHAS(sha(1))));
+    given.push("--triage-file", file("none.txt", "none\n"));
+    const run = (cwd: string, ...args: string[]) =>
+      spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7", ...args, ...given], {
+        cwd,
+        encoding: "utf8",
+      }).stdout;
+    const named = (out: string) => /^findings: (.+)$/m.exec(out)?.[1] ?? "none";
+    const report = review("1", sha(1), {
+      fix: R1_FIX,
+      rerun: "fix-check",
+      findings: file("findings.json", '{"findings":[7]}'),
+    });
+    run(main, "--report", file("build.txt", BUILD));
+    run(main, "--report", file("audit.txt", AUDIT));
+
+    const first = named(run(main, "--report", file("r1.txt", report)));
+    rmSync(join(root, "findings.json"));
+    const second = named(run(other));
+
+    // why: on Windows git names one folder in its short form (`RUNNER~1`) or its long one, depending
+    // on the worktree asked from; only the native call reads both as the same.
+    expect(realpathSync.native(second)).toBe(realpathSync.native(first));
+    expect(readFileSync(second, "utf8")).toBe('{"findings":[7]}');
+  });
+
+  it("as a command, keeps a copy of the reported findings file and names it in the prompts after the report's own is gone, until the PR merges", () => {
+    const c = command();
+    const reported = c.file("the findings.json", '{"findings":[{"id":"R1"}]}');
+    const fixed = { fix: R1_FIX, rerun: "fix-check", findings: `\`${reported}\`.` };
+    const prompted = `findings: ${c.kept.replaceAll("\\", "/")}`;
+    c.run("7", "--report", c.file("build.txt", BUILD));
+    c.run("7", "--report", c.file("audit.txt", AUDIT));
+
+    expect(c.run("7", "--report", c.file("r1.txt", review("1", sha(1), fixed))).stdout).toContain(
+      prompted,
+    );
+    rmSync(reported);
+    expect(c.run("7").stdout).toContain(prompted);
+    expect(readFileSync(c.kept, "utf8")).toBe('{"findings":[{"id":"R1"}]}');
+    expect(c.run("7", "--report", c.file("fix.txt", FIX)).stdout).toContain(prompted);
+    const cut = review("fix-check", sha(1), {
+      assessment: "incomplete — no lens",
+      findings: REPORTED,
+    });
+    c.run("7", "--report", c.file("cut.txt", transcript(cut, 0)));
+    expect(readFileSync(c.kept, "utf8")).toBe('{"findings":[{"id":"R1"}]}');
+    const later = review("fix-check", sha(1), { findings: c.kept });
+    expect(c.run("7", "--report", c.file("fc.txt", later)).stdout).toContain(
+      `--findings ${cited(c.kept.replaceAll("\\", "/"))} --round 1:`,
+    );
+    expect(existsSync(c.kept)).toBe(true);
+
+    expect(c.run("7", "--report", c.file("gate.txt", "merged #9")).stdout).toBe("done: merged #9");
+    expect(existsSync(c.kept)).toBe(false);
+  });
+
+  it("as a command, reads a Status written with absolute paths, keeps its findings file, and writes the line back with none", () => {
+    const c = command();
+    const reported = c.file("findings-old.json", '{"findings":[]}');
+    const old = (findings: string) => {
+      const state = { v: 1, issue: 7, branch: "task/7", pr: 9, done: "review", mode: "audit" };
+      const review = { audited: true, round: "1", commit: sha(1), rerun: "fix-check", findings };
+      c.seedStatus(
+        `Next: x\nFix:\n- R1 code: /Users/jane/wt/a.ts:3 leaks\nLedger:\n- R1, log /tmp/a/b.log\nState: ${JSON.stringify({ ...state, ...review })}\n`,
+      );
+    };
+
+    old(reported);
+    expect(c.run("7").stdout).toContain(`findings: ${c.kept.replaceAll("\\", "/")}\nfixes:\n`);
+    expect(c.status()).toContain(
+      "\nFix:\n- R1 code: a.ts:3 leaks\nLedger:\n- R1, log b.log\nState: ",
+    );
+    expect(readState(c.status()).findings).toBe("deliver-step/9-findings.json");
+
+    rmSync(c.kept);
+    old(join(PATHS, "gone", "findings.json"));
+    const gone = c.run("7");
+    expect(gone.stdout).toMatch(/^note: no findings file at .*gone/);
+    expect(gone.stdout).not.toContain("\nfindings: ");
+    expect(readState(c.status()).findings).toBeNull();
   });
 
   it("as a command, refuses another issue's report on a delivery with no state yet, and writes nothing", () => {

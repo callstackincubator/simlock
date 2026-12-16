@@ -7,10 +7,14 @@ import {
 } from "../core/errors/index.js";
 import { effectiveAllowDownload } from "../core/config/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
-import { ComponentInUseError } from "../driver-api/index.js";
+import { BackendNotRunningError, ComponentInUseError } from "../driver-api/index.js";
+import { boundFailureMessage } from "../shared/failure-message/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { describeEnrollmentError } from "./dispatcher-devices.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
+
+// why: Docker's first line is one line of a failure; 240 characters keep it readable in a terminal.
+const REASON_MAX_LENGTH = 240;
 
 export class ComponentHandlers {
   constructor(private readonly options: DispatcherOptions) {}
@@ -105,6 +109,7 @@ export class ComponentHandlers {
   };
 
   readonly componentInstall: Handler<"component.install"> = async (input, session) => {
+    assertRequesterAllowed(input.requesterId, session);
     if (!effectiveAllowDownload(this.options.config.downloads.policy, true)) {
       throw new DispatchError(
         "DOWNLOADS_DISABLED",
@@ -117,7 +122,8 @@ export class ComponentHandlers {
     const result = await this.options.components.install({
       component: input.version,
       platform: input.platform,
-      requesterId: session.principal,
+      requesterId: input.requesterId ?? session.principal,
+      ...(input.model === undefined ? {} : { model: input.model }),
       ...(onComponentProgress === undefined
         ? {}
         : { onProgress: (progress) => onComponentProgress(toWireProgress(progress)) }),
@@ -156,6 +162,17 @@ export class ComponentHandlers {
           foreignDevices: error.foreignDevices,
         });
       }
+      // why: the engine that holds the component cannot be read, so a removal can neither find nor delete it; the worker lacks the capability to serve it right now, so `CAPABILITY_MISSING` carries the backend's id and the way back. An error with a reason is a failure Simlock does not recognise, and its first line (bounded, control characters dropped) is all it knows, so it claims no more than that.
+      if (error instanceof BackendNotRunningError) {
+        const cause = error.reason?.split("\n")[0];
+        throw new DispatchError(
+          "CAPABILITY_MISSING",
+          cause === undefined
+            ? `The ${error.backend} engine is not running or does not answer, so ${input.version} cannot be removed. Start the engine (\`simlock doctor\` says why it is down), then run the removal again`
+            : `${input.version} cannot be removed: the ${error.backend} engine failed with "${boundFailureMessage(cause, REASON_MAX_LENGTH)}". Fix what it says (\`simlock doctor\` shows the engine's state), then run the removal again`,
+          { capabilities: [error.backend] },
+        );
+      }
       throw error;
     }
   };
@@ -173,4 +190,17 @@ function toWireProgress(progress: ComponentInstallerProgress): ComponentProgress
   if (progress.percent === undefined) return { stage: "downloading" };
   const fraction = Math.round(progress.percent * 10) / 1000;
   return { fraction: progress.percent < 100 ? Math.min(fraction, 0.999) : 1, stage: "downloading" };
+}
+
+// why: ADR 0115 §4: the requester is read from the gateway's uplink, never from role: HTTP's `operator` token is `admin` too, so a role check would let any operator name someone else's requester.
+function assertRequesterAllowed(
+  requesterId: string | undefined,
+  session: { isGatewayUplink?: boolean },
+): void {
+  if (requesterId !== undefined && session.isGatewayUplink !== true) {
+    throw new DispatchError(
+      "FORBIDDEN",
+      "Only the gateway's own uplink session may set component.install's `requesterId` field",
+    );
+  }
 }

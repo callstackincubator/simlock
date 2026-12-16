@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -57,6 +57,9 @@ interface Fleet {
   readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
   readonly issueAuthors?: Readonly<Record<number, string>>;
   readonly duringChecks?: Late;
+  // why: the PR's review threads as GraphQL answers them, each a list of its comments' authors;
+  // null is a read GitHub refuses.
+  readonly threads?: readonly Thread[] | null;
   // why: the file whose presence makes the head move: `gated` once its checks were read,
   // `mergeable-reads` once GitHub was asked whether it merges.
   readonly movedAfter?: "gated" | "mergeable-reads";
@@ -67,14 +70,20 @@ interface Late {
   readonly labels?: readonly string[];
   readonly paused?: string;
   readonly issueLabels?: Readonly<Record<number, readonly string[]>>;
+  readonly threads?: readonly Thread[];
+}
+
+interface Thread {
+  readonly by: readonly string[];
+  readonly resolved?: boolean;
 }
 
 // why: the bug a PR from `bug/<number>` fixes, as fast-track.mjs reads it: the issue's labels
-// and the size of the PR.
+// and the files the PR changes.
 interface Bug {
   readonly number: number;
   readonly labels: readonly string[];
-  readonly lines: number;
+  readonly files: readonly string[];
 }
 
 // why: the feature behind the PRs' `Closes #<n>`: its parent link, sub-issues, the files each
@@ -131,6 +140,26 @@ if (stacked !== null) {
   fs.writeFileSync(d + "/merged", stacked[1]);
   process.exit(0);
 }
+const late = fs.existsSync(d + "/gated") ? fleet.late : {};
+if (args[0] === "api" && args[1] === "graphql" && args.includes("number=" + fleet.target)) {
+  const threads = late.threads ?? fleet.threads;
+  if (threads === null) {
+    process.stderr.write("gh: Bad credentials (HTTP 401)\\n");
+    process.exit(1);
+  }
+  const nodes = threads.map((t, i) => ({
+    id: "T" + i,
+    isResolved: t.resolved === true,
+    isOutdated: false,
+    path: "src/a.ts",
+    line: 1,
+    originalLine: 1,
+    comments: { nodes: t.by.map((login) => ({ author: { login }, body: "Text." })) },
+  }));
+  const reviewThreads = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+  process.stdout.write(JSON.stringify({ data: { repository: { pullRequest: { reviewThreads } } } }));
+  process.exit(0);
+}
 if (args[0] !== "api" || args[1] !== "-X") fail();
 const [method, path] = args.slice(2, 4);
 const fields = {};
@@ -146,7 +175,6 @@ const page = (items) => {
   return items.slice((p - 1) * 100, p * 100);
 };
 let value;
-const late = fs.existsSync(d + "/gated") ? fleet.late : {};
 const pr = (path.match(/^repos\\/o\\/r\\/(?:pulls|commits)\\/(?:abc)?(\\d+)/) ?? [])[1];
 if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" && fields.merge_method === "squash") {
   if (fleet.refusedAsStacked) {
@@ -180,7 +208,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
     body: fleet.body,
     head: { ref: fleet.bug === null ? "chore/x" : "bug/" + fleet.bug.number, sha: fs.existsSync(d + "/" + fleet.movedAfter) ? "abc" + pr + "9" : "abc" + pr },
     mergeable: fleet.mergeable[Math.min(asked, fleet.mergeable.length - 1)],
-    additions: fleet.bug === null ? 0 : fleet.bug.lines,
+    additions: 0,
     deletions: 0,
     changed_files: 1,
   };
@@ -218,7 +246,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
 } else if (fleet.feature !== null && path === "repos/o/r/issues/" + fleet.feature.parent + "/sub_issues") {
   value = page(fleet.feature.subIssues);
 } else if (/^repos\\/o\\/r\\/pulls\\/\\d+\\/files$/.test(path)) {
-  const files = fleet.feature === null ? [] : (fleet.feature.files[pr] ?? []);
+  const files = fleet.feature === null ? (fleet.bug?.files ?? []) : (fleet.feature.files[pr] ?? []);
   value = page(files.map((filename) => ({ filename, status: "modified" })));
 } else if (fleet.feature !== null && path.startsWith("repos/o/r/contents/") && fields.ref === "abc" + fleet.target) {
   process.stdout.write(fleet.feature.adrs[path.slice("repos/o/r/contents/".length)] ?? "");
@@ -252,6 +280,7 @@ function fleetFile(fleet: Fleet) {
     issueAuthors: {},
     movedAfter: "never",
     duringChecks: {},
+    threads: [],
     ...fleet,
   };
   return {
@@ -279,22 +308,18 @@ function fleetFile(fleet: Fleet) {
     issueAuthors: f.issueAuthors,
     movedAfter: f.movedAfter,
     late: f.duringChecks,
+    threads: f.threads,
   };
 }
 
 function runScript(target: number, env: NodeJS.ProcessEnv, cwd: string | undefined) {
-  try {
-    const output = execFileSync(...scriptCommand(SCRIPT, [String(target)]), {
-      cwd,
-      env,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return { status: 0, output };
-  } catch (error) {
-    const failed = error as { status: number; stdout: string; stderr: string };
-    return { status: failed.status, output: failed.stdout + failed.stderr };
-  }
+  const ran = spawnSync(...scriptCommand(SCRIPT, [String(target)]), {
+    cwd,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { status: ran.status, output: ran.stdout + ran.stderr };
 }
 
 function gate(fleet: Fleet = {}) {
@@ -383,18 +408,24 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
   it("does not merge the fix of a fast-tracked bug that fails the exit check, before it looks at CI", () => {
     const result = gate({
       runs: [run("failure")],
-      bug: { number: 5, labels: ["bug:ready", "fast-track"], lines: 251 },
+      bug: {
+        number: 5,
+        labels: ["bug:ready", "fast-track"],
+        files: ["src/leasing/lease.ts", "src/core/queue.ts"],
+      },
     });
 
     expect(result.merged).toBe(false);
     expect(result.status).toBe(1);
-    expect(result.output).toContain("fast-track: #5 held: PR #7 changes 251 lines, over 250");
+    expect(result.output).toContain(
+      "fast-track: #5 held: PR #7 changes source in 2 components (src/core, src/leasing), and a fast-tracked fix stays in one",
+    );
     expect(result.output).toContain("not merged: PR #7 is held by the fast track");
     expect(result.output).not.toContain("CI not green");
   });
 
   it("lets the eighth fix of a fast-tracked bug in 24 hours past the fast track, and not the ninth", () => {
-    const bug = { number: 5, labels: ["bug:ready", "fast-track"], lines: 10 };
+    const bug = { number: 5, labels: ["bug:ready", "fast-track"], files: ["src/core/queue.ts"] };
 
     const eighth = gate({ bug, fastTrackMergesToday: 7 });
     expect(eighth.output).toContain("fast-track: #5 PR #7 passes the exit check");
@@ -426,6 +457,11 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
       "closes a bug that became fast-track-review",
       { issueLabels: { 6: ["fast-track-review"] } },
       "is held by the fast track",
+    ],
+    [
+      "gets a CodeRabbit finding",
+      { threads: [{ by: ["coderabbitai"] }] },
+      "has 1 CodeRabbit finding(s) nobody answered",
     ],
     [
       "finds agents paused",
@@ -471,6 +507,35 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     expect(result.output).toContain("counts line");
     expect(result.output).toContain("fails pr-body-check.mjs");
     expect(result.output).not.toContain("CI not green");
+  });
+
+  it("does not merge a PR with a CodeRabbit finding nobody answered, before it looks at CI, and says what to do", () => {
+    const answered: Thread[] = [
+      { by: ["coderabbitai", "ann"] },
+      { by: ["coderabbitai"], resolved: true },
+      { by: ["ann"] },
+    ];
+    expect(gate({ threads: answered }).merged).toBe(true);
+
+    const result = gate({
+      threads: [...answered, { by: ["coderabbitai"] }],
+      runs: [run("failure")],
+    });
+
+    expect(result).toMatchObject({ merged: false, status: 1 });
+    expect(result.output).toBe(
+      'not merged: PR #7 has 1 CodeRabbit finding(s) nobody answered: reply to each thread with "fixed in <sha>", ' +
+        '"filed #<n>" or "not so: <evidence>" and resolve it (list: node .agents/scripts/external-findings.mjs 7)\n',
+    );
+  });
+
+  it("merges a PR whose review threads cannot be read, and says the gate was skipped", () => {
+    const result = gate({ threads: null });
+
+    expect(result.merged).toBe(true);
+    expect(result.output).toContain(
+      "merge-pr: #7 review threads not read, so unanswered CodeRabbit findings are not checked: gh: Bad credentials (HTTP 401)\n",
+    );
   });
 
   it("does not merge a PR GitHub reports as not mergeable", () => {

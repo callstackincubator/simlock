@@ -21,6 +21,11 @@ and read its file when it starts, not earlier.
 | 4. Design    | `design.md`                    | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
 | 5. Tasks     | `tasks.md`                     | every task is `task:ready` and the feature `feature:planned`                                                |
 
+Stage 5 may start in a new session: once the design is settled and
+posted, everything it needs is on the issue, and a new session does not
+pay for the interview and the checks at every turn. Attended, offer it
+in one line and go on if the maintainer says nothing; unattended, go on.
+
 Two rules hold in every stage:
 
 - **One home for each fact.** A design fact is written once, in the
@@ -47,6 +52,18 @@ Argument: an issue number, optionally `revise` or `brief`.
 - `brief`, on a `request:new` issue: stages 1 and 2 without the stub
   feature, then post round 1 on the request (`interview.md`) and stop.
   Runs unattended. Skip an issue that already has a `Spec brief` comment.
+  A request whose four facts all say small change (delivery rule 19; the
+  `route-work` skill says how to read each, and a choice only the
+  maintainer could make is a `no`) gets no questions. Its comment opens
+  `## Spec brief` with the change in one sentence, then `## Small change`
+  with the four lines `- Decided: yes`, `- One PR: yes`,
+  `- Inside the decisions: yes`, `- Nothing broken: yes`, then
+  `## Done when` with one to five checks. Then run
+  `node .agents/scripts/fast-track.mjs <N>`. Exit 0: load the
+  `make-change` skill and build the request in this run, as its
+  Unattended section says. Exit 1: print its `held:` line and stop; the
+  request waits for the maintainer. A brief with a `no` carries no
+  `## Small change` section and asks its questions.
 
 - `brief` or any unattended run: questions and the summary go on the
   issue as comments, never a dialog; then end the run.

@@ -72,7 +72,7 @@ if (args[0] === "api" && args[1] === "graphql") {
 const [, , method, path] = args;
 const at = (/^repos\/o\/r\/(.*)$/.exec(path ?? "") ?? [])[1] ?? "";
 if (method === "POST" && at === "issues") { wrote("issue " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ number: 77 }); }
-if ((method === "PATCH" || method === "POST") && /^issues\/(\d+(\/labels|\/comments)?|comments\/\d+)$/.test(at)) { refused(method + " " + at); wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ id: 600 }); }
+if ((method === "PATCH" || method === "POST" || method === "DELETE") && /^issues\/(\d+(\/labels(\/[\w-]+)?|\/comments)?|comments\/\d+)$/.test(at)) { refused(method + " " + at); wrote(method + " " + at + " " + args.slice(4).filter((a) => a !== "-f").join("\n")); out({ id: 600 }); }
 if (method !== "GET") { process.stderr.write("fake gh: unexpected: " + line + "\n"); process.exit(9); }
 if (at === "actions/variables/AGENTS_PAUSED") {
   const reads = fs.existsSync(d + "/pause-reads") ? Number(fs.readFileSync(d + "/pause-reads", "utf8")) : 0;
@@ -128,10 +128,11 @@ function script(name: string, main: Main, ...args: string[]) {
   return { status: result.status, out: result.stdout + result.stderr, calls };
 }
 
-// why: the progress comment red-main keeps on the bug it filed, as it writes it.
-const marker = (pr: number, reopened: string) =>
-  `red-main: the revert of #40 is #${pr}, for the maintainer to merge. Reopened as \`bug:blocked\`: ${reopened === "" ? "none yet" : `#${reopened}`}.\n\n` +
-  `<!-- red-main revert-of=40 pr=${pr} reopened=${reopened} -->\n\n*Written by an agent.*`;
+// why: the progress comment red-main keeps on the bug it filed, as it writes it; `requests` are
+// the fast-track requests the merge closed, which the comment names once any is among them.
+const marker = (pr: number, reopened: string, requests = "", held = "as `bug:blocked`") =>
+  `red-main: the revert of #40 is #${pr}, for the maintainer to merge. Reopened ${held}: ${reopened === "" ? "none yet" : `#${reopened.replaceAll(",", ", #")}`}.\n\n` +
+  `<!-- red-main revert-of=40 pr=${pr} reopened=${reopened}${requests === "" ? "" : ` requests=${requests}`} -->\n\n*Written by an agent.*`;
 
 const FLAKY_ISSUES = [
   { title: "Flaky: a gateway fails fast", body: "Test: `e2e/gateway.test.ts`" },
@@ -382,6 +383,117 @@ describe("red-main.mjs", { timeout: TIMEOUT }, () => {
     );
     expect(result.calls).toContain("PATCH issues/30 state=open\n");
     expect(result.calls).not.toContain("issues/31");
+  });
+
+  it("reverts a lone merge that built a fast-track request, and reopens the request off the fast track, never as a bug", () => {
+    const result = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "change/30", body: "Closes #30" } },
+      labels: { 30: ["request:new", "fast-track"] },
+    });
+
+    expect(result.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened off the fast track\n",
+    );
+    expect(result.calls).toContain("PATCH issues/30 state=open\n");
+    expect(result.calls).toContain("DELETE issues/30/labels/fast-track");
+    expect(result.calls).toContain(
+      "The revert is #88; this request is off the fast track and waits for the maintainer.",
+    );
+    expect(result.calls).not.toContain("bug:blocked");
+  });
+
+  it("finishes a request's reopen on a second run, after the first removed its fast-track label and failed to comment", () => {
+    const request = {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "change/30", body: "Closes #30" } },
+    };
+    const failed = script("red-main.mjs", {
+      ...request,
+      labels: { 30: ["request:new", "fast-track"] },
+      refused: ["POST issues/30/comments"],
+    });
+
+    expect(failed.out).toBe(
+      "red-main: run 9 filed #77 naming c2; the revert of #40 is ready as #88, for the maintainer to merge; " +
+        "reopening #30 (gh: Server Error (HTTP 502)) off the fast track failed: run red-main again, or do it by hand\n",
+    );
+    expect(failed.calls).toContain(
+      `POST issues/77/comments body=${marker(88, "", "30", "off the fast track")}`,
+    );
+    expect(failed.calls).toContain("DELETE issues/30/labels/fast-track");
+    const second = script("red-main.mjs", {
+      ...request,
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      bugComments: { 77: [marker(88, "", "30", "off the fast track")] },
+      openIssue: [30],
+      labels: { 30: ["request:new"] },
+    });
+    expect(second.out).toBe(
+      "red-main: run 9 is #77, still open; nothing filed; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened off the fast track\n",
+    );
+    expect(second.calls).toBe(
+      "POST issues/30/comments body=Reopened: CI run 9 on `main` failed right after its fix #40 merged. The revert is #88; this request is off the fast track and waits for the maintainer.\n\n" +
+        `${FOOTER}\n` +
+        `PATCH issues/comments/500 body=${marker(88, "30", "30", "off the fast track")}\n`,
+    );
+  });
+
+  it("reopens a recorded request off the fast track on a second run, never as bug:blocked, when the request has left the inbox since", () => {
+    const second = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "change/30", body: "Closes #30" } },
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      bugComments: { 77: [marker(88, "", "30", "off the fast track")] },
+      openIssue: [30],
+      labels: { 30: ["feature:new"] },
+    });
+
+    expect(second.out).toBe(
+      "red-main: run 9 is #77, still open; nothing filed; the revert of #40 is ready as #88, for the maintainer to merge; #30 reopened off the fast track\n",
+    );
+    expect(second.calls).toContain(
+      "The revert is #88; this request is off the fast track and waits for the maintainer.",
+    );
+    expect(second.calls).not.toContain("bug:blocked");
+  });
+
+  it("records a request as off the fast track, never as bug:blocked, when a second run reopens the bug the same merge closed", () => {
+    const both = "as `bug:blocked`, a request off the fast track";
+    const second = script("red-main.mjs", {
+      ...BROKEN,
+      merged: { c2: { number: 40, ref: "bug/30", body: "Closes #30. Closes #31." } },
+      open: [
+        {
+          number: 77,
+          title: `main is red: ${LEASE}`,
+          body: `The last green run was at c1.\n- reach \`${LEASE}\``,
+        },
+      ],
+      bugComments: { 77: [marker(88, "31", "31", both)] },
+      openIssue: [31],
+      labels: { 30: ["fast-track"], 31: ["feature:planned"] },
+    });
+
+    expect(second.out).toBe(
+      "red-main: run 9 is #77, still open; nothing filed; the revert of #40 is ready as #88, for the maintainer to merge; #30, #31 reopened as bug:blocked, a request off the fast track\n",
+    );
+    expect(second.calls).toContain(
+      `PATCH issues/comments/500 body=${marker(88, "31,30", "31", both)}\n`,
+    );
+    expect(second.calls).not.toContain("issues/31");
   });
 
   it("names the revert PR when reopening the bug fails, and a second run finishes only the steps left", () => {

@@ -24,14 +24,23 @@ import {
   SEED_AVD_NAME,
   type AdbTools,
 } from "./adb-tools.js";
-import { assertLibraryProfileWritable, iniValues, type AvdConfig } from "./avd-config.js";
+import {
+  assertLibraryProfileWritable,
+  readRecordedGraphics,
+  sameGraphics,
+  type AvdConfig,
+  type Graphics,
+} from "./avd-config.js";
 import type { Catalog } from "./catalog.js";
 import type { ConsolePorts } from "./console-ports.js";
 import type { AndroidDriverData, DeviceState, SystemImage } from "./data.js";
 import type { DeviceProfile } from "./device-profile-source.js";
 import type { DeviceTable } from "./device-table.js";
 import { SIGKILL_REAP_TIMEOUT_MS, type Emulator } from "./emulator.js";
+import { HostGpuRefused, type AdapterTrial, type HostGpu } from "./host-gpu.js";
+import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
+import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
 import { AndroidSourceTable, type SourceRow } from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
@@ -41,8 +50,8 @@ import { errorMessage } from "../../shared/error-message/index.js";
 // the console's other commands; past this the emulator's console is taken as hung (#1138).
 const SNAPSHOT_SAVE_TIMEOUT_MS = 60_000;
 export const PROVISION_ESTIMATE_MS = 1_000;
-// why: making a seed is two cold boots, a power-off and a snapshot save.
-export const SEED_MAKE_ESTIMATE_MS = 150_000;
+// why: making a seed is two cold boots, a power-off and a snapshot save; one machine took 195 to 243 s with nothing else running (#2403).
+export const SEED_MAKE_ESTIMATE_MS = 240_000;
 export const BOOT_SNAPSHOT = "simlock_boot";
 const SOURCES_DIRECTORY = "sources";
 const SEED_COPY_TIMEOUT_MS = 600_000;
@@ -70,26 +79,19 @@ interface SeedRecord {
   readonly sourceId: string;
 }
 
-/** why: a device carries no spec, so a saved source's model, API level, image tag and package come from its AVD's config: `hw.device.name` names the model and `image.sysdir.1` the image. */
-function savedKindOf(config: string):
-  | {
-      readonly imageTag: string;
-      readonly model: string;
-      readonly osVersion: string;
-      readonly packageName: string;
-    }
-  | undefined {
-  const image = /^system-images\/android-([^/]+)\/([^/]+)\/([^/\s]+)\/?$/.exec(
-    iniValues(config, /^image\.sysdir\.1$/)[0] ?? "",
-  );
-  const [, osVersion, imageTag, abi] = image ?? [];
-  if (osVersion === undefined || imageTag === undefined || abi === undefined) return undefined;
-  return {
-    imageTag,
-    model: iniValues(config, /^hw\.device\.name$/)[0] ?? "unknown",
-    osVersion,
-    packageName: systemImagePackage(osVersion, imageTag, abi),
-  };
+/** why: ADR 0120 §5: what a make does around its first boot: `trial` has the boot watched for the adapter its log names, `ready` runs once that boot is ready. */
+interface FirstBoot {
+  readonly trial?: AdapterTrial;
+  readonly ready?: () => void;
+}
+
+interface SeedMakeRequest {
+  readonly image: SystemImage;
+  readonly packageName: string;
+  readonly profile: DeviceProfile;
+  readonly spec: VirtualSpec;
+  readonly specKey: string;
+  readonly signal: AbortSignal;
 }
 
 export interface SeedsOptions {
@@ -106,11 +108,13 @@ export interface SeedsOptions {
   readonly deviceTable: DeviceTable;
   readonly emulator: Emulator;
   readonly filesystem: Filesystem;
+  readonly hostGpu: HostGpu;
   readonly idGenerator: IdGenerator;
   readonly logger?: Logger | undefined;
   readonly ownership: Ownership;
   readonly platform?: NodeJS.Platform | undefined;
   readonly processRunner: ProcessRunner;
+  readonly processTable?: ProcessTable | undefined;
   readonly systemImages: SystemImages;
 }
 
@@ -129,11 +133,13 @@ export class Seeds {
   readonly #deviceTable: DeviceTable;
   readonly #emulator: Emulator;
   readonly #filesystem: Filesystem;
+  readonly #hostGpu: HostGpu;
   readonly #idGenerator: IdGenerator;
   readonly #logger: Logger | undefined;
   readonly #ownership: Ownership;
   readonly #idlePollMs: number;
   readonly #processRunner: ProcessRunner;
+  readonly #processTable: ProcessTable | undefined;
   readonly #sources: AndroidSourceTable;
   readonly #turns = new SeedTurns();
   readonly #systemImages: SystemImages;
@@ -161,11 +167,13 @@ export class Seeds {
     this.#deviceTable = options.deviceTable;
     this.#emulator = options.emulator;
     this.#filesystem = options.filesystem;
+    this.#hostGpu = options.hostGpu;
     this.#idGenerator = options.idGenerator;
     this.#logger = options.logger;
     this.#ownership = options.ownership;
     this.#idlePollMs = options.platform === "win32" ? IDLE_POLL_WINDOWS_MS : IDLE_POLL_MS;
     this.#processRunner = options.processRunner;
+    this.#processTable = options.processTable;
     this.#sources = new AndroidSourceTable(options.database);
     this.#systemImages = options.systemImages;
   }
@@ -177,7 +185,7 @@ export class Seeds {
     if (rows.length === 0) return orphans;
     const [images, emulatorVersion] = await Promise.all([
       this.#systemImages.installedImages(),
-      this.#adbTools.emulatorVersion(),
+      this.#installedEmulatorVersion(),
     ]);
     const listed: DriverSource[] = [];
     for (const row of rows) {
@@ -255,6 +263,14 @@ export class Seeds {
     });
   }
 
+  /** why: a backend loaded for cleanup only (ADR 0102 §4) may have no emulator program, and its sources are then listed with the emulator's version unjudged, never failed. */
+  async #installedEmulatorVersion(): Promise<string | undefined> {
+    return await this.#emulator.version().catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+  }
+
   /**
    * why: A seed is stale when what it was made from no longer matches the machine: its system image
    * is gone or changed, the emulator is another version, or the launch settings its snapshot
@@ -263,7 +279,7 @@ export class Seeds {
   async #staleReasonOf(
     row: SourceRow,
     images: readonly SystemImage[],
-    emulatorVersion: string,
+    emulatorVersion: string | undefined,
   ): Promise<string | undefined> {
     const packageName = row.specKey.slice(row.specKey.indexOf("|") + 1);
     const image = images.find(
@@ -276,19 +292,35 @@ export class Seeds {
       reason = `system image ${packageName} is not installed`;
     } else if (`${image.path}@${image.version}` !== row.imageIdentity) {
       reason = `system image ${packageName} changed from revision ${revisionOf(row.imageIdentity)} to ${image.version}`;
-    } else if (emulatorVersion !== row.emulatorVersion) {
+    } else if (emulatorVersion !== undefined && emulatorVersion !== row.emulatorVersion) {
       reason = `emulator changed from ${row.emulatorVersion} to ${emulatorVersion}`;
-    } else if (
-      (await this.#avdConfig.currentConfigHash(
-        join(row.folder, `${row.avdName}.avd`),
-        row.imageIdentity,
-        row.kind,
-        row.emulatorVersion,
-      )) !== row.configHash
-    ) {
+    } else if (!(await this.#graphicsAreCurrent(row))) {
       reason = "android.emulator launch settings changed";
     }
     return reason?.slice(0, STALE_REASON_MAX_LENGTH);
+  }
+
+  /** why: ADR 0120 §3: a seed is made again when its graphics differ from the wanted ones, a baseline only when no graphics fit its hash. */
+  async #graphicsAreCurrent(row: SourceRow): Promise<boolean> {
+    const graphics = await this.#graphicsOf(row);
+    if (graphics === undefined) return false;
+    if (row.kind === "baseline") return true;
+    // why: ADR 0102 §4: with no emulator program the wanted graphics cannot be read, and the source is listed unjudged, as its emulator's version is.
+    const wanted = await this.#hostGpu.wanted().catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return graphics;
+      throw error;
+    });
+    return wanted !== undefined && sameGraphics(graphics, wanted);
+  }
+
+  async #graphicsOf(row: SourceRow): Promise<Graphics | undefined> {
+    return await this.#avdConfig.graphicsOf(
+      join(row.folder, `${row.avdName}.avd`),
+      row.imageIdentity,
+      row.kind,
+      row.emulatorVersion,
+      row.configHash,
+    );
   }
 
   async #removeSeed(row: SourceRow): Promise<void> {
@@ -312,7 +344,7 @@ export class Seeds {
       const kind = await this.#kindOfDevice(data, state, device.deviceId);
       const sourceId = `baseline_${this.#idGenerator.generate()}`;
       const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
-      const emulatorVersion = await this.#adbTools.emulatorVersion();
+      const emulatorVersion = await this.#emulator.version();
       this.#sources.insertMaking({
         avdName: SEED_AVD_NAME,
         createdAt: this.#clock.now(),
@@ -337,6 +369,12 @@ export class Seeds {
         );
         const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
         await this.#avdConfig.applyCores(avdFolder);
+        // why: ADR 0120 §3: with no answer yet the baseline keeps the graphics of the device it is saved from, and a device with no record has the ones its emulator started under.
+        const graphics =
+          (await this.#hostGpu.wanted()) ??
+          (await readRecordedGraphics(this.#filesystem, this.#adbTools.avdFolder(data))) ??
+          (await this.#hostGpu.launchGraphics());
+        await this.#avdConfig.recordGraphics(avdFolder, graphics);
         await this.#snapshotSource(sourceId, {
           avdHome: folder,
           avdName: SEED_AVD_NAME,
@@ -350,6 +388,7 @@ export class Seeds {
           kind.imageIdentity,
           "baseline",
           emulatorVersion,
+          graphics,
         );
         const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
         this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -393,7 +432,8 @@ export class Seeds {
   /**
    * why: a clean power-off keeps what the operator prepared, where a kill loses it (spike, 2026-11-02).
    * Ownership is proved first, since a device found after a restart may name another emulator's port
-   * (#52); an emulator that stays up past the limit is killed by its path and the save goes on.
+   * (#52); an emulator that stays up past the limit is sent `emu kill`, and the save goes on once it is
+   * gone. One with no process handle that is still running after that is refused (#2358).
    */
   async #powerOffForSave(
     data: AndroidDriverData,
@@ -405,6 +445,7 @@ export class Seeds {
         `Android device ${deviceId} cannot be saved: ${data.serial} is not its emulator`,
       );
     }
+    const watched = state.handle === undefined ? await this.#emulatorPids(data) : undefined;
     for (const command of ["sync", "reboot -p"]) {
       await this.#adbTools.runOrThrow(
         this.#adb,
@@ -414,7 +455,7 @@ export class Seeds {
         },
       );
     }
-    if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS))) {
+    if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
       if (!(await this.#ownership.serialIsOwn(data))) {
         throw new DriverCrashError(
           `Android device ${deviceId} did not power off and ${data.serial} is no longer its emulator`,
@@ -424,7 +465,13 @@ export class Seeds {
         env: this.#adbTools.env(),
         timeoutMs: OWNERSHIP_PROBE_TIMEOUT_MS,
       });
-      if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS))) {
+      if (!(await this.#exitedWithin(data, state, SEED_POWER_OFF_TIMEOUT_MS, watched))) {
+        // why: a pid read from a command line is never killed, so a device found after a restart is refused, not copied while its emulator runs.
+        if (state.handle === undefined) {
+          throw new DriverCrashError(
+            `Android device ${deviceId} cannot be saved: its emulator is still running after ${data.serial} was told to stop`,
+          );
+        }
         await this.#killAndAwait(state.handle);
       }
     }
@@ -433,11 +480,23 @@ export class Seeds {
     state.port = undefined;
   }
 
-  /** why: with a process handle the exit is seen on it; a device found after a restart has none, so `adb devices` is polled every second until its serial is gone. */
+  /** why: a device found after a restart has no process handle, and adb drops its serial when the guest goes, before the emulator exits; its `qemu-system` pids are the proof the disk is free (#2358). A table that is not given leaves adb alone. */
+  async #emulatorPids(data: AndroidDriverData): Promise<readonly number[] | undefined> {
+    if (this.#processTable === undefined) return undefined;
+    const processes = await this.#processTable.list().catch((error: unknown) => {
+      throw new DriverCrashError(
+        `Android device cannot be saved: the process table could not be read: ${errorMessage(error)}`,
+      );
+    });
+    return emulatorPidsOnPort(processes, data.port);
+  }
+
+  /** why: with a process handle the exit is seen on it; without one `adb devices` is polled every second until the serial is gone and, when pids were recorded, until none of them is in the process table (a failed read counts as running). */
   async #exitedWithin(
     data: AndroidDriverData,
     state: DeviceState,
     timeoutMs: number,
+    watched?: readonly number[],
   ): Promise<boolean> {
     if (state.handle !== undefined) return this.#emulator.waitForExit(state.handle, timeoutMs);
     const startedAt = this.#clock.now();
@@ -445,12 +504,19 @@ export class Seeds {
       const attached = await this.#adbTools.runOrThrow(this.#adb, ["devices"], {
         timeoutMs: ADB_DEVICES_TIMEOUT_MS,
       });
-      if (!attached.stdout.split(/\r?\n/).some((line) => line.startsWith(`${data.serial}\t`))) {
+      if (
+        !attached.stdout.split(/\r?\n/).some((line) => line.startsWith(`${data.serial}\t`)) &&
+        !(await this.#anyRunning(watched))
+      ) {
         return true;
       }
       if (this.#clock.now() - startedAt >= timeoutMs) return false;
       await this.#adbTools.delay(SAVE_EXIT_POLL_INTERVAL_MS);
     }
+  }
+
+  async #anyRunning(watched: readonly number[] | undefined): Promise<boolean> {
+    return anyRunning(this.#processTable, watched);
   }
 
   /**
@@ -463,7 +529,7 @@ export class Seeds {
   async settleSeed(
     processTable: ProcessTable,
     sourceId: string,
-    options: { readonly signal: AbortSignal },
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult> {
     const settleId = `seed_${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, settleId);
@@ -503,13 +569,16 @@ export class Seeds {
           "copy an Android seed for a settle",
         ),
       );
-      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options.signal);
       const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
+      const graphics = (await this.#graphicsOf(quick)) ?? (await this.#hostGpu.launchGraphics());
+      await this.#avdConfig.recordGraphics(avdFolder, graphics);
+      const settled = await this.#settleCopy(processTable, settleId, quick, folder, options);
       const configHash = await this.#avdConfig.currentConfigHash(
         avdFolder,
         quick.imageIdentity,
         "seed",
         quick.emulatorVersion,
+        graphics,
       );
       const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
       await this.#deviceTable.withLock(`seed:${quick.specKey}`, async () => {
@@ -551,7 +620,7 @@ export class Seeds {
     settleId: string,
     quick: SourceRow,
     folder: string,
-    signal: AbortSignal,
+    options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<{ reason: "idle" | "cap"; settledAfterMs: number }> {
     const copy: AndroidDriverData = {
       avdHome: folder,
@@ -578,7 +647,7 @@ export class Seeds {
         booted.serial,
         state.handle.pid,
         readyAt,
-        signal,
+        options,
         network.has,
         () => {
           if (exited) {
@@ -659,13 +728,17 @@ export class Seeds {
     serial: string,
     rootPid: number,
     readyAt: number,
-    signal: AbortSignal,
+    {
+      signal,
+      capAfterReadyMs,
+    }: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
     hasDefaultNetwork: () => Promise<boolean>,
     throwIfExited: () => void,
   ): Promise<"idle" | "cap"> {
     const watch = new IdleWatch({
       idleCores: ANDROID_IDLE_CORES,
       readyAt,
+      ...(capAfterReadyMs === undefined ? {} : { capAfterReadyMs }),
       root: (processes) => processes.find((entry) => entry.pid === rootPid),
       signal: {
         everyMs: JOBS_POLL_MS,
@@ -725,8 +798,10 @@ export class Seeds {
       const fresh = await this.#freshSeed(spec, signal);
       const copied = await this.#turns.copy(fresh.seed.sourceId, async () => {
         signal?.throwIfAborted();
-        if (this.#sources.findRow(fresh.seed.sourceId)?.state !== "ready") return false;
+        const row = this.#sources.findRow(fresh.seed.sourceId);
+        if (row?.state !== "ready") return false;
         await this.#copySeed(fresh.seed, avdHome);
+        await this.#carryGraphics(row, avdHome);
         this.#sources.addLease(fresh.seed.sourceId);
         return true;
       });
@@ -739,10 +814,7 @@ export class Seeds {
     spec: VirtualSpec,
     signal?: AbortSignal,
   ): Promise<{ image: SystemImage; seed: SeedRecord }> {
-    const profile = await this.#catalog.profileFor(spec.model);
-    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
-    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
-    const specKey = `${spec.model}|${packageName}`;
+    const { image, packageName, profile, specKey } = await this.#seedKind(spec);
     if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) + 1);
     try {
       const seed = await this.#deviceTable.withLock(`seed:${specKey}`, async () => {
@@ -753,6 +825,28 @@ export class Seeds {
     } finally {
       if (signal === undefined) this.#unsignalled.set(specKey, this.#unsignalledCount(specKey) - 1);
     }
+  }
+
+  /** why: the image a spec resolves to and the key its seed is kept under, for a provision and for the question whether it would make one. */
+  async #seedKind(spec: VirtualSpec) {
+    const profile = await this.#catalog.profileFor(spec.model);
+    const image = await this.#systemImages.requireImage(profile, spec.osVersion, spec.imageTag);
+    const packageName = systemImagePackage(image.apiLevel, image.tag, image.abi);
+    return { image, packageName, profile, specKey: `${spec.model}|${packageName}` };
+  }
+
+  /** why: ADR 0123: answers as `#findOrMakeSeed` would act, without its sweep, its removal of a stale seed or its make: a seed being made counts as none. */
+  async needsSeedMake(spec: VirtualSpec): Promise<boolean> {
+    this.#assertAndroidSpec(spec);
+    const { specKey } = await this.#seedKind(spec);
+    const ready = this.#sources.findReadySeed(specKey);
+    if (ready === undefined) return true;
+    const reason = await this.#staleReasonOf(
+      ready,
+      await this.#systemImages.installedImages(),
+      await this.#emulator.version(),
+    );
+    return reason !== undefined;
   }
 
   #unsignalledCount(specKey: string): number {
@@ -776,7 +870,7 @@ export class Seeds {
       const reason = await this.#staleReasonOf(
         ready,
         await this.#systemImages.installedImages(),
-        await this.#adbTools.emulatorVersion(),
+        await this.#emulator.version(),
       );
       if (reason === undefined) return ready;
       await this.#removeSeed(ready);
@@ -870,7 +964,7 @@ export class Seeds {
     const reason = await this.#staleReasonOf(
       row,
       await this.#systemImages.installedImages(),
-      await this.#adbTools.emulatorVersion(),
+      await this.#emulator.version(),
     );
     if (reason !== undefined) throw new DriverCrashError(`source ${sourceId} is stale: ${reason}`);
     const deviceId = `simlock_${this.#idGenerator.generate()}`;
@@ -881,6 +975,7 @@ export class Seeds {
       `copying Android source ${sourceId} to ${basename(avdHome)} failed`,
       "copy an Android baseline",
     );
+    await this.#carryGraphics(row, avdHome);
     const driverData: AndroidDriverData = {
       avdHome,
       avdName: SEED_AVD_NAME,
@@ -914,17 +1009,39 @@ export class Seeds {
   /**
    * why: A seed is the source every Android device of one kind is copied from: made once, booted
    * twice (the second boot starts from a disk that was powered off cleanly), saved as one boot
-   * snapshot, and never booted again (ADR 0061 §1). Its row is written `making` before any
-   * folder exists, so a crash leaves a row that names the folder to clean.
+   * snapshot, and never booted again (ADR 0061 §1). A host GPU trial that refuses makes the seed
+   * again under `auto` (ADR 0120 §5). Its row is written `making` before any folder exists, so a
+   * crash leaves a row that names the folder to clean.
    */
-  async #makeSeed(request: {
-    readonly image: SystemImage;
-    readonly packageName: string;
-    readonly profile: DeviceProfile;
-    readonly spec: VirtualSpec;
-    readonly specKey: string;
-    readonly signal: AbortSignal;
-  }): Promise<SeedRecord> {
+  async #makeSeed(request: SeedMakeRequest): Promise<SeedRecord> {
+    const wanted = await this.#hostGpu.wanted();
+    if (wanted !== undefined) return await this.#makeSeedUnder(request, wanted);
+    // why: ADR 0120 §5: with no answer yet, the seed's first boot is the trial, under `host`; a make whose trial says the GPU does not work is made again under `auto`, and "not usable" is recorded once that boot is ready.
+    const { headless } = this.#hostGpu;
+    const version = await this.#hostGpu.versionKey();
+    let refused: HostGpuRefused;
+    try {
+      return await this.#makeSeedUnder(
+        request,
+        { headless, gpu: "host" },
+        { trial: { onUsable: (adapter) => this.#hostGpu.record(version, true, adapter) } },
+      );
+    } catch (error: unknown) {
+      if (!(error instanceof HostGpuRefused)) throw error;
+      refused = error;
+    }
+    return await this.#makeSeedUnder(
+      request,
+      { headless, gpu: "auto" },
+      { ready: () => this.#hostGpu.record(version, false, refused.reason, refused.output) },
+    );
+  }
+
+  async #makeSeedUnder(
+    request: SeedMakeRequest,
+    graphics: Graphics,
+    firstBoot?: FirstBoot,
+  ): Promise<SeedRecord> {
     const { image, packageName, profile, signal, spec, specKey } = request;
     if (profile.kind === "library") {
       assertLibraryProfileWritable(profile);
@@ -939,9 +1056,7 @@ export class Seeds {
         : await this.#endingWithReason(signal, () => this.#catalog.defaultAvdmanagerDeviceId());
     // why: a device list that succeeded as the signal aborted must not start the next command.
     signal.throwIfAborted();
-    const emulatorVersion = await this.#endingWithReason(signal, () =>
-      this.#adbTools.emulatorVersion(),
-    );
+    const emulatorVersion = await this.#endingWithReason(signal, () => this.#emulator.version());
     this.#sources.insertMaking({
       avdName: SEED_AVD_NAME,
       createdAt: this.#clock.now(),
@@ -975,6 +1090,7 @@ export class Seeds {
         await this.#avdConfig.applyLibraryProfile(avdFolder, profile, image);
       }
       await this.#avdConfig.applyCores(avdFolder);
+      await this.#avdConfig.recordGraphics(avdFolder, graphics);
       await this.#bootSeedTwice(
         sourceId,
         {
@@ -986,6 +1102,7 @@ export class Seeds {
           serial: "",
         },
         signal,
+        firstBoot,
       );
       signal.throwIfAborted();
       // why: taken after the boots, since the emulator normalizes the config.ini it boots from; a hash from before would read as a launch-settings change at once.
@@ -994,6 +1111,7 @@ export class Seeds {
         imageIdentity,
         "seed",
         emulatorVersion,
+        graphics,
       );
       const sizeBytes = await this.#filesystem.directorySize(avdFolder).catch(() => undefined);
       this.#sources.markReady(sourceId, configHash, sizeBytes);
@@ -1001,7 +1119,9 @@ export class Seeds {
     } catch (error: unknown) {
       if (await this.#removeAfterFailure(folder)) this.#sources.remove(sourceId);
       // why: a make cancelled by its caller's signal ends with that signal's reason, whatever step the kill cut short.
-      throw signal.aborted ? signal.reason : error;
+      if (signal.aborted) throw signal.reason;
+      this.#hostGpu.nameSetting(error, graphics);
+      throw error;
     } finally {
       this.#making.delete(sourceId);
     }
@@ -1020,6 +1140,7 @@ export class Seeds {
     sourceId: string,
     seed: AndroidDriverData,
     signal: AbortSignal,
+    firstBoot?: FirstBoot,
   ): Promise<void> {
     signal.throwIfAborted();
     const state = this.#coldState(seed);
@@ -1028,7 +1149,14 @@ export class Seeds {
     const stop = (): void => state.handle?.kill("SIGKILL");
     signal.addEventListener("abort", stop, { once: true });
     try {
-      state.handle = await this.#startSeedEmulator(sourceId, "first boot", booted, signal);
+      state.handle = await this.#startSeedEmulator(
+        sourceId,
+        "first boot",
+        booted,
+        signal,
+        firstBoot?.trial,
+      );
+      firstBoot?.ready?.();
       await this.#adbTools.runOrThrow(this.#adb, ["-s", booted.serial, "shell", "sync"], {
         signal,
         timeoutMs: SEED_SHELL_TIMEOUT_MS,
@@ -1089,9 +1217,10 @@ export class Seeds {
     boot: string,
     booted: AndroidDriverData,
     signal?: AbortSignal,
+    trial?: AdapterTrial,
   ): ReturnType<Emulator["start"]> {
     try {
-      return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal);
+      return await this.#emulator.start(booted, ["-no-snapshot-load"], false, signal, trial);
     } catch (error: unknown) {
       if (!(error instanceof BootTimeoutError)) throw error;
       throw new BootTimeoutError(
@@ -1173,6 +1302,14 @@ export class Seeds {
     }
   }
 
+  /** why: a source made before the record has none for its copy to carry, and the copy boots under what its source has, not what is wanted now. */
+  async #carryGraphics(row: SourceRow, avdHome: string): Promise<void> {
+    const graphics = await this.#graphicsOf(row);
+    if (graphics !== undefined) {
+      await this.#avdConfig.recordGraphics(join(avdHome, `${SEED_AVD_NAME}.avd`), graphics);
+    }
+  }
+
   /** why: `to` of the filesystem port's copy must not exist, so the device's folder is made and the AVD copied into it. */
   async #copySeed(seed: SeedRecord, avdHome: string): Promise<void> {
     await this.#copyAvd(
@@ -1246,15 +1383,4 @@ export class Seeds {
       throw new Error(`Android driver cannot provision ${spec.platform} devices`);
     }
   }
-}
-
-/** why: under `Active jobs:` a running job is a `Slot #` line naming its job, and none is `N/A`; the only two forms seen (API 35, API 36.1). */
-function activeJobs(stdout: string): "none" | "work" | undefined {
-  const lines = stdout.split("\n").map((line) => line.trim());
-  const header = lines.indexOf("Active jobs:");
-  if (header === -1) return undefined;
-  const first = lines.slice(header + 1).find((line) => line !== "" && line !== "--");
-  if (first === "N/A") return "none";
-  if (first !== undefined && /^Slot #\d+.*ID=/.test(first)) return "work";
-  return undefined;
 }

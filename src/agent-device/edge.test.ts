@@ -123,6 +123,25 @@ describe("the agent-device front, through the whole worker daemon", () => {
     });
   });
 
+  it("/v1/agent-device/health lists no lease-admission capability, top level or under `upstream`, and keeps the other capabilities and the instance id", async () => {
+    const rig = await setUp();
+
+    const body = (await (await send(rig, "/health")).json()) as {
+      capabilities: string[];
+      upstream: { capabilities: string[]; instanceId: string };
+    };
+
+    expect(body.upstream.capabilities).not.toContain("lease-admission");
+    expect(body.upstream.capabilities).toEqual([
+      "script-artifacts",
+      "checked-rpc",
+      "android-dp-coordinates",
+      "session-lease-id",
+    ]);
+    expect(body.upstream.instanceId).toBe("ad-instance-1");
+    expect(body.capabilities).toEqual(["checked-rpc"]);
+  });
+
   it("with capabilities.agent-device.enabled true and agent-device unavailable, /health, /rpc and an upload each answer `agent-device is not available on this simlock: <reason>`, nothing is leased, and POST /v1/lease-requests still grants a device", async () => {
     const rig = await setUp();
     const reason = "found 0.20.3, need 0.21.40 or later";

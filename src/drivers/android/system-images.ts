@@ -5,6 +5,7 @@ import {
   DriverCrashError,
   LicenseNotAcceptedError,
   RuntimeMissingError,
+  AVD_BACKEND,
   sameReceipt,
   type ComponentInstallProgress,
   type ComponentInstallResult,
@@ -20,7 +21,7 @@ import { runBoundedProcess, runInstallerProcess } from "../installer-process.js"
 import { iniValues } from "./avd-config.js";
 import type { SystemImage } from "./data.js";
 import { type DeviceProfile } from "./device-profile-source.js";
-import { fits, misfitReason } from "./image-fit.js";
+import { fits, isAtdImage, misfitReason } from "./image-fit.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
@@ -88,10 +89,11 @@ export class SystemImages {
     const considered = level === undefined ? images : images.filter((i) => i.apiLevel === level);
     const where = level === undefined ? "" : ` at Android ${level}`;
     const tagged = imageTag === undefined ? [] : considered.filter((i) => i.tag === imageTag);
+    const fittingAtd = considered.filter((i) => isAtdImage(i) && fits(profile, i));
     const downloadable =
       level !== undefined &&
       imageTag === undefined &&
-      considered.length === 0 &&
+      considered.every(isAtdImage) &&
       fits(profile, { apiLevel: level, tag: "google_apis", tags: ["google_apis"] });
     const error = downloadable
       ? new RuntimeMissingError("android", level, { component: level })
@@ -100,6 +102,9 @@ export class SystemImages {
     if (imageTag !== undefined) {
       const why = misfitReason(profile, tagged);
       reason = `the ${imageTag} image does not fit it${why === undefined ? "" : `: ${why}`}`;
+    } else if (fittingAtd.length > 0) {
+      const tags = [...new Set(fittingAtd.map((i) => i.tag))].sort().join(", ");
+      reason = `only automated test device images (${tags}) do; name one with --image-tag`;
     } else if (images.length === 0) {
       reason = "no system image is installed";
     } else if (considered.length === 0) {
@@ -255,7 +260,11 @@ export class SystemImages {
   }
 
   async #installedComponent(image: SystemImage): Promise<InstalledComponent> {
-    return { receipt: await this.#imageReceipt(image), version: image.apiLevel };
+    return {
+      receipt: await this.#imageReceipt(image),
+      serves: { backend: AVD_BACKEND, osVersion: image.apiLevel },
+      version: image.apiLevel,
+    };
   }
 
   /**
@@ -399,11 +408,12 @@ export class SystemImages {
       const tagged = matching.filter((image) => image.tag === imageTag);
       return this.builtForHost(tagged)[0] ?? tagged[0];
     }
+    const untagged = matching.filter((image) => !isAtdImage(image));
     return (
-      matching.find((image) => image.tag === "google_apis" && image.abi === this.#hostAbi) ??
-      matching.find((image) => image.abi === this.#hostAbi) ??
-      matching.find((image) => image.tag === "google_apis") ??
-      matching[0]
+      untagged.find((image) => image.tag === "google_apis" && image.abi === this.#hostAbi) ??
+      untagged.find((image) => image.abi === this.#hostAbi) ??
+      untagged.find((image) => image.tag === "google_apis") ??
+      untagged[0]
     );
   }
 

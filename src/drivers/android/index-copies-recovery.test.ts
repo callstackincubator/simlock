@@ -80,20 +80,17 @@ describe("AndroidDriver image fit", () => {
       return { driver, runner };
     }
 
-    it("quotes a provision at 1 s with a fresh seed and 150 s without one, and a prepare boot at 4 s for a copy and 70 s otherwise", async () => {
-      const harness = await seedHarness([
-        ...makingTheSeed(),
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-      ]);
+    it("quotes a provision at 1 s with a fresh seed and 240 s without one, and a prepare boot at 4 s for a copy and 70 s otherwise", async () => {
+      const harness = await seedHarness(makingTheSeed());
       const spec = { ...harness.spec, physical: false } as const;
       const provision = { operation: "provision" } as const;
-      expect(harness.driver.estimate(provision, spec)).toBe(150_000);
+      expect(harness.driver.estimate(provision, spec)).toBe(240_000);
 
       const copy = await harness.driver.provision(harness.spec);
 
       expect(harness.driver.estimate(provision, spec)).toBe(1_000);
-      expect(harness.driver.estimate(provision, { ...spec, model: "Pixel 9" })).toBe(150_000);
-      expect(harness.driver.estimate(provision, { ...spec, imageTag: "android-tv" })).toBe(150_000);
+      expect(harness.driver.estimate(provision, { ...spec, model: "Pixel 9" })).toBe(240_000);
+      expect(harness.driver.estimate(provision, { ...spec, imageTag: "android-tv" })).toBe(240_000);
       const prepare = { device: copy, operation: "boot", purpose: "prepare" } as const;
       const oldLayout = {
         address: "",
@@ -116,7 +113,7 @@ describe("AndroidDriver image fit", () => {
         processResult(binaries.emulator, ["-version"], "Android emulator version 36.2.0"),
       ]);
       await staled.driver.listSources();
-      expect(staled.driver.estimate(provision, spec)).toBe(150_000);
+      expect(staled.driver.estimate(provision, spec)).toBe(240_000);
     });
 
     it("destroys the seeds made from a system image when it is removed, and a seed it cannot destroy stays listed as stale", async () => {
@@ -169,7 +166,7 @@ describe("AndroidDriver image fit", () => {
       const other = await seedHarness([
         ...makingTheSeed(),
         processResult(binaries.avdmanager, ["list", "device"], pixelDevices),
-        ...makingASeedFrom(otherHome),
+        ...makingASeedFrom(otherHome).slice(1),
         uninstall,
         noEmulators,
       ]);
@@ -177,12 +174,7 @@ describe("AndroidDriver image fit", () => {
       expect(await other.filesystem.exists(seedHome)).toBe(false);
       expect(await other.filesystem.exists(otherHome)).toBe(true);
 
-      const stuck = await seedHarness([
-        ...makingTheSeed(),
-        uninstall,
-        noEmulators,
-        processResult(binaries.emulator, ["-version"], "Android emulator version 36.1.9"),
-      ]);
+      const stuck = await seedHarness([...makingTheSeed(), uninstall, noEmulators]);
       await remove(stuck, seedHome);
       await expect(stuck.driver.listSources()).resolves.toMatchObject([
         { id: "seed_two", staleReason: `system image ${packageName} is not installed` },
@@ -249,7 +241,14 @@ describe("AndroidDriver image fit", () => {
         {
           hangs: true,
           match: {
-            args: ["-avd", "simlock_old", ...seedEmulatorLine, "-wipe-data", "-no-snapshot-load"],
+            args: [
+              "-avd",
+              "simlock_old",
+              ...seedEmulatorLine,
+              "-no-window",
+              "-wipe-data",
+              "-no-snapshot-load",
+            ],
             command: binaries.emulator,
           },
         },

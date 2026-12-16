@@ -3,17 +3,19 @@ import { LeaseFilesError } from "./errors.js";
 import { BodyCutError } from "./guarded-body.js";
 import type { LeaseFolders } from "./store.js";
 import { requireFileName } from "./names.js";
+import { parsePull, parsePush } from "./push-request.js";
 import { parseRange } from "./range.js";
-import type { LeaseFileView, LeaseFilesLease } from "./types.js";
+import type { LeaseFileView, LeaseFilesAction, LeaseFilesGrant, LeaseFilesLease } from "./types.js";
 
 export async function handleRequest(
   store: LeaseFolders,
   request: Request,
   lease: Pick<LeaseFilesLease, "id">,
   name: string | undefined,
+  action: LeaseFilesAction,
 ): Promise<Response> {
   try {
-    return await serve(store, request, lease, name);
+    return await serve(store, request, lease, name, action);
   } catch (error: unknown) {
     // why: a caller that went away mid-upload cannot be answered, and is no fault of the daemon's.
     if (error instanceof BodyCutError) return new Response(null, { status: 499 });
@@ -31,6 +33,7 @@ async function serve(
   request: Request,
   lease: Pick<LeaseFilesLease, "id">,
   name: string | undefined,
+  action: LeaseFilesAction,
 ): Promise<Response> {
   const grant = store.findGrant(lease.id);
   if (grant === undefined) {
@@ -40,17 +43,64 @@ async function serve(
   }
   if (name === undefined) return Response.json({ files: await store.list(grant) });
   requireFileName(name);
-  if (request.method === "PUT") {
-    const body = request.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-    return Response.json(await store.put(grant, name, body, contentLengthOf(request)), {
-      status: 201,
-    });
+  if (action === "push") return servePush(store, request, grant, name);
+  if (action === "pull") return servePull(store, request, grant, name);
+  if (request.method === "PUT") return serveUpload(store, request, grant, name, action);
+  if (action === "folder") {
+    if (request.method !== "GET") {
+      throw new LeaseFilesError("BAD_REQUEST", "Not a lease files path", {});
+    }
+    return serveFolder(await store.openFolder(grant, name));
   }
   if (request.method === "DELETE") {
     await store.remove(grant, name);
     return new Response(null, { status: 204 });
   }
   return serveFile(request, await store.openFile(grant, name));
+}
+
+async function serveUpload(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+  action: LeaseFilesAction,
+): Promise<Response> {
+  const body = request.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
+  const length = contentLengthOf(request);
+  return Response.json(
+    action === "folder"
+      ? await store.putFolder(grant, name, body, length)
+      : await store.put(grant, name, body, length),
+    { status: 201 },
+  );
+}
+
+async function servePush(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+): Promise<Response> {
+  const target = await parsePush(request);
+  await store.push(grant, name, target);
+  return Response.json({ app: target.app, name, to: target.to });
+}
+
+async function servePull(
+  store: LeaseFolders,
+  request: Request,
+  grant: LeaseFilesGrant,
+  name: string,
+): Promise<Response> {
+  const target = await parsePull(request);
+  return Response.json(await store.pull(grant, name, target), { status: 201 });
+}
+
+function serveFolder(tar: ReadableStream<Uint8Array>): Response {
+  return new Response(tar, {
+    headers: { "cache-control": "no-store", "content-type": "application/octet-stream" },
+  });
 }
 
 async function serveFile(request: Request, file: LeaseFileView): Promise<Response> {

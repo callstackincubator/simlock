@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { FakeDriver, type FakeDriverOptions } from "../driver-api/testing.js";
-import { RuntimeMissingError } from "../driver-api/index.js";
+import { BackendNotRunningError, RuntimeMissingError } from "../driver-api/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
 import { DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { classifyError } from "./error-code.js";
@@ -428,6 +428,63 @@ describe("Dispatcher: component.install", () => {
     ]);
   });
 
+  it("records the requester a gateway's uplink names on the install and its events, refuses it from any other session, and keeps the downloads policy absolute", async () => {
+    const requesterId = "gw:instance-1:agent-1";
+    const uplink = admin({ isGatewayUplink: true, principal: "tok_gateway" });
+    const started = async (
+      callSession: DispatchSession,
+      input: { readonly requesterId?: string },
+      downloadsPolicy: "never" | "on-request" = "on-request",
+    ) => {
+      const { dispatcher, eventBus } = await buildDispatcher({ downloadsPolicy });
+      const payloads: unknown[] = [];
+      eventBus.subscribeAll((envelope) => {
+        if (envelope.event === "component.install-started") payloads.push(envelope.payload);
+      });
+      const result = await dispatcher
+        .dispatch("component.install", { platform: "ios", version: "27.0", ...input }, callSession)
+        .catch((caught: unknown) => caught);
+      return { payloads, result };
+    };
+
+    const named = await started(uplink, { requesterId });
+    expect(named.payloads).toEqual([{ componentId: "27.0", platform: "ios", requesterId }]);
+
+    const unnamed = await started(uplink, {});
+    expect(unnamed.payloads).toEqual([
+      { componentId: "27.0", platform: "ios", requesterId: "tok_gateway" },
+    ]);
+
+    const socket = await started(admin(), { requesterId });
+    expect(socket.payloads).toEqual([]);
+    expect(classifyError(socket.result)).toBe("FORBIDDEN");
+    expect(socket.result).toMatchObject({
+      message:
+        "Only the gateway's own uplink session may set component.install's `requesterId` field",
+    });
+
+    const never = await started(uplink, { requesterId }, "never");
+    expect(never.payloads).toEqual([]);
+    expect(classifyError(never.result)).toBe("DOWNLOADS_DISABLED");
+  });
+
+  it("hands the named model to the installer, which refuses one the driver does not know before anything downloads", async () => {
+    const { dispatcher, driver } = await buildDispatcher({
+      driverOptions: { knownModels: ["iPhone 17"] },
+    });
+
+    const refused = await dispatcher
+      .dispatch(
+        "component.install",
+        { model: "iPhone 99", platform: "ios", version: "27.0" },
+        admin(),
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(classifyError(refused)).toBe("UNKNOWN_MODEL");
+    expect(installCalls(driver)).toEqual([]);
+  });
+
   it("reports a driver's percentage as a fraction clamped to 0..1, and leaves out one that is not a number", async () => {
     const { dispatcher } = await buildDispatcher({
       driverOptions: { installProgress: [Number.NaN, -5, 50, 150] },
@@ -678,6 +735,52 @@ describe("Dispatcher: component.remove", () => {
 
     expect(classifyError(error)).toBe("COMPONENT_NOT_OWNED");
     expect(driverCalls(driver, "removeComponent")).toBe(0);
+  });
+
+  it("answers a removal that meets a Redroid engine that is not running as CAPABILITY_MISSING naming redroid and what to do, never INTERNAL", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    vi.spyOn(components, "remove").mockRejectedValue(
+      new BackendNotRunningError("android", "redroid"),
+    );
+
+    const error = await dispatcher
+      .dispatch("component.remove", { platform: "android", version: "redroid-34" }, admin())
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DispatchError);
+    expect(error).toMatchObject({
+      code: "CAPABILITY_MISSING",
+      details: { capabilities: ["redroid"] },
+      message: expect.stringMatching(/redroid.*not running.*start.*again/is) as unknown,
+    });
+    expect(classifyError(error)).toBe("CAPABILITY_MISSING");
+  });
+
+  it("answers a removal whose Docker failure is unrecognised as CAPABILITY_MISSING with Docker's first line, bounded and free of control characters, and never says the engine is not running", async () => {
+    const { components, dispatcher } = await buildDispatcher();
+    const remove = vi.spyOn(components, "remove");
+
+    const messageOf = async (reason: string): Promise<string> => {
+      remove.mockRejectedValue(new BackendNotRunningError("android", "redroid", reason));
+      const error = await dispatcher
+        .dispatch("component.remove", { platform: "android", version: "redroid-34" }, admin())
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({
+        code: "CAPABILITY_MISSING",
+        details: { capabilities: ["redroid"] },
+      });
+      return (error as DispatchError).message;
+    };
+
+    const plain = await messageOf("docker image rm x failed: Error response from daemon: odd");
+    expect(plain).toContain("docker image rm x failed: Error response from daemon: odd");
+    expect(plain).not.toMatch(/not running/i);
+    expect(plain).toMatch(/redroid-34.*again/is);
+
+    const hostile = await messageOf(`bad\u001b[31m\u0007 text${"x".repeat(5_000)}`);
+    expect(hostile).toContain("bad");
+    expect(hostile).not.toMatch(/\p{Cc}/u);
+    expect(hostile.length).toBeLessThan(600);
   });
 
   it("refuses a component a leased device uses with COMPONENT_IN_USE, carrying both counts as details", async () => {

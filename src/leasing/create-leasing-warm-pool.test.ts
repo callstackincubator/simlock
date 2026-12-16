@@ -3,6 +3,7 @@ import { CleanupReaper } from "../core/index.js";
 import { DriverCrashError } from "../driver-api/index.js";
 import { ProvisionFailedError } from "./errors/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { type LeaseProgress } from "../core/domain/index.js";
 import { testConfig } from "../core/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
@@ -118,6 +119,161 @@ describe("createLeasing warm pool", () => {
       .filter((call) => call.operation === "destroy")
       .map((call) => (call.arguments[0] as { readonly deviceId: string }).deviceId);
     expect(destroyed.toSorted()).toEqual(dead.map((device) => device.driverDeviceId).toSorted());
+  });
+
+  it("logs a ready device that fails before its grant by what was done to it: a confirmation that gets no answer or loses its device names no reboot, and a reboot for an except list does (#2349)", async () => {
+    const slim = { ...request, mode: "slim", except: ["store"] } as const;
+    const slimSpec = { ...request, mode: "slim", physical: false } as const;
+    const warningsOf = async (ask: "android" | "ios", fault: "no-answer" | "gone") => {
+      const sink = new MemoryLogSink();
+      const clock = new FakeClock(1_000);
+      const driver = new FakeDriver(
+        ask === "android"
+          ? { availableOsVersions: ["36"], clock, platform: "android" }
+          : {
+              availableOsVersions: ["26.5"],
+              clock,
+              platform: "ios",
+              slimmableOsVersions: ["26.5"],
+            },
+      );
+      const harness = await createHarness({
+        driver,
+        iosModes: ["full", "slim"],
+        limits: {
+          android: { maxDevices: 2, maxRunning: 2 },
+          ios: { maxDevices: 2, maxRunning: 2 },
+          maxRunning: 2,
+        },
+        logger: new JsonLinesLogger({ clock, sink }),
+      });
+      const warm =
+        ask === "android"
+          ? await seedReady(harness, androidSpec)
+          : await seedReady(harness, slimSpec, "slim");
+      const before = driver.calls.length;
+      const makeReady = driver.makeReady.bind(driver);
+      vi.spyOn(driver, "makeReady").mockImplementationOnce(async (device, options) => {
+        if (fault === "no-answer") throw new DriverCrashError("the device does not answer");
+        await harness.registry.markDeviceMissing(warm.id, "doctor");
+        return makeReady(device, options);
+      });
+      await harness.engine.request(ask === "android" ? androidRequest : slim, {
+        ownerId: "a",
+        requesterId: "a",
+      });
+      return {
+        // why: a reboot starts with a shutdown, so the count says which of the two ran.
+        shutdowns: driver.calls.slice(before).filter((call) => call.operation === "shutdown")
+          .length,
+        warnings: sink.records
+          .filter((record) => record.level === "warn")
+          .map(({ fields, message }) => ({
+            error: String(fields?.error).replace(warm.id, "<warm>"),
+            message,
+            step: fields?.step,
+          })),
+      };
+    };
+
+    expect({
+      confirmGone: await warningsOf("android", "gone"),
+      confirmNoAnswer: await warningsOf("android", "no-answer"),
+      rebootGone: await warningsOf("ios", "gone"),
+      rebootNoAnswer: await warningsOf("ios", "no-answer"),
+    }).toEqual({
+      confirmGone: {
+        shutdowns: 0,
+        warnings: [
+          {
+            error: "Error: Confirmation target is no longer safe: <warm>",
+            message: "confirming a warm device for a waiter failed",
+            step: "confirm",
+          },
+        ],
+      },
+      confirmNoAnswer: {
+        shutdowns: 0,
+        warnings: [
+          {
+            error: "DriverCrashError: the device does not answer",
+            message: "confirming a warm device for a waiter failed",
+            step: "confirm",
+          },
+        ],
+      },
+      rebootGone: {
+        shutdowns: 1,
+        warnings: [
+          {
+            error: "Error: Reboot target is no longer safe: <warm>",
+            message: "rebooting a warm device for a waiter failed",
+            step: "reboot",
+          },
+        ],
+      },
+      rebootNoAnswer: {
+        shutdowns: 1,
+        warnings: [
+          {
+            error: "DriverCrashError: the device does not answer",
+            message: "rebooting a warm device for a waiter failed",
+            step: "reboot",
+          },
+        ],
+      },
+    });
+  });
+
+  it("reports no booting stage for confirming a ready Android device: a request granted the warm one hears none, and one whose ready device does not answer hears only the boot of the device created for it (#2334)", async () => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      estimateMs: { boot: 20, provision: 10, reclaim: 34 },
+      platform: "android",
+    });
+    const harness = await createHarness({
+      driver,
+      limits: {
+        android: { maxDevices: 3, maxRunning: 3 },
+        ios: { maxDevices: 1, maxRunning: 1 },
+        maxRunning: 3,
+      },
+    });
+    const leaseHearing = async (requesterId: string) => {
+      const heard: LeaseProgress[] = [];
+      const grant = await harness.engine.request(androidRequest, {
+        onProgress: (update) => heard.push(update),
+        ownerId: requesterId,
+        requesterId,
+      });
+      return { deviceId: grant.device.id, heard };
+    };
+
+    const alive = await seedReady(harness, androidSpec);
+    const warm = await leaseHearing("a");
+    const dead = await seedReady(harness, androidSpec);
+    // why: the first three `makeReady` calls were the two seeds' own boots and the first grant's confirmation; the fourth is the second request's confirmation.
+    driver.failOn("makeReady", 4, new DriverCrashError("the emulator does not answer"));
+    const created = await leaseHearing("b");
+
+    expect(
+      driver.calls
+        .filter((call) => call.operation === "makeReady")
+        .map((call) => (call.arguments[1] as { readonly purpose: string }).purpose),
+    ).toEqual(["prepare", "confirm", "prepare", "confirm", "prepare"]);
+    expect(warm.deviceId).toBe(alive.id);
+    expect(created.deviceId).not.toBe(dead.id);
+    expect(
+      harness.bus
+        .replay()
+        .filter((event) => event.event === "lease.granted")
+        .map((event) => (event.payload as { readonly source: string }).source),
+    ).toEqual(["warm", "provisioned"]);
+    expect({
+      created: created.heard.filter((update) => update.stage === "booting"),
+      warm: warm.heard.filter((update) => update.stage === "booting"),
+    }).toEqual({ created: [{ etaMs: 20, stage: "booting" }], warm: [] });
   });
 
   it("ends a confirmation that leaves its device ready and unretired with PROVISION_FAILED, as a reboot does, instead of confirming it forever (#2112)", async () => {
@@ -612,6 +768,66 @@ describe("createLeasing warm pool", () => {
       { deviceId: iosLease.device.id, initiator: "lease-end" },
       { deviceId: androidLease.device.id, initiator: "lease-end" },
     ]);
+  });
+});
+
+describe("createLeasing warm pool on an Android driver of two backends", () => {
+  const limits = {
+    android: { maxDevices: 3, maxRunning: 3 },
+    ios: { maxDevices: 1, maxRunning: 1 },
+    maxRunning: 3,
+  };
+  const twoBackends = () =>
+    new FakeDriver({
+      availableOsVersions: ["36"],
+      backends: [{ id: "redroid" }, { id: "avd" }],
+      clock: new FakeClock(1_000),
+      knownModels: [androidRequest.model],
+      platform: "android",
+    });
+
+  it("learns a kind only from a grant on the platform's first running backend, and fills a target on that backend", async () => {
+    const learnedBy = async (requires: readonly string[]) => {
+      const harness = await createHarness({
+        driver: twoBackends(),
+        limits,
+        startPool: true,
+      });
+      const granted = await harness.engine.request(androidRequest, {
+        ownerId: "a",
+        requesterId: "a",
+        requires,
+      });
+      await harness.engine.release(granted.lease.id, "explicit");
+      await flush();
+      await harness.engine.core.passWarmPool();
+      const backend = granted.device.spec.backend;
+      const learned = harness.engine
+        .figures()
+        .targets.filter((target) => target.origin === "learned");
+      harness.engine.dispose();
+      return { backend, learned: learned.length };
+    };
+
+    expect(await learnedBy([]), "first backend").toEqual({ backend: "redroid", learned: 1 });
+    expect(await learnedBy(["avd"]), "second backend").toEqual({ backend: "avd", learned: 0 });
+
+    const driver = twoBackends();
+    const harness = await createHarness({
+      driver,
+      limits,
+      startPool: true,
+      warmPool: {
+        targets: [{ count: 1, model: androidRequest.model, osVersion: "36", platform: "android" }],
+      },
+    });
+    await harness.engine.core.passWarmPool();
+    await vi.waitFor(() =>
+      expect(harness.registry.snapshot.virtualDevices.map((device) => device.spec.backend)).toEqual(
+        ["redroid"],
+      ),
+    );
+    harness.engine.dispose();
   });
 });
 

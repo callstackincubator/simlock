@@ -26,12 +26,16 @@ const accepted = {
   bootTimeoutMs: 600_000,
   emulator: { audio: false, bootAnimation: false, gpu: "swiftshader_indirect", headless: true },
 };
-const defaults = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+const defaults = { audio: true, bootAnimation: true, gpu: "host-if-usable", headless: true };
 
 describe("the Android driver's keys of the android config section", () => {
-  it("default android.bootTimeoutMs to 5 minutes and android.emulator to a windowed launch with the emulator's own GPU, audio and the boot animation, and take each value a config file sets", async () => {
+  it("default android.bootTimeoutMs to 5 minutes and android.emulator to a launch with no window on the host GPU where it works (host-if-usable), with audio and the boot animation, and take each value a config file sets", async () => {
     const defaulted = await load({});
     const set = await load({ android: accepted });
+    const headlessSet = async (headless: boolean) =>
+      (await load({ android: { emulator: { headless } } })).section.emulator.headless;
+    const gpuSet = async (gpu: string) =>
+      (await load({ android: { emulator: { gpu } } })).section.emulator.gpu;
 
     expect(defaulted.section.bootTimeoutMs).toBe(300_000);
     expect(defaulted.section.emulator).toEqual(defaults);
@@ -39,6 +43,12 @@ describe("the Android driver's keys of the android config section", () => {
     expect(set.section.bootTimeoutMs).toBe(600_000);
     expect(set.section.emulator).toEqual(accepted.emulator);
     expect(set.warn).not.toHaveBeenCalled();
+    expect([await headlessSet(true), await headlessSet(false)]).toEqual([true, false]);
+    expect([await gpuSet("auto"), await gpuSet("host"), await gpuSet("host-if-usable")]).toEqual([
+      "auto",
+      "host",
+      "host-if-usable",
+    ]);
   });
 
   it.each([
@@ -65,6 +75,42 @@ describe("the Android driver's keys of the android config section", () => {
       );
     }
     expect("cores" in (await load({})).section.emulator).toBe(false);
+  });
+
+  it("take android.dnsServers as 1 to 4 comma-separated IPv4 or IPv6 addresses, refuse anything else naming the key, and load with no dnsServers when unset", async () => {
+    const taken = async (dnsServers: string) => {
+      const { section, warn } = await load({ android: { dnsServers } });
+      expect(warn).not.toHaveBeenCalled();
+      return section.dnsServers;
+    };
+    expect(await taken("10.0.0.53")).toBe("10.0.0.53");
+    expect(await taken("10.0.0.53, fd00::53")).toBe("10.0.0.53,fd00::53");
+    expect(await taken("1.1.1.1,8.8.8.8,9.9.9.9,::1")).toBe("1.1.1.1,8.8.8.8,9.9.9.9,::1");
+    for (const dnsServers of [
+      "",
+      " ",
+      "dns.corp.example",
+      "10.0.0.53,",
+      "10.0.0.256",
+      "fe80::1%lo0",
+      "1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4,5.5.5.5",
+      53,
+      true,
+      ["10.0.0.53"],
+    ]) {
+      await expect(load({ android: { dnsServers } })).rejects.toThrow(
+        'Invalid config value for "android.dnsServers"',
+      );
+    }
+    expect("dnsServers" in (await load({})).section).toBe(false);
+  });
+
+  it("warn about android.emulator.dnsServer as an unknown key and drop it, since the servers are set by android.dnsServers", async () => {
+    const { section, warn } = await load({ android: { emulator: { dnsServer: "10.0.0.53" } } });
+
+    expect(warn).toHaveBeenCalledWith('Unknown config key: "android.emulator.dnsServer"');
+    expect(section.emulator).toEqual(defaults);
+    expect("dnsServers" in section).toBe(false);
   });
 
   it.each([0, -1, "300000"])(

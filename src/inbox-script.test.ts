@@ -41,6 +41,14 @@ function sections(issues: unknown[], runnable = {}) {
   return items.map((i: { section: string; number: number }) => `${i.section}#${i.number}`);
 }
 
+function listed(issues: unknown[], runnable = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "inbox-"));
+  const input = join(dir, "world.json");
+  writeFileSync(input, JSON.stringify({ now: NOW, me: "maintainer", issues, runnable }));
+  const args = [SCRIPT, "--input", input, "--state", join(dir, "state.json")];
+  return spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8" }).stdout;
+}
+
 describe("inbox.mjs", () => {
   it("puts each issue in the section of the person or agent it waits on", () => {
     expect(
@@ -62,6 +70,8 @@ describe("inbox.mjs", () => {
           issue(14, ["bug:ready"], { state: "closed", pending: 2 }),
           issue(15, ["refactor:new"]),
           issue(16, ["bug:needs-info"]),
+          issue(17, ["request:new", "fast-track"]),
+          issue(18, ["request:new", "fast-track"], { assignees: ["agent"] }),
         ],
         { 12: [20, 21] },
       ),
@@ -77,7 +87,17 @@ describe("inbox.mjs", () => {
       "run#12",
       "decisions#14",
       "decide#15",
+      "run#17",
     ]);
+  });
+
+  it("lists a decision delivery took until its issue has been quiet for a week, and no longer", () => {
+    const decided = (number: number, updatedAt: string) =>
+      issue(number, ["bug:ready"], { state: "closed", pending: 1, updatedAt });
+
+    expect(
+      sections([decided(1, "2026-11-11T12:00:01Z"), decided(2, "2026-11-11T12:00:00Z")]),
+    ).toEqual(["decisions#1"]);
   });
 
   it("lists a PR only when a person has to act on it", () => {
@@ -125,13 +145,151 @@ describe("inbox.mjs", () => {
         "Inbox: 2 items, 1 new, 1 gone. Changed: yes",
         "",
         "## session",
-        "  #7 2d request:new | spec-session, or close it | title 7",
+        "  #7 2d request:new | route-work, or close it | title 7",
         "+ #8 2d feature:spec | spec-session to finish the spec | title 8",
         "",
         "Gone: sort#8",
       ].join("\n"),
     );
   });
+
+  it("lists a claimed issue as stalled once it and its open PR were quiet for 3 hours with no handoff newer than the claim", () => {
+    const claimed = (updatedAt: string, extra = {}) => ({
+      assignees: ["agent"],
+      updatedAt,
+      ...extra,
+    });
+    const draft = (head: string, updatedAt: string, body = "") => ({
+      author: "agent",
+      pr: { draft: true, head, updatedAt, body },
+    });
+
+    const text = listed([
+      issue(1, ["task:ready"], claimed("2026-11-18T08:00:00Z")),
+      issue(2, ["task:ready"], claimed("2026-11-18T09:00:01Z")),
+      issue(3, ["task:ready"], claimed("2026-11-18T08:00:00Z")),
+      issue(30, [], draft("task/3", "2026-11-18T11:00:00Z")),
+      issue(4, ["request:new", "fast-track"], claimed("2026-11-18T08:00:00Z")),
+      issue(40, [], draft("fix/x", "2026-11-18T11:00:00Z", "Closes #4")),
+      issue(
+        5,
+        ["bug:ready"],
+        claimed("2026-11-18T08:00:00Z", {
+          claimedAt: "2026-11-18T06:00:00Z",
+          handoffAt: "2026-11-18T07:00:00Z",
+        }),
+      ),
+      issue(
+        6,
+        ["bug:ready"],
+        claimed("2026-11-18T08:00:00Z", {
+          claimedAt: "2026-11-18T06:00:00Z",
+          handoffAt: "2026-11-18T05:00:00Z",
+        }),
+      ),
+      issue(7, ["bug:ready"], { updatedAt: "2026-11-18T08:00:00Z" }),
+      issue(8, ["bug:ready"], claimed("2026-11-18T06:00:00Z")),
+      issue(80, [], draft("bug/8", "2026-11-18T08:30:00Z")),
+      issue(9, ["task:ready"], claimed("2026-11-18T09:00:00Z")),
+    ]);
+
+    expect(text).toBe(
+      [
+        "Inbox: 5 items, 0 new, 0 gone. Changed: no",
+        "",
+        "## stalled",
+        "  #1 2d task:ready quiet 4h | restart: start #1 | title 1",
+        "  #6 2d bug:ready quiet 4h | restart: start #6 | title 6",
+        "  #8 2d bug:ready quiet 3h | restart: start #8 | title 8",
+        "  #9 2d task:ready quiet 3h | restart: start #9 | title 9",
+        "",
+        "## run",
+        "  #7 2d bug:ready | deliver | title 7",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("starts the action of a queued issue under run with `queued: `, and lists the queued ones first, oldest first", () => {
+    const queued = ["bug:ready", "queued"];
+
+    const text = listed(
+      [
+        issue(11, ["bug:ready"], { createdAt: "2026-11-10T12:00:00Z" }),
+        issue(12, queued, { createdAt: "2026-11-17T12:00:00Z" }),
+        issue(13, ["request:new", "fast-track", "queued"]),
+        issue(14, ["request:new", "queued"]),
+        issue(15, ["feature:planned", "queued"], { createdAt: "2026-11-14T12:00:00Z" }),
+      ],
+      { 15: [20] },
+    );
+
+    expect(text).toBe(
+      [
+        "Inbox: 5 items, 0 new, 0 gone. Changed: no",
+        "",
+        "## session",
+        "  #14 2d request:new | route-work, or close it | title 14",
+        "",
+        "## run",
+        "  #15 4d feature:planned | queued: deliver (runnable: #20) | title 15",
+        "  #13 2d request:new | queued: make-change | title 13",
+        "  #12 1d bug:ready | queued: deliver | title 12",
+        "  #11 8d bug:ready | deliver | title 11",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  // why: the case starts the script and a fake gh several times over, once per issue it reads;
+  // under a loaded suite run that passes the lane's 20 s.
+  it("reads from GitHub when a quiet claimed issue's newest handoff was posted and when it was last assigned", () => {
+    const open = (number: number, comments: number) => ({
+      number,
+      title: `t${number}`,
+      state: "open",
+      labels: [{ name: "bug:ready" }],
+      assignees: [{ login: "agent" }],
+      user: { login: "ann" },
+      created_at: TWO_DAYS_AGO,
+      updated_at: NOW,
+      comments,
+      body: "",
+    });
+    const handoff = (created_at: string) => [
+      { created_at: TWO_DAYS_AGO, body: "a note" },
+      { created_at, body: "## Handoff\n\n**Done:** a" },
+    ];
+    const assigned = (created_at: string) => [
+      { event: "assigned", created_at: TWO_DAYS_AGO },
+      { event: "assigned", created_at },
+      { event: "labeled", created_at: NOW },
+    ];
+    const gh = fakeGh({
+      "repos/o/r/pulls?state=open": [],
+      "repos/o/r/issues?state=open": [open(5, 2), open(6, 2), open(7, 0)],
+      "repos/o/r/issues/5/comments": handoff("2026-11-17T08:00:00Z"),
+      "repos/o/r/issues/5/events": assigned("2026-11-17T09:00:00Z"),
+      "repos/o/r/issues/6/comments": handoff("2026-11-17T10:00:00Z"),
+      "repos/o/r/issues/6/events": assigned("2026-11-17T09:00:00Z"),
+      'search/issues?q=repo:o/r is:issue "pending the maintainer"': { items: [] },
+      user: { login: "maintainer" },
+    });
+
+    const out = spawnSync(
+      process.execPath,
+      [SCRIPT, "--state", join(mkdtempSync(join(tmpdir(), "inbox-")), "s.json")],
+      { cwd: ROOT, encoding: "utf8", env: gh.env },
+    );
+
+    expect(out.stderr).toBe("");
+    expect(out.stdout.split("\n").slice(2)).toEqual([
+      "## stalled",
+      expect.stringMatching(/^ {2}#5 \d+d bug:ready quiet \d+h \| restart: start #5 \| t5$/),
+      expect.stringMatching(/^ {2}#7 \d+d bug:ready quiet \d+h \| restart: start #7 \| t7$/),
+      "",
+    ]);
+  }, 30_000);
 });
 
 const FOOTER = "\n\n*Written by an agent.*\n";
@@ -148,9 +306,9 @@ const REPORT = (oneFix: string) =>
     "## Risk",
     "x",
     "## Fast track",
-    "- Defect: yes",
     "- Fix tried: yes",
-    "- Nothing public added or broken: yes",
+    "- One component: yes",
+    "- Nothing public broken: yes",
     "- No ADR or rule changed: yes",
     `- One fix: ${oneFix}`,
   ].join("\n") + FOOTER;

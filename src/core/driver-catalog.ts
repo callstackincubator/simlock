@@ -1,6 +1,6 @@
 import { type Logger, NoopLogger } from "../ports/logging/index.js";
 import type { TcpStream } from "../ports/tcp/index.js";
-import { classCandidates, pairedRuntimes } from "../contract/catalog/index.js";
+import { classCandidates, pairedRuntimes, untaggedRuntimes } from "../contract/catalog/index.js";
 import {
   DEVICE_CLASSES,
   type DeviceClass,
@@ -14,6 +14,11 @@ import {
   type PhysicalDriverDevice,
   type VirtualDriverDevice,
 } from "../driver-api/index.js";
+import {
+  AppFilesError,
+  type AppFilesRead,
+  type AppFilesWrite,
+} from "../driver-api/io/app-files/index.js";
 import {
   DeviceTcpError,
   unsupportedEmulatorPortMessage,
@@ -129,6 +134,45 @@ export class DriverCatalog {
     return await factory.open(device, signal);
   }
 
+  supportsAppFiles(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): boolean {
+    return this.#drivers.get(platform)?.appFiles?.supports(device) ?? false;
+  }
+
+  async writeAppFiles(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+    request: AppFilesWrite,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const appFiles = this.#drivers.get(platform)?.appFiles;
+    if (appFiles === undefined) {
+      throw new AppFilesError(
+        "APP_FILES_FAILED",
+        `the ${platform} driver copies nothing into apps`,
+      );
+    }
+    await appFiles.write(device, request, signal);
+  }
+
+  async readAppFiles(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+    request: AppFilesRead,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const appFiles = this.#drivers.get(platform)?.appFiles;
+    if (appFiles === undefined) {
+      throw new AppFilesError(
+        "APP_FILES_FAILED",
+        `the ${platform} driver copies nothing out of apps`,
+      );
+    }
+    await appFiles.read(device, request, signal);
+  }
+
   supportsDeviceTcp(
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
@@ -213,12 +257,35 @@ export class DriverCatalog {
     return this.get(request.platform).resolveSpec(request);
   }
 
-  async listCatalog(platform?: Platform): Promise<readonly PlatformCatalog[]> {
+  /** why: the running backends of a platform's driver, in order; none for a platform with no driver or one way to make devices. */
+  backends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.backends?.() ?? [];
+  }
+
+  /** why: whether the platform's driver chooses among backends at all; one that does and runs none cannot make a virtual device (`NO_DRIVER`). */
+  hasBackends(platform: Platform): boolean {
+    return this.#drivers.get(platform)?.backends !== undefined;
+  }
+
+  /** why: ADR 0102 §5: whether a lease request may name an image tag on a running backend of the platform. */
+  backendTakesImageTags(platform: Platform, backend: string): boolean {
+    return this.#drivers.get(platform)?.backendTakesImageTags?.(backend) ?? true;
+  }
+
+  /** why: the backends of a platform's driver that are loaded for cleanup only, whose idle devices startup deletes. */
+  drainedBackends(platform: Platform): readonly string[] {
+    return this.#drivers.get(platform)?.drainedBackends?.() ?? [];
+  }
+
+  async listCatalog(
+    platform?: Platform,
+    options?: { readonly fresh?: boolean; readonly backend?: string },
+  ): Promise<readonly PlatformCatalog[]> {
     const listed = await Promise.all(
       this.select(platform).map(async (driver): Promise<PlatformCatalog | undefined> => {
         if (!this.virtualDevices(driver.platform)) return phonesOnlyEntry(driver.platform);
         try {
-          const entry = await driver.listCatalog();
+          const entry = await driver.listCatalog(options);
           return {
             platform: driver.platform,
             ...entry,
@@ -248,7 +315,10 @@ export class DriverCatalog {
         deviceClass,
         this.#preferences[platform]?.[deviceClass] ?? [],
       );
-      const chosen = counted.find((model) => pairedRuntimes(entry, model).length > 0) ?? counted[0];
+      const chosen =
+        counted.find((model) => untaggedRuntimes(entry, model).length > 0) ??
+        counted.find((model) => pairedRuntimes(entry, model).length > 0) ??
+        counted[0];
       if (chosen !== undefined) defaults[deviceClass] = chosen;
     }
     return defaults;

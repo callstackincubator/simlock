@@ -135,7 +135,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--mode <slim or full>` | The device mode. `full` is guaranteed; `slim` is best effort and falls back to `full`. | The serving worker's default mode (`full` unless configured) |
 | `--needs <feature,...>` | Keep the services of these slim features running on a slim iOS simulator, such as `push,contacts`. One to 32 of the 27 names on [Slim iOS simulators](/simlock/docs/concepts/slim-simulators), none twice; another name is a `BAD_REQUEST` that lists them. Allowed with any mode and platform: a lease that gets a device already running them is granted as it is. The grant's `device.needs` lists them, and a physical device reports none. | None |
 | `--except <category,...>` | iOS only: keep these slim categories running on a slim simulator, such as `store,other`. One to 16 names, each lowercase letters, digits and `-`, starting with a letter, none twice. Needs a slim lease: a `--mode full`, a worker whose default mode is `full` with no `--mode`, a full `--baseline`, `--physical` and `--platform android` are each a `BAD_REQUEST`. The grant's `device.except` lists them; on a runtime older than iOS 18.5 you get a `full` device with no `except`. See [Slim iOS simulators](/simlock/docs/concepts/slim-simulators). | None: the worker's whole slim set is turned off |
-| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
+| `--requires <capability,...>` | Lease only from a worker that has every name, such as `bank-network,eu-west`: a module a worker runs, such as screen streaming, or a tag an operator gave it, or a tag of the platform's simulators or emulators (`ios.virtualTags`, `android.virtualTags`), which `--physical` never matches. A running way to make Android devices is also such a tag, such as `avd` for the emulator (`android.virtualDevices`). With `--physical`, a name the worker does not serve must be a tag of the enrolled phone that fits (`device add --tags`, `device tag`). At most 8 names, each lowercase letters, digits and `-`, starting with a letter, none twice; a bad list is a `BAD_REQUEST`. With `--url`, the farm places the lease on a worker that has them all, and `CAPABILITY_MISSING` names those no worker has. | None: any worker |
 | `--image-tag <tag>` | Android only: the system image type, such as `google_apis_playstore`. Never downloads. | Simlock picks an installed image |
 | `--baseline <name>` | Start from a saved baseline: the device is a new copy of it, with the operator's apps, files and settings. The `SIMLOCK_BASELINE` environment variable sets it when the flag is absent; an empty value sends nothing. Cannot be combined with `--class` or `--physical`. See [Lease a prepared device](/simlock/docs/using-devices/lease-a-prepared-device). | None: a plain device |
 | `--agent-id <id>` | The requester identity for this lease. Must not be empty, hold no control characters, and be at most 256 characters. | See [Requester identity](#requester-identity) |
@@ -148,7 +148,7 @@ simlock lease --platform <ios|android> [--device <model> | --class <class>]
 | `--no-wait` | Fail with `NO_CAPACITY` (exit 11) instead of waiting in the queue. | Off |
 | `--detach` | Print the grant and exit. Nothing renews or releases the lease after that. | Off |
 | `--ttl <duration>` | How long the lease lives without a renew. More than `lease.maxTtlMs` (4h by default) is a `BAD_REQUEST`. | `lease.defaultTtlMs` (15m by default) |
-| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Has no effect through a gateway. | Off |
+| `--allow-download` | Allow Simlock to download a missing runtime or system image. `downloads.policy` can force downloads on (`always`) or off (`never`). Through a gateway, a request for an exact version no worker has installed is refused with `RUNTIME_MISSING` and a reason, unless `gateway.downloads` allows it; then the gateway asks one worker to install it, prints the `downloading` progress of that install, then routes the request when it ends; if no worker has room yet, it prints `queued` with its position. `--no-wait` is refused with `no-wait`. | Off |
 | `--export-env` | Print the lease's environment as shell `export` lines in place of the JSON grant, for `eval "$(...)"`. | Off |
 | `--bind-pid <pid>` | Release the lease when this process exits, in place of the command's parent. Positive integer. Ignored with `--detach`. | The parent process |
 
@@ -277,19 +277,23 @@ It prints `Rotated lease <lease-id> to <orientation>`, with the orientation spel
 Move files to and from your lease's folder on its worker, so a build made on this machine can be installed by `simlock adb` or `simlock simctl`. It needs `--url` or `SIMLOCK_URL`: on the daemon's own machine the folder is a local folder, and the command exits 2.
 
 ```text
-simlock files put <file> [--name <name>] [--lease <lease-id>]
-simlock files get <name> [-o <file>] [--lease <lease-id>]
+simlock files put <file-or-folder> [--name <name>] [--lease <lease-id>]
+simlock files get <name> [-o <file-or-folder>] [--lease <lease-id>]
 simlock files list [--lease <lease-id>]
 simlock files rm <name> [--lease <lease-id>]
+simlock files push <name> --app <app-id> --to <path> [--lease <lease-id>]
+simlock files pull <path> --app <app-id> [--name <name>] [--lease <lease-id>]
 ```
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--name <name>` | The name the file gets in the folder: 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit | The file's own name |
-| `-o <file>` | Write the downloaded file here, whole or not at all | The file's bytes go to stdout |
+| `--name <name>` | The name the file or folder gets in the lease's folder (`pull`: the path's last part by default): 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit | The file's own name |
+| `-o <file-or-folder>` | Write the downloaded file or folder here, whole or not at all. A folder's target must not exist | A file's bytes go to stdout; a folder is written to `./<name>` |
+| `--app <app-id>` | `push` and `pull`: the app whose data folder receives or gives the copy: letters, digits, `.`, `_` or `-`, starting with a letter or digit, up to 255 | Required |
+| `--to <path>` | `push` only: a path inside the app's data folder, relative, with no `..`, up to 1024 characters; `.` is the folder itself | Required |
 | `--lease <lease-id>` | The lease whose folder to use | The only lease held by your requester id |
 
-`put` prints `{"lease","name","size"}` as one JSON line; `list` prints the route's JSON, `{"files":[{"name","size"}]}`; `rm` prints nothing. A transfer has no size limit and no total time limit: it ends only when no byte has moved for 60 seconds, with `REMOTE_UNREACHABLE` (exit 1). The worker's limits and refusals keep their codes: `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `UNKNOWN_LEASE` and `UNKNOWN_FILE` exit 1, `INSUFFICIENT_DISK_SPACE` exits 12. A missing file or a folder is a usage error (exit 2): upload files one at a time. After `simlock files put app-debug.apk`, `simlock adb install app-debug.apk` finds the file, because every command runs with the lease's folder as its working folder. A `simlock simctl` or `simlock adb` that fails after naming a path that exists on this machine prints one `notice` line on stderr saying the command ran on the worker; for a file it names the `simlock files put` command that uploads it, for a folder it says a folder cannot be uploaded yet.
+`put` prints `{"lease","name","size","kind"}` as one JSON line, `kind` being `file` or `folder`; a folder is packed as one tar and sent in one stream, and its `size` is the sum of its files; a folder name that a lease cannot hold (`.`, `my folder`) needs `--name`; `list` prints the route's JSON, `{"files":[{"name","size","kind"}]}`; `get` of a folder names it as the lease's folder holds it, writes what is in it to the target, and prints nothing: a link that leads out of the folder, a link this machine cannot create, a `\` in a name and a socket are left out, and a target that exists is a usage error (exit 2: `<target> exists; name a folder that does not exist with -o`); `rm` prints nothing; `push` copies a stored file or folder into an app's data folder at `--to` (`.` for the folder itself) and prints `{"app","name","to"}`; see [Copy a file into an app](/simlock/docs/using-devices/copy-files#copy-a-file-into-an-app), and it waits up to 360 seconds; `pull` copies a file or folder of an app's data folder into the lease's folder under its last part or `--name` and prints `{"lease","name","size","kind"}`, a last part no lease can hold being a usage error (exit 2: `<last part> is not a file name a lease can hold; pass --name`); see [Copy a file out of an app](/simlock/docs/using-devices/copy-files#copy-a-file-out-of-an-app). A transfer has no size limit and no total time limit: it ends only when no byte has moved for 60 seconds, with `REMOTE_UNREACHABLE` (exit 1). The worker's limits and refusals keep their codes: `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `UNKNOWN_LEASE` and `UNKNOWN_FILE` exit 1, `INSUFFICIENT_DISK_SPACE` exits 12. A missing file, a folder name a lease cannot hold, or a folder entry that cannot be sent (a link with a target the folder cannot keep, a `\` in a name, a socket) is a usage error (exit 2), checked before any byte is sent. After `simlock files put app-debug.apk`, `simlock adb install app-debug.apk` finds the file, because every command runs with the lease's folder as its working folder. A `simlock simctl` or `simlock adb` that fails after naming a path that exists on this machine prints one `notice` line on stderr saying the command ran on the worker; it names the `simlock files put` command that uploads the file or folder.
 
 ## simlock tunnel
 
@@ -352,6 +356,8 @@ simlock catalog [--platform <ios|android>] [--json]
 | --- | --- | --- |
 | `--platform <ios or android>` | Show one platform only. | Both |
 | `--json` | Print one JSON line in place of the text view. | Off |
+
+On iOS, a runtime installed through Xcode, not Simlock, can take up to a minute to show in `catalog`; a lease that would refuse an OS reads again first, so it is not refused. A runtime removed in Xcode can still be picked by a lease for up to a minute. A runtime installed or removed through Simlock shows at once.
 
 ## simlock mcp
 
@@ -577,6 +583,8 @@ The report also lists, under `sources`, the copies on disk that new devices are 
 
 On a worker whose login service names a Node or `main.js` that is gone, the report holds a `service-broken` finding and stderr gets `Service broken: <name> (<manager>) names missing <path>. Run `simlock daemon install` again.` (`<path>, <path>` for two).
 
+On a worker that lists `redroid` in `android.virtualDevices`, doctor also checks the Docker engine and its binder, and reports each `redroid-` finding with its fix: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
+
 A gateway refuses `doctor` with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2): run it on each worker.
 
 ## simlock cleanup
@@ -703,7 +711,7 @@ When the pool has learned no kind that matches, it prints the kind it was asked 
 
 ## simlock component
 
-Install, list and remove iOS simulator runtimes and Android system images. See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
+Install, list and remove iOS simulator runtimes, Android system images and, on a worker that runs Redroid, its images (`redroid-<API level>`). See [Install iOS runtimes and Android images](/simlock/docs/worker/runtimes-and-images).
 
 ```text
 simlock component install <ios|android> <version> [--worker <id>... | --all-workers]
@@ -717,7 +725,7 @@ Install one runtime or system image. Needs the admin role. Progress goes to stde
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4` or `android 35`. Required. | — |
+| `<ios or android> <version>` | The platform and the version to install, such as `ios 18.4`, `android 35` or `android redroid-34`. Required. | — |
 | `--worker <id>` | On a gateway: install on this worker. Repeat for more workers. | — |
 | `--all-workers` | On a gateway: install on every worker. Cannot be combined with `--worker`. | — |
 
@@ -737,11 +745,11 @@ Remove a runtime or system image that Simlock installed. Needs the admin role.
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `<ios or android> <version>` | The component to remove. Required. | — |
+| `<ios or android> <version>` | The component to remove, such as `android redroid-34`. Required. | — |
 | `--dry-run` | Report what would be removed, without removing it or asking. | Off |
 | `--yes` | Skip the confirmation. Required when there is no terminal to ask in. | Off |
 
-Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
+Simlock refuses to remove a component it did not install (`COMPONENT_NOT_OWNED`) or one a device still uses (`COMPONENT_IN_USE`). On a worker that runs Redroid, removing an image such as `android redroid-34` fails with `CAPABILITY_MISSING` naming `redroid` while its engine is not running, does not answer or fails in a way Simlock does not recognise (the message gives Docker's first line): start the engine or fix what Docker says and run it again. A worker that does not run Redroid removes none: it answers `COMPONENT_NOT_OWNED`, or `BAD_REQUEST` for an image Simlock installed there earlier. A gateway refuses `component list` and `component remove` with `UNSUPPORTED_IN_GATEWAY_MODE`.
 
 ## simlock baseline
 
@@ -863,8 +871,8 @@ simlock worker update <worker-id> [--version <version>] [--force] [--detach]
 | Subcommand | What it does |
 | --- | --- |
 | `list` | Show each worker: connection, devices, capacity and installs. A worker's line also shows its Simlock version, with `(<latest> available)` when npm has a newer release, and `updating to <version>: <stage>` while it updates. On a single machine it shows the machine itself. `--json` prints one JSON line in place of the text view. |
-| `drain` | Stop sending new requests to the worker. Its leases run on. |
-| `undrain` | Send new requests to the worker again. |
+| `drain` | Stop sending new requests to the worker, and stop its background seed settles. Its leases run on, a settle already running finishes, and `simlock seed` on the worker still works. The command waits up to 5 seconds for the worker to answer. |
+| `undrain` | Send new requests to the worker again, and let its background seed settles start again. |
 | `remove` | Forget a worker that is not connected. A connected worker is refused with `WORKER_CONNECTED`: drain it and let it disconnect first. |
 | `update` | Update one worker's Simlock from the gateway and follow it. The worker takes no new leases while it updates. A drain stays as it is. |
 
@@ -997,4 +1005,4 @@ A daemon started on demand inherits the environment of the command that started 
 | `SIMLOCK_IOS_DEVICE_SET` | iOS simulator under `simlock` (not set under `default`) | The device set to pass to `xcrun simctl --set`. |
 | `SIMLOCK_DEVICE_UDID` | Physical iOS device | The device's UDID. |
 | `ANDROID_ADB_SERVER_PORT` | Android | The adb server that sees the device: Simlock's own server for an emulator, `5037` for a physical device. |
-| `ANDROID_SERIAL` | Physical Android device | The device's adb serial. |
+| `ANDROID_SERIAL` | Android | The device's adb serial: an emulator's address, or a phone's serial. |

@@ -22,6 +22,9 @@ import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
 
+// why: the real worker takes its host platform from `process.platform`, so its runner build would take part in these cases on a Mac and nowhere else; they are about the daemons alone.
+const noRunnerPrebuild = { run: () => Promise.resolve(), stop: () => Promise.resolve() };
+
 describe("startDaemon with the agent-device edge", () => {
   const packageRoot = "/opt/ad/node_modules/agent-device";
   const realCli = `${packageRoot}/bin/agent-device.mjs`;
@@ -139,7 +142,11 @@ describe("startDaemon with the agent-device edge", () => {
       hostInfo: new FakeHostInfo({ arch: "arm64", os: "macOS", osVersion: "15.5" }),
       logger: new JsonLinesLogger({ clock, level: "debug", sink }),
       optionalModules: [
-        ports.agentDevice ?? agentDeviceModuleWith({ health: new FakeAgentDeviceHealth() }),
+        ports.agentDevice ??
+          agentDeviceModuleWith({
+            health: new FakeAgentDeviceHealth(),
+            runnerPrebuild: noRunnerPrebuild,
+          }),
         ...(ports.modules ?? []).map(
           (module) => module.definition as OptionalModuleDefinition<unknown>,
         ),
@@ -241,7 +248,7 @@ describe("startDaemon with the agent-device edge", () => {
       return handle;
     });
     const { clock, daemon } = await startEdge(setup, {
-      agentDevice: agentDeviceModuleWith({ health }),
+      agentDevice: agentDeviceModuleWith({ health, runnerPrebuild: noRunnerPrebuild }),
       clock: new FakeClock(1_000),
       processRunner: runner,
       processSupervisor,
@@ -397,7 +404,8 @@ describe("startDaemon with the agent-device edge", () => {
     await expect(daemon.dispatch("lease.request", lease, agent)).resolves.toMatchObject({
       lease: { id: expect.any(String) },
     });
-    expect(runner.calls).toEqual([]);
+    // why: the device CPU read of the leased device is the one command the worker runs unasked.
+    expect(runner.calls.filter((call) => call.command !== "ps")).toEqual([]);
   });
 
   // why: the supervisor retries on clock timers, so a ps it would defer never runs under real time; the fake clock is moved past its retry.
@@ -656,7 +664,7 @@ describe("startDaemon with the agent-device edge", () => {
         const tcpProbe = new FakeTcpProbe();
         const runner = scriptedDaemons(setup, tcpProbe, simulator, phones);
         const { clock, daemon } = await startEdge(setup, {
-          agentDevice: agentDeviceModuleWith({ health }),
+          agentDevice: agentDeviceModuleWith({ health, runnerPrebuild: noRunnerPrebuild }),
           clock: new FakeClock(1_000),
           modules: [
             fakeModule({

@@ -114,7 +114,7 @@ export const faq = [
   },
   {
     q: "Can a Windows or Linux machine be a worker?",
-    a: "Yes, for Android. A Windows 11 PC runs emulators with the Windows Hypervisor Platform, and a Linux machine runs them headless with `android.emulator.headless`, alone or behind a gateway. iOS simulators need a Mac with Xcode.",
+    a: "Yes, for Android. A Windows 11 PC runs emulators with the Windows Hypervisor Platform, and a Linux machine runs them, alone or behind a gateway, with no display needed because emulators start without a window. iOS simulators need a Mac with Xcode.",
   },
   {
     q: "How do agents on other machines reach it?",
@@ -229,7 +229,7 @@ export const home = {
   feature: {
     label: "Fleet",
     headline: ["One URL in front of", "every machine you own."],
-    lede: "A gateway owns no devices. Workers dial out to it, so a Mac behind NAT joins with a URL and a token, and each request goes to a warm device first, then to the machine with the most room.",
+    lede: "A gateway owns no devices. Workers dial out to it, so a Mac behind NAT joins with a URL and a token, and each request goes to a warm device first, then to the machine starting the fewest devices, then to the one with the most room.",
     link: { text: "Set up a gateway", href: docs.gateway },
     window: "zsh",
     code: code.gateway,

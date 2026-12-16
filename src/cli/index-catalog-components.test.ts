@@ -84,7 +84,7 @@ describe("CLI: catalog", () => {
     expect(await run(["catalog", "--platform", "android"])).toBe(
       [
         "Platform: android",
-        "  Virtual devices: off (android.virtualDevices is false); only enrolled physical devices are leased",
+        "  Virtual devices: off (this worker makes no android virtual devices); only enrolled physical devices are leased",
         "  Runtimes: (none) (default: (none))",
         "  Models: (none)",
         "",

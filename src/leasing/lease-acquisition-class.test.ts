@@ -368,6 +368,103 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       ).rejects.toMatchObject({ model: "iPhone 16", name: "UnknownModelError" });
     });
 
+    it("grants a class lease and a range lease naming an OS installed after the driver's kept listing, reading again only before a refusal", async () => {
+      // why: a driver may answer `listCatalog` from a kept read, as the iOS driver does for 60 s; only a `fresh` listing sees an OS Xcode installed since.
+      class KeptListing extends FakeDriver {
+        #kept: Awaited<ReturnType<FakeDriver["listCatalog"]>> | undefined;
+        listings = 0;
+        override async listCatalog(options?: { readonly fresh?: boolean }) {
+          this.listings += 1;
+          if (options?.fresh === true || this.#kept === undefined) {
+            this.#kept = await super.listCatalog();
+          }
+          return this.#kept;
+        }
+      }
+      const driver = new KeptListing({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        platform: "ios",
+      });
+      const harness = await classHarness(driver);
+      await expect(
+        harness.coordinator.request({ ...phone, osVersion: "<=18" }, owner("agent")),
+      ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+      await driver.installComponent("18.4", {
+        onProgress: () => undefined,
+        signal: new AbortController().signal,
+      });
+
+      const granted = [
+        await harness.coordinator.request({ ...phone, osVersion: "<=18" }, owner("class")),
+        await harness.coordinator.request(
+          { model: "iPhone 16", osVersion: "<=18", platform: "ios" },
+          owner("range"),
+        ),
+      ];
+
+      expect(granted.map((lease) => lease.device.spec.osVersion)).toEqual(["18.4", "18.4"]);
+      expect(
+        driver.listings,
+        "two reads for each of two refusals, one for the grant that is not refused",
+      ).toBe(2 + 2 + 1);
+    });
+
+    it.each([
+      ["a class only", phone],
+      ["a class and a range", { ...phone, osVersion: ">=18" }],
+      ["a model and a range", { model: "iPhone 16", osVersion: ">=18", platform: "ios" }],
+      ["a model only", { model: "iPhone 16", platform: "ios" }],
+    ] as const)(
+      "refuses a slim request naming %s that an older kept listing answered with a full spec only after reading the listing again, and grants it once a slimmable OS is installed behind the kept listing",
+      async (_name, request) => {
+        // why: the iOS driver keeps its listing for 60 s, so the newest OS it lists can be older than the host's; a refusal made from it is not the host's answer.
+        class KeptListing extends FakeDriver {
+          #kept: Awaited<ReturnType<FakeDriver["listCatalog"]>> | undefined;
+          override async listCatalog(options?: { readonly fresh?: boolean }) {
+            if (options?.fresh === true || this.#kept === undefined) {
+              this.#kept = await super.listCatalog();
+            }
+            return this.#kept;
+          }
+          override async resolveSpec(exact: Parameters<FakeDriver["resolveSpec"]>[0]) {
+            const kept = await this.listCatalog();
+            const osVersion = exact.osVersion ?? kept.defaultRuntime;
+            return super.resolveSpec(osVersion === undefined ? exact : { ...exact, osVersion });
+          }
+        }
+        const driver = new KeptListing({
+          availableOsVersions: ["18.4"],
+          clock: new FakeClock(1_000),
+          knownModels: iosModels,
+          modelClasses: iosClasses,
+          platform: "ios",
+          slimmableOsVersions: ["18.5"],
+        });
+        const harness = await createHarness({
+          defaultModes: { ios: "slim" },
+          drivers: [driver],
+          maxDevices: 3,
+          maxRunning: 3,
+          preferences: iosPreferences,
+          servedModes: { ios: ["slim"] },
+        });
+        await expect(harness.coordinator.request(request, owner("before"))).rejects.toMatchObject({
+          name: "ModeUnavailableError",
+        });
+        await driver.installComponent("18.5", {
+          onProgress: () => undefined,
+          signal: new AbortController().signal,
+        });
+
+        const granted = await harness.coordinator.request(request, owner("after"));
+
+        expect([granted.device.spec.osVersion, granted.device.spec.mode]).toEqual(["18.5", "slim"]);
+      },
+    );
+
     it("never installs for a range even when the driver then reports a downloadable runtime missing", async () => {
       class Racing extends FakeDriver {
         override async resolveSpec(): Promise<VirtualSpec> {
@@ -538,6 +635,132 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         owner("agent"),
       );
       expect(byModel.device.spec).toMatchObject({ imageTag: "google_apis", osVersion: "34" });
+    });
+  });
+
+  describe("levels only an image tag can reach", () => {
+    const pixel9 = (options: Partial<ConstructorParameters<typeof FakeDriver>[0]> = {}) =>
+      new FakeDriver({
+        availableOsVersions: ["35", "36"],
+        clock: new FakeClock(1_000),
+        knownModels: ["Pixel 9"],
+        modelClasses: { "Pixel 9": "phone" },
+        modelRuntimes: { "Pixel 9": ["35", "36"] },
+        platform: "android",
+        tagOnlyRuntimes: { "Pixel 9": ["36"] },
+        ...options,
+      });
+
+    it("picks an untagged class or range lease's level among the levels it can use, and a tagged or default-tagged one among every paired level", async () => {
+      const images = [
+        { abi: "arm64-v8a", runtime: "35", tag: "google_apis" },
+        { abi: "arm64-v8a", runtime: "36", tag: "aosp_atd" },
+      ];
+      const twoModels = () =>
+        new FakeDriver({
+          availableOsVersions: ["34", "36"],
+          clock: new FakeClock(1_000),
+          knownModels: ["Pixel 9", "Pixel 7"],
+          modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+          modelRuntimes: { "Pixel 7": ["34"], "Pixel 9": ["36"] },
+          platform: "android",
+          tagOnlyRuntimes: { "Pixel 9": ["36"] },
+        });
+      const cases = [
+        {
+          driver: pixel9(),
+          expected: { model: "Pixel 9", osVersion: "35" },
+          request: { class: "phone", osVersion: ">=35", platform: "android" },
+        },
+        {
+          driver: pixel9(),
+          expected: { model: "Pixel 9", osVersion: "35" },
+          request: { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+        },
+        {
+          driver: twoModels(),
+          expected: { model: "Pixel 7" },
+          request: { class: "phone", platform: "android" },
+        },
+        {
+          driver: pixel9({ images }),
+          expected: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "36" },
+          request: { class: "phone", imageTag: "aosp_atd", platform: "android" },
+        },
+        {
+          defaultImageTags: { android: "aosp_atd" },
+          driver: pixel9({ images }),
+          expected: { imageTag: "aosp_atd", model: "Pixel 9", osVersion: "36" },
+          request: { class: "phone", osVersion: ">=36", platform: "android" },
+        },
+      ] as const;
+
+      for (const { driver, expected, request, ...rest } of cases) {
+        const harness = await createHarness({
+          ...rest,
+          drivers: [driver],
+          maxDevices: 2,
+          maxRunning: 2,
+          preferences: { android: { phone: ["Pixel 9", "Pixel 7"] } },
+        });
+
+        const granted = await harness.coordinator.request(request, owner("agent"));
+
+        expect(granted.device.spec).toMatchObject(expected);
+      }
+    });
+
+    it("refuses with the message naming --image-tag when only tag-only levels match, and as before when no level matches", async () => {
+      const tagOnlyMessage =
+        "only images that need their image tag named fit; list them with simlock catalog and pass --image-tag";
+      const phones = { android: { phone: ["Pixel 9", "Pixel 7"] } };
+      const refusals = [
+        {
+          driver: pixel9(),
+          message: `Runtime missing for android >=36: ${tagOnlyMessage}`,
+          request: { model: "Pixel 9", osVersion: ">=36", platform: "android" },
+        },
+        {
+          driver: pixel9(),
+          message: "Runtime missing for android >=40",
+          request: { model: "Pixel 9", osVersion: ">=40", platform: "android" },
+        },
+        {
+          driver: new FakeDriver({
+            availableOsVersions: ["34", "36"],
+            clock: new FakeClock(1_000),
+            knownModels: ["Pixel 9", "Pixel 7"],
+            modelClasses: { "Pixel 7": "phone", "Pixel 9": "phone" },
+            modelRuntimes: { "Pixel 7": ["34"], "Pixel 9": ["36"] },
+            platform: "android",
+            tagOnlyRuntimes: { "Pixel 9": ["36"] },
+          }),
+          message: `Runtime missing for android >=36: ${tagOnlyMessage}`,
+          request: { class: "phone", osVersion: ">=36", platform: "android" },
+        },
+        {
+          driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
+          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          request: { class: "phone", platform: "android" },
+        },
+      ] as const;
+
+      const accepted = await (
+        await classHarness(pixel9(), phones)
+      ).coordinator.request(
+        { model: "Pixel 9", osVersion: ">=35", platform: "android" },
+        owner("agent"),
+      );
+      expect(accepted.device.spec).toMatchObject({ osVersion: "35" });
+      for (const { driver, message, request } of refusals) {
+        const harness = await classHarness(driver, phones);
+
+        await expect(harness.coordinator.request(request, owner("agent"))).rejects.toMatchObject({
+          downloadable: false,
+          message,
+          name: "RuntimeMissingError",
+        });
+      }
     });
   });
 

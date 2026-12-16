@@ -302,6 +302,20 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     );
   });
 
+  it("creates a link whose target reads back as given, and refuses a path that is taken with EEXIST", async () => {
+    const filesystem = create();
+    const dir = temporaryDirectory;
+    await filesystem.mkdirp(`${dir}/sub`);
+    await filesystem.writeFileAtomic(`${dir}/file`, "bytes");
+
+    await filesystem.symlink("sub/target", `${dir}/link`);
+
+    expect(targetOf(await filesystem.readlink(`${dir}/link`))).toBe("sub/target");
+    expect((await filesystem.lstat(`${dir}/link`)).kind).toBe("symlink");
+    await expect(filesystem.symlink("x", `${dir}/link`)).rejects.toMatchObject({ code: "EEXIST" });
+    await expect(filesystem.symlink("x", `${dir}/file`)).rejects.toMatchObject({ code: "EEXIST" });
+  });
+
   it("reads where a link points, repoints it, and writes bytes into a file at an offset without truncating it or touching its modification time, and refuses to read a file as a link or write into a file that is not there", async () => {
     const filesystem = create();
     const dir = temporaryDirectory;
@@ -488,6 +502,20 @@ describe("MemoryFilesystem", () => {
     filesystem.defineSymlink("/devices", "/private/devices");
 
     await expect(filesystem.realpath("/devices/ios")).resolves.toBe("/private/devices/ios");
+  });
+
+  it("resolves a relative link target against the link's own folder, and holds a socket where a test puts one", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/a/b");
+    await filesystem.writeFileAtomic("/a/b/target", "bytes");
+
+    await filesystem.symlink("b/target", "/a/near");
+    await filesystem.symlink("../b/target", "/a/b/far");
+    filesystem.defineOther("/a/socket");
+
+    expect(await filesystem.readFile("/a/near")).toBe("bytes");
+    expect(await filesystem.readFile("/a/b/far")).toBe("bytes");
+    expect((await filesystem.lstat("/a/socket")).kind).toBe("other");
   });
 
   it("reports the ownership and permissions a test defines for a path", async () => {

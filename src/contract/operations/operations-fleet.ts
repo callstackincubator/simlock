@@ -4,11 +4,12 @@ import { daemonUpdate } from "./operations-admin.js";
 import { componentVersionSchema, leaseIdSchema } from "../operations-lease-request.js";
 import { relayChannelSchema, relayHeadersSchema, relayIdSchema } from "../relay/index.js";
 import { ROLES } from "../roles.js";
-import { deviceTagsSchema } from "../schema-parts.js";
+import { CATALOG_NAME_MAX, deviceTagsSchema } from "../schema-parts.js";
 import {
   capabilityNameSchema,
   inboxItemSchema,
   platformSchema,
+  requesterIdSchema,
   updateRequestedVersionSchema,
   workerViewSchema,
 } from "../schemas.js";
@@ -31,6 +32,10 @@ export const workerList = defineOperation({
  * gateway has no view of is `UNKNOWN_WORKER` -- draining a machine that is not in the fleet is
  * a typo, and answering "done" would leave an operator believing a machine was taken out of
  * service when nothing was.
+ *
+ * ADR 0122: a gateway also tells the worker, with these same two calls over its uplink, and a drained
+ * worker starts no background seed settle. A worker accepts them from that session only; any other
+ * session on a worker is refused with `UNSUPPORTED_IN_WORKER_MODE`.
  */
 export const workerDrain = defineOperation({
   name: "worker.drain",
@@ -90,7 +95,12 @@ export const componentInstall = defineOperation({
   name: "component.install",
   role: "admin",
   effect: "write",
-  input: z.object({ platform: platformSchema, version: componentVersionSchema }),
+  input: z.object({
+    platform: platformSchema,
+    version: componentVersionSchema,
+    requesterId: requesterIdSchema.optional(),
+    model: z.string().min(1).max(CATALOG_NAME_MAX).optional(),
+  }),
   output: z.object({
     platform: platformSchema,
     component: z.string(),

@@ -123,6 +123,7 @@ export async function createHarness(
     readonly logger?: Logger;
     readonly others?: readonly VirtualDevice[];
     readonly physicalDeviceReady?: (deviceId: string) => void;
+    readonly probeIntervalMs?: number;
     readonly target?: Pick<VirtualDevice, "lastLeaseEndedAt" | "leaseIdentity"> & {
       readonly state?: VirtualDevice["state"];
     };
@@ -145,6 +146,7 @@ export async function createHarness(
     eventBus: bus,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
     notifyAvailability,
+    ...(options.probeIntervalMs === undefined ? {} : { probeIntervalMs: options.probeIntervalMs }),
     ...(options.physicalDeviceReady === undefined
       ? {}
       : { physicalDeviceReady: options.physicalDeviceReady }),

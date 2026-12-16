@@ -43,7 +43,7 @@ From another machine, agents reach the gateway over HTTP, or with the CLI pointe
 ## What runs where
 
 - **Device commands run on the worker that holds the lease.** `simlock simctl` and `simlock adb` run there, so a file path in the command is a path on that worker, not on your machine. `simlock --gateway simctl install ./MyApp.app` fails unless `MyApp.app` exists on the worker.
-- **The gateway never downloads** an iOS runtime or Android system image while granting a lease. A request for an OS version no worker has installed fails with `RUNTIME_MISSING`.
+- **The gateway installs a runtime only when its policy allows it.** By default a request for an OS version no worker has installed fails with `RUNTIME_MISSING`. With `gateway.downloads.policy` set and `--allow-download`, the gateway asks one worker to install the exact version, then routes the request. A worker never downloads for the lease request itself, and routing counts installed runtimes only.
 - **Commands that manage one machine run on the worker.** `cleanup`, `nuke`, `doctor`, `device add`, `device remove`, `component list`, `component remove`, `warm forget`, `seed`, and `component install` without `--worker` or `--all-workers` fail on a gateway with `UNSUPPORTED_IN_GATEWAY_MODE` (exit 2).
 - **Each worker keeps its own settings**: capacity, warm pool, cleanup, downloads, baselines. The gateway's `lease.*` settings decide the TTL of leases made through it, and each worker's own `lease.maxTtlMs` still applies. Keep the gateway's `lease.maxTtlMs` at or below every worker's.
 
@@ -62,7 +62,7 @@ A worker can take a request only when it:
 Among those, the gateway prefers:
 
 1. **A worker with a warm device** that matches, mode included, so the agent skips the boot. For a baseline, only a copy of its newest version counts. On Android, a worker's default image tag decides which ready emulator counts as a match.
-2. **A worker with room to boot one**: calm workers before those whose new devices are paused by [memory pressure](/simlock/docs/concepts/queue-and-capacity#memory-pressure), then workers under their RAM budget, then the one with the most free device slots.
+2. **A worker with room to boot one**: calm workers before those whose new devices are paused by [memory pressure](/simlock/docs/concepts/queue-and-capacity#memory-pressure), then workers under their RAM budget, then the one starting the fewest devices, then the one this gateway has sent the fewest unanswered requests, then the one with the most free device slots. Requests that arrive together spread over workers that are equally busy, one each, before any gets a second.
 
 A request for a physical device goes only to a worker with a matching enrolled device that is free now.
 
@@ -101,7 +101,7 @@ A requester holds at most `lease.maxPerRequester` leases through the gateway (1 
 
 ## Drained workers
 
-A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices, unless the worker refuses local leases. A worker stays drained across a gateway restart.
+A drained worker gets no new requests from the gateway. Its leases keep running, and agents can renew and release them. Agents on the worker's own machine can still lease its devices, unless the worker refuses local leases. A worker stays drained across a gateway restart. A drain also stops the worker's background seed settles: a settle already running finishes, `simlock seed` still works, and a worker restarted without its gateway settles seeds again until the gateway is back.
 
 ## What changes on a joined worker
 

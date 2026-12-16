@@ -1,6 +1,7 @@
 import { readsEveryLease } from "../contract/index.js";
 import { isStalledTransition } from "../core/index.js";
 import { transitionEnteredAt } from "../core/domain/index.js";
+import type { DeviceCpuFigures } from "../core/device-cpu/index.js";
 import { type LatestPresence } from "../core/presence/index.js";
 import { type DeviceRecord, type PhysicalClass } from "../driver-api/index.js";
 import type { LeaseUseState } from "../leasing/index.js";
@@ -48,6 +49,7 @@ export function decorateDevice(
   readonly class?: PhysicalClass;
   readonly servesDefaultMode: boolean;
   readonly presence?: LatestPresence;
+  readonly cpu?: DeviceCpuFigures;
   readonly transitionAgeMs?: number;
   readonly stalled?: true;
 } {
@@ -56,10 +58,12 @@ export function decorateDevice(
     readonly reclaimingSince?: number;
   };
   const presence = device.physical ? options.presence?.(device.driverDeviceId) : undefined;
+  const cpu = device.physical ? undefined : options.deviceCpu?.(device.id);
   const decorated = {
     ...onTheWire,
     ...(device.physical ? { class: device.spec.class } : {}),
     ...(presence === undefined ? {} : { presence }),
+    ...(cpu === undefined ? {} : { cpu }),
     servesDefaultMode: options.deviceModes.servesDefaultMode(device.spec),
   };
   const enteredAt = transitionEnteredAt(device);

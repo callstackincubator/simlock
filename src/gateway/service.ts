@@ -11,6 +11,7 @@ import { WORKER_VIEW_REFRESH_INTERVAL_MS } from "../contract/worker-view/index.j
 import { NoopLogger } from "../ports/logging/index.js";
 import { uplinkOutcome } from "../ports/link/index.js";
 import type { DrainStore } from "./drain-store.js";
+import type { RelayCursors } from "./relay-cursors.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
 import { WorkerLink, workerClientFactory, type WorkerClientFactory } from "./worker-link.js";
 import { WorkerRegistry } from "./worker-registry.js";
@@ -65,6 +66,7 @@ export interface GatewayServiceOptions {
   readonly retentionMs: number;
   readonly leaseMaxTtlMs: number;
   readonly drainStore?: DrainStore;
+  readonly relayCursors?: RelayCursors;
   readonly principal: string;
   readonly logger?: Logger;
   readonly refreshIntervalMs?: number;
@@ -99,6 +101,10 @@ export class GatewayService {
       logger: this.#logger,
       retentionMs: options.retentionMs,
       ...(options.drainStore === undefined ? {} : { drainStore: options.drainStore }),
+    });
+    // why: ADR 0122 §3: a worker is told its drain at every connect and at every change, and a call that failed is sent again at the next view refresh.
+    this.#registry.onViewsChanged(() => {
+      for (const link of this.#links.values()) void link.tellDrained();
     });
   }
 
@@ -220,6 +226,9 @@ export class GatewayService {
         }),
       },
       connect: this.#connect,
+      ...(this.options.relayCursors === undefined
+        ? {}
+        : { relayCursors: this.options.relayCursors }),
     });
     this.#links.set(uplink.workerId, link);
     void link.start();

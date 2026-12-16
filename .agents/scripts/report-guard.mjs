@@ -21,15 +21,22 @@
 // A reviewer's round 1 or round 2 whose run started no lens agent is sent back to start the
 // lenses the round owes, whatever its Assessment says: the run's own transcript shows the Agent
 // calls it made. A fix-check is sent back the same way when its run started no code lens and the
-// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed; a rerun
+// fix changed a code or test line (semantic-lines.mjs) or nothing shows what it changed (never the
+// close-out, whose prompt holds `close-out: true`: the coordinator makes it alone); a rerun
 // for a `missing:` scope too, as the line is free text nothing can read a lens from. Sent back
 // once already, a report that still says incomplete may stop, so a run that cannot start a lens
 // ends; a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
+//
+// On Codex the run's transcript is a rollout (codex-hook.mjs hands this script the stop). It
+// holds the run's prompt encrypted, so the round is the report's own `Round:` and nothing is
+// read from the prompt (`close-out: true`, `previous:`, a ban on sub-agents); a lens is a
+// `spawn_agent` call that names a lens agent.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { reportedPaths } from "./local-paths.mjs";
 import { semanticLines } from "./semantic-lines.mjs";
 
 const OWED = "spawn the lenses this round owes";
@@ -167,6 +174,8 @@ function owedBy(run) {
     return run.lenses.length > 0 ? null : `Round ${run.round} ran no lens`;
   }
   if (run.lenses.includes("code")) return null;
+  // why: the close-out is the coordinator's alone (REVIEW.md, the cap): it runs no lens.
+  if (/^close-out: true$/m.test(run.prompt)) return null;
   const range = fixRange(run);
   const lines = range === null ? null : semanticLines(range);
   if (lines === null) {
@@ -208,6 +217,7 @@ function reviewerRun() {
   } catch {
     return null;
   }
+  if (records.some((r) => r.type === "session_meta")) return rolloutRun(records);
   const prompt = text(records.find((r) => r.type === "user")?.message?.content);
   const calls = records
     .filter((r) => r.type === "assistant")
@@ -219,6 +229,23 @@ function reviewerRun() {
     lenses: calls.map((b) => lensOf(b.input ?? {})).filter((lens) => lens !== null),
     dirs: inputsDirs(JSON.stringify(records)),
     sentBack: records.some((r) => r.type === "user" && text(r.message?.content).includes(OWED)),
+  };
+}
+
+function rolloutRun(records) {
+  const items = records.filter((r) => r.type === "response_item").map((r) => r.payload ?? {});
+  const said = items
+    .filter((p) => p.type === "message" && p.role === "user")
+    .map((p) => (p.content ?? []).map((b) => b.text ?? "").join("\n"));
+  return {
+    prompt: "",
+    round: roundOf(""),
+    lenses: items
+      .filter((p) => p.type === "function_call" && p.name === "spawn_agent")
+      .map((p) => lensOf({ subagent_type: record(p.arguments)?.agent_type }))
+      .filter((lens) => lens !== null),
+    dirs: inputsDirs(JSON.stringify(records)),
+    sentBack: said.some((message) => message.includes(OWED)),
   };
 }
 
@@ -299,14 +326,12 @@ function lensCount(lens) {
   return value ?? "";
 }
 
-// why: the path is the first word after the key, or the whole line when the path has spaces; a
-// first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
+// why: a first word with no extension and no folder (`none`, `not written`, `n/a`) names no file.
 function findingsFileDefect() {
   const value = /^Findings file: *(.*?)\s*$/m.exec(message)?.[1] ?? "";
-  const first = /^[`'"]?([^\s`'"]+)/.exec(value)?.[1] ?? "";
-  const onDisk = (file) => file !== "" && fs.existsSync(path.resolve(input.cwd ?? ".", file));
-  if (onDisk(first) || onDisk(value)) return null;
-  const named = /\.\w+$|[\\/].*[\\/]/.test(first);
+  const paths = reportedPaths(value);
+  if (paths.some((file) => fs.existsSync(path.resolve(input.cwd ?? ".", file)))) return null;
+  const named = /\.\w+$|[\\/].*[\\/]/.test(paths[0] ?? "");
   if (!named && (!/^Assessment: complete\b/m.test(message) || cleanLaterCheck())) return null;
   return (
     "Your report's `Findings file:` names no file on disk. Write the findings file REVIEW.md " +

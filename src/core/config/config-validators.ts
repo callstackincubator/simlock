@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 
+import { parseOsConstraint } from "../../contract/grammar/index.js";
 import { capabilityNameSchema } from "../../contract/index.js";
 import type { LogLevel } from "../../ports/logging/index.js";
 import type { AuthStrategyConfig } from "../../auth/config/index.js";
@@ -17,14 +18,17 @@ import {
   ADMISSION_TIMEOUT_MAX_MS,
 } from "./config-defaults.js";
 import {
+  GATEWAY_DOWNLOAD_POLICIES,
   LOCAL_LEASES_POLICIES,
   ROUTING_POLICIES,
   type DownloadPolicy,
+  type BackendDefinition,
   type DriverConfigEntry,
   type ModuleConfigEntry,
 } from "./config-types.js";
 import {
   booleanValue,
+  ConfigError,
   integerInRange,
   invalidValue,
   nonNegativeNumber,
@@ -45,6 +49,7 @@ const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 const DOWNLOAD_POLICIES: readonly DownloadPolicy[] = ["never", "on-request", "always"];
 const LEASE_IDENTITIES: readonly LeaseIdentity[] = ["reusable", "fresh"];
 
+const ALLOWED_OS_MAX_LENGTH = 64;
 const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,100}$/;
 const HEADER_VALUE_PATTERN = /^[\t -~]*$/;
 const MAX_HEADERS = 16;
@@ -105,6 +110,19 @@ function admissionCommandValidator(value: unknown, path: string): readonly strin
   return value;
 }
 
+// why: ADR 0115 §2: an entry of `gateway.downloads.allow` is the one OS grammar's, and its refusal says the grammar's own words.
+function allowedOsValidator(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length > ALLOWED_OS_MAX_LENGTH) {
+    throw invalidValue(
+      path,
+      `an OS constraint of at most ${String(ALLOWED_OS_MAX_LENGTH)} characters`,
+    );
+  }
+  const parsed = parseOsConstraint(value);
+  if (!parsed.ok) throw new ConfigError(`Invalid config value for "${path}": ${parsed.message}`);
+  return value;
+}
+
 function admissionTimeoutValidator(value: unknown, path: string): number {
   if (
     typeof value !== "number" ||
@@ -159,6 +177,7 @@ export function configValidators(
   modules: readonly ModuleConfigEntry[],
   authConfigs: readonly AuthStrategyConfig[],
   driverSections: readonly DriverConfigEntry[] = [],
+  backends: readonly BackendDefinition[] = [],
 ): Record<string, Validator> {
   return {
     capabilities: capabilitiesValidator(modules),
@@ -177,6 +196,10 @@ export function configValidators(
       admission: objectValidator({
         command: admissionCommandValidator,
         timeoutMs: admissionTimeoutValidator,
+      }),
+      downloads: objectValidator({
+        policy: stringUnion(GATEWAY_DOWNLOAD_POLICIES),
+        allow: objectValidator({ ios: allowedOsValidator, android: allowedOsValidator }),
       }),
     }),
     capacity: objectValidator({
@@ -263,7 +286,9 @@ export function configValidators(
       ...driverValidators(driverSections, "android"),
       defaultImageTag: imageTagValidator,
       defaultModels: defaultModelsValidator,
-      virtualDevices: booleanValue,
+      virtualDevices: backendListValidator(
+        backends.filter((entry) => entry.platform === "android"),
+      ),
       virtualTags: tagsValidator(modules),
     }),
     stalledTransition: objectValidator({
@@ -277,6 +302,30 @@ const memoryPressureRuleValidator = objectValidator({
   level: stringUnion(["normal", "warn", "critical", "off"]),
   minAvailablePercent: numberInRange(0, 100),
 });
+
+// why: ADR 0102 §1: `true` and `false` keep their meaning, and a list names the backends in routing order, each one the registry knows, no id twice.
+function backendListValidator(known: readonly BackendDefinition[]): Validator {
+  return (value, path) => {
+    if (typeof value === "boolean") return value;
+    if (!Array.isArray(value) || value.length < 1 || value.length > 4) {
+      throw invalidValue(path, "true, false, or a list of 1 to 4 backends");
+    }
+    const ids = value.map((id) => stringValue(id, path));
+    const knownIds = known.map((entry) => entry.id);
+    for (const [index, id] of ids.entries()) {
+      if (ids.indexOf(id) !== index) {
+        throw invalidValue(path, `each backend once, "${id}" is listed twice`);
+      }
+      if (!knownIds.includes(id)) {
+        throw invalidValue(
+          path,
+          `a backend this worker knows (${knownIds.join(", ")}), not "${id}"`,
+        );
+      }
+    }
+    return ids;
+  };
+}
 
 function driverValidators(
   driverSections: readonly DriverConfigEntry[],

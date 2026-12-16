@@ -43,7 +43,7 @@ Platform: ios
 - When the worker sets `android.defaultImageTag`, a `Default image tag: <tag>` line follows the `Runtimes` line. Through a gateway it shows only when every Android worker reports the same tag. `--json` carries it as `defaultImageTag` under the same rule.
 - A platform whose tools are missing is not listed. Run `simlock doctor` to see why.
 
-`catalog` shows only what is installed and never downloads. Add `--json` for the structured form.
+`catalog` shows only what is installed and never downloads. On iOS, a runtime installed through Xcode can take up to a minute to show. Add `--json` for the structured form.
 
 ## Install a runtime or image
 
@@ -70,8 +70,9 @@ Platform: ios
 **Check:** `outcome` is `installed`, or `already-installed` if it was there already, so running the command twice is safe. `simlock catalog` lists the new runtime, and agents can lease it at once.
 
 - **Time.** An install gets `downloads.timeoutMs` (20 minutes by default), including time spent waiting its turn.
-- **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download.
+- **One download per platform at a time.** A second install prints `{"stage":"waiting"}` and waits. A lease or install that needs a component already downloading waits for that download. A gateway that installs a runtime for a lease asks the worker the same way, so its install shares the queue.
 - **Stopping the daemon cancels an install.** Run the command again afterwards.
+- **A Redroid image** installs as `redroid-<API level>`, for example `simlock component install android redroid-34`: see [Run Redroid devices on Linux or Colima](/simlock/docs/worker/redroid).
 - **Another Android image tag**, such as `google_apis_playstore`, installs with `sdkmanager`. An Android lease with `--image-tag` uses only an image of that tag that is already installed.
 
 ## Decide when Simlock may download

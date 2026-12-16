@@ -1,12 +1,15 @@
 import type { LeaseGrant } from "../admin/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { requestedDevice } from "../contract/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { installVersion, refuseDownload } from "./fleet-download-policy.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
+import { FleetInstalls } from "./fleet-installs.js";
 import { liveClient, type FleetViews, type WorkerDirectory } from "./fleet-ports.js";
 import { FleetRefusals, refusedCapacityReason, type WorkerEntry } from "./fleet-refusals.js";
 import {
@@ -80,18 +83,30 @@ export interface FleetDispatchOptions {
   readonly facts: FleetFacts;
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
+  readonly downloads?: GatewayDownloads;
 }
 
 export class FleetDispatch {
   /** why: A `WeakMap` so a waiter that never dispatches (rejected, cancelled, timed out) leaks no entry. */
   readonly #createdAt = new WeakMap<FleetWaiter, number>();
   readonly #workerReasons = new WeakMap<FleetWaiter, readonly WorkerEntry[]>();
+  readonly #unansweredBoots = new Map<string, number>();
   readonly #refusals: FleetRefusals;
+  readonly #installs: FleetInstalls;
   #dispatchDepth = 0;
   #passRequested = false;
 
   constructor(private readonly options: FleetDispatchOptions) {
     this.#refusals = new FleetRefusals({ routing: options.routing, views: options.views });
+    this.#installs = new FleetInstalls({
+      clock: options.clock,
+      directory: options.directory,
+      onSettled: () => this.dispatch(),
+      outcomes: options.outcomes,
+      queue: options.queue,
+      requesterPrefix: options.leaseIndex.requesterPrefix,
+      views: options.views,
+    });
   }
 
   /**
@@ -135,6 +150,8 @@ export class FleetDispatch {
       );
       return;
     }
+    // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
+    if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);
   }
 
@@ -163,6 +180,11 @@ export class FleetDispatch {
 
   noteCreated(waiter: FleetWaiter): void {
     this.#createdAt.set(waiter, this.options.clock.now());
+  }
+
+  /** why: the worker whose install the request waits for, while one runs. */
+  installingWorker(waiter: FleetWaiter): string | undefined {
+    return this.#installs.asking(waiter);
   }
 
   workerReasons(waiter: FleetWaiter): readonly WorkerEntry[] | undefined {
@@ -194,6 +216,8 @@ export class FleetDispatch {
     claims: { readonly physical: Set<string>; readonly virtual: Set<string> },
   ): boolean {
     const isPhysical = lineOf(waiter.request) === "physical";
+    // why: ADR 0115 §1: a request whose install runs waits for it; the walk reads it again when it ends.
+    if (this.#installs.asking(waiter) !== undefined) return false;
     const claimedThisPass = isPhysical ? claims.physical : claims.virtual;
     const claimKey = (workerId: string): string =>
       isPhysical
@@ -207,7 +231,9 @@ export class FleetDispatch {
     const request = routable(waiter);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
-      this.#rejectUnservable(waiter, verdict, refusals);
+      if (!this.#startsInstall(waiter, verdict, refusals, request)) {
+        this.#rejectUnservable(waiter, verdict, refusals, views);
+      }
       return false;
     }
     const reasons = this.#refusals.reasonsFor(waiter, request, allViews, {
@@ -218,13 +244,37 @@ export class FleetDispatch {
       (worker) =>
         !claimedThisPass.has(claimKey(worker.id)) && !this.#refusals.refused(waiter, worker),
     );
-    const decision = this.options.routing.select(request, eligibleWorkers);
+    const decision = this.options.routing.select(
+      request,
+      eligibleWorkers.map((worker) => ({
+        ...worker,
+        unansweredBoots: this.#unansweredBoots.get(worker.id) ?? 0,
+      })),
+    );
     if (decision === undefined) {
       this.#rejectIfEveryWorkerFailedProvisioning(waiter, request, views);
       return false;
     }
     claimedThisPass.add(claimKey(decision.workerId));
     this.#beginAttempt(waiter, decision, forwardedModel(request, eligibleWorkers, decision));
+    return true;
+  }
+
+  // why: ADR 0115 §1: a `RUNTIME_MISSING` verdict the gateway's policy allows is not the end of the request: one worker installs the version first.
+  #startsInstall(
+    waiter: FleetWaiter,
+    verdict: Rejection,
+    refusals: ReadonlyMap<string, DispatchError> | undefined,
+    request: RoutableRequest,
+  ): boolean {
+    if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
+    if (this.#installs.has(waiter)) {
+      this.#installs.recheck(waiter);
+      return true;
+    }
+    const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    if (version === undefined) return false;
+    this.#installs.start(waiter, version, request);
     return true;
   }
 
@@ -264,6 +314,7 @@ export class FleetDispatch {
     waiter: FleetWaiter,
     verdict: Rejection,
     refusals: ReadonlyMap<string, DispatchError> | undefined,
+    views: readonly WorkerView[],
   ): void {
     const last = refusals === undefined ? undefined : [...refusals.values()].at(-1);
     if (last !== undefined) {
@@ -272,9 +323,35 @@ export class FleetDispatch {
     }
     this.options.outcomes.reject(
       waiter,
-      new DispatchError(verdict.code, verdict.message, verdict.details),
+      (verdict.code === "RUNTIME_MISSING"
+        ? refuseDownload(
+            waiter,
+            verdict,
+            this.options.downloads ?? { policy: "never" },
+            this.#runtimeMissingWorker(waiter, views),
+          )
+        : undefined) ?? new DispatchError(verdict.code, verdict.message, verdict.details),
       verdict.reason,
     );
+  }
+
+  // why: the worker an operator's install command names: the first, in id order, that passes the request but for its runtime.
+  #runtimeMissingWorker(waiter: FleetWaiter, views: readonly WorkerView[]): string | undefined {
+    return this.options.routing
+      .explain(routable(waiter), views)
+      .find((entry) => entry.filter?.reason === "runtime-missing")?.workerId;
+  }
+
+  // why: the one place the gateway's own count of boots goes up, and the function that lowers it, once. A request sent for a warm device or a phone boots nothing, so it is not counted.
+  #countAsBoot(waiter: FleetWaiter, decision: RoutingDecision): () => void {
+    if (decision.reason === "warm-hit" || lineOf(waiter.request) === "physical") return () => {};
+    const { workerId } = decision;
+    this.#unansweredBoots.set(workerId, (this.#unansweredBoots.get(workerId) ?? 0) + 1);
+    return () => {
+      const left = (this.#unansweredBoots.get(workerId) ?? 1) - 1;
+      if (left > 0) this.#unansweredBoots.set(workerId, left);
+      else this.#unansweredBoots.delete(workerId);
+    };
   }
 
   /**
@@ -364,55 +441,61 @@ export class FleetDispatch {
     // hook, checked here before either `announceDispatched()` or `notifyProgress` run.
     let detached = false;
     let grant: LeaseGrant;
+    const endCount = this.#countAsBoot(waiter, decision);
     try {
-      grant = await this.options.forwarding.withLeaseRequestTimeout(
-        client.requestLease(
-          {
-            ...requestedDevice({ ...waiter.request, ...rename }),
-            requesterId: namespacedRequesterId,
-            // why: ADR §27a (narrowed, round 3 review, H3): only the worker's own gateway-uplink
-            // session may set `owner` -- and this RPC always travels over exactly that
-            // connection (`WorkerLink#connect`, via `acceptUplink` on the worker's own end, see
-            // `session.isGatewayUplink`'s doc). The worker stores this verbatim as the lease's
-            // `ownerId` instead of deriving it from the connection -- see
-            // `daemon/dispatcher-leases.ts`'s `leaseRequest`.
-            owner: waiter.options.ownerId,
-            // why: ADR 0009 §3: a download is never triggered through a gateway.
-            allowDownload: false,
-            // why: ADR §12: worker queues never hold gateway traffic. Every dispatch is `noWait`
-            // regardless of what the original caller asked the gateway for -- the *gateway's
-            // own* queue is where a "wait" request actually waits.
-            noWait: true,
-            ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
-            // why: ADR 0020: sent as the requester sent it. The worker grants exactly this id, and
-            // its refusal (`LEASE_ID_TAKEN`) is the caller's answer: no other worker is tried.
-            ...(waiter.options.leaseId === undefined ? {} : { leaseId: waiter.options.leaseId }),
-            ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),
-            ...(waiter.options.label === undefined ? {} : { label: waiter.options.label }),
-            // why: ADR 0021: this gateway's id for the request marks the dispatch a probe. The worker
-            // declines a probe it refuses (`lease.declined`) rather than rejecting it, and names
-            // the id on the lease events of the dispatch.
-            fleetRequestId: waiter.id,
-            ...(waiter.options.requires === undefined
-              ? {}
-              : { requires: [...waiter.options.requires] }),
-          },
-          {
-            onProgress: (progress) => {
-              if (detached) return;
-              // why: ADR §11: "the first `progress` push" is one of the two signals a request is
-              // this worker's now -- device work having started means it is committed here even
-              // before the grant itself arrives.
-              announceDispatched();
-              this.options.queue.notifyProgress(waiter, progress);
+      // why: the count ends as the wait settles, before any branch below runs, so a walk that follows never sees an ended request still counted.
+      try {
+        grant = await this.options.forwarding.withLeaseRequestTimeout(
+          client.requestLease(
+            {
+              ...requestedDevice({ ...waiter.request, ...rename }),
+              requesterId: namespacedRequesterId,
+              // why: ADR §27a (narrowed, round 3 review, H3): only the worker's own gateway-uplink
+              // session may set `owner` -- and this RPC always travels over exactly that
+              // connection (`WorkerLink#connect`, via `acceptUplink` on the worker's own end, see
+              // `session.isGatewayUplink`'s doc). The worker stores this verbatim as the lease's
+              // `ownerId` instead of deriving it from the connection -- see
+              // `daemon/dispatcher-leases.ts`'s `leaseRequest`.
+              owner: waiter.options.ownerId,
+              // why: ADR 0009 §3: a download is never triggered through a gateway.
+              allowDownload: false,
+              // why: ADR §12: worker queues never hold gateway traffic. Every dispatch is `noWait`
+              // regardless of what the original caller asked the gateway for -- the *gateway's
+              // own* queue is where a "wait" request actually waits.
+              noWait: true,
+              ...(waiter.options.ttlMs === undefined ? {} : { ttlMs: waiter.options.ttlMs }),
+              // why: ADR 0020: sent as the requester sent it. The worker grants exactly this id, and
+              // its refusal (`LEASE_ID_TAKEN`) is the caller's answer: no other worker is tried.
+              ...(waiter.options.leaseId === undefined ? {} : { leaseId: waiter.options.leaseId }),
+              ...(waiter.options.runId === undefined ? {} : { runId: waiter.options.runId }),
+              ...(waiter.options.label === undefined ? {} : { label: waiter.options.label }),
+              // why: ADR 0021: this gateway's id for the request marks the dispatch a probe. The worker
+              // declines a probe it refuses (`lease.declined`) rather than rejecting it, and names
+              // the id on the lease events of the dispatch.
+              fleetRequestId: waiter.id,
+              ...(waiter.options.requires === undefined
+                ? {}
+                : { requires: [...waiter.options.requires] }),
             },
+            {
+              onProgress: (progress) => {
+                if (detached) return;
+                // why: ADR §11: "the first `progress` push" is one of the two signals a request is
+                // this worker's now -- device work having started means it is committed here even
+                // before the grant itself arrives.
+                announceDispatched();
+                this.options.queue.notifyProgress(waiter, progress);
+              },
+            },
+          ),
+          workerId,
+          () => {
+            detached = true;
           },
-        ),
-        workerId,
-        () => {
-          detached = true;
-        },
-      );
+        );
+      } finally {
+        endCount();
+      }
       // why: the grant crossed a wire; a worker must not be able to crash the gateway with an answer without a lease, so it fails this attempt like any other worker failure.
       if (typeof (grant as Partial<LeaseGrant> | null)?.lease?.id !== "string") {
         throw new DispatchError(

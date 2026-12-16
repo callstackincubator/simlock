@@ -196,8 +196,8 @@ export interface LeaseRequestTrackerOptions {
   readonly clock: Clock;
   /**
    * why: Whether `allowDownload` answers the `POST` as soon as the request is stored (the default).
-   * A gateway sets it `false`: it never downloads, so there is nothing slow to outlast the
-   * `POST`, and a request it rejects as unservable must fail the `POST` instead.
+   * A gateway sets it `false`: a request it rejects as unservable must fail the `POST` instead,
+   * and a download it starts answers the `POST` with its first progress.
    */
   readonly answerDownloadsEarly?: boolean | undefined;
 }

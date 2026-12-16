@@ -27,8 +27,8 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 - A gateway is a second set of handlers for the same contract. Every frontend
   works against either mode unchanged.
 - State lives on the worker (`state.db`, its registry tables written only by core's
-  `Registry`; the warm pool's learned kinds in its own tables). A gateway keeps only its tokens, its instance id and its drained-worker set on
-  disk (`state.db`); everything else is rebuilt from the workers that reconnect.
+  `Registry`; the warm pool's learned kinds in its own tables). A gateway keeps only its tokens, its instance id, its drained-worker set and its
+  relay cursors (the newest event relayed from each worker) on disk (`state.db`); everything else is rebuilt from the workers that reconnect.
 
 ## Modules
 
@@ -45,6 +45,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
+| core/device-cpu | A running simulator's or emulator's CPU, now and in its first minute | [core](../../src/core/AGENTS.md) |
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |
 | core/usage | Usage figures from the history rows, read on a thread | [usage](../../src/core/usage/AGENTS.md) |
 | core/domain | The pure decision functions: the state machine, matching, unmet names, the lease request store | [core](../../src/core/AGENTS.md) |
@@ -53,8 +54,8 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | core/presence | Which physical devices are present now | [core](../../src/core/AGENTS.md) |
 | leasing/errors | A leaf holding every leasing error class | [leasing](../../src/leasing/AGENTS.md) |
 | driver-api | The `Driver` interface, the device records and the driver errors every driver implements and core and leasing call | [driver-api](../../src/driver-api/AGENTS.md) |
-| driver-api/io/{input,screen,tcp} | The wire of a device's live channels, one family each: input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
-| drivers | The `Driver` port's two implementations | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
+| driver-api/io/{app-files,input,screen,tcp} | The wire of a device's channels, one family each: a copy into and out of an app's data, input messages, screen frames, device TCP | [driver-api](../../src/driver-api/AGENTS.md) |
+| drivers | The `Driver` port's two implementations; Android's runs phones and the listed backends (`avd`, `redroid`) side by side | [drivers](../../src/drivers/AGENTS.md) · [android](../../src/drivers/android/AGENTS.md) · [android screen](../../src/drivers/android/screen/AGENTS.md) · [android input](../../src/drivers/android/input/AGENTS.md) · [android redroid](../../src/drivers/android/redroid/AGENTS.md) · [ios](../../src/drivers/ios/AGENTS.md) · [ios input](../../src/drivers/ios/input/AGENTS.md) |
 | gateway | Fleet queue, routing, forwarding to workers, relay | [gateway](../../src/gateway/AGENTS.md) · [routing](../../src/gateway/routing/AGENTS.md) |
 | alerts | Gateway only: chosen fleet events POSTed to webhook destinations | [alerts](../../src/alerts/AGENTS.md) |
 | link | Byte channels over the uplink | [link](../../src/link/AGENTS.md) |
@@ -63,7 +64,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | input | Optional edge: a lease holder's taps and keys over a WebSocket, relayed by a gateway | [input](../../src/input/AGENTS.md) |
 | fseventsd | Optional module: doctor warns when a macOS worker's `fseventsd` uses over 2 GB | [fseventsd](../../src/fseventsd/AGENTS.md) |
 | tunnel | Optional edge: a lease holder's reverse tunnels (device to caller) and forward tunnels (caller to device) on its Android device or iOS simulator over a WebSocket, on a lone worker or through a gateway | [tunnel](../../src/tunnel/AGENTS.md) |
-| lease-files | Core worker feature: a lease's files uploaded over HTTP to a folder under the data directory, served back with ranges, and removed when the lease ends | [lease-files](../../src/lease-files/AGENTS.md) |
+| lease-files | Core worker feature: a lease's files and folders (a tar stream) uploaded over HTTP to a folder under the data directory, served back with ranges, and removed when the lease ends | [lease-files](../../src/lease-files/AGENTS.md) |
 | auth | Credential → identity: tokens, admin secret, `hello`, uplink join token, HTTP strategies | [auth](../../src/auth/AGENTS.md) |
 | http | HTTP frontend: routes, SSE | [http](../../src/http/AGENTS.md) |
 | cli | Operator command surface | [cli](../../src/cli/AGENTS.md) |

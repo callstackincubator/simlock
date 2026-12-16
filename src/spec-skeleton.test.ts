@@ -12,7 +12,7 @@ describe("spec-body.mjs task-skeleton", () => {
     expect(stdout).toMatch(/^Part of #200\.\n\n## Scope\n/);
     expect(stdout).toContain("### Rows\n\n- Behaviours: B3\n- Interfaces: I1\n\n### Facts\n");
     expect(stdout).toContain(
-      "- B3: A caller reads the profile over the socket: present; absent\n\n## Done when\n",
+      "- B3: A caller reads the profile over the socket: present; absent (today: unknown method)\n\n## Done when\n",
     );
     expect(stdout).toMatch(/## Depends on\n\n- #100\n$/);
   });

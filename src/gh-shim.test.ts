@@ -100,9 +100,9 @@ describe("gh-shim.mjs", () => {
     "## Risk",
     "- b",
     "## Fast track",
-    "- Defect: yes",
     "- Fix tried: yes",
-    "- Nothing public added or broken: yes",
+    "- One component: yes",
+    "- Nothing public broken: yes",
     "- No ADR or rule changed: yes",
     "- One fix: no — agent-device could carry the fix",
     "",
@@ -157,6 +157,11 @@ describe("gh-shim.mjs", () => {
       "holds these five lines",
     ],
     [
+      "the last line of a maintainer's answer on a comment that is not one",
+      "Done.\n\n_The maintainer's answer, relayed by an agent._",
+      "ends with the line `*Written by an agent.*`",
+    ],
+    [
       "a two-line Spec updated",
       `Spec updated: Scope.\nAnd Tests.\n\n${FOOTER}`,
       "one line and the footer",
@@ -185,6 +190,10 @@ describe("gh-shim.mjs", () => {
     ],
     ["a superseding triage report", `Supersedes the report above.\n\n${triage}`],
     ["a Spec updated line", `Spec updated: Scope and Tests.\n\n${FOOTER}`],
+    [
+      "a maintainer's answer, which ends with its own line",
+      "## Answer\n\n**A** — Grow it. → continue\n\n_The maintainer's answer, relayed by an agent._",
+    ],
     [
       "review notes",
       `## Review notes\n\nNot blocking.\n\n- spec: src/a.ts:1 x\n- code: y\n\n_Written by an agent._`,

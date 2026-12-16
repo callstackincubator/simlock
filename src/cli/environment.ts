@@ -5,10 +5,14 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
+import type {
+  BackendDefinition,
+  DriverConfigEntry,
+  ModuleConfigEntry,
+} from "../core/config/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
-import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
@@ -27,6 +31,31 @@ const STARTING_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 // why: the daemon bounds its own startup read at STARTUP_READ_LIMIT_MS, so the CLI waits past it before it calls a daemon that is still starting stuck.
 const STARTING_WAIT_EXTRA_MS = 30_000;
+
+// why: the archive adapter, and the tar package behind it, load on the first folder a command moves.
+function lazyArchive(filesystem: Filesystem): TreeArchive {
+  let loaded: Promise<TreeArchive> | undefined;
+  const archive = (): Promise<TreeArchive> =>
+    (loaded ??= import("../ports/filesystem/index.js").then(
+      ({ NodeTreeArchive }) => new NodeTreeArchive(filesystem),
+    ));
+  return {
+    check: async (path, links) => (await archive()).check(path, links),
+    pack: (path, options) => {
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+      return new ReadableStream<Uint8Array>({
+        cancel: async (reason) => reader?.cancel(reason),
+        pull: async (controller) => {
+          reader ??= (await archive()).pack(path, options).getReader();
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        },
+      });
+    },
+    unpack: async (root, stream, options) => (await archive()).unpack(root, stream, options),
+  };
+}
 
 // why: the adapter loads on the first transfer, so a command that moves no file never loads node:http for it.
 function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient {
@@ -246,14 +275,17 @@ async function isUnavailable(error: unknown): Promise<boolean> {
 
 // why: the same module and driver sections the daemon loads its config with, so the CLI accepts and refuses the same keys.
 async function configSections(): Promise<{
+  readonly backends: readonly BackendDefinition[];
   readonly driverSections: readonly DriverConfigEntry[];
   readonly modules: readonly ModuleConfigEntry[];
 }> {
-  const [{ optionalModuleDescriptors }, { driverConfigEntries }] = await Promise.all([
-    import("../module-registry/index.js"),
-    import("../driver-registry/index.js"),
-  ]);
+  const [{ optionalModuleDescriptors }, { backendDefinitions, driverConfigEntries }] =
+    await Promise.all([
+      import("../module-registry/index.js"),
+      import("../driver-registry/index.js"),
+    ]);
   return {
+    backends: backendDefinitions,
     driverSections: driverConfigEntries,
     modules: optionalModuleDescriptors.map(({ config, enabledByDefault, name }) => ({
       name,
@@ -499,6 +531,7 @@ export function buildCliEnvironment(
       },
     },
     httpStream: httpStreamOf(ports.httpStream),
+    archive: ports.archive ?? lazyArchive(filesystem),
     ...tcpPorts(ports),
     ...callerAdbPorts(ports, env),
     ...(env.SIMLOCK_BASELINE === undefined ? {} : { baselineFromEnv: env.SIMLOCK_BASELINE }),

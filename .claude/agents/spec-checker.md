@@ -20,6 +20,10 @@ Arguments: an issue number and a scope.
   its Behaviours, Stored state, Interfaces and Existing code tables, with
   the ADRs it names (one at _Proposed_ is part of the design, not an
   authority). Run the one lens named, or all three for `all`.
+- `design consistency`: the body against itself and its ADRs, before any
+  other check. Open no code: run the handoffs lens on the text alone, and
+  report every promise (a Completion condition, an Example line, an ADR's
+  value) that no row delivers or that two places state differently.
 - `tasks`: a feature with its open sub-issues, after the design passed.
 - `recheck`: the spec session sends the diff of a body you checked. Say
   whether each blocking finding you reported is closed, then check only
@@ -40,7 +44,11 @@ a finding.
 
 `.agents/scripts/spec-lint.mjs` has passed the body: do not re-check ids,
 section order, that a `path:line` exists, Depends on against Used by or
-its `because:`, protocol bumps, Done when commands, or task size.
+its `because:`, protocol bumps, Done when commands, or task size; nor
+that a Seam cell has `reached: <n>/<n>`, a Cases cell `today: <result>`,
+a Completion condition its row ids, or an Existing code search its hit
+counts. Do check that each is true: run the seam's helper path for
+`reached`, the search for its counts.
 
 ## Lenses (`design`)
 
