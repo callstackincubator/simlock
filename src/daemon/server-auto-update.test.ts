@@ -532,14 +532,22 @@ describe("a worker with update.auto on", () => {
     const dropGate = new Promise<void>((resolve) => {
       released = resolve;
     });
-    const writing = await rigFor({});
+    const order: string[] = [];
+    const writing = await rigFor({
+      settle: async () => {
+        order.push("settled");
+      },
+    });
     const write = writing.updateFilesystem.writeFileAtomic.bind(writing.updateFilesystem);
     writing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
       if (path === "/data/auto-update.json") {
         if (String(contents).includes("pending")) await writeGate;
         else await dropGate;
       }
-      return write(path, contents, options);
+      await write(path, contents, options);
+      if (path === "/data/auto-update.json" && !String(contents).includes("pending")) {
+        order.push("take-back landed");
+      }
     };
     writing.clock.advance(5 * 60_000);
     await flush();
@@ -547,11 +555,21 @@ describe("a worker with update.auto on", () => {
     await flush();
     release();
     await flush();
-    const stopState = promiseState(stoppedWriting);
     await flush();
-    expect(stopState.state, "the stop waits for the take-back of pending").toBe("pending");
+    expect(order, "the stop does not settle while the take-back is held").toEqual([]);
+    expect(
+      await writing.stored(),
+      "pending is still on disk until the take-back lands",
+    ).toHaveProperty("pending");
+    expect(promiseState(stoppedWriting).state, "the stop waits for the take-back of pending").toBe(
+      "pending",
+    );
     released();
     await stoppedWriting;
+    expect(order, "the stop settles only after the take-back landed").toEqual([
+      "take-back landed",
+      "settled",
+    ]);
     expect(await writing.stored(), "a stop during the write of pending takes it back").toEqual({});
     expect(writing.launcher.launches).toEqual([]);
   });
