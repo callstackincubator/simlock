@@ -28,7 +28,10 @@ const PRIVATE = /(?<![\w./~-])(?:(?:\/private)?\/tmp\/|\/var\/folders\/|~\/)[^\s
 // why: a row may say what the product does with a path (`writes ~/.simlock/config.json`), so a
 // path counts as evidence only where a run's output or a log is cited: in a `ran:` clause (to
 // the next `;` of its cell), or right after "see", "log" or "exit <n>,". "from" counts only for
-// a temporary path, since the product reads its own files from the home directory.
+// a temporary path, since the product reads its own files from the home directory, and a path in
+// the product's own data directory (`~/.simlock`) is evidence only inside a `ran:` clause: "the
+// daemon log ~/.simlock/daemon.log" names a file every install has.
+const OWN = /^~\/\.simlock/;
 const CITES = /(?:\b(?:see|logs?|exit \d+,)|(?<tmp>\bfrom))\s*:?\s*[`(]?\s*$/i;
 export const PRIVATE_FIX =
   "evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`";
@@ -43,7 +46,8 @@ export function privateEvidence(cell, anywhere = false) {
     const before = cell.slice(0, m.index);
     const lead = CITES.exec(before);
     const home = m[0].startsWith("~");
-    if (anywhere || /\bran:[^;]*$/.test(before) || (lead !== null && !(home && lead.groups.tmp))) {
+    const cited = lead !== null && !OWN.test(m[0]) && !(home && lead.groups.tmp);
+    if (anywhere || /\bran:[^;]*$/.test(before) || cited) {
       return m[0].replace(/[.:]$/, "");
     }
   }

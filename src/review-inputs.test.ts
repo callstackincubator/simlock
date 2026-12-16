@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -459,8 +460,8 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
   });
 });
 
-// why: hw-base moves the driver (B) and then an unrelated file (C) after the commit a report was
-// read at (A); hw-pr, on top of C, changes the driver and adds a recorded fixture.
+// why: hw-base moves the driver (B), then an unrelated file while deleting another (C), after the
+// commit a report was read at (A); hw-pr, on top of C, changes the driver and adds a recorded fixture.
 describe(
   "review-inputs.sh, what a bug fix's review sees beyond the report",
   { timeout: 30_000 },
@@ -487,10 +488,15 @@ describe(
 
     beforeAll(() => {
       git(work, "checkout", "-q", "-b", "hw-base", "main");
-      commit("chore: report read here", { "src/drivers/driver.ts": "a\n", "src/other.ts": "a\n" });
+      commit("chore: report read here", {
+        "src/drivers/driver.ts": "a\n",
+        "src/gone.ts": "a\n",
+        "src/other.ts": "a\n",
+      });
       git(work, "tag", "hw-a");
       commit("feat: driver moves", { "src/drivers/driver.ts": "b\n" });
       git(work, "tag", "hw-b");
+      rmSync(join(work, "src/gone.ts"));
       commit("feat: other moves", { "src/other.ts": "c\n" });
       git(work, "tag", "hw-c");
       git(work, "checkout", "-q", "-b", "hw-pr");
@@ -554,10 +560,11 @@ describe(
         expected: () => `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
       },
       {
-        name: "also lists a commit that touched a path:line the report names",
-        reproduction: () => `Seen in src/other.ts:1 and src/gone.ts:4.\nCommit ${sha("hw-a")}`,
+        name: "also lists a commit that touched a path:line the report names, or deleted the file, and leaves out a path that was never a file",
+        reproduction: () =>
+          `Seen in src/other.ts:1, src/gone.ts:4 and src/never.ts:2.\nCommit ${sha("hw-a")}`,
         expected: () =>
-          `${sha("hw-c", true)} feat: other moves\n  src/other.ts\n` +
+          `${sha("hw-c", true)} feat: other moves\n  src/gone.ts\n  src/other.ts\n` +
           `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
       },
       {

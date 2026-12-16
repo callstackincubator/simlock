@@ -144,8 +144,10 @@ here and moves into its module's test file.
    Text that tells the user what to run is tested by running it: the
    command, with the values the code put in it, is one the product
    accepts. `src/daemon/runtime-missing-refusals.test.ts` does that for
-   every path that refuses with `RUNTIME_MISSING`, on a worker and through
-   a gateway; a new path that builds that refusal is a row there.
+   an Android lease request refused with `RUNTIME_MISSING`, on a worker
+   and through a gateway; a new path that builds that refusal for a lease
+   is a row there. The iOS, seed and fleet install refusals have no such
+   table yet.
 
 9. **A regression test is for a bug that reached `main`.** A bug found on
    `main` keeps its reproduction as its regression test. A defect a review

@@ -59,7 +59,7 @@
 //   - a Behaviours, Interfaces or Existing code row cites no path under `/tmp/`,
 //     `/private/tmp/`, `/var/folders/` or `~/` as evidence: inside a `ran:` clause, or right
 //     after "see", "log" or "exit <n>," (or "from", for all but `~/`); a path the row says the
-//     product uses is not evidence;
+//     product uses is not evidence, and outside a `ran:` clause neither is one under `~/.simlock`;
 //   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`,
 //     `sdkmanager`, `docker`, `colima`, `devicectl`, `xcrun`, or `emulator` in a code span, and
 //     holds no `ran:`.

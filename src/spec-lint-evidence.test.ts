@@ -176,6 +176,13 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
       ),
     ],
     [
+      "a row that names the product's own log in its data directory",
+      swap(
+        "| also reads profiles |",
+        "| also reads profiles; a failure is in the daemon log ~/.simlock/daemon.log, see ~/.simlock/config.json for the key |",
+      ),
+    ],
+    [
       "a row that cites a run, then says where the product writes",
       swap(
         "| A caller reads the profile over the socket |",

@@ -59,8 +59,9 @@
 #   moved-since-triage.txt with triage.md: when its Reproduction has a `Commit <sha>.` line and
 #                          that commit is an ancestor of the merge-base, each commit from it to
 #                          the merge-base (`%h %s`, newest first) that touched a file the PR's
-#                          diff touches or a path:line the report names, with those files under
-#                          it indented two spaces; else one line starting `nothing:` (none did)
+#                          diff touches or a path:line the report names (a file deleted
+#                          since too), with those files under it indented two spaces; else
+#                          one line starting `nothing:` (none did)
 #                          or `unknown:` (no Commit line, or the commit is not in that history)
 #   external-findings.md   always, in every round: what external-findings.mjs lists for the PR
 #                          as it is now, the unresolved review threads a review bot (CodeRabbit)
@@ -352,7 +353,10 @@ if [ -n "$issue" ]; then
     else
       named=$(printf '%s\n' "$triage" | grep -oE '[[:alnum:]_.@/-]+:[0-9]+' | sed 's/:[0-9]*$//' \
         | sort -u | while read -r p; do
-          if git cat-file -e "$fork:$p" 2>/dev/null; then echo "$p"; fi
+          # why: a file the base deleted since the report is at the report's commit only.
+          if git cat-file -e "$fork:$p" 2>/dev/null || git cat-file -e "$at:$p" 2>/dev/null; then
+            echo "$p"
+          fi
         done)
       set -f
       old_ifs=$IFS
