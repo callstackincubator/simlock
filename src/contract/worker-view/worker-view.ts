@@ -100,6 +100,7 @@ export function workerViewFields(reads: WorkerReads): WorkerViewReport {
     latestVersion: status.daemon.latestVersion,
     update: status.daemon.update,
     waiting: status.waiting ?? [],
+    ...(status.daemon.autoUpdate === undefined ? {} : { autoUpdate: status.daemon.autoUpdate }),
     ...(status.capabilities === undefined ? {} : { capabilities: status.capabilities }),
     ...(status.capacity === undefined ? {} : { capacity: status.capacity }),
     ...(status.warmPool === undefined ? {} : { warmPool: status.warmPool }),

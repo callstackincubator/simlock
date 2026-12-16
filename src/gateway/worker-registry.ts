@@ -357,8 +357,12 @@ export class WorkerRegistry {
     if (existing === undefined) return;
     const { grantedDevices, ...snapshot } = refresh;
     const now = this.options.clock.now();
-    const { load: _old, ...held } =
-      snapshot.health === "starting" ? withoutReadFields(existing) : existing;
+    // why: a worker one release older sends no `autoUpdate`, so a read without one must not keep the last one a newer build sent.
+    const {
+      load: _old,
+      autoUpdate: _oldAuto,
+      ...held
+    } = snapshot.health === "starting" ? withoutReadFields(existing) : existing;
     const built: WorkerView = {
       ...held,
       ...snapshot,
