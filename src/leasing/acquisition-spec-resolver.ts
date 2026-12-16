@@ -376,17 +376,27 @@ export class AcquisitionSpecResolver {
       }
       const { class: _class, ...rest } = request;
       for (const model of tried) {
-        try {
-          await driver.resolveSpec({ ...rest, mode, model });
-        } catch (missing: unknown) {
-          if (missing instanceof RuntimeMissingError && missing.component !== undefined) {
-            error.withInstallHint(missing.component);
-            break;
-          }
+        const component = await this.#componentMissing(driver, { ...rest, mode, model });
+        if (component !== undefined) {
+          error.withInstallHint(component);
+          break;
         }
       }
       throw error;
     }
+  }
+
+  /** why: the component a driver's refusal of this exact request names, or none when it accepts or names none. */
+  async #componentMissing(
+    driver: Driver,
+    request: Parameters<Driver["resolveSpec"]>[0],
+  ): Promise<string | undefined> {
+    try {
+      await driver.resolveSpec(request);
+    } catch (missing: unknown) {
+      if (missing instanceof RuntimeMissingError) return missing.component;
+    }
+    return undefined;
   }
 
   async #resolveClass(
