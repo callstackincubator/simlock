@@ -142,7 +142,7 @@ Each entry in `warmPool.targets`:
 | `platform`  | yes      | `ios` or `android`                     | The platform.                                                        |
 | `model`     | yes      | string, at most 256 characters         | An exact model name, such as `iPhone 16`. A class is not accepted.   |
 | `count`     | yes      | positive integer                       | How many to keep ready.                                              |
-| `osVersion` | no       | version or range, at most 256 characters | Such as `18.4` or `>=18`. Left out, the newest installed runtime.  |
+| `osVersion` | no       | version or range, at most 256 characters | Such as `18.4` or `>=18`. Left out, the runtime a lease with no `--os` gets. |
 | `mode`      | no       | `slim` or `full`                       | Left out, the worker's default mode.                                 |
 
 Any other field in a target stops the daemon from starting. A target never downloads a runtime.
