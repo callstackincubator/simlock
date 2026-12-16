@@ -307,37 +307,39 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     const { now: asked, ...kept } = coordinator.autoState();
     if (asked !== undefined) await coordinator.autoFile().write(kept);
   };
+  // why: a person's pause stops a tick; the window, or `now` asked within 24 hours, opens it.
+  const startable = (windowOpen: boolean): boolean => {
+    const stored = coordinator.autoState();
+    const asked = stored.now !== undefined && clock.now() - stored.now.at < NOW_MS;
+    return stored.paused !== true && (windowOpen || asked) && !disposed;
+  };
+  // why: the release to start, or undefined after the skip a pick without one or one that failed before makes.
+  const releaseOf = (picked: NonNullable<ReturnType<typeof pick>>): string | undefined => {
+    if (!picked.ok) {
+      skip(null, "resolve-failed", picked.message);
+      return undefined;
+    }
+    const failed = coordinator.autoState().failed;
+    if (picked.to !== null && failed?.to === picked.to) {
+      skip(
+        picked.to,
+        "failed-before",
+        `${picked.to} failed before (${failed.stage}); waiting for a newer release`,
+      );
+      return undefined;
+    }
+    return picked.to ?? undefined;
+  };
   const run = async (): Promise<void> => {
     const minute = options.localMinuteOfDay(clock.now());
     const windowOpen = inWindow(config.update.window, minute);
     endRound(minute, windowOpen);
-    const stored = coordinator.autoState();
-    const asked = stored.now !== undefined && clock.now() - stored.now.at < NOW_MS;
-    if (stored.paused === true || !(windowOpen || asked) || disposed) return;
-    if (!coordinator.automaticReady()) return;
+    if (!startable(windowOpen) || !coordinator.automaticReady()) return;
     const picked = pick();
     if (picked === null) return;
-    if (!picked.ok) {
-      skip(null, "resolve-failed", picked.message);
-      await dropNow();
-      return;
-    }
-    const to = picked.to;
-    if (to === null) {
-      await dropNow();
-      return;
-    }
-    const failed = stored.failed;
-    if (failed?.to === to) {
-      skip(
-        to,
-        "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release`,
-      );
-      await dropNow();
-      return;
-    }
-    await launch(to);
+    const to = releaseOf(picked);
+    if (to === undefined) await dropNow();
+    else await launch(to);
   };
   const attempt = async (): Promise<void> => {
     if (attempting) return;

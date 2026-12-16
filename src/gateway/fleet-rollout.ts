@@ -603,6 +603,18 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       ...(sentAt === undefined ? {} : { sentAt }),
     };
   };
+  const reportedStep = (
+    listed: readonly ReportedWorker[],
+    isHalted: boolean,
+    ownPending: boolean,
+  ): NonNullable<UpdateStatus["rollout"]>["step"] => {
+    if (isHalted) return "halted";
+    if (record?.paused === true) return "paused";
+    if (listed.some((entry) => ["held", "sent", "next", "skipped"].includes(entry.state))) {
+      return workers.views().some(isBack) ? "workers" : "canary";
+    }
+    return ownPending ? "gateway" : "done";
+  };
   // why: ADR 0125 §11: what an operator sees of the rollout; the worker on the gateway's install and a disconnected one that was never sent take no part in its steps.
   const report = (): NonNullable<UpdateStatus["rollout"]> => {
     const listed = workers
@@ -615,18 +627,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       )
       .sort((left, right) => left.id.localeCompare(right.id))
       .map(reportedWorker);
-    const unfinished = listed.some((entry) =>
-      ["held", "sent", "next", "skipped"].includes(entry.state),
-    );
     const halted = record?.halted ?? null;
     const picked = options.step();
     const ownUpdate = picked?.ok === true && picked.to !== null ? picked.to : undefined;
-    const step = ((): NonNullable<UpdateStatus["rollout"]>["step"] => {
-      if (halted !== null) return "halted";
-      if (record?.paused === true) return "paused";
-      if (unfinished) return workers.views().some(isBack) ? "workers" : "canary";
-      return ownUpdate === undefined ? "done" : "gateway";
-    })();
+    const step = reportedStep(listed, halted !== null, ownUpdate !== undefined);
     const to = halted?.to ?? (step === "gateway" ? ownUpdate : undefined) ?? version;
     return { to, step, workers: listed, halted };
   };
