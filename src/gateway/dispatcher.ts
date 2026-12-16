@@ -43,7 +43,12 @@ import { consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
-import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
+import {
+  readsEveryLease,
+  requestedDevice,
+  withoutQuarantineMessages,
+  type AutoUpdateStatus,
+} from "../contract/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
   DispatchError,
@@ -148,6 +153,8 @@ export interface GatewayDispatcherOptions {
   readonly version: string;
   readonly latestVersion: () => string | null;
   readonly update: GatewayUpdate;
+  /** why: the gateway's `status.get` carries the rollout's skips and halt as a worker's carries its own (ADR 0125, I6). */
+  readonly autoUpdate?: () => AutoUpdateStatus;
   // why: ADR 0099 §2; `src/daemon` supplies it, since it alone knows the config file's path and the options the config was loaded with.
   readonly settings?: GatewaySettings;
   readonly host: AggregateStatusOptions["host"];

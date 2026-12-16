@@ -129,6 +129,7 @@ export function autoUpdateStatusOf(
   config: Pick<Config, "gateway" | "update">,
   lastSkip: AutoUpdateStatus["lastSkip"] = null,
   lastUpdate: AutoUpdateStatus["lastUpdate"] = null,
+  rollout: Pick<AutoUpdateStatus, "halted" | "paused"> = { halted: null, paused: false },
 ): AutoUpdateStatus {
   const { update } = config;
   return {
@@ -138,8 +139,8 @@ export function autoUpdateStatusOf(
     managedBy: isJoined(config) ? "gateway" : null,
     lastUpdate,
     lastSkip,
-    paused: false,
-    halted: null,
+    paused: rollout.paused,
+    halted: rollout.halted,
   };
 }
 

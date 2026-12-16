@@ -3,8 +3,24 @@ import {
   type FleetRolloutOptions,
   type FleetRolloutRecord,
 } from "./fleet-rollout.js";
-import { buildFleet, connectWorker } from "./test-fleet.js";
+import type { EventBus } from "../bus/index.js";
+import type { FakeClock } from "../ports/clock/index.js";
+import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
+import type { WorkerDirectory } from "./fleet-ports.js";
+import { connectWorker } from "./test-fleet.js";
+import type { WorkerRegistry } from "./worker-registry.js";
 import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
+
+/** why: what `buildFleet` and the dispatcher's `harness` both hand back, so the rollout runs over either. */
+export interface RolloutFleet {
+  readonly clock: FakeClock;
+  readonly coordinator: FleetLeaseCoordinator;
+  readonly directory: WorkerDirectory & {
+    add(workerId: string, client: ScriptedWorkerClient): void;
+  };
+  readonly eventBus: EventBus;
+  readonly workers: WorkerRegistry;
+}
 
 export const GATEWAY_VERSION = "0.12.0";
 
@@ -23,7 +39,7 @@ export function memoryFile(initial: FleetRolloutRecord = {}) {
 export const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
 
 export function rolloutOver(
-  fleet: ReturnType<typeof buildFleet>,
+  fleet: RolloutFleet,
   maxUnavailable = 1,
   file: ReturnType<typeof memoryFile> = memoryFile(),
   window: string | undefined = undefined,
@@ -47,7 +63,7 @@ export function rolloutOver(
 }
 
 export function addWorker(
-  fleet: ReturnType<typeof buildFleet>,
+  fleet: RolloutFleet,
   workerId: string,
   version: string,
   leaseCount = 0,

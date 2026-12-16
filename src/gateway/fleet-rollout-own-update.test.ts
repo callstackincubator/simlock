@@ -3,10 +3,13 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startVersionCheck } from "../daemon/version-check.js";
 import { FakeNpmCli, type NpmJsonOutcome } from "../ports/service/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
+import { harness, session } from "./test-dispatcher.js";
 import { buildFleet, REQUEST, requestOptions, tick } from "./test-fleet.js";
 import { SimlockError } from "../contract/errors/index.js";
+import { testConfig } from "../core/testing.js";
+import { autoUpdateStatusOf } from "../daemon/auto-update.js";
 import { promiseState } from "../test-support/promise-state.js";
-import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
+import { addWorker, memoryFile, rolloutOver, type RolloutFleet } from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
 
 interface Release {
@@ -38,7 +41,7 @@ class ReleaseTable extends FakeNpmCli {
 
 // why: the step is resolved by the gateway's daily check and kept with the pick, so the rollout reads it and never runs npm on a tick.
 async function dailyCheck(
-  fleet: ReturnType<typeof buildFleet>,
+  fleet: RolloutFleet,
   gateway: string,
   releases: Readonly<Record<string, Release>>,
 ) {
@@ -359,6 +362,50 @@ describe("the gateway's own update and a worker that refused (ADR 0125 §6)", ()
       reason: "workers-behind",
       to: "0.12.0",
       message: expect.stringContaining("wrk_a"),
+    });
+  });
+});
+
+describe("the gateway's status.get (ADR 0125, I6)", () => {
+  it("carries the rollout's last skip and, after a halt, its halt", async () => {
+    const config = testConfig({ update: { auto: "latest" } });
+    let rollout: ReturnType<typeof rolloutOver> | undefined;
+    const gateway = harness({
+      autoUpdate: () =>
+        autoUpdateStatusOf(config, rollout?.status().lastSkip ?? null, null, rollout?.status()),
+    });
+    const worker = addWorker(gateway, "wrk_a", "0.11.0");
+    worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+    gateway.workers.refresh("wrk_a", {
+      update: { forced: false, from: "0.11.0", stage: "installing", startedAt: 1, to: "0.12.0" },
+    });
+    const waiting = gateway.coordinator.request(REQUEST, requestOptions());
+    await tick();
+    const check = await dailyCheck(gateway, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const file = memoryFile();
+    rollout = rolloutOver(gateway, 1, file, undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+    });
+
+    await rollout.tick();
+    const skipped = await gateway.dispatcher.dispatch("status.get", {}, session());
+
+    expect(skipped.daemon.autoUpdate).toMatchObject({
+      policy: "latest",
+      halted: null,
+      lastSkip: { reason: "fleet-queue", to: "0.12.0" },
+    });
+
+    gateway.workers.refresh("wrk_a", { update: null });
+    await waiting;
+    file.record = { ...file.record, failed: { from: "0.11.0", to: "0.12.0", stage: "installing" } };
+    await rollout.tick();
+    const halted = await gateway.dispatcher.dispatch("status.get", {}, session());
+
+    expect(halted.daemon.autoUpdate?.halted).toMatchObject({
+      reason: "gateway-failed",
+      to: "0.12.0",
     });
   });
 });
