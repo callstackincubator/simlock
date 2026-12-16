@@ -59,6 +59,10 @@ async function scenario(
   return { clients, controls, fleet, launches, rollout };
 }
 
+// why: a hold released can leave the view's flag unset or false; both mean not held.
+const heldOf = (fleet: Awaited<ReturnType<typeof scenario>>["fleet"]): boolean =>
+  fleet.workers.view("wrk_joined")?.held === true;
+
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
     const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
@@ -74,7 +78,7 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await leased.rollout.tick();
     await leased.rollout.tick();
     expect(leased.launches, "leased worker").toEqual([]);
-    expect(leased.fleet.workers.view("wrk_joined")?.held, "leased worker held").toBe(true);
+    expect(heldOf(leased.fleet), "leased worker held").toBe(true);
     leased.fleet.workers.refresh("wrk_joined", { leases: [] });
     await leased.rollout.tick();
     expect(leased.launches, "lease ended").toEqual([{ to: "0.12.0", withWorker: true }]);
@@ -87,12 +91,12 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await busy.rollout.tick();
     busy.fleet.clock.advance(30 * 60_000 - 1);
     await busy.rollout.tick();
-    expect(busy.fleet.workers.view("wrk_joined")?.held, "held just before 30 minutes").toBe(true);
+    expect(heldOf(busy.fleet), "held just before 30 minutes").toBe(true);
     busy.fleet.clock.advance(1);
     await busy.rollout.tick();
     await busy.rollout.tick();
     expect(busy.launches, "leased for 30 minutes").toEqual([]);
-    expect(busy.fleet.workers.view("wrk_joined")?.held ?? false, "hold released").toBe(false);
+    expect(heldOf(busy.fleet), "hold released").toBe(false);
     expect(busy.rollout.status().lastSkip, "skipped busy").toMatchObject({
       reason: "busy",
       to: "0.12.0",
@@ -105,9 +109,7 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
       reason: "fleet-queue",
     });
     expect(queued.launches).toEqual([]);
-    expect(queued.fleet.workers.view("wrk_joined")?.held ?? false, "queue skip releases").toBe(
-      false,
-    );
+    expect(heldOf(queued.fleet), "queue skip releases").toBe(false);
 
     const withdrawn = await scenario(
       "0.11.0",
@@ -115,12 +117,10 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
       { version: "0.11.0", leases: 1 },
     );
     await withdrawn.rollout.tick();
-    expect(withdrawn.fleet.workers.view("wrk_joined")?.held, "held while leased").toBe(true);
+    expect(heldOf(withdrawn.fleet), "held while leased").toBe(true);
     withdrawn.controls.step = { ok: true, to: null };
     await withdrawn.rollout.tick();
-    expect(withdrawn.fleet.workers.view("wrk_joined")?.held ?? false, "no pick releases").toBe(
-      false,
-    );
+    expect(heldOf(withdrawn.fleet), "no pick releases").toBe(false);
 
     const drained = await scenario(
       "0.11.0",
