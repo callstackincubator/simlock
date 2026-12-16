@@ -56,6 +56,25 @@ export function untaggedRuntimes(
   return pairedRuntimes(entry, model).filter((runtime) => tagOnly?.includes(runtime) !== true);
 }
 
+/** why: ADR 0118 §2 and ADR 0078 §1: a level a plain lease does not get, because only a tag reaches it and the worker's default image tag is not one of the tags that carry it here. */
+export function needsImageTag(
+  entry: {
+    readonly modelRuntimes: Readonly<Record<string, readonly string[]>>;
+    readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>> | undefined;
+    readonly defaultImageTag?: string | undefined;
+    readonly images?: readonly { readonly runtime: string; readonly tag: string }[] | undefined;
+  },
+  model: string,
+  level: string,
+): boolean {
+  if (untaggedRuntimes(entry, model).includes(level)) return false;
+  const tag = entry.defaultImageTag;
+  return (
+    tag === undefined ||
+    !(entry.images ?? []).some((image) => image.runtime === level && image.tag === tag)
+  );
+}
+
 export function classCandidates(
   entry: CatalogNames & { readonly modelClasses: Readonly<Record<string, DeviceClass>> },
   deviceClass: DeviceClass,

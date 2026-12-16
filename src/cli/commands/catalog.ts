@@ -1,3 +1,4 @@
+import { needsImageTag } from "../../contract/catalog/index.js";
 import { deviceClassSchema } from "../../contract/index.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl as esc } from "../escape.js";
@@ -47,17 +48,16 @@ function modesLine(entry: CatalogGetOutput["platforms"][number]): string[] {
   return [`  Modes served: ${(entry.modes ?? ["slim", "full"]).join(", ")}`];
 }
 
-/** why: a level a lease naming no image tag never gets is marked, so a reader does not pick it from the list and get refused (ADR 0118 §2). */
+/** why: a level a lease naming no image tag never gets, even under the worker's default image tag, is marked, so a reader does not pick it from the list and get refused (ADR 0118 §2). */
 function levelsOf(
   entry: CatalogGetOutput["platforms"][number],
   model: string,
   paired: readonly string[],
 ): string {
-  const tagOnly = Object.hasOwn(entry.tagOnlyRuntimes ?? {}, model)
-    ? (entry.tagOnlyRuntimes?.[model] ?? [])
-    : [];
   return paired
-    .map((level) => `${esc(level)}${tagOnly.includes(level) ? " (needs --image-tag)" : ""}`)
+    .map(
+      (level) => `${esc(level)}${needsImageTag(entry, model, level) ? " (needs --image-tag)" : ""}`,
+    )
     .join(", ");
 }
 
