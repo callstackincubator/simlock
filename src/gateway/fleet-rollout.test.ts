@@ -316,6 +316,54 @@ describe("the fleet rollout's pause", () => {
   });
 });
 
+describe("the fleet rollout's failures", () => {
+  const failure = (to: string, at: number) => ({
+    stage: "restarting" as const,
+    from: "0.11.0",
+    to,
+    message: "npm exploded",
+    at,
+  });
+
+  it("halts worker-failed on a failure of the gateway's version dated after the send, once and across a restart, and ignores any other", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0");
+    fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure(GATEWAY_VERSION, 500) });
+    const file = memoryFile();
+    const halts: unknown[] = [];
+    fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    fleet.clock.advance(1_000);
+    fleet.workers.refresh("wrk_a", { lastUpdateFailure: failure("0.13.0", fleet.clock.now()) });
+    await rollout.tick();
+    expect(file.record.halted).toBeUndefined();
+
+    fleet.workers.refresh("wrk_a", {
+      lastUpdateFailure: failure(GATEWAY_VERSION, fleet.clock.now()),
+    });
+    await rollout.tick();
+    await rollout.tick();
+
+    const message = "worker wrk_a failed to update (restarting): npm exploded";
+    expect(file.record.halted).toMatchObject({
+      to: GATEWAY_VERSION,
+      workerId: "wrk_a",
+      reason: "worker-failed",
+      message,
+    });
+    expect(halts).toEqual([
+      { to: GATEWAY_VERSION, workerId: "wrk_a", reason: "worker-failed", message },
+    ]);
+    expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+    fleet.clock.advance(10 * 60_000);
+    await rolloutOver(fleet, 1, file).tick();
+    expect(next.updateInputs).toEqual([]);
+    expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+  });
+});
+
 describe("the fleet rollout's end", () => {
   it("announces fleet.update-finished once, when the gateway updated itself and every counted worker reached its version, not again after a restart", async () => {
     const stamp = { from: "0.11.0", to: GATEWAY_VERSION, at: 1 };
