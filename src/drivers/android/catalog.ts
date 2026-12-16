@@ -129,7 +129,7 @@ export class Catalog {
       profile,
       images.filter((image) => !isAtdImage(image)),
     );
-    const apiLevel = request.osVersion ?? levels.at(-1);
+    const apiLevel = zeroMinorFallback(request.osVersion, levels) ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, request.osVersion);
     }
@@ -215,15 +215,17 @@ export class Catalog {
     imageTag: string,
     requested: string | undefined,
   ): string {
-    const tagged = images.filter(
-      (image) =>
-        image.tag === imageTag && (requested === undefined || image.apiLevel === requested),
+    const ofTag = images.filter((image) => image.tag === imageTag);
+    const wanted = zeroMinorFallback(
+      requested,
+      ofTag.map((image) => image.apiLevel),
     );
+    const tagged = ofTag.filter((image) => wanted === undefined || image.apiLevel === wanted);
     if (tagged.length === 0) {
       throw new AndroidImageTagMissingError(requested ?? "default", imageTag);
     }
     const levels = fittingApiLevels(profile, tagged);
-    const apiLevel = requested ?? levels.at(-1);
+    const apiLevel = wanted ?? levels.at(-1);
     if (apiLevel === undefined || !levels.includes(apiLevel)) {
       throw this.#systemImages.noFittingImage(profile, images, requested, imageTag);
     }
@@ -245,6 +247,18 @@ function modelDetail(
   const id = profile.kind === "library" ? profile.id : profile.avdmanagerId;
   const legacy = profile.kind === "builtin" && profile.custom ? undefined : deprecation?.get(id);
   return legacy === undefined ? { id } : { id, legacy };
+}
+
+/** why: ADR 0015 §2 (#2489): a driver cannot import the contract, so this is a copy of `zeroMinorSpelling` that `zero-minor-parity.test.ts` holds equal. The SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
+export function zeroMinorFallback(
+  requested: string | undefined,
+  levels: readonly string[],
+): string | undefined {
+  if (requested === undefined || levels.includes(requested) || !/^\d+$/.test(requested)) {
+    return requested;
+  }
+  const zeroMinor = `${requested}.0`;
+  return levels.includes(zeroMinor) ? zeroMinor : requested;
 }
 
 function fittingApiLevels(profile: DeviceProfile, images: readonly SystemImage[]): string[] {

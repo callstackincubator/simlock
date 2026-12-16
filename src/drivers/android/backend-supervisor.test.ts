@@ -81,7 +81,7 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
           },
         },
       ],
-      "context-missing",
+      "engine-unreachable",
       'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json',
     ],
     [

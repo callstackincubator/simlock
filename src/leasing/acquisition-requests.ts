@@ -3,6 +3,7 @@ import {
   type OsRange,
   parseOsConstraint,
   satisfies,
+  zeroMinorSpelling,
 } from "../contract/grammar/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
 import {
@@ -61,7 +62,7 @@ export function sameDownloadingProgress(
 export function matchingRuntimes(
   entry: DriverCatalogEntry,
   model: string,
-  request: Pick<DeviceRequest, "imageTag" | "osVersion">,
+  request: Pick<DeviceRequest, "imageTag" | "osVersion" | "platform">,
   range: OsRange | undefined,
 ): string[] {
   const levels =
@@ -72,17 +73,20 @@ export function matchingRuntimes(
 function inRequest(
   entry: DriverCatalogEntry,
   levels: readonly string[],
-  { imageTag, osVersion }: Pick<DeviceRequest, "imageTag" | "osVersion">,
+  request: Pick<DeviceRequest, "imageTag" | "osVersion" | "platform">,
   range: OsRange | undefined,
 ): string[] {
-  return levels.filter(
-    (runtime) =>
-      (range === undefined
-        ? osVersion === undefined || runtime === osVersion
-        : satisfies(runtime, range)) &&
-      (imageTag === undefined ||
-        (entry.images ?? []).some((image) => image.runtime === runtime && image.tag === imageTag)),
-  );
+  const { imageTag, osVersion } = request;
+  const fits = (runtime: string, wanted: string | undefined): boolean =>
+    (range === undefined
+      ? wanted === undefined || runtime === wanted
+      : satisfies(runtime, range)) &&
+    (imageTag === undefined ||
+      (entry.images ?? []).some((image) => image.runtime === runtime && image.tag === imageTag));
+  const literal = levels.filter((runtime) => fits(runtime, osVersion));
+  if (literal.length > 0 || range !== undefined || request.platform !== "android") return literal;
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  return zeroMinor === undefined ? literal : levels.filter((runtime) => fits(runtime, zeroMinor));
 }
 
 /** why: ADR 0118 §3: the refusal for a request no level fits; it names `--image-tag` when a level only a tag reaches would have fitted an untagged one. */
@@ -121,7 +125,7 @@ export function newestRuntime(
 /** why: what a device's OS must satisfy: the range, the exact version named, or any installed runtime. */
 export function requiredOs(
   entry: DriverCatalogEntry,
-  { osVersion }: DeviceRequest,
+  osVersion: string | undefined,
   range: OsRange | undefined,
 ): DeviceRequirement["osVersion"] {
   if (range !== undefined) return range;

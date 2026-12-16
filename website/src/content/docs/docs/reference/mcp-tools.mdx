@@ -63,7 +63,7 @@ Leases one simulator, emulator or enrolled phone for this session, and waits for
 | `imageTag` | string | Android system image type, such as `google_apis_playstore`. Uses only an installed image. |
 | `baseline` | string | A saved baseline's name: you get a new copy of it. Must match any `model`, `osVersion`, `mode` or `imageTag` you pass. Not with `class`. |
 | `physical` | boolean | Lease an enrolled phone or tablet. |
-| `allowDownload` | boolean | Let Simlock download a missing runtime or image. Default `false`. |
+| `allowDownload` | boolean | Let Simlock download a missing runtime or image. A lease without `model` never downloads: it is a class request and gets only an OS already installed. Default `false`. |
 | `noWait` | boolean | Fail with `NO_CAPACITY` instead of waiting. |
 | `timeoutMs` | number | Longest wait in the queue, then `QUEUE_TIMEOUT`. Default: no limit. |
 | `ttlMs` | number | The lease's time to live. Default `lease.defaultTtlMs`; above `lease.maxTtlMs` is `BAD_REQUEST`. |
