@@ -76,6 +76,16 @@ interface RigExtra {
   readonly settle?: () => Promise<void>;
 }
 
+function optionalUpdate(extra: RigExtra) {
+  return {
+    ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
+    ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
+    ...(extra.logger === undefined ? {} : { logger: extra.logger }),
+    ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
+    ...(extra.otherRoleRunning === undefined ? {} : { otherRoleRunning: extra.otherRoleRunning }),
+  };
+}
+
 function npmFor(extra: RigExtra): FakeNpmCli {
   return extra.npm ?? npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
 }
@@ -102,13 +112,7 @@ describe("a worker with update.auto on", () => {
         launcher,
         version: "0.11.0",
         localMinuteOfDay: utcMinuteOfDay,
-        ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
-        ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
-        ...(extra.logger === undefined ? {} : { logger: extra.logger }),
-        ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
-        ...(extra.otherRoleRunning === undefined
-          ? {}
-          : { otherRoleRunning: extra.otherRoleRunning }),
+        ...optionalUpdate(extra),
       },
     });
     const started: unknown[] = [];
