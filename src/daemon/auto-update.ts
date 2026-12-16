@@ -140,8 +140,33 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     skip(to, reason, errorMessage(error));
     return true;
   };
+  // why: a round is one window, or one local day with no window; a lease held at every attempt of a round that had a pick is a skip, said when the round ends.
+  let busyTo: string | null = null;
+  let lastMinute: number | null = null;
+  let wasOpen = false;
+  const roundEnded = (minute: number, open: boolean): boolean => {
+    const ended =
+      config.update.window === undefined
+        ? lastMinute !== null && minute < lastMinute
+        : wasOpen && !open;
+    lastMinute = minute;
+    wasOpen = open;
+    return ended;
+  };
   const run = async (): Promise<void> => {
-    if (!inWindow(config.update.window, options.localMinuteOfDay(clock.now()))) return;
+    const minute = options.localMinuteOfDay(clock.now());
+    const open = inWindow(config.update.window, minute);
+    if (roundEnded(minute, open) && busyTo !== null) {
+      skip(
+        busyTo,
+        "busy",
+        config.update.window === undefined
+          ? "leases were held all day"
+          : "leases were held for the whole window",
+      );
+      busyTo = null;
+    }
+    if (!open) return;
     const picked = pick();
     if (picked === null) return;
     if (!picked.ok) {
@@ -165,7 +190,10 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       if (skipFor(to, error)) return;
       throw error;
     }
-    if (!(await leasing.holdForUpdateIfIdle())) return;
+    if (!(await leasing.holdForUpdateIfIdle())) {
+      busyTo = to;
+      return;
+    }
     try {
       await coordinator.startAutomatic(to);
     } catch (error: unknown) {
