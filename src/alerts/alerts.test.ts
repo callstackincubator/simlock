@@ -322,6 +322,11 @@ describe("alerts", () => {
         "⏭ Worker wrk_1 skipped an update to 1.0.1 (busy): leases are open.",
       ],
       [
+        "daemon.update-skipped",
+        { workerId: "wrk_1", to: null, reason: "resolve-failed", message: "network down" },
+        "⏭ Worker wrk_1 skipped an update to an unknown version (resolve-failed): network down.",
+      ],
+      [
         "fleet.update-halted",
         { workerId: "wrk_2", to: "1.0.1", reason: "worker-failed", message: "it did not return" },
         "🛑 The rollout to 1.0.1 halted on worker wrk_2 (worker-failed): it did not return. Run simlock update resume to go on.",

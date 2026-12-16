@@ -277,6 +277,7 @@ describe("a worker page's update banners", () => {
       }).map(([text]) => String(text).split(" ")[0]),
     ).toEqual(["Disconnected", "Update", "Updating", "Drained"]);
     expect(banners({ lastUpdateFailure: null, update: null })).toEqual([]);
+    expect(banners({ held: false })).toEqual([]);
     expect(banners({ held: true })).toEqual([
       ["Held for an automatic update. It takes no new leases.", "warn", false],
     ]);
