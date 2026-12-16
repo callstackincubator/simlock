@@ -753,6 +753,14 @@ export class RuntimeMissingError extends Error {
       this.downloadable = false;
     }
   }
+
+  /** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing; a refusal with no component is left as it is. */
+  withInstallHint(component: string | undefined = this.component): this {
+    if (component !== undefined) {
+      this.message += `: install it with simlock component install ${this.platform} ${component}`;
+    }
+    return this;
+  }
 }
 
 export class UnsupportedRequestOptionError extends Error {

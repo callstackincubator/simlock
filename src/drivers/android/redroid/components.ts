@@ -31,7 +31,7 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
     "android",
     level ?? "",
     known ? { component: COMPONENT_PREFIX + level } : undefined,
-  );
+  ).withInstallHint();
 }
 
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
