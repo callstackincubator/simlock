@@ -60,30 +60,106 @@ async function dailyCheck(
   return check;
 }
 
+interface Row {
+  readonly name: string;
+  readonly gateway: string;
+  readonly releases: Readonly<Record<string, Release>>;
+  readonly workers: ReadonlyArray<{
+    readonly version: string;
+    readonly drained?: true;
+    readonly disconnected?: true;
+  }>;
+  readonly started: readonly string[];
+}
+
+const ROWS: readonly Row[] = [
+  {
+    name: "every worker on the gateway's release and a pick whose oldest worker is that release",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.11.0" }, { version: "0.11.0" }],
+    started: ["0.12.0"],
+  },
+  {
+    name: "two qualifying releases: the nearer one first",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" }, "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: ["0.12.0"],
+  },
+  {
+    name: "the farther release after the nearer one's rollout",
+    gateway: "0.12.0",
+    releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.12.0" }],
+    started: ["0.13.0"],
+  },
+  {
+    name: "no workers",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [],
+    started: ["0.12.0"],
+  },
+  {
+    name: "only a drained worker on 0.10.0 and a release that serves no worker older than 0.12.0",
+    gateway: "0.11.0",
+    releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.10.0", drained: true }],
+    started: ["0.13.0"],
+  },
+  {
+    name: "a worker ahead of the gateway and the rest on its release",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.12.0" }, { version: "0.11.0" }, { version: "0.11.0" }],
+    started: ["0.12.0"],
+  },
+  {
+    name: "a disconnected worker on 0.10.0",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.10.0", disconnected: true }, { version: "0.11.0" }],
+    started: ["0.12.0"],
+  },
+  {
+    name: "a worker on 0.10.0 behind the gateway: that worker first",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" } },
+    workers: [{ version: "0.10.0" }],
+    started: [],
+  },
+];
+
 describe("the gateway's own update (ADR 0125 §6)", () => {
-  it("updates itself first, once, to the step the daily check resolved, when the fleet allows", async () => {
-    const fleet = buildFleet();
-    addWorker(fleet, "wrk_a", "0.11.0");
-    addWorker(fleet, "wrk_b", "0.11.0");
-    const check = await dailyCheck(fleet, "0.11.0", {
-      "0.12.0": { oldestWorker: "0.11.0" },
-    });
-    const started: string[] = [];
-    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
-      version: "0.11.0",
-      step: () => check.pick(),
-      update: {
-        ready: () => true,
-        requireInstall: async () => {},
-        start: async (to) => {
-          started.push(to);
-          return true;
+  it.each(ROWS)(
+    "updates itself first, once, to the step the daily check resolved, when the fleet allows: $name",
+    async ({ gateway, releases, workers, started: expected }) => {
+      const fleet = buildFleet();
+      for (const [index, { version, drained, disconnected }] of workers.entries()) {
+        const id = `wrk_${index}`;
+        addWorker(fleet, id, version);
+        if (drained === true) await fleet.workers.setDrained(id, true);
+        if (disconnected === true) fleet.workers.disconnected(id);
+      }
+      const check = await dailyCheck(fleet, gateway, releases);
+      const started: string[] = [];
+      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+        version: gateway,
+        step: () => check.pick(),
+        update: {
+          ready: () => true,
+          requireInstall: async () => {},
+          start: async (to) => {
+            started.push(to);
+            return true;
+          },
         },
-      },
-    });
+      });
 
-    await rollout.tick();
+      await rollout.tick();
 
-    expect(started).toEqual(["0.12.0"]);
-  });
+      expect(started).toEqual(expected);
+    },
+  );
 });
