@@ -219,6 +219,21 @@ function privatePaths(parsed) {
   return out;
 }
 
+// why: one Shown on cell has one defect at most, the first of these that fits.
+function shownOnDefect(name, cell, known) {
+  if (/^(\.\.\.)?$/.test(cell)) {
+    return `${name}'s Shown on cell is empty; list every place that shows what the row adds, each followed by the Behaviours row that proves it there, as in \`seed --json (B7)\`, or \`not shown: <why>\`; write \`—\` when nothing outside the code reads it`;
+  }
+  if (/^(—|-)$/.test(bare(cell))) return null;
+  const ids = cell.match(/\bB\d+\b/g) ?? [];
+  if (ids.length === 0 && !/\bnot shown:/i.test(cell)) {
+    return `${name}'s Shown on cell names no Behaviours row and no \`not shown:\`; follow each place with the row whose case proves it there, as in \`seed --json (B7)\`, or write \`not shown: <why>\``;
+  }
+  const unknown = ids.find((id) => !known.has(id));
+  if (unknown === undefined) return null;
+  return `${name}'s Shown on cell names ${unknown}, which is no Behaviours row; fix the id`;
+}
+
 function shownOn(parsed) {
   const s = section(parsed, "Interfaces", 2);
   const table = idTable(parsed, "Interfaces");
@@ -226,28 +241,10 @@ function shownOn(parsed) {
   const at = table.header.indexOf("Shown on");
   if (at === -1) return [{ level: "N", section: "Interfaces", text: NO_SHOWN_ON }];
   const known = new Set((idTable(parsed, "Behaviours")?.rows ?? []).map((r) => r[0]));
-  const out = [];
-  for (const row of table.rows) {
-    const cell = row[at] ?? "";
-    const ids = cell.match(/\bB\d+\b/g) ?? [];
-    const unknown = ids.find((id) => !known.has(id));
-    if (/^(\.\.\.)?$/.test(cell)) {
-      out.push(
-        `${row[0]}'s Shown on cell is empty; list every place that shows what the row adds, each followed by the Behaviours row that proves it there, as in \`seed --json (B7)\`, or \`not shown: <why>\`; write \`—\` when nothing outside the code reads it`,
-      );
-    } else if (/^(—|-)$/.test(bare(cell))) {
-      continue;
-    } else if (ids.length === 0 && !/\bnot shown:/i.test(cell)) {
-      out.push(
-        `${row[0]}'s Shown on cell names no Behaviours row and no \`not shown:\`; follow each place with the row whose case proves it there, as in \`seed --json (B7)\`, or write \`not shown: <why>\``,
-      );
-    } else if (unknown !== undefined) {
-      out.push(
-        `${row[0]}'s Shown on cell names ${unknown}, which is no Behaviours row; fix the id`,
-      );
-    }
-  }
-  return out.map((text) => ({ level: "B", section: "Interfaces", text }));
+  return table.rows
+    .map((row) => shownOnDefect(row[0], row[at] ?? "", known))
+    .filter((text) => text !== null)
+    .map((text) => ({ level: "B", section: "Interfaces", text }));
 }
 
 export function evidenceFindings(parsed) {

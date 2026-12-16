@@ -75,41 +75,60 @@ class FakedHost implements ProcessRunner {
   }
 
   #answer(command: string, args: readonly string[]): ProcessResult {
-    const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
-    const failed = (stderr: string): ProcessResult => ({ code: 1, stderr, stdout: "" });
+    const answer =
+      command === "docker"
+        ? this.#docker(args)
+        : command === binaries.adb
+          ? adbAnswer(args)
+          : this.#sdk(command, args);
+    if (answer !== undefined) return answer;
+    throw new Error(`the faked host has no answer for: ${command} ${args.join(" ")}`);
+  }
+
+  #sdk(command: string, args: readonly string[]): ProcessResult | undefined {
     const [verb, name = ""] = args;
     if (command === binaries.avdmanager && verb === "list") return ok("Available devices:\n");
-    if (command === binaries.sdkmanager && verb === "--install") {
-      if (!SDK_OFFERS.includes(name)) return failed(`Warning: Failed to find package '${name}'\n`);
-      const [, level = "", tag = "", abi = ""] = name.split(";");
-      void installedImage(
-        this.filesystem,
-        `${ANDROID_SDK_ROOT}/system-images/${level}/${tag}/${abi}`,
-      );
-      this.supplied.push(name);
-      return ok();
-    }
-    if (command === "docker" && verb === "image" && name === "inspect") {
-      const image = args[2] ?? "";
+    if (command !== binaries.sdkmanager || verb !== "--install") return undefined;
+    if (!SDK_OFFERS.includes(name)) return failed(`Warning: Failed to find package '${name}'\n`);
+    const [, level = "", tag = "", abi = ""] = name.split(";");
+    void installedImage(
+      this.filesystem,
+      `${ANDROID_SDK_ROOT}/system-images/${level}/${tag}/${abi}`,
+    );
+    this.supplied.push(name);
+    return ok();
+  }
+
+  #docker(args: readonly string[]): ProcessResult | undefined {
+    const [verb = "", name = "", image = ""] = args;
+    if (verb === "image" && name === "inspect") {
       return this.#engine.has(image)
         ? ok("sha256:aa 1000\n")
         : failed(`Error response from daemon: No such image: ${image}\n`);
     }
-    if (command === "docker" && verb === "pull") {
-      if (!REGISTRY_OFFERS.includes(name)) {
-        return failed(`Error response from daemon: manifest for ${name} not found\n`);
-      }
-      this.#engine.add(name);
-      this.supplied.push(name);
-      return ok();
-    }
-    if (command === "docker" && verb === "inspect") return ok("running 0 sha256:aa\n");
-    if (command === "docker" && ["create", "ps", "start"].includes(verb ?? "")) return ok();
-    if (command === binaries.adb && verb === "connect") return ok(`connected to ${name}\n`);
-    if (command === binaries.adb && args.includes("sys.boot_completed")) return ok("1\n");
-    if (command === binaries.adb && args.includes("pm")) return ok("package:/system/framework\n");
-    throw new Error(`the faked host has no answer for: ${command} ${args.join(" ")}`);
+    if (verb === "pull") return this.#pull(name);
+    if (verb === "inspect") return ok("running 0 sha256:aa\n");
+    return ["create", "ps", "start"].includes(verb) ? ok() : undefined;
   }
+
+  #pull(name: string): ProcessResult {
+    if (!REGISTRY_OFFERS.includes(name)) {
+      return failed(`Error response from daemon: manifest for ${name} not found\n`);
+    }
+    this.#engine.add(name);
+    this.supplied.push(name);
+    return ok();
+  }
+}
+
+const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
+const failed = (stderr: string): ProcessResult => ({ code: 1, stderr, stdout: "" });
+
+function adbAnswer(args: readonly string[]): ProcessResult | undefined {
+  const [verb, name = ""] = args;
+  if (verb === "connect") return ok(`connected to ${name}\n`);
+  if (args.includes("sys.boot_completed")) return ok("1\n");
+  return args.includes("pm") ? ok("package:/system/framework\n") : undefined;
 }
 
 const admin = session({ principal: "operator", role: "admin" });
@@ -353,52 +372,60 @@ interface Refusal extends Error {
   readonly details?: { readonly component?: string };
 }
 
+/** why: what the message's own words get wrong: an empty word, or no platform or version where one was asked for. */
+function wordingBreaks(row: Row, message: string): string[] {
+  const breaks: string[] = [];
+  if (message.split(" ").includes("")) breaks.push(`the message has an empty word: "${message}"`);
+  const version = row.request["osVersion"];
+  if (typeof version !== "string") return breaks;
+  const names = (word: string): boolean =>
+    new RegExp(`(^|[^\\w.])${word.replace(".", "\\.")}($|[^\\w.])`, "i").test(message);
+  if (!names("android")) breaks.push("the message does not name the platform");
+  if (!names(version)) breaks.push(`the message does not name the version ${version}`);
+  return breaks;
+}
+
+/** why: the command a message gives is run, and must supply exactly one offered package. */
+async function commandBreaks(command: string, built: Worker, gateway: Gateway | undefined) {
+  const ran = await runCommand(command, built, gateway);
+  if (ran.exit !== 0) return [`\`${command}\` exits ${ran.exit}: ${ran.said}`];
+  const supplied = built.host.supplied.length;
+  return supplied === 1 ? [] : [`\`${command}\` supplied ${supplied} offered packages`];
+}
+
+/** why: a refusal that gives no command still names a component, which `component install` must be able to supply. */
+async function componentBreaks(component: string, built: Worker): Promise<string[]> {
+  const installed = await built.dispatcher
+    .dispatch("component.install", { platform: "android", version: component }, admin)
+    .then(
+      () => undefined,
+      (error: unknown) => (error as Error).message,
+    );
+  return installed === undefined && built.host.supplied.length === 1
+    ? []
+    : [`the refusal's component ${component} cannot be installed: ${installed}`];
+}
+
 /** why: what is wrong with one refusal, as sentences: none for a refusal whose message and advice hold. */
 async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gateway | undefined) {
-  const breaks: string[] = [];
   const { message } = refusal;
   const component = refusal.component ?? refusal.details?.component;
-  const version = row.request["osVersion"];
-  if (message.split(" ").includes("")) breaks.push(`the message has an empty word: "${message}"`);
-  if (typeof version === "string") {
-    const names = (word: string): boolean =>
-      new RegExp(`(^|[^\\w.])${word.replace(".", "\\.")}($|[^\\w.])`, "i").test(message);
-    if (!names("android")) breaks.push("the message does not name the platform");
-    if (!names(version)) breaks.push(`the message does not name the version ${version}`);
-  }
-
+  const breaks = wordingBreaks(row, message);
   const command = COMMAND.exec(message);
-  let commandSupplied: string | undefined;
-  if (command === null && message.includes("component install")) {
-    breaks.push("the message names component install with no whole command");
-  }
-  if (command !== null) {
-    const ran = await runCommand(command[0], built, gateway);
-    [commandSupplied] = built.host.supplied;
-    if (ran.exit !== 0) {
-      breaks.push(`\`${command[0]}\` exits ${ran.exit}: ${ran.said}`);
-    } else if (built.host.supplied.length !== 1) {
-      breaks.push(`\`${command[0]}\` supplied ${built.host.supplied.length} offered packages`);
+  if (command === null) {
+    if (message.includes("component install")) {
+      breaks.push("the message names component install with no whole command");
+    }
+    if (component !== undefined) breaks.push(...(await componentBreaks(component, built)));
+  } else {
+    breaks.push(...(await commandBreaks(command[0], built, gateway)));
+    if (component !== undefined && command[3] !== component) {
+      breaks.push(`the refusal's component is ${component}, the command's is ${command[3]}`);
     }
   }
-  if (component !== undefined && command !== null && command[3] !== component) {
-    breaks.push(`the refusal's component is ${component}, the command's is ${command[3]}`);
-  }
-  if (component !== undefined && command === null) {
-    const installed = await built.dispatcher
-      .dispatch("component.install", { platform: "android", version: component }, admin)
-      .then(
-        () => undefined,
-        (error: unknown) => (error as Error).message,
-      );
-    if (installed !== undefined || built.host.supplied.length !== 1) {
-      breaks.push(`the refusal's component ${component} cannot be installed: ${installed}`);
-    }
-  }
-  return {
-    breaks,
-    ...(row.commandSupplies === undefined ? {} : { commandSupplies: commandSupplied ?? "nothing" }),
-  };
+  if (row.commandSupplies === undefined) return { breaks };
+  const supplied = command === null ? undefined : built.host.supplied[0];
+  return { breaks, commandSupplies: supplied ?? "nothing" };
 }
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
