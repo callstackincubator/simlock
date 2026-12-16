@@ -47,7 +47,7 @@ function modesLine(entry: CatalogGetOutput["platforms"][number]): string[] {
   return [`  Modes served: ${(entry.modes ?? ["slim", "full"]).join(", ")}`];
 }
 
-/** why: a level a lease naming no image tag never gets is marked, so a reader does not pick it from the list and get refused (ADR 0118 §2). */
+/** why: a level only an automated test device image carries is marked, so a reader does not pick it from the list and get refused (ADR 0118 §2). */
 function levelsOf(
   entry: CatalogGetOutput["platforms"][number],
   model: string,

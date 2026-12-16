@@ -202,7 +202,7 @@ describe("CLI: catalog", () => {
     ).toEqual({ platforms: [{ ...redroidWorker, virtualTags: ["avd", "redroid"] }] });
   });
 
-  it("marks each level a lease naming no image tag never gets, and names the iOS slim categories --except accepts", async () => {
+  it("marks each level only an automated test device image carries, and names the iOS slim categories --except accepts", async () => {
     const run = async (arguments_: string[], entry: Record<string, unknown>) => {
       const output = outputCapture();
       const environment = output.environmentWith({
