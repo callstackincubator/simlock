@@ -378,7 +378,7 @@ describe("the fleet rollout's gateway failures", () => {
 });
 
 describe("the fleet rollout's operations", () => {
-  it("reports its holds, skips and halt in status, and now opens a closed window while resume clears a halt and a pause", async () => {
+  it("reports its holds, skips and halt in status, and now opens a closed window until pause drops it while resume clears a halt and a pause", async () => {
     const fleet = buildFleet();
     const refusing = addWorker(fleet, "wrk_a", "0.11.0");
     refusing.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "not here", {});
@@ -398,8 +398,10 @@ describe("the fleet rollout's operations", () => {
       held: [{ workerId: "wrk_b" }],
       skipped: [{ workerId: "wrk_a", reason: "shared-install" }],
     });
+    expect(file.record.now).toBeDefined();
     await rollout.pause();
     expect(rollout.status()).toMatchObject({ paused: true, held: [] });
+    expect(file.record.now).toBeUndefined();
     await rollout.resume();
     expect(rollout.status().paused).toBe(false);
     expect(file.record.paused).toBeUndefined();
@@ -444,16 +446,20 @@ describe("the fleet rollout's refusals", () => {
     },
   );
 
-  it("sends again next tick after DAEMON_STOPPING, halts worker-failed on INTERNAL and counts a call that times out at 90 s as sent", async () => {
-    const stopping = buildFleet();
-    const client = addWorker(stopping, "wrk_a", "0.11.0");
-    client.updateFailWith = new SimlockError("DAEMON_STOPPING", "transport", "stopping", {});
-    const again = rolloutOver(stopping);
-    await again.tick();
-    client.updateFailWith = undefined;
-    await again.tick();
-    expect(client.updateInputs).toHaveLength(2);
-    expect(stopping.workers.view("wrk_a")?.held).toBe(true);
+  it("sends again next tick after a lost uplink (DAEMON_STOPPING or DAEMON_CONNECTION_LOST), halts worker-failed on INTERNAL and counts a call that times out at 90 s as sent", async () => {
+    for (const code of ["DAEMON_STOPPING", "DAEMON_CONNECTION_LOST"] as const) {
+      const lost = buildFleet();
+      const client = addWorker(lost, "wrk_a", "0.11.0");
+      client.updateFailWith = new SimlockError(code, "transport", "gone", {});
+      const lostFile = memoryFile();
+      const again = rolloutOver(lost, 1, lostFile);
+      await again.tick();
+      client.updateFailWith = undefined;
+      await again.tick();
+      expect(client.updateInputs).toHaveLength(2);
+      expect(lostFile.record.halted).toBeUndefined();
+      expect(lost.workers.view("wrk_a")?.held).toBe(true);
+    }
 
     const broken = buildFleet();
     addWorker(broken, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
@@ -606,6 +612,73 @@ describe("the fleet rollout's ticks", () => {
   });
 });
 
+describe("the fleet rollout's tick runner", () => {
+  const gated = () => {
+    const releases: (() => void)[] = [];
+    const started: number[] = [];
+    return {
+      releases,
+      started,
+      rollout: {
+        tick: () =>
+          new Promise<void>((resolve) => {
+            started.push(started.length + 1);
+            releases.push(resolve);
+          }),
+      },
+    };
+  };
+
+  it("runs exactly one more tick for a change that arrives during a tick, and none for changes that arrive between ticks", async () => {
+    const fleet = buildFleet();
+    const { releases, rollout, started } = gated();
+    const ticks = startFleetRolloutTicks({
+      clock: fleet.clock,
+      logger: new NoopLogger(),
+      rollout,
+      workers: fleet.workers,
+    });
+    onTestFinished(() => ticks.dispose());
+
+    fleet.workers.connected("wrk_a", undefined, "0.11.0");
+    await tick(64);
+    expect(started).toEqual([1]);
+    fleet.workers.connected("wrk_b", undefined, "0.11.0");
+    fleet.workers.connected("wrk_c", undefined, "0.11.0");
+    await tick(64);
+    expect(started).toEqual([1]);
+
+    releases[0]?.();
+    await tick(64);
+    expect(started).toEqual([1, 2]);
+    releases[1]?.();
+    await tick(64);
+    expect(started).toEqual([1, 2]);
+  });
+
+  it("runs no tick, on the clock or on a view change, once disposed, and starts no second tick for a change that arrived during the running one", async () => {
+    const fleet = buildFleet();
+    const { releases, rollout, started } = gated();
+    const ticks = startFleetRolloutTicks({
+      clock: fleet.clock,
+      logger: new NoopLogger(),
+      rollout,
+      workers: fleet.workers,
+    });
+    fleet.workers.connected("wrk_a", undefined, "0.11.0");
+    await tick(64);
+    fleet.workers.connected("wrk_b", undefined, "0.11.0");
+    ticks.dispose();
+    releases[0]?.();
+    await tick(64);
+    fleet.clock.advance(10 * 5 * 60_000);
+    fleet.workers.connected("wrk_c", undefined, "0.11.0");
+    await tick(64);
+
+    expect(started).toEqual([1]);
+  });
+});
+
 describe("the fleet rollout's now", () => {
   it.each([
     { name: "every worker reached the gateway's version", refuses: false },
@@ -630,4 +703,24 @@ describe("the fleet rollout's now", () => {
 
     expect(file.record.now).toBeUndefined();
   });
+});
+
+describe("the fleet rollout's now window", () => {
+  it.each([
+    { afterMs: 24 * 60 * 60_000 - 1, held: true },
+    { afterMs: 24 * 60 * 60_000, held: false },
+  ])(
+    "opens a closed window for 24 hours: a tick $afterMs ms after now holds a worker behind: $held",
+    async ({ afterMs, held }) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const rollout = rolloutOver(fleet, 1, memoryFile(), "01:00-02:00");
+      await rollout.now();
+      fleet.clock.advance(afterMs);
+
+      await rollout.tick();
+
+      expect(fleet.workers.view("wrk_a")?.held === true).toBe(held);
+    },
+  );
 });
