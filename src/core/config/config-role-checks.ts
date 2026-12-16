@@ -48,6 +48,13 @@ export function validateLeaseTtls(config: Config): void {
   }
 }
 
+// why: an automatic update needs the daily check that finds its release, so `update.auto` with `update.check` off contradicts itself and fails the start like a TTL pair.
+export function validateUpdateAuto(config: Config): void {
+  if (config.update.auto !== "off" && !config.update.check) {
+    throw invalidValue("update.auto", '"off" while update.check is false');
+  }
+}
+
 /**
  * why: ADR 0101 §1: the pool is off by default, so targets an operator wrote without `enabled`
  * would silently stop filling; the one runtime signal is this warning, once per load.

@@ -260,7 +260,49 @@ function daemonLines(daemon: StatusGetOutput["daemon"], cliVersion: string | und
       : [
           `Last update failed (${esc(lastUpdateFailure.stage)}): ${esc(lastUpdateFailure.message)}`,
         ]),
+    ...autoUpdateLines(daemon.autoUpdate),
     ...consoleLines(daemon),
+  ];
+}
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+function formatMinAge(minAgeMs: number): string {
+  if (minAgeMs === 0) return "any release age";
+  const unit = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const age =
+    minAgeMs % DAY_MS === 0
+      ? unit(minAgeMs / DAY_MS, "day")
+      : unit(Math.ceil(minAgeMs / HOUR_MS), "hour");
+  return `releases at least ${age} old`;
+}
+
+function autoUpdateLines(
+  autoUpdate: NonNullable<StatusGetOutput["daemon"]["autoUpdate"]> | undefined,
+): string[] {
+  if (autoUpdate === undefined) return [];
+  const { halted, lastSkip, lastUpdate, managedBy, paused, policy } = autoUpdate;
+  const policyText = `${policy}, ${autoUpdate.window === null ? "any time" : esc(autoUpdate.window)}, ${formatMinAge(autoUpdate.minAgeMs)}`;
+  const state =
+    managedBy === "gateway"
+      ? "managed by the gateway"
+      : policy === "off"
+        ? "off"
+        : paused
+          ? `paused (${policyText})`
+          : policyText;
+  return [
+    `Automatic updates: ${state}`,
+    ...(halted === null ? [] : [`Automatic updates halted: ${esc(halted.message)}`]),
+    ...(lastUpdate === null
+      ? []
+      : [
+          `Last automatic update: ${esc(lastUpdate.from)} to ${esc(lastUpdate.to)}, ${formatLocalMinute(lastUpdate.at)}`,
+        ]),
+    ...(lastSkip === null
+      ? []
+      : [`Automatic update skipped (${lastSkip.reason}): ${esc(lastSkip.message)}`]),
   ];
 }
 

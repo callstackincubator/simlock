@@ -33,7 +33,13 @@ export {
   type ServiceState,
   TaskSchedulerServiceManager,
 } from "./service-manager.js";
-export { FakeNpmCli, NodeNpmCli, type NpmCli, type NpmOutcome } from "./npm-cli.js";
+export {
+  FakeNpmCli,
+  NodeNpmCli,
+  type NpmCli,
+  type NpmJsonOutcome,
+  type NpmOutcome,
+} from "./npm-cli.js";
 export {
   FakeUpdaterLauncher,
   type LaunchedUpdater,

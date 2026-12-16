@@ -12,3 +12,4 @@ export {
 } from "./operations-lease-request.js";
 export * from "./roles.js";
 export * from "./schemas.js";
+export type { AutoUpdateStatus } from "./auto-update-schemas.js";

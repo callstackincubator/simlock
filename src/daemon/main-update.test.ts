@@ -290,6 +290,9 @@ describe("startDaemon version check", () => {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
+      versions: () => Promise.reject(new Error("unused")),
+      times: () => Promise.reject(new Error("unused")),
+      field: () => Promise.reject(new Error("unused")),
     };
     const day = 24 * 60 * 60 * 1000;
 
@@ -349,8 +352,15 @@ describe("startDaemon version check", () => {
     expect(scheduled.calls).toHaveLength(1);
 
     const gatewayNpm = new FakeNpmCli({ view: [{ ok: true, output: "0.6.0\n" }] });
-    const gateway = await startChecked(gatewayNpm, { role: "gateway" });
+    const gateway = await startChecked(gatewayNpm, {
+      role: "gateway",
+      configOverrides: { update: { auto: "latest" } },
+    });
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
+    expect(
+      gatewayNpm.calls.map((call) => call.method),
+      "a gateway makes no daily pick",
+    ).toEqual(["view"]);
   });
 
   // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).

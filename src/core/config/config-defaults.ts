@@ -96,7 +96,7 @@ export function defaultConfig(
       shutdownAfterMs: 10 * 60_000,
       deleteAfterMs: 60 * 60_000,
     },
-    update: { check: true },
+    update: { check: true, auto: "off", minAgeMs: 259_200_000, maxUnavailable: 1 },
     warmPool: {
       ...defaultWarmPoolConfig(systemStats),
       quarantine: {

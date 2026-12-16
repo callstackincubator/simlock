@@ -57,6 +57,7 @@ const EVENT_NAMES: Record<EventName, true> = {
   "config.changed": true,
   "daemon.stopping": true,
   "daemon.update-failed": true,
+  "daemon.update-skipped": true,
   "daemon.update-started": true,
   "disk.pressure-detected": true,
   "memory.pressure-changed": true,

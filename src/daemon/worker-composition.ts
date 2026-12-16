@@ -80,6 +80,7 @@ import {
 } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
 import type { Settings } from "./settings.js";
+import { localMinuteOfDay, startAutoUpdate, type AutoUpdate } from "./auto-update.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -618,9 +619,12 @@ export async function composeWorker(
     });
     leasing.announceQueueDepth();
   };
+  let update: ReturnType<typeof createUpdateCoordinator> | undefined;
+  let autoUpdate: AutoUpdate | undefined;
   const daemon = new DaemonServer({
-    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
+    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop. The automatic update is disposed here too, so an attempt already running launches no updater into a stop.
     beginStop: () => {
+      autoUpdate?.dispose();
       core.closeWarmPool();
       core.seedSettler.beginStop();
     },
@@ -712,13 +716,15 @@ export async function composeWorker(
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
     handovers: auth.handovers,
-    update: createUpdateCoordinator({
+    autoUpdateStatus: () => autoUpdate?.status(),
+    update: (update = createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
         dataDirectory,
         eventBus,
         filesystem,
         ipc,
+        logger: logger.child("update"),
         npm,
         role,
         settings,
@@ -728,11 +734,12 @@ export async function composeWorker(
       ...options.updater,
       leasing,
       registry,
-    }),
+    })),
     version: version,
     converge: convergeStartup,
     settle: async () => {
       stopping = true;
+      await update?.settleAutomatic();
       await leasing.settle();
       await core.autoEnrollment.settle();
       // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.
@@ -743,6 +750,7 @@ export async function composeWorker(
     },
     // why: Every driver is tried even when another throws: Android's disposal is the only thing that can stop the adb server it started.
     dispose: async () => {
+      autoUpdate?.dispose();
       versionCheck.dispose();
       core.dispose();
       leasing.dispose();
@@ -886,6 +894,18 @@ export async function composeWorker(
   // reporting the failure. Release it here on that path -- resolving an already-settled promise
   // is a no-op, so this cannot pre-empt a real bind result, and the `socketClaimed` guard keeps
   // it from resolving early while a claimed daemon's gateway is still binding.
+  if (update !== undefined && config.update.auto !== "off") {
+    autoUpdate = startAutoUpdate({
+      clock,
+      config,
+      eventBus,
+      logger: logger.child("auto-update"),
+      localMinuteOfDay,
+      pick: () => versionCheck.pick(),
+      leasing,
+      coordinator: update,
+    });
+  }
   const daemonStarted = daemon.start().finally(() => {
     if (!socketClaimed) resolveGatewayStarted?.();
   });

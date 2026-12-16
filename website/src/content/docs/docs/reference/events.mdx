@@ -205,7 +205,8 @@ as `incompatible` in `simlock --gateway worker list`.
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `daemon.started` | The daemon finished starting. | `version`, `configSnapshot` (tokens, alert URLs and secrets shown as `[redacted]`) | Own (a worker records its own before the gateway starts listening to it, so it is not relayed) |
-| `daemon.update-started` | An update began: the daemon resolved the version and now waits for its leases to end or installs. | `from`, `to`, `forced` | Relayed |
+| `daemon.update-started` | An update began: the daemon resolved the version and now waits for its leases to end or installs. | `from`, `to`, `forced`, `automatic` (`true` when the daemon started it itself under `update.auto`) | Relayed |
+| `daemon.update-skipped` | An automatic update (`update.auto`) did not start, and the reason or the release it named changed since the last skip in `simlock status`. A repeat of the same skip emits nothing. | `to` (the release picked, or `null`), `reason` (`unsupported-install`, `shared-install`, `resolve-failed`, `failed-before`, `busy`, `fleet-window`, `fleet-queue`, `workers-behind`), `message` | Relayed |
 | `daemon.update-failed` | An update ended without a new daemon: the install failed and this daemon serves again, or the new version did not start and the old one was started again. | `stage` (`installing` or `restarting`), `from`, `to`, `message` | Relayed |
 | `config.changed` | A change to `config.json` was made through the daemon (`PATCH /v1/settings`, `simlock config set`). A file written with no daemon running emits nothing. | `keys`, `applied` (`live` when every key applies at once, `restart` when any waits for a restart), `requesterId`. Never a value. | Own and relayed |
 | `daemon.stopping` | The daemon began to stop. | `reason` (`signal` when the daemon process received SIGTERM) | Own and relayed |
