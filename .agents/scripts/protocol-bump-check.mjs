@@ -16,6 +16,7 @@ const NOT_SHAPES = new Set([
   "index.ts",
   "console-url.ts",
   "duration.ts",
+  "last-release.ts",
   "orientation.ts",
   "os-range.ts",
   "tunnel-frames.ts",

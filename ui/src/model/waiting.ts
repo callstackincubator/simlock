@@ -90,6 +90,7 @@ const WORKER_WHY_TEXT: Readonly<
   disconnected: () => "Not connected",
   drained: () => "Drained",
   incompatible: () => "Protocol mismatch",
+  "worker-too-old": () => "On an older release; waits for an updated worker",
   "baseline-mismatch": () => "Baseline is for another device",
   "baseline-stale": () => "Baseline is stale",
   "no-baseline": () => "Does not hold the baseline",

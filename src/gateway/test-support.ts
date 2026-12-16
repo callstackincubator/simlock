@@ -283,6 +283,8 @@ export class ScriptedWorkerClient {
    * -- the workerViewSchema field's own optionality is `config === undefined`, exercised at
    * `WorkerRegistry`'s own level in `worker-registry.test.ts`, not through this fake. */
   leaseMaxTtlMs = 24 * 60 * 60_000;
+  /** why: the version this session negotiated with the gateway, as the real client keeps it; a test sets an older one to model a worker of the last release. */
+  protocolVersion: number | undefined = PROTOCOL_VERSION_RANGE.max;
   readonly calls: string[] = [];
   failWith: unknown;
   subscribeDespiteFailure = false;

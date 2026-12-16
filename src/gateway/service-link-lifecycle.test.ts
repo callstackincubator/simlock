@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { negotiateProtocolVersion, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
+import {
+  LAST_RELEASE,
+  negotiateProtocolVersion,
+  PROTOCOL_VERSION_RANGE,
+  type ProtocolRange,
+} from "../contract/protocol/index.js";
 import { createLink, type LinkOptions } from "../link/index.js";
 import { promiseState } from "../test-support/promise-state.js";
+import { workerProtocolRange } from "./protocol-window.js";
 import { REJECTION_COALESCE_WINDOW_MS } from "./service.js";
 import {
   deviceFixture,
@@ -342,18 +348,19 @@ describe("GatewayService", () => {
     await harness.service.stop();
   });
 
-  it("opens a worker's uplink through the host's uplink session: a link at the gateway end, then a client with the 8 MiB reply cap", async () => {
+  it("opens a worker's uplink through the host's uplink session: a link at the gateway end, then a client with the 8 MiB reply cap and the range the gateway offers its workers", async () => {
     const worker = new ScriptedWorkerClient();
     const linked: LinkOptions["end"][] = [];
-    const opened: Array<{ principal: string; maxLineChars: number }> = [];
+    const opened: Array<{ principal: string; maxLineChars: number; protocolRange: ProtocolRange }> =
+      [];
     const harness = fleet({
       uplinkSession: {
         link: (transport, options) => {
           linked.push(options.end);
           return createLink(transport, options);
         },
-        client: async ({ principal, maxLineChars }) => {
-          opened.push({ maxLineChars, principal });
+        client: async ({ principal, maxLineChars, protocolRange }) => {
+          opened.push({ maxLineChars, principal, protocolRange });
           return worker.asClient();
         },
       },
@@ -366,7 +373,13 @@ describe("GatewayService", () => {
       expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected"),
     );
     expect(linked).toEqual(["gateway"]);
-    expect(opened).toEqual([{ maxLineChars: REPLY_LINE_CAP, principal: "gw:instance-1" }]);
+    expect(opened).toEqual([
+      {
+        maxLineChars: REPLY_LINE_CAP,
+        principal: "gw:instance-1",
+        protocolRange: workerProtocolRange(LAST_RELEASE, PROTOCOL_VERSION_RANGE),
+      },
+    ]);
 
     await harness.service.stop();
   });
