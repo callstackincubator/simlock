@@ -34,6 +34,8 @@ interface UpdateRun extends RunCommon {
   readonly restart?: undefined;
   readonly from: string;
   readonly to: string;
+  /** why: ADR 0125 §10: a gateway's updater also stops, backs up and starts the worker of its install, through its own probe and data directory. */
+  readonly withWorker?: { readonly probe: DaemonProbe; readonly dataDirectory: string };
 }
 
 /** why: ADR 0099 §6: stop, wait and start again, with no install, no database copy and no rollback. */
