@@ -282,6 +282,34 @@ describe("the Release workflow's plan, tag, publish and release steps (.github/w
     );
   });
 
+  it("the CI gate checks the newest commit whose subject is not a record, whatever its body says", () => {
+    const gate = script("CI passed on this commit");
+    const line = gate.split("\n").find((candidate) => candidate.startsWith("checked=$(")) ?? "";
+    expect(line).not.toBe("");
+    root = mkdtempSync(join(tmpdir(), "simlock-gate-"));
+    const git = (...args: string[]): string =>
+      spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd: root,
+        encoding: "utf8",
+      }).stdout.trim();
+    git("init", "-q");
+    const commit = (message: string): string => {
+      git("commit", "-q", "--allow-empty", "-m", message);
+      return git("rev-parse", "HEAD");
+    };
+    commit("feat: a");
+    const withBody = commit("feat: b\n\nchore(release): record 0.12.0 for the fleet window");
+    const record = commit("chore(release): record 0.12.0 for the fleet window");
+    const checked = (sha: string): string =>
+      spawnSync(BASH, ["-c", `${line}\necho "$checked"`], {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_SHA: sha },
+      }).stdout.trim();
+    expect(checked(withBody)).toBe(withBody);
+    expect(checked(record)).toBe(withBody);
+  });
+
   it("the workflow text attaches both tarballs and the checksums to the release", () => {
     expect(script("Create the release")).toContain(
       '"simlock-$VERSION.tgz" "simlock-e2e-$VERSION.tgz" SHA256SUMS.txt',

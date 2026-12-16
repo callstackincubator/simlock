@@ -120,6 +120,7 @@ export const capacityReasonSchema = z.enum([
 const gatewayWaitingReasonSchema = z.enum([
   "disconnected",
   "incompatible",
+  "worker-too-old",
   "not-ready",
   "unhealthy",
   "drained",

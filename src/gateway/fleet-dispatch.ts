@@ -2,6 +2,7 @@ import type { LeaseGrant } from "../admin/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
 import { requestedDevice } from "../contract/index.js";
+import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -97,7 +98,11 @@ export class FleetDispatch {
   #passRequested = false;
 
   constructor(private readonly options: FleetDispatchOptions) {
-    this.#refusals = new FleetRefusals({ routing: options.routing, views: options.views });
+    this.#refusals = new FleetRefusals({
+      routing: options.routing,
+      sessionVersion: (workerId) => options.directory.target(workerId)?.client()?.protocolVersion,
+      views: options.views,
+    });
     this.#installs = new FleetInstalls({
       clock: options.clock,
       directory: options.directory,
@@ -227,10 +232,24 @@ export class FleetDispatch {
     // why: A worker claimed this pass or one that answered `NO_CAPACITY` is busy, not unable, so it
     // stays in the table's view.
     const allViews = this.options.views.routingViews();
-    const views = allViews.filter((worker) => refusals?.has(worker.id) !== true);
+    const tooOld = this.#refusals.tooOld(waiter);
+    const views = allViews.filter(
+      (worker) => refusals?.has(worker.id) !== true && tooOld?.has(worker.id) !== true,
+    );
     const request = routable(waiter);
     const verdict = this.options.routing.assess(request, views);
     if (verdict.kind === "reject") {
+      if (tooOld !== undefined && refusals === undefined) {
+        // why: ADR 0126 §4 keeps ADR 0115 §1: a missing runtime the policy allows is installed on a current worker, not waited for.
+        if (this.#startsInstall(waiter, verdict, refusals, request, tooOld)) return false;
+        this.#waitForUpdatedWorker(waiter, tooOld, () => {
+          const reasons = this.#refusals.reasonsFor(waiter, request, allViews, {
+            claimed: (workerId) => claimedThisPass.has(claimKey(workerId)),
+          });
+          this.#workerReasons.set(waiter, reasons);
+        });
+        return false;
+      }
       if (!this.#startsInstall(waiter, verdict, refusals, request)) {
         this.#rejectUnservable(waiter, verdict, refusals, views);
       }
@@ -260,22 +279,43 @@ export class FleetDispatch {
     return true;
   }
 
+  // why: ADR 0126 §4: every worker that could take the request is one an older release refused it as bad; it waits for an updated worker, and a caller that will not wait ends with the last refusal, as before.
+  #waitForUpdatedWorker(
+    waiter: FleetWaiter,
+    tooOld: ReadonlyMap<string, DispatchError>,
+    listReasons: () => void,
+  ): void {
+    const last = [...tooOld].at(-1);
+    if (last !== undefined && waiter.options.noWait === true) {
+      const [workerId, refusal] = last;
+      this.options.outcomes.reject(waiter, refusal, "worker-failed", {
+        code: refusal.code,
+        worker: workerId,
+      });
+      return;
+    }
+    listReasons();
+  }
+
   // why: ADR 0115 §1: a `RUNTIME_MISSING` verdict the gateway's policy allows is not the end of the request: one worker installs the version first.
   #startsInstall(
     waiter: FleetWaiter,
     verdict: Rejection,
     refusals: ReadonlyMap<string, DispatchError> | undefined,
     request: RoutableRequest,
+    tooOld?: ReadonlyMap<string, DispatchError>,
   ): boolean {
     if (verdict.code !== "RUNTIME_MISSING" || refusals !== undefined) return false;
+    this.#installs.dropFinishedOn(waiter, tooOld);
     if (this.#installs.has(waiter)) {
+      if (this.#installs.exhausted(waiter))
+        return this.#installs.reopen(waiter, request, new Set(tooOld?.keys()));
       this.#installs.recheck(waiter);
       return true;
     }
     const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
     if (version === undefined) return false;
-    this.#installs.start(waiter, version, request);
-    return true;
+    return this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
   }
 
   // why: a second failed provision walks on like a cannot-serve code, and only when every worker that could take the request failed so does it end with the last answer; a worker held back only for now (full, busy, not ready, unhealthy) could take it later, so it keeps the request queued.
@@ -534,6 +574,23 @@ export class FleetDispatch {
           provisionFailure: classifyRelayedError(error, workerId),
         });
         this.#refreshView(workerId);
+        this.admit(waiter);
+        return;
+      }
+      // why: ADR 0126 §4: a worker whose session negotiated an older version than the gateway's own may not know a field of the request; another worker, or that worker once updated, may serve it.
+      if (
+        isSimlockError(error) &&
+        error.code === "BAD_REQUEST" &&
+        !announced &&
+        client.protocolVersion !== undefined &&
+        client.protocolVersion < PROTOCOL_VERSION_RANGE.max
+      ) {
+        this.#refusals.rememberTooOld(
+          waiter,
+          workerId,
+          client.protocolVersion,
+          classifyRelayedError(error, workerId),
+        );
         this.admit(waiter);
         return;
       }

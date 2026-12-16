@@ -27,6 +27,11 @@
 // once already, a report that still says incomplete may stop, so a run that cannot start a lens
 // ends; a prompt that prohibits sub-agents gets a report labelled self-check (reviewer.md).
 // Other agents stop freely. Claude Code ends the turn anyway after eight blocks in a row.
+//
+// On Codex the run's transcript is a rollout (codex-hook.mjs hands this script the stop). It
+// holds the run's prompt encrypted, so the round is the report's own `Round:` and nothing is
+// read from the prompt (`close-out: true`, `previous:`, a ban on sub-agents); a lens is a
+// `spawn_agent` call that names a lens agent.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -212,6 +217,7 @@ function reviewerRun() {
   } catch {
     return null;
   }
+  if (records.some((r) => r.type === "session_meta")) return rolloutRun(records);
   const prompt = text(records.find((r) => r.type === "user")?.message?.content);
   const calls = records
     .filter((r) => r.type === "assistant")
@@ -223,6 +229,23 @@ function reviewerRun() {
     lenses: calls.map((b) => lensOf(b.input ?? {})).filter((lens) => lens !== null),
     dirs: inputsDirs(JSON.stringify(records)),
     sentBack: records.some((r) => r.type === "user" && text(r.message?.content).includes(OWED)),
+  };
+}
+
+function rolloutRun(records) {
+  const items = records.filter((r) => r.type === "response_item").map((r) => r.payload ?? {});
+  const said = items
+    .filter((p) => p.type === "message" && p.role === "user")
+    .map((p) => (p.content ?? []).map((b) => b.text ?? "").join("\n"));
+  return {
+    prompt: "",
+    round: roundOf(""),
+    lenses: items
+      .filter((p) => p.type === "function_call" && p.name === "spawn_agent")
+      .map((p) => lensOf({ subagent_type: record(p.arguments)?.agent_type }))
+      .filter((lens) => lens !== null),
+    dirs: inputsDirs(JSON.stringify(records)),
+    sentBack: said.some((message) => message.includes(OWED)),
   };
 }
 

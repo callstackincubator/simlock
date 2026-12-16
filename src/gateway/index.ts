@@ -38,3 +38,4 @@ export { GatewayOwnerRoutedFacts } from "./owner-routed-facts.js";
 export { GatewayRelay } from "./relay.js";
 export type { TwoWayRelay } from "./relay.js";
 export type { GatewayWorkerClient } from "./worker-client.js";
+export { workerProtocolRange } from "./protocol-window.js";

@@ -78,6 +78,32 @@ function reviewerRun(
   return { agent_id: "a1", agent_transcript_path: file };
 }
 
+// why: a reviewer run as Codex records it: the prompt is encrypted, an agent is started by a
+// `spawn_agent` call that names its type, and a refused stop comes back as a user message.
+function rolloutRun(agentTypes: readonly string[], sentBack: readonly string[] = []) {
+  const item = (payload: object) => ({ type: "response_item", payload });
+  const lines = [
+    { type: "session_meta", payload: { id: "c1", thread_source: "subagent" } },
+    ...agentTypes.map((type) =>
+      item({
+        type: "function_call",
+        name: "spawn_agent",
+        arguments: JSON.stringify({ agent_type: type, fork_turns: "none", message: "gAAAA" }),
+      }),
+    ),
+    ...sentBack.map((reason) =>
+      item({
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: `<hook_prompt>${reason}</hook_prompt>` }],
+      }),
+    ),
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "report-guard-rollout-")), "rollout-c1.jsonl");
+  writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n"));
+  return { agent_id: "c1", agent_transcript_path: file };
+}
+
 interface Fix {
   readonly original?: Record<string, string>;
   readonly merged?: Record<string, string>;
@@ -530,6 +556,19 @@ describe("report-guard.mjs", () => {
 
     expect(stop("reviewer", incomplete, again)).toBe("");
     expect(JSON.parse(stop("reviewer", complete, again)).reason).toContain("ran no lens");
+  });
+
+  it("reads a Codex rollout: a round stops once its run started a lens agent, and is sent back when it started none, once when it says incomplete", () => {
+    const [, incomplete] = NO_LENS["before-2 #77, round 1, incomplete"];
+    const [, complete] = NO_LENS["PR #1862, round 1, complete"];
+
+    expect(stop("reviewer", complete, rolloutRun(["explorer", "code-reviewer"]))).toBe("");
+    expect(JSON.parse(stop("reviewer", complete, rolloutRun(["explorer"]))).reason).toContain(
+      "Round 1 ran no lens",
+    );
+    const first = JSON.parse(stop("reviewer", incomplete, rolloutRun([]))).reason as string;
+    expect(first).toContain("Round 1 ran no lens");
+    expect(stop("reviewer", incomplete, rolloutRun([], [first]))).toBe("");
   });
 
   it("judges no lenses when the run's transcript cannot be read", () => {

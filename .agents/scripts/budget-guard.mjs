@@ -20,6 +20,13 @@
 // slept, measured on the same monotonic clock clock.mjs uses (a laptop with its lid closed
 // wakes for seconds at a time, so wall-clock gaps stay short while hours pass).
 //
+// On Codex (codex-hook.mjs runs this hook there) the transcripts are the session's rollouts, a
+// sub-agent's call names its own rollout, and the hard limit kills nothing: nothing was measured
+// about which processes share a group with a Codex hook, so it blocks as the soft limit does.
+// On Antigravity (agy-hook.mjs runs this hook there) the transcripts are the logs of the
+// session's conversations, a sub-agent's call names its own log, and the hard limit blocks in
+// the same way.
+//
 // Limits come from the environment (set them in settings.local.json "env"):
 //   CLAUDE_BUDGET_AGENT_TOKENS  default 15000000   (0 disables the agent token limit)
 //   CLAUDE_BUDGET_AGENT_TURNS   default 300        (0 disables the agent turn limit)
@@ -177,9 +184,12 @@ fs.writeFileSync(stateFile, JSON.stringify(state));
 const fmt = (n) => `${(n / 1e6).toFixed(1)}M`;
 const cmd = input.tool_input?.command ?? "";
 
-// why: inside a sub-agent, transcript_path can be the session's own; agent_id names the sub-agent.
+// why: inside a Claude Code sub-agent, transcript_path can be the session's own and agent_id
+// names the sub-agent's file; a Codex sub-agent's transcript_path is its own rollout, and an
+// Antigravity sub-agent's its own log.
+const claude = subDir !== null;
 const agentFile =
-  typeof input.agent_id === "string"
+  typeof input.agent_id === "string" && claude
     ? path.join(subDir, `agent-${input.agent_id.replace(/^agent-/, "")}.jsonl`)
     : input.transcript_path !== main
       ? input.transcript_path
@@ -232,7 +242,7 @@ const why = overTokens
 const hard =
   (LIMIT_TOKENS > 0 && used >= LIMIT_TOKENS * HARD_FACTOR) ||
   (LIMIT_HOURS > 0 && elapsedMs >= limitMs + HARD_GRACE_MS);
-if (hard) {
+if (hard && claude) {
   process.stderr.write(`budget-guard: hard limit hit (${why}); killing session.\n`);
   try {
     const pgid = execFileSync("ps", ["-o", "pgid=", "-p", String(process.ppid)])

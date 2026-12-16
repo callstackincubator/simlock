@@ -91,6 +91,15 @@ describe("inbox.mjs", () => {
     ]);
   });
 
+  it("lists a decision delivery took until its issue has been quiet for a week, and no longer", () => {
+    const decided = (number: number, updatedAt: string) =>
+      issue(number, ["bug:ready"], { state: "closed", pending: 1, updatedAt });
+
+    expect(
+      sections([decided(1, "2026-11-11T12:00:01Z"), decided(2, "2026-11-11T12:00:00Z")]),
+    ).toEqual(["decisions#1"]);
+  });
+
   it("lists a PR only when a person has to act on it", () => {
     const mine = { author: "maintainer" };
     const idle = "2026-11-10T12:00:00Z";
@@ -189,10 +198,10 @@ describe("inbox.mjs", () => {
         "Inbox: 5 items, 0 new, 0 gone. Changed: no",
         "",
         "## stalled",
-        "  #1 2d task:ready quiet 4h | restart: go #1 | title 1",
-        "  #6 2d bug:ready quiet 4h | restart: go #6 | title 6",
-        "  #8 2d bug:ready quiet 3h | restart: go #8 | title 8",
-        "  #9 2d task:ready quiet 3h | restart: go #9 | title 9",
+        "  #1 2d task:ready quiet 4h | restart: start #1 | title 1",
+        "  #6 2d bug:ready quiet 4h | restart: start #6 | title 6",
+        "  #8 2d bug:ready quiet 3h | restart: start #8 | title 8",
+        "  #9 2d task:ready quiet 3h | restart: start #9 | title 9",
         "",
         "## run",
         "  #7 2d bug:ready | deliver | title 7",
@@ -276,8 +285,8 @@ describe("inbox.mjs", () => {
     expect(out.stderr).toBe("");
     expect(out.stdout.split("\n").slice(2)).toEqual([
       "## stalled",
-      expect.stringMatching(/^ {2}#5 \d+d bug:ready quiet \d+h \| restart: go #5 \| t5$/),
-      expect.stringMatching(/^ {2}#7 \d+d bug:ready quiet \d+h \| restart: go #7 \| t7$/),
+      expect.stringMatching(/^ {2}#5 \d+d bug:ready quiet \d+h \| restart: start #5 \| t5$/),
+      expect.stringMatching(/^ {2}#7 \d+d bug:ready quiet \d+h \| restart: start #7 \| t7$/),
       "",
     ]);
   }, 30_000);

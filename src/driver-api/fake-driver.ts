@@ -1,4 +1,5 @@
 import type { Clock } from "../ports/clock/index.js";
+import type { ProcessEntry } from "../ports/supervision/index.js";
 import type {
   DeviceClass,
   DeviceMode,
@@ -586,6 +587,13 @@ export class FakeDriver implements Driver {
 
   #addressOf(deviceId: string, bootCount: number): string {
     return this.#addressIsDeviceId ? deviceId : addressFor(deviceId, bootCount);
+  }
+
+  /** why: a fake device's process is any one whose command names its driver device id; the topmost of them is its root. */
+  cpuRoot(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined {
+    const named = processes.filter((entry) => entry.command.includes(device.deviceId));
+    const roots = named.filter((entry) => !named.some((other) => other.pid === entry.ppid));
+    return roots.length === 1 ? roots[0]?.pid : undefined;
   }
 
   async listSources(): Promise<readonly DriverSource[]> {

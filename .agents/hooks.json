@@ -1,0 +1,49 @@
+{
+  "simlock": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/agy-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; echo '{}'",
+        "timeout": 120
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/agy-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; echo '{}'",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|read_file|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/agy-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; echo '{}'",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/agy-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; echo '{}'",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/agy-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; echo '{}'",
+        "timeout": 120
+      }
+    ]
+  }
+}

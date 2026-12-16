@@ -29,6 +29,7 @@ const LEGACY_MISMATCH_CODE = "PROTOCOL_VERSION_MISMATCH";
 export const MAX_WIRE_LINE_CHARS = 128 * 1024 * 1024;
 
 export interface HelloOptions {
+  readonly protocolRange?: ProtocolRange;
   readonly principal?: string;
   readonly credential?: string;
 }
@@ -154,8 +155,8 @@ export class SimlockWire {
         "hello",
         {
           clientVersion: "1.0.0",
-          protocolVersion: PROTOCOL_VERSION_RANGE.max,
-          protocolRange: PROTOCOL_VERSION_RANGE,
+          protocolVersion: (options.protocolRange ?? PROTOCOL_VERSION_RANGE).max,
+          protocolRange: options.protocolRange ?? PROTOCOL_VERSION_RANGE,
           ...(options.principal === undefined ? {} : { principal: options.principal }),
           ...(options.credential === undefined ? {} : { credential: options.credential }),
         },

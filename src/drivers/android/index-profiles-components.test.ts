@@ -308,7 +308,7 @@ describe("AndroidDriver", () => {
     });
 
     it("writes android.emulator.cores into a new seed's config.ini over the profile's own count, from any profile source, and leaves the profile's count when unset", async () => {
-      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
+      const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: true };
       const cases = [
         { source: "built-in profile", model: "Pixel 9", cores: 2, expected: "2" },
         { source: "SDK profile", model: "Pixel 5", cores: 2, expected: "2" },

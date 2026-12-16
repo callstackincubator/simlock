@@ -330,6 +330,7 @@ describe("waitingRequestSchema's workers", () => {
     "full",
     "no-free-physical",
     "not-chosen",
+    "worker-too-old",
   ] as const;
   const queued = {
     createdAt: 1,
@@ -341,7 +342,7 @@ describe("waitingRequestSchema's workers", () => {
   } as const;
   const withWorkers = (workers: unknown) => waitingRequestSchema.safeParse({ ...queued, workers });
 
-  it("accepts each of the thirteen reasons and a capacity reason with full, and keeps them", () => {
+  it("accepts each of the fourteen reasons and a capacity reason with full, and keeps them", () => {
     for (const reason of reasons) {
       expect(withWorkers([{ reason, workerId: "wrk_a" }]).success).toBe(true);
     }

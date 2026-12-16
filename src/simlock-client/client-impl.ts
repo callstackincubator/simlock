@@ -119,9 +119,10 @@ export function createSimlockClient(
   role: Role,
   principal: string,
   daemonVersion: string,
+  protocolVersion: number,
   link?: LinkConnection,
 ): SimlockClient & { asAdmin(): SimlockAdminClient } {
-  return new SimlockClientImpl(wire, role, principal, daemonVersion, link);
+  return new SimlockClientImpl(wire, role, principal, daemonVersion, protocolVersion, link);
 }
 
 class SimlockClientImpl {
@@ -138,6 +139,7 @@ class SimlockClientImpl {
     readonly role: Role,
     readonly principal: string,
     readonly daemonVersion: string,
+    readonly protocolVersion: number,
     link?: LinkConnection,
   ) {
     this.#wire = wire;

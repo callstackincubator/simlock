@@ -29,17 +29,17 @@ Unattended).
 
 ## 2. A number: its label is the route
 
-| It is                                                          | Route                                                                                                                 |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `bug:new`                                                      | `deliver`: it triages, runs the fast track and fixes. `triage-bug` when only the report is wanted.                    |
-| `bug:ready`, `task:ready`, `refactor:ready`, `feature:planned` | `deliver`.                                                                                                            |
-| `request:new` with `fast-track`                                | `make-change`: the fast track passed it as a small change. Unattended, its Unattended section.                        |
-| `request:new`                                                  | Sort its content with step 3. A small change: `make-change`, and the PR closes the request. Otherwise `spec-session`. |
-| `feature:spec`, `task:draft`                                   | `spec-session`.                                                                                                       |
-| `refactor:new`                                                 | Asked to build it: set `refactor:ready`, then `deliver`. Otherwise it waits for the maintainer.                       |
-| `bug:needs-info`, any `:blocked`                               | It waits. Say on whom: the newest `## Handoff` names the blocker.                                                     |
-| No state label                                                 | Label it `bug:new` or `request:new` by what it reports, then route it again.                                          |
-| A pull request                                                 | Someone else's: `review`. Its CI is red: `fix-red-ci`. A delivery's own PR: `deliver`, which resumes it.              |
+| It is                                                          | Route                                                                                                                                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bug:new`                                                      | `deliver`: it triages, runs the fast track and fixes. `triage-bug` when only the report is wanted.                                                                                    |
+| `bug:ready`, `task:ready`, `refactor:ready`, `feature:planned` | `deliver`.                                                                                                                                                                            |
+| `request:new` with `fast-track`                                | `make-change`: the fast track passed it as a small change. Unattended, its Unattended section.                                                                                        |
+| `request:new`                                                  | Sort its content with step 3. A small change: `make-change`, and the PR closes the request. Otherwise `spec-session`.                                                                 |
+| `feature:spec`, `task:draft`                                   | `spec-session`.                                                                                                                                                                       |
+| `refactor:new`                                                 | Asked to build it: set `refactor:ready`, then `deliver`. Otherwise it waits for the maintainer.                                                                                       |
+| `bug:needs-info`, any `:blocked`                               | It waits. Say on whom: the newest `## Handoff` names the blocker.                                                                                                                     |
+| No state label                                                 | Label it `bug:new` or `request:new` by what it reports, then route it again.                                                                                                          |
+| A pull request                                                 | Someone else's: `review`; from a fork, `node .agents/scripts/screen-pr.mjs <N> --ask` first (rule 22). Its CI is red: `fix-red-ci`. A delivery's own PR: `deliver`, which resumes it. |
 
 The `survey-open-work` skill answers "what can start now" across all of
 them.

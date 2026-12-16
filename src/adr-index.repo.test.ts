@@ -47,6 +47,28 @@ describe("the ADR index", () => {
     expect(differ).toEqual([]);
   });
 
+  // why: delivery rule 10 flips an ADR to Accepted when its feature closes; these nine features
+  // (#623, #754, #756, #806, #813, #818, #825, #905, #951) closed in October 2026 (#2336).
+  it("gives the ADRs of closed features 0032, 0036, 0037, 0039, 0040, 0041, 0042, 0044 and 0047 Accepted, in the file and in the index", () => {
+    const closed = ["0032", "0036", "0037", "0039", "0040", "0041", "0042", "0044", "0047"];
+    const done = (status: string | undefined) =>
+      status === "Accepted" || /^Superseded by \d{4}$/.test(status ?? "");
+    const fileStatus = (file: string) =>
+      /^- \*\*Status:\*\* (.*)$/m.exec(readFileSync(join(ADR_DIR, file), "utf8"))?.[1] ?? "";
+    const pending = closed.flatMap((number) => {
+      const row = rows.find((r) => r.number === number);
+      const file = files.find((f) => f.startsWith(`${number}-`));
+      const inIndex = statusOf(row?.status ?? "");
+      const inFile = file === undefined ? undefined : statusOf(fileStatus(file));
+      return [
+        ...(done(inFile) ? [] : [`${number}: file ${inFile}`]),
+        ...(done(inIndex) ? [] : [`${number}: index ${inIndex}`]),
+      ];
+    });
+
+    expect(pending).toEqual([]);
+  });
+
   it("lists the rows in ascending order with no number twice", () => {
     const numbers = rows.map((row) => row.number);
     expect(numbers).toEqual([...new Set(numbers)].sort());

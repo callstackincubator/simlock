@@ -452,3 +452,26 @@ describe("the Android platform driver", () => {
     await expect(without.destroySource("seed-4")).rejects.toBeInstanceOf(BackendNotRunningError);
   });
 });
+
+describe("the Android platform driver's CPU root", () => {
+  it("asks the backend that made a device for its root, and gives none for a backend that cannot answer or does not run", async () => {
+    const { avd, driver, other } = await rig();
+    const device = (backend: string): VirtualDriverDevice => ({
+      address: "",
+      backend,
+      deviceId: "device-1",
+      driverData: {},
+      physical: false,
+    });
+    const processes = [{ command: "emulator device-1", cpuSeconds: 1, pid: 7, ppid: 1 }];
+    avd.cpuRoot = () => 11;
+    other.cpuRoot = () => 22;
+
+    expect(driver.cpuRoot!(device("avd"), processes)).toBe(11);
+    expect(driver.cpuRoot!(device("fake"), processes)).toBe(22);
+
+    Object.defineProperty(other, "cpuRoot", { value: undefined });
+    expect(driver.cpuRoot!(device("fake"), processes)).toBeUndefined();
+    expect(driver.cpuRoot!(device("redroid"), processes)).toBeUndefined();
+  });
+});

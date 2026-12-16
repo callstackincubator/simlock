@@ -163,7 +163,7 @@ describe("Seeds", () => {
       await harness.provision("Pixel 5");
 
       await expect(harness.filesystem.readFile(harness.configPath)).resolves.toBe(
-        `${seeded}simlock.headless=false\nsimlock.gpu=auto\n`,
+        `${seeded}simlock.headless=true\nsimlock.gpu=auto\n`,
       );
     });
 

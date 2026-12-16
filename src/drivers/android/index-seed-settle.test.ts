@@ -458,7 +458,7 @@ describe("AndroidDriver settleSeed", () => {
   it("boots the settle's copy under the quick seed's graphics and keeps them in the settled seed, whether the quick seed records them or an older version's hash names them", async () => {
     const launch = { audio: true, bootAnimation: true, gpu: "auto", headless: false };
     const settled = async (
-      emulator: AndroidEmulatorLaunchOptions,
+      emulator: AndroidEmulatorLaunchOptions | undefined,
       older?: readonly string[],
     ): Promise<{ readonly flags: readonly string[]; readonly staleReason: string | undefined }> => {
       const world = await quickSeedWorld("darwin", emulator);
@@ -500,6 +500,7 @@ describe("AndroidDriver settleSeed", () => {
     };
 
     expect({
+      "made by this version, config unset": await settled(undefined),
       "made by this version under host": await settled({ ...launch, gpu: "host" }),
       "older, names headless and auto": await settled({ ...launch, headless: true }, [
         "headless=true",
@@ -510,6 +511,7 @@ describe("AndroidDriver settleSeed", () => {
         [],
       ),
     }).toEqual({
+      "made by this version, config unset": { flags: ["-no-window"], staleReason: undefined },
       "made by this version under host": { flags: ["-gpu", "host"], staleReason: undefined },
       "older, names headless and auto": { flags: ["-no-window"], staleReason: undefined },
       "older, names no graphics, config now headless": {

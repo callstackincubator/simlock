@@ -37,6 +37,18 @@ describe("viewLoadKey", () => {
     expect(viewLoadKey(later)).toBe(viewLoadKey(base));
   });
 
+  it("gives two views that differ only in a device's cpu the same key", () => {
+    const withCpu = (cpu: { cores?: number; firstMinuteSeconds?: number } | undefined) =>
+      view({
+        devices: [{ ...deviceFixture("dev_1", "leased"), ...(cpu === undefined ? {} : { cpu }) }],
+      });
+
+    expect(viewLoadKey(withCpu({ cores: 1.3, firstMinuteSeconds: 95 }))).toBe(
+      viewLoadKey(withCpu({ cores: 2.1 })),
+    );
+    expect(viewLoadKey(withCpu({ cores: 1.3 }))).toBe(viewLoadKey(withCpu(undefined)));
+  });
+
   it("gives views that differ in capacity, queue depth, health, a device's state, or lease ids different keys", () => {
     const base = viewLoadKey(view());
     const capacity = statusFixture().capacity;

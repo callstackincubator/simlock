@@ -1,3 +1,4 @@
+import type { ProtocolRange } from "../contract/protocol/index.js";
 import { createLink, LinkChannelError, type LinkConnection } from "../link/index.js";
 import {
   connectSimlockClient,
@@ -17,6 +18,7 @@ export const gatewayUplinkSession = {
     readonly connection: LinkConnection;
     readonly principal: string;
     readonly maxLineChars: number;
+    readonly protocolRange: ProtocolRange;
   }): Promise<SimlockAdminClient & RelayClientMethods> =>
     // why: the gateway's session is the one client that also makes relay calls, which `simlock/admin` does not export.
     (await connectSimlockClient(options, true)) as SimlockAdminClient & RelayClientMethods,
