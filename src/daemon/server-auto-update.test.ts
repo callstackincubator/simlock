@@ -39,6 +39,7 @@ interface RigExtra {
   readonly packageRoot?: string;
   readonly otherRoleRunning?: boolean | (() => boolean);
   readonly autoUpdateFile?: string;
+  readonly resultFile?: string;
 }
 
 describe("a worker with update.auto on", () => {
@@ -64,6 +65,7 @@ describe("a worker with update.auto on", () => {
         localMinuteOfDay: utcMinuteOfDay,
         ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
         ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
+        ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
         ...(extra.otherRoleRunning === undefined
           ? {}
           : { otherRoleRunning: extra.otherRoleRunning }),
@@ -241,5 +243,35 @@ describe("a worker with update.auto on", () => {
     const lastUpdate = { from: "0.10.0", to: "0.11.0", at: NOW };
     expect(await finished.autoUpdate()).toMatchObject({ lastUpdate });
     expect(await finished.stored()).toEqual({ lastUpdate });
+
+    const pending = JSON.stringify({ pending: { from: "0.11.0", to: "0.12.0", at: 5 } });
+    const rolledBack = JSON.stringify({
+      stage: "restarting",
+      from: "0.11.0",
+      to: "0.12.0",
+      message: "did not start",
+      at: 9,
+    });
+    for (const [file, stage] of [
+      [{ autoUpdateFile: pending, resultFile: rolledBack }, "restarting"],
+      [{ autoUpdateFile: pending }, "installing"],
+    ] as const) {
+      const failed = await rigFor(file);
+      failed.clock.advance(11 * 60_000);
+      await flush();
+      failed.clock.advance(60 * 60_000);
+      await flush();
+      expect(failed.launcher.launches, "no launch of the release that failed").toEqual([]);
+      expect(failed.skipped).toEqual([
+        {
+          to: "0.12.0",
+          reason: "failed-before",
+          message: `0.12.0 failed before (${stage}); waiting for a newer release or simlock update resume`,
+        },
+      ]);
+      expect(await failed.stored()).toEqual({
+        failed: { from: "0.11.0", to: "0.12.0", stage, at: NOW },
+      });
+    }
   });
 });
