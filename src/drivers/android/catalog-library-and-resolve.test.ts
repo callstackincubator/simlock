@@ -479,6 +479,34 @@ describe("Catalog", () => {
       });
     });
 
+    it.each([
+      {
+        case: "a newest level only automated test device images serve",
+        images: [
+          ["36", "google_apis", "arm64-v8a"],
+          ["37.0", "aosp_atd", "arm64-v8a"],
+        ] satisfies FitImage[],
+        untagged: "36",
+      },
+      {
+        case: "a newest level with an automated test device image beside another",
+        images: [
+          ["36", "google_apis", "arm64-v8a"],
+          ["37.0", "aosp_atd", "arm64-v8a"],
+          ["37.0", "google_apis", "arm64-v8a"],
+        ] satisfies FitImage[],
+        untagged: "37.0",
+      },
+    ])(
+      "names as the default runtime the level a lease naming no OS and no image tag gets: $case",
+      async ({ images, untagged }) => {
+        const { part, resolve } = await fitHarness(images);
+
+        expect(await resolve("Pixel 9")).toMatchObject({ osVersion: untagged });
+        expect((await part.listCatalog()).defaultRuntime).toBe(untagged);
+      },
+    );
+
     it("names every fitting automated test device tag once, keeps another image at the level, and takes a tag that only has atd inside a word", async () => {
       const arm = "arm64-v8a";
       const atdTags = await fitHarness([
