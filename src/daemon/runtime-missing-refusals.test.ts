@@ -17,6 +17,8 @@ import {
   gatewaySession,
   ScriptedWorkerClient,
 } from "../gateway/testing.js";
+import { type ErrorDetailsMap, SimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
@@ -320,12 +322,40 @@ const rows: readonly Row[] = [
 
 type Worker = Awaited<ReturnType<typeof worker>>;
 
+const uplink = session({
+  isGatewayUplink: true,
+  principal: "gateway",
+  role: "admin",
+  via: "uplink",
+});
+
+/** why: the uplink client throws a typed error carrying the `details` the worker sent, and only a `DispatchError` sends any (`server.ts`), so a call the gateway forwards reads as it does on the wire. */
+async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
+  return answer.catch((error: unknown) => {
+    const code = classifyError(error) ?? "INTERNAL";
+    const details = error instanceof DispatchError ? error.details : undefined;
+    throw new SimlockError(
+      code,
+      "domain",
+      (error as Error).message,
+      (details ?? {}) as ErrorDetailsMap[typeof code],
+    );
+  });
+}
+
 /** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
 async function gatewayOver({ dispatcher }: Worker) {
   const gateway = gatewayHarness();
   const link = new ScriptedWorkerClient();
   link.installComponentHandler = async (input) =>
-    dispatcher.dispatch("component.install", input, admin);
+    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+  link.requestLease = async (input, options = {}) =>
+    overTheUplink(
+      dispatcher.dispatch("lease.request", input, {
+        ...uplink,
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+      }),
+    );
   gateway.directory.add("wrk_a", link);
   connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
   const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
