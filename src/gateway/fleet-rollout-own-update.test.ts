@@ -9,6 +9,7 @@ import { SimlockError } from "../contract/errors/index.js";
 import { testConfig } from "../core/testing.js";
 import { autoUpdateStatusOf } from "../daemon/auto-update.js";
 import { promiseState } from "../test-support/promise-state.js";
+import { startFleetRolloutTicks } from "./fleet-rollout.js";
 import { addWorker, memoryFile, rolloutOver, type RolloutFleet } from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
 
@@ -356,7 +357,7 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 });
 
 describe("the gateway's own update ending after its start returned (ADR 0125 §6)", () => {
-  it("ends the refusal at the next tick when the update failed, so a request queues again, and halts gateway-failed", async () => {
+  it("ends the refusal and halts gateway-failed at once when the update fails, so a request queues again with no tick of the clock between", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", "0.11.0");
     const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
@@ -382,12 +383,25 @@ describe("the gateway's own update ending after its start returned (ADR 0125 §6
     const refused = fleet.coordinator.request(REQUEST, requestOptions());
     await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
 
+    const ticks = startFleetRolloutTicks({
+      clock: fleet.clock,
+      eventBus: fleet.eventBus,
+      logger: new NoopLogger(),
+      rollout,
+      workers: fleet.workers,
+    });
+    onTestFinished(() => ticks.dispose());
     ready = true;
     file.record = {
       ...file.record,
       failed: { from: "0.11.0", to: "0.12.0", stage: "installing" },
     };
-    await rollout.tick();
+    fleet.eventBus.emit(
+      "daemon.update-failed",
+      { from: "0.11.0", message: "no", stage: "installing", to: "0.12.0" },
+      "update-coordinator",
+    );
+    await tick(64);
     const queued = promiseState(
       fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" })),
     );
@@ -437,6 +451,39 @@ describe("the gateway's own update, refused (ADR 0125 §6)", () => {
       expect(queued.state).toBe("pending");
     },
   );
+});
+
+describe("the gateway's own update and a pause during its install check (ADR 0125 §6)", () => {
+  it("starts nothing and refuses nothing when the rollout is paused while the install is being checked", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const started: string[] = [];
+    let pause: () => Promise<void> = async () => {};
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => true,
+        requireInstall: () => pause(),
+        start: async (to) => {
+          started.push(to);
+          return true;
+        },
+      },
+    });
+    pause = () => rollout.pause();
+
+    await rollout.tick();
+    fleet.workers.refresh("wrk_a", {
+      update: { forced: false, from: "0.11.0", stage: "installing", startedAt: 1, to: "0.12.0" },
+    });
+    const queued = promiseState(fleet.coordinator.request(REQUEST, requestOptions()));
+    await tick();
+
+    expect(started).toEqual([]);
+    expect(queued.state).toBe("pending");
+  });
 });
 
 describe("the gateway's own update and a worker that refused (ADR 0125 §6)", () => {

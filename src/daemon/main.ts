@@ -856,6 +856,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   if (rollout !== undefined) {
     rolloutTicks = startFleetRolloutTicks({
       clock,
+      eventBus,
       logger: logger.child("fleet-rollout"),
       rollout,
       workers: gatewayService.workers,

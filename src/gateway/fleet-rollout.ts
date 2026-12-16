@@ -190,7 +190,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   let launching: Promise<void> | undefined;
   let refusing = false;
-  // why: the refusal lasts as long as the gateway's update does: the daemon stopping, or the update failing, which a later tick finds as the updater being ready again.
+  // why: the refusal lasts as long as the gateway's update does: the daemon stopping, or the update failing, which the tick that `daemon.update-failed` starts finds as the updater being ready again.
   const endRefusal = (): void => {
     if (!refusing || launching !== undefined || !options.update.ready()) return;
     refusing = false;
@@ -249,7 +249,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     return false;
   };
-  // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or at a later tick, and a refused install is skipped.
+  // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or by the tick a failure starts, and a refused install is skipped.
   const updateSelf = async (): Promise<boolean> => {
     const kept = options.step();
     if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
@@ -262,6 +262,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skipFor(to, error);
       return false;
     }
+    if (!live()) return false;
     options.coordinator.refuseQueuing(true);
     refusing = true;
     if (options.coordinator.waitingRequests().length > 0) {
@@ -558,6 +559,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
 
 export interface FleetRolloutTicksOptions {
   readonly clock: Clock;
+  readonly eventBus: Pick<EventBus, "subscribe">;
   readonly logger: Logger;
   readonly rollout: Pick<FleetRollout, "tick">;
   readonly workers: Pick<WorkerRegistry, "onViewsChanged">;
@@ -569,7 +571,7 @@ const TICK_INTERVAL_MS = 5 * 60_000;
 export function startFleetRolloutTicks(options: FleetRolloutTicksOptions): {
   dispose(): void;
 } {
-  const { clock, logger, rollout, workers } = options;
+  const { clock, eventBus, logger, rollout, workers } = options;
   let running = false;
   let again = false;
   let disposed = false;
@@ -598,10 +600,13 @@ export function startFleetRolloutTicks(options: FleetRolloutTicksOptions): {
     if (!disposed) timer = clock.setTimer(TICK_INTERVAL_MS, () => void tickAndRearm());
   };
   const unsubscribe = workers.onViewsChanged(() => void run());
+  // why: the gateway's own update fails after `start` returned, and its refusal of queued requests and the halt end then, not at the next tick up to 5 minutes later (ADR 0125 §6).
+  const unsubscribeFailed = eventBus.subscribe("daemon.update-failed", () => void run());
   return {
     dispose: () => {
       disposed = true;
       unsubscribe();
+      unsubscribeFailed();
       clock.cancel(timer);
     },
   };

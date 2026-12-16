@@ -232,9 +232,12 @@ export class WorkerRegistry {
     // why: the catalog the last session read stays, so a reconnecting worker is still known from it;
     // only when it was read is cleared, since nothing has been read this session.
     // why: a new session never shows the old session's reading.
-    const { catalogReadAt: _stale, ...existing } = withoutLoad<Partial<WorkerView>>(
-      this.#workers.get(workerId) ?? {},
-    );
+    // why: nor its health, which the rollout reads as back; the first refresh of this session sets it.
+    const {
+      catalogReadAt: _stale,
+      health: _staleHealth,
+      ...existing
+    } = withoutLoad<Partial<WorkerView>>(this.#workers.get(workerId) ?? {});
     const view: WorkerView = {
       ...existing,
       connection: "connected",

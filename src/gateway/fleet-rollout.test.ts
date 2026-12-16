@@ -81,6 +81,35 @@ describe("the fleet rollout's canary health", () => {
   );
 });
 
+describe("the fleet rollout's canary after a restart", () => {
+  it("does not read the old session's health as back: a canary that reconnected and reports starting is no halt, and counts as back once it runs", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0");
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    fleet.workers.disconnected("wrk_a");
+    fleet.workers.connected("wrk_a", undefined, GATEWAY_VERSION);
+    await rollout.tick();
+
+    fleet.workers.refresh("wrk_a", { health: "starting" });
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+
+    expect(file.record.halted).toBeUndefined();
+    expect(next.updateInputs).toEqual([]);
+
+    fleet.workers.refresh("wrk_a", { health: "running" });
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+
+    expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+  });
+});
+
 describe("the fleet rollout's health", () => {
   it.each([
     {
@@ -765,6 +794,7 @@ describe("the fleet rollout's ticks", () => {
     if (act === "advance") canary = addWorker(fleet, "wrk_a", "0.11.0");
     const ticks = startFleetRolloutTicks({
       clock: fleet.clock,
+      eventBus: fleet.eventBus,
       logger: new NoopLogger(),
       rollout,
       workers: fleet.workers,
@@ -790,6 +820,7 @@ describe("the fleet rollout's ticks", () => {
     let ticksRun = 0;
     const ticks = startFleetRolloutTicks({
       clock: fleet.clock,
+      eventBus: fleet.eventBus,
       logger: new NoopLogger(),
       rollout: {
         tick: async () => {
@@ -833,6 +864,7 @@ describe("the fleet rollout's tick runner", () => {
     const { releases, rollout, started } = gated();
     const ticks = startFleetRolloutTicks({
       clock: fleet.clock,
+      eventBus: fleet.eventBus,
       logger: new NoopLogger(),
       rollout,
       workers: fleet.workers,
@@ -860,6 +892,7 @@ describe("the fleet rollout's tick runner", () => {
     const { releases, rollout, started } = gated();
     const ticks = startFleetRolloutTicks({
       clock: fleet.clock,
+      eventBus: fleet.eventBus,
       logger: new NoopLogger(),
       rollout,
       workers: fleet.workers,
