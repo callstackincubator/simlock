@@ -33,7 +33,7 @@ simlock --gateway worker list
 | Id and `(label)` | The worker's id, which the commands take, and its label. |
 | State | `connected`, `disconnected` or `incompatible` (the gateway doesn't serve that worker's release), plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
 | `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the limit per platform, and leases held. |
-| `protocol 4-4 vs gateway 5-5` | Only on an `incompatible` worker: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
+| `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
 | `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
 | System | Its OS, platform tools and optional modules. |
