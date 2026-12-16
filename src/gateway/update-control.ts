@@ -12,8 +12,8 @@ export function gatewayUpdateControl(options: {
       autoUpdate: options.autoUpdate(),
       rollout: options.rollout?.report() ?? null,
     }),
-    pause: async () => undefined,
-    resume: async () => undefined,
-    now: async () => undefined,
+    pause: async () => options.rollout?.pause(),
+    resume: async () => options.rollout?.resume(),
+    now: async () => options.rollout?.now(),
   };
 }

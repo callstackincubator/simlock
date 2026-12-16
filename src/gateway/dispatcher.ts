@@ -55,6 +55,7 @@ import {
   identityGet,
   principalAsRequester,
   runDispatch,
+  runUpdateCall,
   eventsPageAnswer,
   usageAnswer,
   type DispatchSession,
@@ -282,9 +283,9 @@ export class GatewayDispatcher {
       "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
       "update.status": this.#updateStatus,
-      "update.pause": this.#updateStatus,
-      "update.resume": this.#updateStatus,
-      "update.now": this.#updateStatus,
+      "update.pause": this.#updatePause,
+      "update.resume": this.#updateResume,
+      "update.now": this.#updateNow,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
       "baseline.list": this.#baselineList,
@@ -572,6 +573,12 @@ export class GatewayDispatcher {
   }
 
   #updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
+
+  #updatePause: Handler<"update.pause"> = () => runUpdateCall(this.#updateControl(), "pause");
+
+  #updateResume: Handler<"update.resume"> = () => runUpdateCall(this.#updateControl(), "resume");
+
+  #updateNow: Handler<"update.now"> = () => runUpdateCall(this.#updateControl(), "now");
 
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);

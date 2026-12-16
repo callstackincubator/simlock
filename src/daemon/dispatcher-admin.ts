@@ -1,5 +1,5 @@
 import type { TokenOperations } from "../auth/index.js";
-import { DispatchError } from "../dispatch/index.js";
+import { DispatchError, runUpdateCall } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -32,6 +32,14 @@ export class AdminHandlers {
   };
 
   readonly updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
+
+  readonly updatePause: Handler<"update.pause"> = () =>
+    runUpdateCall(this.#updateControl(), "pause");
+
+  readonly updateResume: Handler<"update.resume"> = () =>
+    runUpdateCall(this.#updateControl(), "resume");
+
+  readonly updateNow: Handler<"update.now"> = () => runUpdateCall(this.#updateControl(), "now");
 
   #updateControl() {
     const control = this.options.updateControl;

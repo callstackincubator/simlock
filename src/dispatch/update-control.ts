@@ -7,3 +7,12 @@ export interface UpdateControl {
   resume(): Promise<void>;
   now(): Promise<void>;
 }
+
+/** why: `pause`, `resume` and `now` answer what `status` answers after the change (I9). */
+export async function runUpdateCall(
+  control: UpdateControl,
+  call: "pause" | "resume" | "now",
+): Promise<UpdateStatus> {
+  await control[call]();
+  return control.status();
+}
