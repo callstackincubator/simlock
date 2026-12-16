@@ -563,3 +563,29 @@ describe("the fleet rollout's ticks", () => {
     expect(canary?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 });
+
+describe("the fleet rollout's now", () => {
+  it.each([
+    { name: "every worker reached the gateway's version", refuses: false },
+    { name: "the only worker behind refused its update", refuses: true },
+  ])("drops now once a tick finds nothing it may start: $name", async ({ refuses }) => {
+    const fleet = buildFleet();
+    const client = addWorker(fleet, "wrk_a", "0.11.0");
+    if (refuses) {
+      client.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "shared", {});
+    }
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file, "01:00-02:00");
+    await rollout.now();
+    await rollout.tick();
+    expect(file.record.now).toBeDefined();
+
+    if (!refuses) {
+      fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+      await rollout.tick();
+    }
+    await rollout.tick();
+
+    expect(file.record.now).toBeUndefined();
+  });
+});
