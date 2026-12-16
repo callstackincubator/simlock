@@ -307,6 +307,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     return false;
   };
+  const installAllowed = async (to: string, joined: WorkerView | undefined): Promise<boolean> => {
+    try {
+      await options.update.requireInstall(joined === undefined ? undefined : { withWorker: true });
+      return true;
+    } catch (error: unknown) {
+      skipFor(to, error);
+      return false;
+    }
+  };
   const updateSelf = async (): Promise<boolean> => {
     const kept = options.step();
     if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
@@ -314,14 +323,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (ownUpdateHeld(picked) || picked.to === null) return false;
     const { to } = picked;
     const joined = joinedView();
-    try {
-      await options.update.requireInstall(joined === undefined ? undefined : { withWorker: true });
-    } catch (error: unknown) {
-      skipFor(to, error);
-      return false;
-    }
-    if (!live() || (joined !== undefined && !joinedIdle(joined, to))) return false;
-    return launchOwn(to, joined);
+    if (!(await installAllowed(to, joined)) || !live()) return false;
+    return (joined === undefined || joinedIdle(joined, to)) && launchOwn(to, joined);
   };
   const releaseAll = (): void => {
     for (const id of held.keys()) workers.setHeld(id, false);
