@@ -381,7 +381,7 @@ describe("the fleet rollout's gateway failures", () => {
       reported?: FleetRolloutRecord;
       halts: boolean;
     }> = [
-      { initial: { pending: { from: GATEWAY_VERSION, to: "0.13.0", at: 1 } }, halts: true },
+      { initial: { pending: { from: GATEWAY_VERSION, to: "0.13.0" } }, halts: true },
       { initial: {}, reported: { failed: gatewayFailure(GATEWAY_VERSION) }, halts: true },
       { initial: {}, reported: { failed: gatewayFailure("0.11.0") }, halts: false },
     ];

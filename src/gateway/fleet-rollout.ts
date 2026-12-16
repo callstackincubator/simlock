@@ -14,8 +14,10 @@ export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
 export interface FleetRolloutRecord {
   readonly announced?: string;
   readonly halted?: FleetHalt;
+  readonly failed?: { readonly from: string; readonly to: string; readonly stage: string };
   readonly lastUpdate?: { readonly to: string };
   readonly paused?: true;
+  readonly pending?: { readonly from: string; readonly to: string };
   readonly [key: string]: unknown;
 }
 
@@ -131,18 +133,15 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     reason: FleetHalt["reason"],
     workerId: string | null,
     message: string,
+    to: string = version,
   ): Promise<void> => {
     releaseAll();
     record = {
       ...(await file.read()),
-      halted: { to: version, workerId, reason, message, at: clock.now() },
+      halted: { to, workerId, reason, message, at: clock.now() },
     };
     await file.write(record);
-    eventBus.emit(
-      "fleet.update-halted",
-      { to: version, workerId, reason, message },
-      "fleet-rollout",
-    );
+    eventBus.emit("fleet.update-halted", { to, workerId, reason, message }, "fleet-rollout");
   };
   // why: a sent worker must be back on the gateway's version within 30 minutes and then stay connected for the 10-minute soak (ADR 0125 §7); a worker past both is no longer watched.
   const checkHealth = async (): Promise<boolean> => {
@@ -195,9 +194,27 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       releaseAll();
     },
     async tick() {
-      record ??= await file.read();
+      const starting = record === undefined;
+      // why: the gateway's own updater writes S1 while the rollout runs, so each tick reads it again.
+      record = await file.read();
       if (record.halted !== undefined || record.paused === true) {
         releaseAll();
+        return;
+      }
+      // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure.
+      const gatewayFailure =
+        record.failed?.from === version
+          ? record.failed
+          : starting && record.pending?.from === version
+            ? { ...record.pending, stage: "installing" }
+            : undefined;
+      if (gatewayFailure !== undefined) {
+        await halt(
+          "gateway-failed",
+          null,
+          `the gateway failed to update to ${gatewayFailure.to} (${gatewayFailure.stage})`,
+          gatewayFailure.to,
+        );
         return;
       }
       const isBehind = (view: WorkerView): boolean =>
