@@ -306,7 +306,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });
 
-  it("simlock doctor ends a prerequisite message that has no period with one before its remedy, adds none to a message that has one, and keeps the JSON report unchanged", async () => {
+  it("simlock doctor ends a prerequisite message that has no sentence stop with a period before its remedy, adds none to a message that ends in a period, an exclamation mark or a question mark, and keeps the JSON report unchanged", async () => {
     const output = outputCapture();
     const findings = [
       {
@@ -331,6 +331,20 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         prerequisite: "xcode",
         remedy: "Run `xcode-select`.",
       },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "Is the emulator installed?",
+        platform: "android" as const,
+        prerequisite: "android-emulator",
+        remedy: "Run `sdkmanager --install emulator`.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "No Android SDK found!",
+        platform: "android" as const,
+        prerequisite: "android-sdk",
+        remedy: "Set `ANDROID_HOME`.",
+      },
     ];
 
     await expect(
@@ -349,6 +363,8 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         "Set `android.redroid.context` to a name `docker context ls` lists.",
       "Missing [android] android-jdk: sdkmanager cannot run. Install a JDK and set JAVA_HOME to it.",
       "Missing [ios] xcode: Xcode is not installed. Run `xcode-select`.",
+      "Missing [android] android-emulator: Is the emulator installed? Run `sdkmanager --install emulator`.",
+      "Missing [android] android-sdk: No Android SDK found! Set `ANDROID_HOME`.",
     ]);
     expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });
