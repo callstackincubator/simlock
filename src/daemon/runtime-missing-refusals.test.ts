@@ -134,7 +134,11 @@ function adbAnswer(args: readonly string[]): ProcessResult | undefined {
 const admin = session({ principal: "operator", role: "admin" });
 
 /** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
-async function worker(installed: readonly Image[], engineImages: readonly string[]) {
+async function worker(
+  installed: readonly Image[],
+  engineImages: readonly string[],
+  downloadsPolicy?: "never",
+) {
   const clock = new FakeClock(1_000);
   const filesystem = await androidFilesystem({
     images: installed.map(([level, tag]) => [level, tag, "arm64-v8a"]),
@@ -150,6 +154,7 @@ async function worker(installed: readonly Image[], engineImages: readonly string
   });
   const { dispatcher } = await buildDispatcher({
     clock,
+    ...(downloadsPolicy === undefined ? {} : { downloadsPolicy }),
     engine: { modelPreferences: { android: driver.defaultModels } },
     extraDrivers: [inFakeDeviceData(driver)],
   });
@@ -474,6 +479,59 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         breaks: [],
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
       })),
+    );
+  });
+});
+
+const DISABLED = '(downloads are disabled by configuration: downloads.policy is "never")';
+
+/** why: under `downloads.policy: "never"` the worker refuses `component.install` itself (ADR 0010 §4), so a refusal that names that command gives advice nobody can follow there. */
+const underNever: readonly { readonly row: string; readonly message: string }[] = [
+  {
+    row: "emulator, model, exact level not installed",
+    message: `No installed system image fits Pixel 9 at Android 36: Android 36 is not installed ${DISABLED}`,
+  },
+  {
+    row: "emulator, class, exact level not installed",
+    message: `Runtime missing for android 36 ${DISABLED}`,
+  },
+  {
+    row: "emulator, class, level installed only as an automated test device image",
+    message: `Runtime missing for android 36: only images that need their image tag named fit; list them with simlock catalog and pass --image-tag ${DISABLED}`,
+  },
+  {
+    row: "redroid, model, exact level whose image is missing",
+    message: `Runtime missing for android 34 ${DISABLED}`,
+  },
+  {
+    row: "redroid, class, exact level whose image is missing",
+    message: `Runtime missing for android 34 ${DISABLED}`,
+  },
+];
+
+describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy never", () => {
+  it("refuses every lease whose runtime is missing with RUNTIME_MISSING and a message that ends with the policy as its reason and names no component install, which the worker refuses", async () => {
+    const verdicts = [];
+    for (const { row: name } of underNever) {
+      const row = rows.find((candidate) => candidate.name === name);
+      if (row === undefined) throw new Error(`no row is named ${name}`);
+      const built = await worker(row.installed, row.engine ?? [], "never");
+      const request = { noWait: true, platform: "android", requesterId: "a", ...row.request };
+      const refusal: unknown = await built.dispatcher
+        .dispatch("lease.request", request, session())
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      verdicts.push({
+        row: name,
+        code: classifyError(refusal),
+        message: refusal instanceof Error ? refusal.message : "granted",
+      });
+    }
+
+    expect(verdicts).toEqual(
+      underNever.map(({ row, message }) => ({ row, code: "RUNTIME_MISSING", message })),
     );
   });
 });
