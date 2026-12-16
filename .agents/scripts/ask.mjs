@@ -40,7 +40,8 @@
 // out: the first is snoozed, the second is being taken up.
 //
 // `answer` records the maintainer's choice: <ref> is a number of the last saved list, or
-// `#<n>`. It posts `## Answer` with the option's text and the note, removes the label, closes
+// `#<n>`. It posts `## Answer` with the option's text and the note, ending with the line
+// `body-rules.mjs` keeps for an answer and not the agent footer, removes the label, closes
 // the item when the option says `close`, and prints `then: <then> #<n>`. `go` in place of the
 // letter takes the option the Ask recommends, and `answer all go` does so for every Ask of the
 // last saved list.
@@ -59,6 +60,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { RELAYED } from "./body-rules.mjs";
 import { repository } from "./cli-args.mjs";
 
 const LABEL = "needs-owner";
@@ -249,7 +251,7 @@ function answerBody(option, note) {
     `**${option.letter}** — ${option.choice} → ${option.starts}`,
     ...said,
     "",
-    "_The maintainer's answer, relayed by an agent._",
+    RELAYED,
   ].join("\n");
 }
 
