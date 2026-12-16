@@ -42,16 +42,16 @@ export function effectiveAllowDownload(policy: DownloadPolicy, requested: boolea
  * opposite treatment from a retired key, which is a leftover with a safe reading ("ignore it")
  * where a self-contradicting TTL pair has none.
  */
+export function validateLeaseTtls(config: Config): void {
+  if (config.lease.defaultTtlMs > config.lease.maxTtlMs) {
+    throw invalidValue("lease.defaultTtlMs", "at most lease.maxTtlMs");
+  }
+}
+
 // why: an automatic update needs the daily check that finds its release, so `update.auto` with `update.check` off contradicts itself and fails the start like a TTL pair.
 export function validateUpdateAuto(config: Config): void {
   if (config.update.auto !== "off" && !config.update.check) {
     throw invalidValue("update.auto", '"off" while update.check is false');
-  }
-}
-
-export function validateLeaseTtls(config: Config): void {
-  if (config.lease.defaultTtlMs > config.lease.maxTtlMs) {
-    throw invalidValue("lease.defaultTtlMs", "at most lease.maxTtlMs");
   }
 }
 

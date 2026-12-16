@@ -30,7 +30,7 @@ export const WORKER_VIEW_BASELINE_EVENTS = [
   "baseline.stale",
 ] as const;
 
-// why: a worker's `update` and `lastUpdateFailure` change on these two events (ADR 0042 §11), so a gateway reads its status again at once.
+// why: a worker's `update`, `lastUpdateFailure` and `autoUpdate` change on these three events (ADR 0042 §11, ADR 0125), so a gateway reads its status again at once.
 export const WORKER_VIEW_UPDATE_EVENTS = [
   "daemon.update-started",
   "daemon.update-failed",
