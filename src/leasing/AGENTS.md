@@ -48,7 +48,6 @@ Ending a lease:
 
 Holds, stop and start:
 
-- `holdForUpdateIfIdle()` takes the same hold only when no lease is held and no request waits, and answers whether it did; a request is never refused while an automatic update waits for that moment (ADR 0125).
 - `holdForUpdate()` is apart from `beginMaintenance`, so the warm pool and reclaim go on: nuke stops them, an update does not. It refuses every request not provisioning right now; one already provisioning is granted. Renew and release never go through admission.
 - `stopCreations()` runs in the daemon's stop before the warm pool drains and nothing clears it: from then on a plan to create or evict is given back (reservation or claim released) and starts nothing; a plan that grants a ready device or boots a shut-down one runs as before. A creation under way ends in a grant.
 - `settleAcquisitions()` stops planning for good and waits for every request already provisioning or booting. The daemon calls it in `dispose` before any driver is disposed, so a stop never disposes a driver under a running boot (#1200).

@@ -48,8 +48,6 @@ Update:
 
 - A gateway's update holds no leases, so it never waits.
 - `query` starts nothing. A call during an update follows it; `force` on `waiting` installs now.
-- A lone worker with `update.auto` on runs `startAutoUpdate` (`auto-update.ts`): a tick every 5 minutes and at each lease end, inside `update.window`, checks the install and the pick, takes `holdForUpdateIfIdle`, and starts the coordinator's automatic path. A joined worker and a gateway never run it. Any throw between the hold and the launch releases the hold and drops S1 `pending`.
-- `auto-update.json` (S1, `auto-update-state.ts`) is written before the launch and read beside `readResultFile`: `pending.to` running is `lastUpdate`, `pending.from` running is `failed`, and an updater's failure while the daemon runs writes `failed` at once. A pick equal to `failed.to` is skipped `failed-before`. A damaged file is absent, with one warning.
 - `daemon.restart` (ADR 0099 §6) is no update: it sets no `update`, emits no event and holds no leases, and a `daemon.update` that would start one while it runs answers `DAEMON_STOPPING`.
 - `DaemonServer.start` calls `readResultFile()` after convergence and before health is `running`, so a `running` daemon already shows the failure. `announceResultFile()` emits `daemon.update-failed` once the daemon serves, so a parked `events.subscribe` receives it.
 
