@@ -589,14 +589,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
   type ReportedWorker = NonNullable<UpdateStatus["rollout"]>["workers"][number];
   // why: `waitingFor` is the release the gateway's own update is to reach first: a worker on the old release is not done, it waits for the workers' turn.
+  const settledState = (
+    view: WorkerView,
+    waitingFor: string | undefined,
+  ): "ahead" | "done" | "next" => {
+    const running = view.version ?? version;
+    if (isNewerVersion(running, version)) return "ahead";
+    return waitingFor !== undefined && isNewerVersion(waitingFor, running) ? "next" : "done";
+  };
   const reportedState = (view: WorkerView, waitingFor?: string): ReportedWorker["state"] => {
     if (view.drained) return "drained";
-    if (!isBehind(view)) {
-      if (isNewerVersion(view.version ?? version, version)) return "ahead";
-      return waitingFor !== undefined && isNewerVersion(waitingFor, view.version ?? version)
-        ? "next"
-        : "done";
-    }
+    if (!isBehind(view)) return settledState(view, waitingFor);
     if (skipped.has(view.id)) return "skipped";
     if (sent.has(view.id)) return "sent";
     return held.has(view.id) ? "held" : "next";
