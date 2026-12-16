@@ -118,17 +118,22 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   `.fallowrc.json` limits, and refactoring targets never fail. Its findings
   show as annotations on the PR. A `fallow-ignore` comment names its reason
   after ` -- `, and one that no longer hides a finding fails. The `pnpm
-  check` steps run as parallel jobs (static checks, unit tests, the unit
-  tests on Windows in three shards, the timing tests, the e2e lane in three
+  check` steps run as parallel jobs (static checks with the protocol and
+  docs-surface checks, the unit tests in three shards, the unit
+  tests on Windows in five shards, the timing tests, the e2e lane in three
   shards, the fleet-window lane); the Quality check passes only when all of them do. The Windows
   shards run on every push to `main`, and on a pull request whose change
-  can give another result on Windows (list in `ci.yml`). The Swift tests and
+  can give another result on Windows (list in `ci.yml`). Windows never runs
+  the iOS driver's own tests, and a pull request that changes only the
+  product, the website or the docs the scripts do not read leaves out the
+  tests of the repository's scripts (the groups in
+  `src/test-support/unit-skip.json`, ADR 0127). The Swift tests and
   the timing tests also run on every push to `main`; on a pull request the
   Swift tests run when it changes `vendor/screen-capture/`, `.gitattributes`
   or `ci.yml`, and the timing tests unless it changes only docs, the website,
   agent config or root Markdown files. A contributor on Windows
   runs the tests from Git Bash with Python 3 and jq installed, never PowerShell. A
-  failure only a `Unit tests (Windows) (n/3)` job shows is reproduced by
+  failure only a `Unit tests (Windows) (n/5)` job shows is reproduced by
   rerunning that job on the base commit's CI run (`gh run rerun <run> --job
   <job>`), not locally. The console DOM tests run with the unit tests. The console lane runs
   in Chromium in two shards (the required Console check passes only when
