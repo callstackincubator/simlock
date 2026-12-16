@@ -298,6 +298,28 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "gateway, model, a level no SDK package spells (36.5), may download",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, model: "Pixel 9", osVersion: "36.5" },
+    through: "gateway",
+  },
+  {
+    name: "gateway, model, a level no SDK package spells (99), may download",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, model: "Pixel 9", osVersion: "99" },
+    through: "gateway",
+  },
+  {
+    name: "emulator, class, a level no SDK package spells (99)",
+    installed: [GOOGLE_34],
+    request: { ...avd, class: "phone", osVersion: "99" },
+  },
+  {
+    name: "emulator, model, a level no SDK package spells (99)",
+    installed: [GOOGLE_34],
+    request: { ...avd, model: "Pixel 9", osVersion: "99" },
+  },
+  {
     name: "gateway, class, no level, nothing installed",
     installed: [],
     request: { allowDownload: true, class: "phone" },
