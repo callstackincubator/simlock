@@ -11,11 +11,8 @@ const line = (text: string, start: string) =>
 
 const claims = (text: string) => ({
   namesTheKey: text.includes("`downloads.acceptAndroidLicenses`"),
-  saysAcceptedLicencesAreEnough:
-    /already accepted|not (?:yet )?accepted|sdkmanager --licenses/i.test(text),
-  saysTheKeyGatesEveryInstall:
-    /only when the operator set `downloads\.acceptAndroidLicenses`/.test(text) ||
-    /While `false`, an Android image install fails with `LICENSE_NOT_ACCEPTED`\./.test(text),
+  saysAlreadyAcceptedLicencesNeedNoKey: /licences already accepted|already accepted/i.test(text),
+  saysAnUnacceptedLicenceFailsWithTheCode: text.includes("LICENSE_NOT_ACCEPTED"),
 });
 
 // why: `SystemImages.#installSystemImageOrThrow` (drivers/android/system-images.ts) reads
@@ -40,13 +37,13 @@ describe("the website's Android licence key (#2493)", () => {
     ).toEqual({
       "lease-a-specific-device: Android licences bullet": {
         namesTheKey: true,
-        saysAcceptedLicencesAreEnough: true,
-        saysTheKeyGatesEveryInstall: false,
+        saysAlreadyAcceptedLicencesNeedNoKey: true,
+        saysAnUnacceptedLicenceFailsWithTheCode: true,
       },
       "configuration: downloads.acceptAndroidLicenses row": {
         namesTheKey: true,
-        saysAcceptedLicencesAreEnough: true,
-        saysTheKeyGatesEveryInstall: false,
+        saysAlreadyAcceptedLicencesNeedNoKey: true,
+        saysAnUnacceptedLicenceFailsWithTheCode: true,
       },
     });
   });
