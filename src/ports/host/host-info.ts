@@ -1,4 +1,4 @@
-import { arch, release, type } from "node:os";
+import { arch, hostname, release, type } from "node:os";
 
 import type { ProcessRunner } from "../process/index.js";
 
@@ -9,6 +9,8 @@ export interface HostSystem {
 }
 
 export interface HostInfo {
+  /** why: the machine's name, which with the package root names an install (ADR 0125 §10). */
+  hostName(): string;
   /** why: Never throws: a fact that cannot be read falls back to what `node:os` reports. */
   read(): Promise<HostSystem>;
 }
@@ -28,6 +30,10 @@ export interface NodeHostInfoOptions {
  */
 export class NodeHostInfo implements HostInfo {
   constructor(private readonly options: NodeHostInfoOptions) {}
+
+  hostName(): string {
+    return hostname();
+  }
 
   async read(): Promise<HostSystem> {
     const fallback: HostSystem = { arch: arch(), os: type(), osVersion: release() };
@@ -58,7 +64,14 @@ function swVersField(output: string, key: string): string | undefined {
 }
 
 export class FakeHostInfo implements HostInfo {
-  constructor(private readonly system: HostSystem) {}
+  constructor(
+    private readonly system: HostSystem,
+    private readonly name = "fake-host",
+  ) {}
+
+  hostName(): string {
+    return this.name;
+  }
 
   read(): Promise<HostSystem> {
     return Promise.resolve(this.system);
