@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
+import { type ErrorDetailsMap, SimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -303,16 +305,64 @@ const rows: readonly Row[] = [
     request: { allowDownload: true, class: "phone" },
     through: "gateway",
   },
+  {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing, a request that may wait",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", noWait: false, osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, routed to the worker, redroid, class, no level, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, class: "phone" },
+    through: "gateway",
+  },
 ];
 
 type Worker = Awaited<ReturnType<typeof worker>>;
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
+const uplink = session({
+  isGatewayUplink: true,
+  principal: "gateway",
+  role: "admin",
+  via: "uplink",
+});
+
+/** why: what a client of a daemon's socket throws for its refusal, the gateway's client of the uplink included: its code, its message, and details only where the daemon threw a `DispatchError` (`server.ts` sends no others). */
+async function overTheWire<Answer>(answer: Promise<Answer>): Promise<Answer> {
+  return answer.catch((error: unknown) => {
+    const code = classifyError(error) ?? "INTERNAL";
+    const details = error instanceof DispatchError ? error.details : undefined;
+    throw new SimlockError(
+      code,
+      "domain",
+      (error as Error).message,
+      (details ?? {}) as ErrorDetailsMap[typeof code],
+    );
+  });
+}
+
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and a lease request or an install it sends reaches the worker's own dispatcher over an uplink session. */
 async function gatewayOver({ dispatcher }: Worker) {
   const gateway = gatewayHarness();
   const link = new ScriptedWorkerClient();
   link.installComponentHandler = async (input) =>
-    dispatcher.dispatch("component.install", input, admin);
+    overTheWire(dispatcher.dispatch("component.install", input, uplink));
+  link.requestLease = async (input, options = {}) =>
+    overTheWire(
+      dispatcher.dispatch("lease.request", input, {
+        ...uplink,
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+      }),
+    );
   gateway.directory.add("wrk_a", link);
   connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
   const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
@@ -326,16 +376,19 @@ const COMMAND = /simlock( --gateway)? component install (\S+) (\S+)( --worker \S
 
 type CliClient = Awaited<ReturnType<CliEnvironment["connectAdmin"]>>;
 
-/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it. */
+/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it, which in a gateway row is the gateway. */
 async function runCommand(command: string, built: Worker, gateway: Gateway | undefined) {
   const printed = { stderr: "", stdout: "" };
   // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
   const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
     close: async () => undefined,
-    installComponent: async (input) => built.dispatcher.dispatch("component.install", input, admin),
+    installComponent: async (input) =>
+      gateway === undefined
+        ? built.dispatcher.dispatch("component.install", input, admin)
+        : overTheWire(gateway.dispatch("component.install", input, gatewaySession())),
     installComponentOnWorkers: async (input) => {
       if (gateway === undefined) throw new Error("no gateway fronts this worker");
-      return gateway.dispatch("worker.install-component", input, gatewaySession());
+      return overTheWire(gateway.dispatch("worker.install-component", input, gatewaySession()));
     },
   };
   const environment = buildCliEnvironment(
