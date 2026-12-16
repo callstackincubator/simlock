@@ -17,6 +17,7 @@ export interface FleetRolloutRecord {
   readonly halted?: FleetHalt;
   readonly failed?: { readonly from: string; readonly to: string; readonly stage: string };
   readonly lastUpdate?: { readonly to: string };
+  readonly now?: { readonly at: number };
   readonly paused?: true;
   readonly pending?: { readonly from: string; readonly to: string };
   readonly [key: string]: unknown;
@@ -63,11 +64,12 @@ const IDLE_WAIT_MS = 30 * 60_000;
 const HEALTH_MS = 30 * 60_000;
 // why: above the worker's own npm `view` and `root -g` (30 s each), as `worker.update`'s bound is; at it the call counts as sent and the next tick reads the view (ADR 0125, I6).
 const UPDATE_BOUND_MS = 90_000;
-const SKIPPING_CODES: ReadonlySet<string> = new Set([
-  "UPDATE_UNSUPPORTED_INSTALL",
-  "UPDATE_SHARED_INSTALL",
-  "UPDATE_RESOLVE_FAILED",
-]);
+const NOW_MS = 24 * 60 * 60_000;
+const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
+  UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
+  UPDATE_SHARED_INSTALL: "shared-install",
+  UPDATE_RESOLVE_FAILED: "resolve-failed",
+};
 
 function byLeasesThenId(left: WorkerView, right: WorkerView): number {
   return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
@@ -89,7 +91,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   let record: FleetRolloutRecord | undefined;
   const held = new Map<string, number>();
-  const skipped = new Set<string>();
+  const skipped = new Map<string, SkipReason>();
   const sent = new Map<string, { readonly at: number; backAt?: number }>();
   const everSent = new Set<string>();
   let firstBackAt: number | undefined;
@@ -103,8 +105,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       sent.delete(view.id);
       everSent.delete(view.id);
       const code = isSimlockError(error) ? error.code : undefined;
-      if (code !== undefined && SKIPPING_CODES.has(code)) {
-        skipped.add(view.id);
+      const reason = code === undefined ? undefined : SKIPPING_CODES[code];
+      if (reason !== undefined) {
+        skipped.set(view.id, reason);
         held.delete(view.id);
         workers.setHeld(view.id, false);
       } else if (code === "DAEMON_STOPPING" || (isSimlockError(error) && isUplinkLost(error))) {
@@ -199,11 +202,25 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   return {
-    now: async () => {},
-    resume: async () => {},
-    status: () => ({ halted: null, held: [], paused: false, skipped: [] }),
+    async now() {
+      record = { ...(await file.read()), now: { at: clock.now() } };
+      await file.write(record);
+    },
+    // why: a resume also drops the gateway's own `failed`, or the next tick would read it as a new failure and halt again (S1).
+    async resume() {
+      const { halted: _halted, paused: _paused, failed: _failed, ...kept } = await file.read();
+      record = kept;
+      await file.write(record);
+    },
+    status: () => ({
+      halted: record?.halted ?? null,
+      held: [...held].map(([workerId, at]) => ({ workerId, at })),
+      paused: record?.paused === true,
+      skipped: [...skipped].map(([workerId, reason]) => ({ workerId, reason })),
+    }),
     async pause() {
-      record = { ...(await file.read()), paused: true };
+      const { now: _now, ...kept } = await file.read();
+      record = { ...kept, paused: true };
       await file.write(record);
       releaseAll();
     },
@@ -234,8 +251,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       const isBehind = (view: WorkerView): boolean =>
         view.version !== undefined && isNewerVersion(version, view.version);
       const minute = options.localMinuteOfDay(clock.now());
-      const open = inWindow(options.window(), minute);
-      if (roundEnded(minute, open)) skipped.clear();
+      const windowOpen = inWindow(options.window(), minute);
+      if (roundEnded(minute, windowOpen)) skipped.clear();
+      const asked = record.now !== undefined && clock.now() - record.now.at < NOW_MS;
+      const open = windowOpen || asked;
       // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).
       for (const view of workers.views()) {
         if (view.connection !== "incompatible") continue;
@@ -254,7 +273,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
           continue;
         }
         if (view !== undefined) {
-          skipped.add(id);
+          skipped.set(id, "busy");
           sent.delete(id);
         }
         held.delete(id);
