@@ -180,5 +180,34 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       worker: expect.stringContaining("0.4.0 did not start"),
       gateway: expect.stringContaining("0.4.0 did not start"),
     });
+
+    const gatewayFails = await run([
+      { role: "worker", running: "0.4.0" },
+      { role: "gateway", code: 1 },
+      { role: "worker", running: "0.3.0" },
+      { role: "gateway", running: "0.3.0" },
+    ]);
+
+    expect(gatewayFails.exit, "the gateway does not start").toBe(1);
+    expect(gatewayFails.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(gatewayFails.log).toEqual([
+      "stop:worker",
+      "stop:gateway",
+      "start:worker",
+      "start:gateway",
+      "stop:worker",
+      "start:worker",
+      "start:gateway",
+    ]);
+    expect(gatewayFails.statesAtStart, "databases restored before each rollback start").toEqual([
+      "before",
+      "before",
+      "before",
+      "before",
+    ]);
+    expect(await gatewayFails.files("update-result.json")).toEqual({
+      worker: expect.stringContaining("0.4.0 did not start"),
+      gateway: expect.stringContaining("0.4.0 did not start"),
+    });
   });
 });
