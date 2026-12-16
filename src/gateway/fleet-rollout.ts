@@ -89,6 +89,12 @@ const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
   UPDATE_RESOLVE_FAILED: "resolve-failed",
 };
 
+function codeOf(error: unknown): string | undefined {
+  return error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : undefined;
+}
+
 function byLeasesThenId(left: WorkerView, right: WorkerView): number {
   return leaseCount(left) - leaseCount(right) || left.id.localeCompare(right.id);
 }
@@ -165,10 +171,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     );
   };
   let launching: Promise<void> | undefined;
-  // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it.
-  const updateSelf = (): void => {
+  const skipFor = (to: string, error: unknown): void => {
+    const reason = SKIPPING_CODES[codeOf(error) ?? ""];
+    if (reason !== undefined) skip(to, reason, errorMessage(error));
+  };
+  // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; a throw before the launch ends the refusal and a refused install is skipped.
+  const updateSelf = async (): Promise<void> => {
     const picked = options.step();
-    if (launching !== undefined || picked?.ok !== true) return;
+    if (launching !== undefined || picked?.ok !== true || !options.update.ready()) return;
     if (picked.to === null) {
       if (picked.blocked !== undefined) {
         skip(
@@ -179,17 +189,27 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       }
       return;
     }
-    if (options.coordinator.waitingRequests().length > 0) {
-      skip(picked.to, "fleet-queue", "a fleet request is waiting for a worker");
+    const { to } = picked;
+    try {
+      await options.update.requireInstall();
+    } catch (error: unknown) {
+      skipFor(to, error);
       return;
     }
     options.coordinator.refuseQueuing(true);
-    launching = options.update
-      .start(picked.to)
-      .then(() => undefined)
-      .finally(() => {
-        launching = undefined;
-      });
+    if (options.coordinator.waitingRequests().length > 0) {
+      options.coordinator.refuseQueuing(false);
+      skip(to, "fleet-queue", "a fleet request is waiting for a worker");
+      return;
+    }
+    launching = options.update.start(to).then(
+      () => undefined,
+      (error: unknown) => skipFor(to, error),
+    );
+    void launching.finally(() => {
+      launching = undefined;
+      if (options.update.ready()) options.coordinator.refuseQueuing(false);
+    });
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
@@ -357,7 +377,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         return;
       }
       if (behind.length === 0) {
-        updateSelf();
+        await updateSelf();
         return;
       }
       if (back.length > 0) firstBackAt ??= clock.now();
