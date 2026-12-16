@@ -891,6 +891,7 @@ export async function composeWorker(
     autoUpdate = startAutoUpdate({
       clock,
       update: config.update,
+      eventBus,
       joined: gatewayUplink !== undefined,
       localMinuteOfDay,
       pick: () => versionCheck.pick(),

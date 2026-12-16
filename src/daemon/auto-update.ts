@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { EventBus } from "../bus/index.js";
 import { inWindow, type Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { UpdateHold } from "../leasing/index.js";
@@ -47,6 +48,7 @@ function unresolved(policy: AutoPolicy, message: string): AutoPick {
 export interface AutoUpdateOptions {
   readonly clock: Clock;
   readonly update: Config["update"];
+  readonly eventBus: Pick<EventBus, "subscribe">;
   readonly joined: boolean;
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly pick: () => AutoPick | null;
@@ -66,27 +68,45 @@ export function localMinuteOfDay(epochMs: number): number {
 const TICK_INTERVAL_MS = 5 * 60_000;
 
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
-  const { clock, leasing, coordinator, pick } = options;
+  const { clock, leasing, coordinator, pick, eventBus } = options;
   if (options.joined) return { dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;
-  const tick = async (): Promise<void> => {
-    const picked = pick();
-    const open = inWindow(options.update.window, options.localMinuteOfDay(clock.now()));
-    if (
-      open &&
-      picked?.ok === true &&
-      picked.to !== null &&
-      (await leasing.holdForUpdateIfIdle())
-    ) {
-      await coordinator.startAutomatic(picked.to);
+  let attempting = false;
+  const attempt = async (): Promise<void> => {
+    if (attempting) return;
+    attempting = true;
+    try {
+      const picked = pick();
+      const open = inWindow(options.update.window, options.localMinuteOfDay(clock.now()));
+      if (
+        open &&
+        picked?.ok === true &&
+        picked.to !== null &&
+        (await leasing.holdForUpdateIfIdle())
+      ) {
+        await coordinator.startAutomatic(picked.to);
+      }
+    } finally {
+      attempting = false;
     }
+  };
+  const tick = async (): Promise<void> => {
+    await attempt();
     if (!disposed) timer = clock.setTimer(TICK_INTERVAL_MS, () => void tick());
   };
   timer = clock.setTimer(TICK_INTERVAL_MS, () => void tick());
+  const leaseEnded = (): void => {
+    void attempt();
+  };
+  const unsubscribe = [
+    eventBus.subscribe("lease.released", leaseEnded),
+    eventBus.subscribe("lease.expired", leaseEnded),
+  ];
   return {
     dispose: () => {
       disposed = true;
+      for (const off of unsubscribe) off();
       if (timer !== undefined) clock.cancel(timer);
     },
   };

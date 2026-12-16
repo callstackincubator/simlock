@@ -443,6 +443,7 @@ export async function createHarness(
     autoUpdate = startAutoUpdate({
       clock,
       update: config.update,
+      eventBus,
       joined: config.gateway.url !== undefined && config.gateway.token !== undefined,
       localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
