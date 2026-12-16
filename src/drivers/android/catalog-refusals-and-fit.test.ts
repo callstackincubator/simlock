@@ -134,6 +134,42 @@ describe("Catalog", () => {
       );
     });
 
+    it("names the API range, not a missing level, for a level with nothing installed that the profile's range excludes, and offers no download", async () => {
+      const installed: readonly FitImage[] = [["35", "google_apis", "arm64-v8a"]];
+      const library = await fitHarness(installed);
+      const custom = await fitHarness(installed, {
+        profiles: [
+          testLibraryProfile({
+            apiRange: { max: 33, min: 24 },
+            name: "Old Phone",
+            names: ["Old Phone"],
+          }),
+        ],
+      });
+
+      const failures = [
+        await library.refusal("Pixel 9", "34"),
+        await custom.refusal("Old Phone", "36"),
+      ];
+
+      expect(
+        failures.map(({ downloadable, message, name }) => ({ downloadable, message, name })),
+      ).toEqual([
+        {
+          downloadable: false,
+          message:
+            "No installed system image fits Pixel 9 at Android 34: it needs Android 35 or newer",
+          name: "RuntimeMissingError",
+        },
+        {
+          downloadable: false,
+          message:
+            "No installed system image fits Old Phone at Android 36: it needs Android 33 or older",
+          name: "RuntimeMissingError",
+        },
+      ]);
+    });
+
     it("says no system image is installed on a host with no image at all", async () => {
       const { refusal } = await fitHarness([]);
 
