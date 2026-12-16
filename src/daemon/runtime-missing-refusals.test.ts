@@ -406,6 +406,14 @@ async function componentBreaks(component: string, built: Worker): Promise<string
     : [`the refusal's component ${component} cannot be installed: ${installed}`];
 }
 
+/** why: with no command in the message, a half-written one is a break, and the component must still be installable by name. */
+async function bareAdviceBreaks(message: string, component: string | undefined, built: Worker) {
+  const half = message.includes("component install")
+    ? ["the message names component install with no whole command"]
+    : [];
+  return component === undefined ? half : [...half, ...(await componentBreaks(component, built))];
+}
+
 /** why: what is wrong with one refusal, as sentences: none for a refusal whose message and advice hold. */
 async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gateway | undefined) {
   const { message } = refusal;
@@ -413,19 +421,15 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
   const breaks = wordingBreaks(row, message);
   const command = COMMAND.exec(message);
   if (command === null) {
-    if (message.includes("component install")) {
-      breaks.push("the message names component install with no whole command");
-    }
-    if (component !== undefined) breaks.push(...(await componentBreaks(component, built)));
-  } else {
-    breaks.push(...(await commandBreaks(command[0], built, gateway)));
-    if (component !== undefined && command[3] !== component) {
-      breaks.push(`the refusal's component is ${component}, the command's is ${command[3]}`);
-    }
+    breaks.push(...(await bareAdviceBreaks(message, component, built)));
+    return row.commandSupplies === undefined ? { breaks } : { breaks, commandSupplies: "nothing" };
+  }
+  breaks.push(...(await commandBreaks(command[0], built, gateway)));
+  if (component !== undefined && command[3] !== component) {
+    breaks.push(`the refusal's component is ${component}, the command's is ${command[3]}`);
   }
   if (row.commandSupplies === undefined) return { breaks };
-  const supplied = command === null ? undefined : built.host.supplied[0];
-  return { breaks, commandSupplies: supplied ?? "nothing" };
+  return { breaks, commandSupplies: built.host.supplied[0] ?? "nothing" };
 }
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
