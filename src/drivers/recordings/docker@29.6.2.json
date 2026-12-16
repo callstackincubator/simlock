@@ -1,0 +1,18 @@
+{
+  "calls": [
+    {
+      "argv": [
+        "--context",
+        "simlock-no-such-context",
+        "info",
+        "--format",
+        "{{.OSType}} {{.Architecture}}"
+      ],
+      "code": 1,
+      "stdout": "",
+      "stderr": "Failed to initialize: unable to resolve docker endpoint: context \"simlock-no-such-context\": context not found: open <home>/.docker/contexts/meta/b600dfd602167c1b83788834cf03b459c36136cd30b7192a192e17e65b2bb2e3/meta.json: no such file or directory\n"
+    }
+  ],
+  "tool": "docker",
+  "version": "29.6.2"
+}

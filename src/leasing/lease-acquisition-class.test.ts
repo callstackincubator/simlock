@@ -4,6 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { type ModelPreferences } from "../core/index.js";
 import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { recordedSystemImages } from "../drivers/test-recordings.js";
 import { IdempotencyConflictError } from "./errors/index.js";
 import {
   createHarness,
@@ -738,6 +739,52 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       await expect(
         ios.coordinator.request({ ...phone, osVersion: "18" }, owner("agent")),
       ).rejects.toMatchObject({ name: "RuntimeMissingError" });
+    });
+
+    it("grants a lease that names a level the way the docs write it, the whole number for a level the SDK lists as `.0`, for every level the recorded sdkmanager catalog offers, on that level's installed images", async () => {
+      // why: #2489 hid behind levels typed by hand (`37`); these are the SDK's own spellings, so a level a later night records is covered that night.
+      const offered = recordedSystemImages();
+      const levels = [...new Set(offered.map((image) => image.apiLevel))];
+      // why: the docs name API 37 `--os 37` where the SDK lists `android-37.0`; any other level is named as the SDK spells it.
+      const asTheDocsWriteIt = (level: string): string =>
+        /^\d+\.0$/.test(level) ? level.slice(0, -".0".length) : level;
+      const granted: Record<string, string> = {};
+
+      for (const level of levels) {
+        const harness = await createHarness({
+          drivers: [
+            pixel9({
+              availableOsVersions: [level],
+              images: offered
+                .filter((image) => image.apiLevel === level)
+                .map(({ abi, tag }) => ({ abi, runtime: level, tag })),
+              modelRuntimes: { "Pixel 9": [level] },
+              tagOnlyRuntimes: {},
+            }),
+          ],
+          maxDevices: 2,
+          maxRunning: 2,
+          preferences: { android: { phone: ["Pixel 9"] } },
+        });
+        const asked = asTheDocsWriteIt(level);
+        granted[level] = await harness.coordinator
+          .request({ osVersion: asked, platform: "android" }, owner("agent"))
+          .then(
+            (lease) => `--os ${asked} granted on ${lease.device.spec.osVersion}`,
+            (error: unknown) => `--os ${asked} refused: ${String(error)}`,
+          );
+      }
+
+      expect(granted).toEqual(
+        Object.fromEntries(
+          levels.map((level) => [level, `--os ${asTheDocsWriteIt(level)} granted on ${level}`]),
+        ),
+      );
+      // why: two levels written out, so a catalog with no `.0` level, or a whole number never asked for, fails here and does not pass on nothing.
+      expect(granted).toMatchObject({
+        "36": "--os 36 granted on 36",
+        "37.0": "--os 37 granted on 37.0",
+      });
     });
 
     it("picks an untagged class or range lease's level among the levels it can use, and a tagged or default-tagged one among every paired level", async () => {

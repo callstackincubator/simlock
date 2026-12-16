@@ -177,7 +177,8 @@ its trigger; the output of `review-metrics.mjs`; the findings file) and
 runs `pr-body-check.mjs <M>`; nobody writes the comment by hand. The round
 lines are what lets a check be frozen and replayed later
 (`replay-freeze.mjs`). The weekly `recurring-findings` routine reads these
-comments. Record escaped defects after merge. Do not call
+comments, and records where each bug fixed that week escaped as an
+`## Escaped` comment on it (`escaped-bugs.mjs`). Do not call
 raised-minus-fixed a false-positive rate.
 
 How a cheaper reviewer model is evaluated and promoted, the replay harness

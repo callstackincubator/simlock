@@ -166,7 +166,7 @@ mutant those leave alive gets a second run with every related test file.
 
 ## Routines
 
-Claude Code routines run these skills on a schedule. All but the three
+Claude Code routines run these skills on a schedule. All but the four
 named below the table open one PR that goes through the reviews its diff's
 kind gets and the merge gate:
 
@@ -179,9 +179,15 @@ kind gets and the merge gate:
 | Recurring findings | `recurring-findings` | weekly |
 | Refactor           | `refactor`          | weekly |
 | Upstream check     | `check-upstream`    | weekly |
+| Release scenarios  | `release-e2e`       | weekly |
 
 `recurring-findings` opens draft task issues instead of a PR, and skips
-the ending below. `check-upstream` only comments on `upstream` issues, and
+the ending below; the same run records where each bug fixed that week
+entered `main` and which stage let it through
+(`.agents/scripts/escaped-bugs.mjs`, its header). `release-e2e` runs on
+the Mac that holds the slow lane, on `main`'s packed build, files
+`bug:new` issues and re-checks the bugs its earlier runs filed, and skips
+the ending too. `check-upstream` only comments on `upstream` issues, and
 skips it too. `refactor` opens one `refactor:new` issue from a
 measured target and, when delivery rule 18's three conditions hold, sets
 it ready and runs `deliver` on it, whose gate ends it instead. Every other routine ends the same way; its skill adds

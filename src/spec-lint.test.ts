@@ -101,6 +101,19 @@ describe("spec-lint.mjs on a task", () => {
       'B 100 Facts: F2\'s Source is "memory", which is no source; cite the line read',
     ],
     [
+      "a Source that is a file under /tmp",
+      swap("| `package.json:2`; `node_modules/zod/package.json:9999` |", "| /tmp/out.txt |"),
+      "B 100 Facts: F2 cites `/tmp/out.txt`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
+      "a Source that is a run whose output sits under /private/tmp",
+      swap(
+        "| `package.json:2`; `node_modules/zod/package.json:9999` |",
+        "| ran: `docker info` (exit 1, /private/tmp/facts7.log) |",
+      ),
+      "B 100 Facts: F2 cites `/private/tmp/facts7.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
       "a fact about code read from docs only",
       swap("`src/core/config/config.ts:1-2`, `:3` |", "`docs/internal/ARCHITECTURE.md:1` |"),
       "N 100 Facts: F1 names code but cites only docs; cite the code line",

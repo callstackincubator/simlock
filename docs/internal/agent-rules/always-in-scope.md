@@ -22,7 +22,8 @@ unless the maintainer explicitly authorizes its amendment. See
 2. **What the tool prints.** Help text, usage banners, error messages and
    HTTP error bodies the change makes false are fixed in the same change
    (architecture rule 13), and none of them names a file path in this repo
-   (documentation rule 3).
+   (documentation rule 3). A command such text tells the user to run is
+   run by a test (testing rule 8).
 3. **Both event catalogs.** A new or changed event updates the website's
    events reference (`website/src/content/docs/docs/reference/events.mdx`)
    and `docs/internal/EVENTS.md` in the same change (events rule 8,

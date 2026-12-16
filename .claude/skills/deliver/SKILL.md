@@ -96,7 +96,14 @@ A bigger one (`spec needs` in a report, or behaviour a user would see that
 nobody decided) does not stop the run either:
 
 1. Take the conservative option: the one closest to what the code does
-   today and the easiest to reverse.
+   today and the easiest to reverse. For a bug that is never the option
+   that keeps what the report is about: between a message, a default or
+   an answer staying "as today" and the reporter's command working or
+   the printed text being true, take the second; when no option does
+   that, park. First run `git log --oneline <the triage report's
+   Commit>..origin/main -- <the files the question is about>`: a commit
+   there means "today" is no longer what the report describes, so the
+   fix run reads it before anything is decided (`--fix`).
 2. Fold it into the issue body as rule 3 says (`issue-body.mjs <N>
    replace` or `set-section`), the line ending
    `(decided in delivery, pending the maintainer)`, with a Tests line that

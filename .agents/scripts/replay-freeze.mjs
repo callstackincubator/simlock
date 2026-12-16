@@ -17,10 +17,12 @@
 //
 // --escaped names a file kept outside the checkout: the bugs the round's review let through,
 // `[{"bug": <issue>, "fix": "<commit>", "places": [{"file": "<path>", "start": <n>, "end": <n>}],
-// "note": "<optional>"}]`. A place is the smallest block of the round's head that holds the
-// defect. The fix must be a local commit, every place must exist at the head, and one place of
-// each bug must overlap a line the reviewed diff adds; anything else is refused and nothing is
-// written or pushed. They go into the truth blob under `escaped`, tagged with the round; the
+// "note": "<optional>", "outside": <optional true>}]`. A place is the smallest block of the
+// round's head that holds the defect. The fix must be a local commit, every place must exist at
+// the head, and one place of each bug must overlap a line the reviewed diff adds; anything else
+// is refused and nothing is written or pushed. `"outside": true` marks a bug whose defect sits
+// outside the diff, such as a sibling of the fixed code the diff never touched: its places must
+// still exist at the head but need not overlap the diff, and it is stored with `outside: true`. They go into the truth blob under `escaped`, tagged with the round; the
 // blob keeps the entries it has for other rounds, and without --escaped this round's too.
 //
 // Git refuses to replace a pinned blob. A freeze whose truth differs from the one on origin is
@@ -223,7 +225,7 @@ function escapedBug(entry, fork) {
   const reviewed = places.some(({ file, start, end }) =>
     addedLines(fork, file).some(([from, to]) => from <= end && to >= start),
   );
-  if (!reviewed)
+  if (!reviewed && entry.outside !== true)
     refuseEscaped(
       `bug #${entry.bug}: no place overlaps a line the diff ${fork.slice(0, 8)}..${full.head.slice(0, 8)} adds, so this review never saw the defect`,
     );
@@ -233,6 +235,7 @@ function escapedBug(entry, fork) {
     round,
     places: places.map(({ file, start, end }) => ({ file, start, end })),
     ...(typeof entry.note === "string" ? { note: entry.note } : {}),
+    ...(entry.outside === true ? { outside: true } : {}),
   };
 }
 
