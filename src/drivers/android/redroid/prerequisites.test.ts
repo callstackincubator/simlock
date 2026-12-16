@@ -23,8 +23,9 @@ const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([])
     throw new ProcessSpawnError(command, args);
   },
 });
-const CONTEXT_MISSING =
-  'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json';
+const contextMissing = (name: string): string =>
+  `Failed to initialize: unable to resolve docker endpoint: context "${name}": context not found: open /h/.docker/contexts/meta/x/meta.json`;
+const CONTEXT_MISSING = contextMissing("remote");
 const UNREACHABLE = "failed to connect to the docker API at unix:///colima.sock; check the path";
 
 describe("the Redroid prerequisites name what keeps Redroid from booting, with a fix", () => {
@@ -230,5 +231,34 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
       "tcp://engine:2375",
       "tcp://engine:2375",
     ]);
+  });
+
+  // why: #2496: `colima stop` removes the Docker context Colima made (`docker context rm --force <profile id>`), so a correct `android.redroid.context colima` reads as a missing context until `colima start`.
+  it("reports a missing Colima context, named by the setting or by docker's current context, with `colima start` of its profile as the remedy", async () => {
+    const cases = [
+      [{ context: "colima" }, "colima", ["--context", "colima"], "colima start"],
+      [{}, "colima-work", [], "colima start work"],
+    ] as const;
+    for (const [docker, name, aim, command] of cases) {
+      const runner = new ScriptedProcessRunner([
+        {
+          match: { ...INFO, args: [...aim, ...INFO.args] },
+          result: fails(`${contextMissing(name)}\n`),
+        },
+      ]);
+      const found = await missingRedroidPrerequisites({
+        baseEnv: {},
+        docker,
+        hostPlatform: "darwin",
+        processRunner: runner,
+      });
+      expect(found, name).toEqual([
+        {
+          message: `the Docker context is not found: ${contextMissing(name)}`,
+          prerequisite: "redroid-context-missing",
+          remedy: `Start Colima with \`${command}\`: Colima removes its Docker context \`${name}\` when it stops.`,
+        },
+      ]);
+    }
   });
 });
