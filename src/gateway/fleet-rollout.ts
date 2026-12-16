@@ -10,7 +10,9 @@ export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
 
 /** why: S1 (`auto-update.json`) is the daemon's file; the gateway sees only the keys the rollout owns and carries every other key through a write. */
 export interface FleetRolloutRecord {
+  readonly announced?: string;
   readonly halted?: FleetHalt;
+  readonly lastUpdate?: { readonly to: string };
   readonly paused?: true;
   readonly [key: string]: unknown;
 }
@@ -67,10 +69,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const held = new Map<string, number>();
   const skipped = new Set<string>();
   const sent = new Map<string, { readonly at: number; backAt?: number }>();
+  const everSent = new Set<string>();
   let firstBackAt: number | undefined;
   const send = async (view: WorkerView): Promise<void> => {
     if (sent.has(view.id) || leaseCount(view) > 0) return;
     sent.set(view.id, { at: clock.now() });
+    everSent.add(view.id);
     await directory.target(view.id)?.client()?.updateDaemon({ version });
   };
   const hold = (view: WorkerView): void => {
@@ -168,6 +172,19 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         }
         held.delete(id);
         workers.setHeld(id, false);
+      }
+      if (
+        behind.length === 0 &&
+        record.lastUpdate?.to === version &&
+        record.announced !== version
+      ) {
+        record = { ...(await file.read()), announced: version };
+        await file.write(record);
+        eventBus.emit(
+          "fleet.update-finished",
+          { to: version, workers: everSent.size },
+          "fleet-rollout",
+        );
       }
       if (!open) {
         for (const id of [...held.keys()].filter((heldId) => !sent.has(heldId))) {
