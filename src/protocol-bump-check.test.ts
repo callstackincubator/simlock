@@ -18,7 +18,17 @@ const PROTOCOL = (n: number) =>
   `export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: ${n}, max: ${n} };\n`;
 const SCHEMAS = "export const lease = z.object({ id: z.string() });\n";
 
-function repo(after: Record<string, string | null>, message = "head"): string {
+const RECORD = "src/contract/protocol/last-release.ts";
+const CLOSED = (reason: string) =>
+  `export const LAST_RELEASE: LastRelease = {\n  closed: ${JSON.stringify(reason)},\n};\n`;
+const OPEN = (version: string) =>
+  `export const LAST_RELEASE: LastRelease = {\n  version: ${JSON.stringify(version)},\n  oldest: ${JSON.stringify(version)},\n  protocol: { min: 7, max: 7 },\n};\n`;
+
+function repo(
+  after: Record<string, string | null>,
+  message = "head",
+  before: Record<string, string | null> = {},
+): string {
   const dir = mkdtempSync(join(tmpdir(), "protocol-bump-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir });
@@ -37,6 +47,7 @@ function repo(after: Record<string, string | null>, message = "head"): string {
     "src/contract/protocol.ts": PROTOCOL(7),
     "src/contract/schemas.ts": SCHEMAS,
     "src/contract/grammar/duration.ts": "export const second = 1000;\n",
+    ...before,
   });
   git("add", "-A");
   git("commit", "-q", "-m", "base");
@@ -146,5 +157,74 @@ describe("protocol-bump-check.mjs", () => {
     expect(cases).toEqual([0, 0, 0]);
     expect(waived.status).toBe(0);
     // why: each repo() spawns ~10 git processes, 4 repos here; a Windows runner needs over 20 s for that.
+  }, 90_000);
+
+  // why: each repo() spawns ~10 git processes, 7 repos here; a Windows runner needs over 20 s for that.
+  it("accepts a pull request that closes the fleet window only with the Fleet-window trailer, and the trailer only while the record is closed", () => {
+    const trailer = "x\n\nFleet-window: broken (renames lease.stage)";
+    const cases = [
+      {
+        name: "closed with the trailer",
+        before: OPEN("0.11.0"),
+        after: CLOSED("renames lease.stage"),
+        message: trailer,
+        status: 0,
+      },
+      {
+        name: "closed with a trailer that gives no reason",
+        before: OPEN("0.11.0"),
+        after: CLOSED("renames lease.stage"),
+        message: "x\n\nFleet-window: broken",
+        status: 1,
+        says: 'fleet window closed without a "Fleet-window: broken (<reason>)" trailer',
+      },
+      {
+        name: "closed with no trailer",
+        before: OPEN("0.11.0"),
+        after: CLOSED("renames lease.stage"),
+        status: 1,
+        says: 'fleet window closed without a "Fleet-window: broken (<reason>)" trailer',
+      },
+      {
+        name: "trailer with the record open",
+        before: OPEN("0.11.0"),
+        after: OPEN("0.11.0"),
+        message: trailer,
+        status: 1,
+        says: '"Fleet-window: broken" trailer, but last-release.ts still records 0.11.0',
+      },
+      {
+        name: "trailer while the record was already closed",
+        before: CLOSED("an earlier break"),
+        after: CLOSED("an earlier break"),
+        message: trailer,
+        status: 0,
+      },
+      {
+        name: "already closed, no trailer",
+        before: CLOSED("an earlier break"),
+        after: CLOSED("an earlier break"),
+        status: 0,
+      },
+      {
+        name: "reopened by a release, no trailer",
+        before: CLOSED("an earlier break"),
+        after: OPEN("0.12.0"),
+        status: 0,
+      },
+    ];
+
+    const results = cases.map(({ name, before, after, message }) => ({
+      name,
+      ...check(repo({ [RECORD]: after }, message, { [RECORD]: before })),
+    }));
+
+    expect(results).toEqual(
+      cases.map(({ name, status, says }) => ({
+        name,
+        status,
+        stdout: says === undefined ? "" : expect.stringContaining(says),
+      })),
+    );
   }, 90_000);
 });

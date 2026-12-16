@@ -102,17 +102,18 @@ the behaviour you changed, and it is this change's to bring up to date.
 
 ## Tests agents run
 
-| What                                                | Command                                                                                            |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Unit tests that import what the branch changed      | `pnpm test:changed`                                                                                |
-| One unit test file                                  | `pnpm exec vitest run --project unit <file>`                                                       |
-| Types across the project, before a commit           | `pnpm typecheck`                                                                                   |
-| One console DOM test file (`*.dom.test.tsx`)        | `pnpm exec vitest run --project ui-dom <file>`                                                     |
-| One timing file (`*.timing.test.ts`)                | `pnpm exec vitest run --project timing <file>`                                                     |
-| Fast e2e files (builds first)                       | `pnpm test:e2e <files>`                                                                            |
-| Console specs the diff touched, Chromium only (1)   | `pnpm test:console --project=chromium <spec files>`                                                |
-| Console screenshots, when a page's look changes (3) | `pnpm console:screenshots`                                                                         |
-| Website build and its HTTP API check (2)            | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+| What                                                        | Command                                                                                            |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Unit tests that import what the branch changed              | `pnpm test:changed`                                                                                |
+| One unit test file                                          | `pnpm exec vitest run --project unit <file>`                                                       |
+| Types across the project, before a commit                   | `pnpm typecheck`                                                                                   |
+| One console DOM test file (`*.dom.test.tsx`)                | `pnpm exec vitest run --project ui-dom <file>`                                                     |
+| One timing file (`*.timing.test.ts`)                        | `pnpm exec vitest run --project timing <file>`                                                     |
+| Fast e2e files (builds first)                               | `pnpm test:e2e <files>`                                                                            |
+| Fleet-window lane against an older ref (a build of the ref) | `FLEET_WINDOW_REF=<ref> pnpm test:fleet-window`                                                    |
+| Console specs the diff touched, Chromium only (1)           | `pnpm test:console --project=chromium <spec files>`                                                |
+| Console screenshots, when a page's look changes (3)         | `pnpm console:screenshots`                                                                         |
+| Website build and its HTTP API check (2)                    | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
 
 `pnpm test:changed` waits its turn behind another such run by this user on
 the machine, in any checkout, and prints whose pid and directory it waits
