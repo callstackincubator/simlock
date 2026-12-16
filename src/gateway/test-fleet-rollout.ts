@@ -36,7 +36,7 @@ export function memoryFile(initial: FleetRolloutRecord = {}) {
 }
 
 // why: the fake clock starts at minute 0 of a local day, so a window is written in minutes since the test began.
-export const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
+const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
 
 export function rolloutOver(
   fleet: RolloutFleet,

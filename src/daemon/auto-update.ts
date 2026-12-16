@@ -105,7 +105,7 @@ const MAX_STEP_LOOKUPS = 20;
 /**
  * why: I12: the gateway's step is the newest candidate that is not deprecated and whose `oldestWorker` is at or before the gateway's own release (a release that serves no older worker than the gateway's is safe to step to), or with no counted workers the newest not deprecated, kept with its `oldestWorker` for a worker that connects before the gateway steps. Run by the daily check, so no tick runs npm.
  */
-export async function resolveStep(
+async function resolveStep(
   candidates: readonly string[],
   gatewayRelease: string,
   counted: readonly string[],
