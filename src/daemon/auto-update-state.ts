@@ -42,7 +42,9 @@ export function createAutoUpdateFile(
         contents = await filesystem.readFile(path);
       } catch (error: unknown) {
         if (isMissingPathError(error)) return {};
-        throw error;
+        // why: a file that cannot be read is as good as none, and a start that threw here would never read S1 and so never run an automatic update.
+        logger.warn("Could not read auto-update.json", { message: errorMessage(error) });
+        return {};
       }
       try {
         return recordSchema.parse(JSON.parse(contents));

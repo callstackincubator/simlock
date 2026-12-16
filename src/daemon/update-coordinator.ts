@@ -50,7 +50,7 @@ export interface UpdateCoordinator {
   requireInstall(): Promise<void>;
   autoState(): AutoUpdateRecord;
   automaticReady(): boolean;
-  startAutomatic(to: string): Promise<boolean>;
+  startAutomatic(to: string, proceed: () => boolean): Promise<boolean>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
 }
@@ -177,14 +177,14 @@ class Coordinator implements UpdateCoordinator {
     return this.#autoLoaded && this.#run === undefined && !this.#restarting;
   }
 
-  // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait. `false` means a run began since the caller looked, and it keeps the hold the run took.
-  startAutomatic(to: string): Promise<boolean> {
-    const result = this.#calls.then(() => this.#automatic(to));
+  // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait. `false` means a run began since the caller looked, and it keeps the hold the run took. `proceed` is asked once the awaits before the launch are over: a daemon that began to stop meanwhile gets `DAEMON_STOPPING` and no updater, since the updater would bring it back up.
+  startAutomatic(to: string, proceed: () => boolean): Promise<boolean> {
+    const result = this.#calls.then(() => this.#automatic(to, proceed));
     this.#calls = result.catch(() => undefined);
     return result;
   }
 
-  async #automatic(to: string): Promise<boolean> {
+  async #automatic(to: string, proceed: () => boolean): Promise<boolean> {
     const { clock, eventBus, version: from } = this.options;
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     if (this.#run !== undefined) return false;
@@ -195,6 +195,10 @@ class Coordinator implements UpdateCoordinator {
     } catch (error: unknown) {
       await this.#dropPending();
       throw error;
+    }
+    if (!proceed()) {
+      await this.#dropPending();
+      throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
     }
     const run: Run = {
       from,

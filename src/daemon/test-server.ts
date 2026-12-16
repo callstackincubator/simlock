@@ -217,7 +217,7 @@ export async function createHarness(
       readonly localMinuteOfDay?: (epochMs: number) => number;
       readonly resultFile?: string | Error;
       // why: S1 as a previous run left it, so a test starts the daemon over a pending, finished or failed update.
-      readonly autoUpdateFile?: string;
+      readonly autoUpdateFile?: string | Error;
       readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
     };
@@ -272,14 +272,19 @@ export async function createHarness(
   const unreadable =
     options.update?.resultFile instanceof Error ? options.update.resultFile : undefined;
   const resultFileGate = options.update?.resultFileGate;
+  const autoUnreadable =
+    options.update?.autoUpdateFile instanceof Error ? options.update.autoUpdateFile : undefined;
   const updateFilesystem =
-    unreadable === undefined && resultFileGate === undefined
+    unreadable === undefined && resultFileGate === undefined && autoUnreadable === undefined
       ? new MemoryFilesystem()
       : new (class extends MemoryFilesystem {
           override async readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
             if (args[0].replaceAll("\\", "/") === "/data/update-result.json") {
               await resultFileGate;
               if (unreadable !== undefined) throw unreadable;
+            }
+            if (args[0].replaceAll("\\", "/") === "/data/auto-update.json" && autoUnreadable) {
+              throw autoUnreadable;
             }
             return super.readFile(...args);
           }

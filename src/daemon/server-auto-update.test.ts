@@ -38,7 +38,12 @@ function npmWith(
 
 // why: a gate on the install check holds an attempt open, so a test can make a lease end or a stop arrive while one runs.
 class GatedNpm extends FakeNpmCli {
-  constructor(private readonly gate: Promise<void>) {
+  #calls = 0;
+
+  constructor(
+    private readonly gate: Promise<void>,
+    private readonly gatedCall = 1,
+  ) {
     super({
       view: [{ ok: true, output: "0.12.0" }],
       globalRoot: [{ ok: true, output: "/opt" }],
@@ -49,7 +54,8 @@ class GatedNpm extends FakeNpmCli {
   }
 
   override async globalRoot(): Promise<NpmOutcome> {
-    await this.gate;
+    this.#calls += 1;
+    if (this.#calls === this.gatedCall) await this.gate;
     return super.globalRoot();
   }
 }
@@ -68,7 +74,7 @@ interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
   readonly otherRoleRunning?: boolean | (() => boolean);
-  readonly autoUpdateFile?: string;
+  readonly autoUpdateFile?: string | Error;
   readonly resultFile?: string;
   readonly launcher?: FakeUpdaterLauncher;
   readonly logger?: Logger;
@@ -417,6 +423,16 @@ describe("a worker with update.auto on", () => {
       "a damaged file is one warning",
     ).toHaveLength(1);
 
+    const unreadable = await rigFor({ autoUpdateFile: new Error("EACCES") });
+    await advanceUntil(unreadable.clock, () => unreadable.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(
+      unreadable.launcher.launches,
+      "a file that cannot be read is as good as none",
+    ).toHaveLength(1);
+
     const older = await rigFor({
       autoUpdateFile: JSON.stringify({
         failed: { from: "0.10.0", to: "0.12.0", stage: "installing", at: 5 },
@@ -470,7 +486,13 @@ describe("a worker with update.auto on", () => {
   });
 
   it("stops ticking and launches nothing once the daemon is stopping or stopped", async () => {
-    for (const mode of ["stopped", "stopping"] as const) {
+    for (const [mode, gatedCall] of [
+      ["stopped", 1],
+      ["stopping", 1],
+      ["stopped", 2],
+      ["stopping", 2],
+    ] as const) {
+      const where = `${mode}, held at install check ${gatedCall}`;
       let open = (): void => undefined;
       const gate = new Promise<void>((resolve) => {
         open = resolve;
@@ -480,7 +502,7 @@ describe("a worker with update.auto on", () => {
         finish = resolve;
       });
       const stopping = await rigFor({
-        npm: new GatedNpm(gate),
+        npm: new GatedNpm(gate, gatedCall),
         ...(mode === "stopping" ? { settle: () => settled } : {}),
       });
       stopping.clock.advance(5 * 60_000);
@@ -491,7 +513,7 @@ describe("a worker with update.auto on", () => {
       const timers = stopping.clock.pendingTimerCount;
       open();
       await flush();
-      expect(stopping.launcher.launches, `no launch while ${mode}`).toEqual([]);
+      expect(stopping.launcher.launches, `no launch while ${where}`).toEqual([]);
       expect(stopping.clock.pendingTimerCount, "the tick did not arm its next run").toBe(timers);
       finish();
       await stopped;

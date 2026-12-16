@@ -201,9 +201,10 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     }
     try {
       // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
-      await coordinator.startAutomatic(to);
+      await coordinator.startAutomatic(to, () => !disposed);
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
+      if (disposed) return;
       if (!skipFor(to, error)) throw error;
     }
   };
