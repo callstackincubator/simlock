@@ -11,6 +11,7 @@ export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
 /** why: S1 (`auto-update.json`) is the daemon's file; the gateway sees only the keys the rollout owns and carries every other key through a write. */
 export interface FleetRolloutRecord {
   readonly halted?: FleetHalt;
+  readonly paused?: true;
   readonly [key: string]: unknown;
 }
 
@@ -128,10 +129,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   return {
-    async pause() {},
+    async pause() {
+      record = { ...(await file.read()), paused: true };
+      await file.write(record);
+      releaseAll();
+    },
     async tick() {
       record ??= await file.read();
-      if (record.halted !== undefined) {
+      if (record.halted !== undefined || record.paused === true) {
         releaseAll();
         return;
       }
