@@ -21,11 +21,26 @@ const groups = JSON.parse(
 ) as Readonly<Record<string, SkipGroup>>;
 
 /** why: a helper a kit test loads is run code too; it may load only Node, vitest and its siblings. */
-function helperImportsProduct(helper: string): readonly string[] {
-  const text = readFileSync(join(REPO_ROOT, "src/test-support", helper), "utf8");
-  return codeImportSpecifiers(text).filter(
+function helperImportsProduct(helper: string): boolean {
+  const text = readFileSync(join(REPO_ROOT, "src/test-support", `${helper}.ts`), "utf8");
+  return codeImportSpecifiers(text).some(
     (specifier) => specifier.startsWith(".") && !/^\.\/[\w-]+\.js$/.test(specifier),
   );
+}
+
+/**
+ * why: only a relative path or the package's own name can reach product code. A relative path
+ * may name a script under `.agents/scripts/` or a helper that itself loads no product code.
+ */
+function productImports(file: string): string[] {
+  const text = readFileSync(join(REPO_ROOT, file), "utf8");
+  return codeImportSpecifiers(text).filter((specifier) => {
+    if (/^simlock(\/|$)/.test(specifier)) return true;
+    if (!specifier.startsWith(".")) return false;
+    if (/^\.\.\/\.agents\/scripts\/[\w-]+\.mjs$/.test(specifier)) return false;
+    const helper = /^\.\/test-support\/([\w-]+)\.js$/.exec(specifier)?.[1];
+    return helper === undefined || helperImportsProduct(helper);
+  });
 }
 
 /** why: what the unit project would run, read from vitest itself, under a value of SIMLOCK_UNIT_SKIP. */
@@ -102,19 +117,7 @@ describe("the unit test groups CI may leave out (src/test-support/unit-skip.json
       const text = readFileSync(join(REPO_ROOT, file), "utf8");
       // why: spec-lint.mjs reads src/bus/index.ts, so a product change can turn its tests.
       expect(text, `${file} runs spec-lint`).not.toMatch(/spec-lint\.mjs|test-spec-lint/);
-      for (const specifier of codeImportSpecifiers(text)) {
-        expect(specifier, `${file} imports the package itself`).not.toMatch(/^simlock(\/|$)/);
-        // why: only a relative path or the package's own name can reach product code.
-        if (!specifier.startsWith(".")) continue;
-        const helper = /^\.\/test-support\/([\w-]+)\.js$/.exec(specifier)?.[1];
-        if (helper !== undefined) {
-          expect(helperImportsProduct(`${helper}.ts`), `${file} loads ${specifier}`).toEqual([]);
-          continue;
-        }
-        expect(specifier, `${file} imports product code`).toMatch(
-          /^\.\.\/\.agents\/scripts\/[\w-]+\.mjs$/,
-        );
-      }
+      expect(productImports(file), `${file} loads product code`).toEqual([]);
     }
   });
 
