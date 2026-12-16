@@ -52,7 +52,8 @@ release older. Two more facts shape the rest:
 5. **A joined worker never updates itself.** Its gateway decides, and
    always updates it to the gateway's own release.
 6. **The gateway goes first.** It updates itself only when every worker
-   it counts (connected, undrained) is at its release or newer and no
+   it counts (connected, undrained, and not the worker on its own Mac,
+   which it updates with itself) is at its release or newer and no
    fleet request waits. It steps: it takes the newest allowed release
    whose published oldest worker is at or before its own release, so a
    fleet several releases behind climbs one release window at a time,
