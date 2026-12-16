@@ -30,8 +30,10 @@ const PRIVATE = /(?<![\w./~-])(?:(?:\/private)?\/tmp\/|\/var\/folders\/|~\/)[^\s
 // the next `;` of its cell), or right after "see", "log" or "exit <n>,". "from" counts only for
 // a temporary path, since the product reads its own files from the home directory, and a path in
 // the product's own data directory (`~/.simlock`) is evidence only inside a `ran:` clause: "the
-// daemon log ~/.simlock/daemon.log" names a file every install has.
-const OWN = /^~\/\.simlock(?:\/|$)/;
+// daemon log ~/.simlock/daemon.log" names a file every install has. The directory's name ends
+// where a character no folder name continues with follows it: `~/.simlock.` at the end of a
+// sentence is the directory, `~/.simlock-notes` and `~/.simlock.bak` are other folders.
+const OWN = /^~\/\.simlock(?![\w-]|\.[\w-])/;
 const CITES = /(?:\b(?:see|logs?|exit \d+,)|(?<tmp>\bfrom))\s*:?\s*[`(]?\s*$/i;
 export const PRIVATE_FIX =
   "evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`";

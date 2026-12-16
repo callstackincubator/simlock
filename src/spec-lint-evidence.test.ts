@@ -142,6 +142,11 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
       "B 200 Existing code: X1 cites `~/.simlock-notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
     ],
     [
+      "an Existing code row that says to see a log in a folder named as a backup of the product's",
+      swap("| also reads profiles |", "| also reads profiles, see ~/.simlock.bak/run.log |"),
+      "B 200 Existing code: X1 cites `~/.simlock.bak/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
       "an Existing code row that says to see a log in the home directory",
       swap("| also reads profiles |", "| also reads profiles, see ~/notes/run.log |"),
       "B 200 Existing code: X1 cites `~/notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
@@ -185,6 +190,13 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
       swap(
         "| also reads profiles |",
         "| also reads profiles; a failure is in the daemon log ~/.simlock/daemon.log, see ~/.simlock/config.json for the key |",
+      ),
+    ],
+    [
+      "a row that says to see the product's data directory, where a colon, an apostrophe or a full stop follows it",
+      swap(
+        "| also reads profiles |",
+        "| also reads profiles; for the key see ~/.simlock: its config.json holds it. A failure is in the log, see ~/.simlock's daemon.log. For the rest see ~/.simlock. |",
       ),
     ],
     [
