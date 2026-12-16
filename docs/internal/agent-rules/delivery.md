@@ -187,10 +187,17 @@ is open, done means closed as completed.
 8. **Triage produces a report, not a fix.** An agent triaging a `bug:new`
    issue reproduces the bug as a failing test whose title states the claim
    the test proves, finds the root cause, and posts one comment with exactly
-   these sections: *Reproduction*, *Root cause* (with file and line),
-   *Simplest fix*, *Alternatives rejected* (at most three, one line each),
-   *Risk* (at most three bullets), *Fast track* (rule 17's five lines), and
-   *Side findings* when there are any. The root cause says first whether this is a defect
+   these sections: *Reproduction* (with where the bug was seen and the
+   commit the report was read at), *Cases*, *Root cause* (with file and
+   line), *Same cause elsewhere*, *Simplest fix*, *Alternatives rejected*
+   (at most three, one line each), *Risk* (at most three bullets), *Fast
+   track* (rule 17's five lines), and *Side findings* when there are any.
+   Cases holds every command, input and symptom the reporter stated, each
+   pinned by the test, shown not to be a defect, or split into its own
+   issue: none is dropped. Same cause elsewhere holds the search for other
+   sites of the cause, on every surface and in the docs, and what becomes
+   of each: in this fix, filed, or unaffected. The fix is reviewed against
+   both lists. The root cause says first whether this is a defect
    (the code does the wrong thing) or a gap (nothing is wrong and something
    is missing); for a gap the test's expectation is a proposal
    and the report says so; `bug:ready` on a gap accepts that proposal. A
@@ -229,7 +236,8 @@ is open, done means closed as completed.
     narration of what the agent did or considered. Evidence goes in a code
     block or a link, never in prose. Cut anything that does not change the
     reader's next decision. Budgets, counted outside code blocks: a triage
-    report 300 words, a handoff 150, a PR body 200 plus its checklist, its
+    report 300 words outside its Cases, Same cause elsewhere and Fast
+    track, a handoff 150, a PR body 200 plus its checklist, its
     Assumptions and its Review section, a "Spec updated" comment one line,
     the review notes comment one line per note. Text over budget is cut before it is
     posted, not excused after. Do not restate the issue body: confirm or

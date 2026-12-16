@@ -15,7 +15,11 @@
 // review would block on (`open`, `fixed` or `duplicate`) names one of its places, the file and
 // a line or range that overlaps the place's lines. A finding that names the file with no line,
 // or as a note or a rejected candidate, is printed for a person and not counted. A finding that
-// finds an escaped bug is never `unmatched`. Cost and seconds come from the
+// finds an escaped bug is never `unmatched`. A bug frozen with `outside: true` sits outside the
+// reviewed diff (a sibling of the changed code): it is scored by the same rule but reported
+// apart, as `Outside the diff: recall x/y.` with `outside #<bug>` and `OUTSIDE #<bug>` lines,
+// and in the row as `outsideRecall`, `outsideFound` and `outsideMissed`; `Escaped bugs:` and the
+// `escaped*` fields count the in-diff bugs only, and each is left out when it has no bug. Cost and seconds come from the
 // stage=replay runs review-metrics.mjs --replay reports, from --since on (the `started:` line
 // review-replay.sh printed), so replays of one snapshot stay apart. One row goes to
 // .agents/replay/results.jsonl.
@@ -248,17 +252,27 @@ console.log(
 console.log(
   `Replay runs ${runs.runs}, seconds ${show(runs.seconds)}, USD ${show(runs.costUsd)}; real review: runs ${show(baseline?.runs)}, seconds ${show(baseline?.seconds)}, USD ${show(baseline?.costUsd)}.`,
 );
-const escapedFound = escapedBugs.filter((e) => escapedHits.get(e.bug).found.length > 0);
-const escapedMissed = escapedBugs.filter((e) => escapedHits.get(e.bug).found.length === 0);
-if (escapedBugs.length > 0) {
-  console.log(`Escaped bugs: recall ${escapedFound.length}/${escapedBugs.length}.`);
-  const where = (e) => e.places.map((p) => `${p.file}:${p.start}-${p.end}`).join(", ");
-  for (const e of escapedFound)
-    console.log(`  escaped #${e.bug} found by ${escapedHits.get(e.bug).found.join(", ")}`);
-  for (const e of escapedMissed) {
+const kinds = [
+  { name: "escaped", heading: "Escaped bugs", bugs: escapedBugs.filter((e) => e.outside !== true) },
+  {
+    name: "outside",
+    heading: "Outside the diff",
+    bugs: escapedBugs.filter((e) => e.outside === true),
+  },
+].map((k) => ({
+  ...k,
+  found: k.bugs.filter((e) => escapedHits.get(e.bug).found.length > 0),
+  missed: k.bugs.filter((e) => escapedHits.get(e.bug).found.length === 0),
+}));
+const where = (e) => e.places.map((p) => `${p.file}:${p.start}-${p.end}`).join(", ");
+for (const k of kinds.filter((k) => k.bugs.length > 0)) {
+  console.log(`${k.heading}: recall ${k.found.length}/${k.bugs.length}.`);
+  for (const e of k.found)
+    console.log(`  ${k.name} #${e.bug} found by ${escapedHits.get(e.bug).found.join(", ")}`);
+  for (const e of k.missed) {
     const seen = escapedHits.get(e.bug).seen;
     console.log(
-      `  ESCAPED #${e.bug} missed ${where(e)}${seen.length === 0 ? "" : `; same file: ${seen.join(", ")} (adjudicate)`}`,
+      `  ${k.name.toUpperCase()} #${e.bug} missed ${where(e)}${seen.length === 0 ? "" : `; same file: ${seen.join(", ")} (adjudicate)`}`,
     );
   }
 }
@@ -283,13 +297,15 @@ appendFileSync(
     missed: missed.map((t) => t.id),
     unmatched: unmatched.map((r) => `${r.id} ${r.path} [${r.class}]`),
     nonDefectHits: nonDefectHits.length,
-    ...(escapedBugs.length === 0
-      ? {}
-      : {
-          escapedRecall: `${escapedFound.length}/${escapedBugs.length}`,
-          escapedFound: escapedFound.map((e) => e.bug),
-          escapedMissed: escapedMissed.map((e) => e.bug),
-        }),
+    ...Object.fromEntries(
+      kinds
+        .filter((k) => k.bugs.length > 0)
+        .flatMap((k) => [
+          [`${k.name}Recall`, `${k.found.length}/${k.bugs.length}`],
+          [`${k.name}Found`, k.found.map((e) => e.bug)],
+          [`${k.name}Missed`, k.missed.map((e) => e.bug)],
+        ]),
+    ),
     replay: runs,
     baseline: baseline ?? null,
   }) + "\n",

@@ -15,7 +15,9 @@
 //   - no template leftovers: `#NNN`, a row of `...` cells, a `- ...` bullet, a template comment;
 //   - the Technical spec holds `Commit <sha>.`; Facts has unique F numbers (a note when out of
 //     order) and a Source in every row that is not docs, memory, "to re-check" or empty (docs
-//     alone is a note when the Fact names code); every `path:line[-line]` in Facts, Modules
+//     alone is a note when the Fact names code), nor names a path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/`, which nobody else can open; every
+//     `path:line[-line]` in Facts, Modules
 //     touched and Rules in play (a backticked `:line` takes the path before it) is a file at
 //     that commit with that many lines. A path may be a unique suffix (`state/inbox.ts`).
 //     `node_modules/...` and `v<version>:<path>` are another tool's source and are skipped; any
@@ -52,11 +54,19 @@
 //     `<pattern> → 0 hits`;
 //   - a Stored state table has the columns `Written by the old version, or under the old
 //     default` and `Absent or pruned`, with no empty cell (`—` says nothing applies);
-//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`, `docker`,
-//     `devicectl`, `xcrun`, or `emulator` in a code span, and holds no `ran:`.
+//   - when the Interfaces header has a `Shown on` column, every row's cell is `—`, or names a
+//     Behaviours row (`B7`) or holds `not shown:`, and every `B<n>` it names is a Behaviours row;
+//   - a Behaviours, Interfaces or Existing code row cites no path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/` as evidence: inside a `ran:` clause, or right
+//     after "see", "log" or "exit <n>," (or "from", for all but `~/`); a path the row says the
+//     product uses is not evidence;
+//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`,
+//     `sdkmanager`, `docker`, `colima`, `devicectl`, `xcrun`, or `emulator` in a code span, and
+//     holds no `ran:`.
 // These run only on a body whose Behaviours header has the `Seam (reached: n/n)` cell or whose
 // Stored state header has one of the two columns; a body from the older template gets one note
-// instead. A task is never checked for them.
+// instead, and one whose Interfaces header lacks `Shown on` one note for that column. A task is
+// never checked for them.
 //
 // A refactor (refactor template, delivery rule 18): `## Why`, `## Target shape`, `## Out of
 // bounds`, `## Done when`, in that order, each with text; no leftovers; the footer. Nothing else
@@ -91,7 +101,7 @@ import {
   tables,
   taskNumbers,
 } from "./spec-body.mjs";
-import { evidenceFindings } from "./spec-lint-evidence.mjs";
+import { evidenceFindings, PRIVATE_FIX, privateEvidence } from "./spec-lint-evidence.mjs";
 import {
   BECAUSE,
   BUMP,
@@ -336,6 +346,8 @@ function checkSource(id, fact, source) {
     add("B", "Facts", `${id} has no Source; cite the line or command it was read from`);
   } else if (/^(docs?|memory|to re-?check|tbd|todo)\.?$/i.test(source)) {
     add("B", "Facts", `${id}'s Source is "${source}", which is no source; cite the line read`);
+  } else if (privateEvidence(source, true) !== null) {
+    add("B", "Facts", `${id} cites \`${privateEvidence(source, true)}\`: ${PRIVATE_FIX}`);
   } else if (DOC_PATH.test(source) && !CODE_PATH.test(source) && /`/.test(fact)) {
     add("N", "Facts", `${id} names code but cites only docs; cite the code line`);
   }

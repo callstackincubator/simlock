@@ -141,6 +141,11 @@ here and moves into its module's test file.
    documented payload, every error body carries a code, every command has
    help text), one test checks every instance (rule 4), not one test per
    instance. A log line is tested only when the user docs describe it.
+   Text that tells the user what to run is tested by running it: the
+   command, with the values the code put in it, is one the product
+   accepts. `src/daemon/runtime-missing-refusals.test.ts` does that for
+   every path that refuses with `RUNTIME_MISSING`, on a worker and through
+   a gateway; a new path that builds that refusal is a row there.
 
 9. **A regression test is for a bug that reached `main`.** A bug found on
    `main` keeps its reproduction as its regression test. A defect a review
@@ -151,6 +156,8 @@ here and moves into its module's test file.
    behaviour rule 3 or the spec requires: never for a case that cannot
    happen.
    A bug seen on a device or in a real tool's output keeps a slow-lane test or a recorded fixture as its regression test, or its PR says `No hardware test: <reason>`.
+   Its triage report says which on its `Seen on:` line, one of `device`, `tool output` and `fakes`, which the `gh` shim holds to those words; the spec review judges the reason, and "a fake covers it" is none when the fake was typed by hand and the bug was in what the real tool does.
+   What stands for a tool's output in a test is its recording (`src/drivers/recordings/`, replayed through `src/drivers/test-recordings.ts`), never a string typed to look like it; a level, a package id or an error line a fixture needs is read from there.
 
 10. **The usual ways an assertion cannot fail.** Each of these passes
     against a broken implementation; check every test you write or change

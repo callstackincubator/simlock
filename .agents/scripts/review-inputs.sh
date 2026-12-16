@@ -50,6 +50,18 @@
 #                          failing test, or a bug's reproduction), but a `test:` commit that
 #                          only adds lines; with a previous commit, only those after it
 #   assumptions.md         the PR body's `Assumption:` lines (coding rule 2)
+#   hardware.md            with triage.md, for testing rule 9: the report's first `Seen on:` line
+#                          (else `Seen on: not stated`); the PR body's `No hardware test:` lines
+#                          (else `No hardware test line: none`); then `Hardware tests in the
+#                          diff:` and each added or changed file under e2e/slow-* or a
+#                          fixtures/ or recordings/ folder of src/, indented two spaces (else
+#                          ` none` on that line)
+#   moved-since-triage.txt with triage.md: when its Reproduction has a `Commit <sha>.` line and
+#                          that commit is an ancestor of the merge-base, each commit from it to
+#                          the merge-base (`%h %s`, newest first) that touched a file the PR's
+#                          diff touches or a path:line the report names, with those files under
+#                          it indented two spaces; else one line starting `nothing:` (none did)
+#                          or `unknown:` (no Commit line, or the commit is not in that history)
 #   external-findings.md   always, in every round: what external-findings.mjs lists for the PR
 #                          as it is now, the unresolved review threads a review bot (CodeRabbit)
 #                          opened that nobody answered, each with an id (E1, E2), its thread's
@@ -62,7 +74,9 @@
 # and briefs come from the base branch, so a PR cannot rewrite what it is judged by. REVIEW_HEAD,
 # REVIEW_BASE and REVIEW_RULES (below) replay a frozen snapshot. Whatever it looks
 # for and cannot find, it says on stderr, with one summary line at the end, which also counts the
-# external findings (`unread` when the read failed, `replay` in a replay). The repo is GH_REPO,
+# external findings (`unread` when the read failed, `replay` in a replay), says whether the body
+# has a `No hardware test:` line and counts the commits in moved-since-triage.txt (`unknown`
+# when it says unknown or there is no triage report). The repo is GH_REPO,
 # else the origin remote's owner/name.
 set -eu
 
@@ -230,7 +244,7 @@ if [ -z "$issue" ]; then
     | head -n 1 | grep -oE '[0-9]+$' || true)
 fi
 
-parent= play= rules= assumed=0
+parent= play= rules= assumed=0 hardware=none moved=unknown
 if [ -n "$issue" ]; then
   api "issues/$issue" -q '.body // ""' | tr -d '\r' >"$out/issue.md"
   labels=$(api "issues/$issue" -q '.labels[].name')
@@ -303,6 +317,60 @@ if [ -n "$issue" ]; then
     assumed=$(grep -c . "$out/assumptions.md")
   else
     rm -f "$out/assumptions.md"
+  fi
+
+  if [ -f "$out/triage.md" ]; then
+    # why: testing rule 9's `No hardware test:` reason sits in the PR body, which no reviewer
+    # reads otherwise, and is judged against where the report says the bug showed.
+    nohw=$(printf '%s\n' "$pr_body" | grep -E '^No hardware test:' || true)
+    [ -z "$nohw" ] || hardware=yes
+    changed=$(git diff --no-renames --name-only "$fork" "$head")
+    hwtests=$(git diff --no-renames --name-only --diff-filter=AM "$fork" "$head" \
+      | grep -E '^e2e/slow-|^src/(.+/)?(fixtures|recordings)/' || true)
+    {
+      printf '%s\n' "$triage" | grep -m 1 -E '^Seen on:' || echo "Seen on: not stated"
+      printf '%s\n' "${nohw:-No hardware test line: none}"
+      if [ -n "$hwtests" ]; then
+        echo "Hardware tests in the diff:"
+        printf '%s\n' "$hwtests" | sed 's/^/  /'
+      else
+        echo "Hardware tests in the diff: none"
+      fi
+    } | tr -d '\r' >"$out/hardware.md"
+
+    # why: a triage report is read at one commit; a base that changed its files since is a
+    # picture the fix and its decisions may rest on stale.
+    seen_at=$(printf '%s\n' "$triage" | tr -d '\r' | awk '
+      /^#+[ \t]/ { inside = ($0 ~ /^#+[ \t]+Reproduction[ \t]*$/); next }
+      inside && /^Commit [0-9a-f]+\.?[ \t]*$/ { print $2; exit }
+    ' | tr -d '.' | grep -E '^[0-9a-f]{7,40}$' || true)
+    if [ -z "$seen_at" ]; then
+      echo "unknown: the triage report names no commit" >"$out/moved-since-triage.txt"
+    elif ! at=$(git rev-parse --verify -q "$seen_at^{commit}") \
+      || ! git merge-base --is-ancestor "$at" "$fork"; then
+      echo "unknown: $seen_at is not in the PR's base history" >"$out/moved-since-triage.txt"
+    else
+      named=$(printf '%s\n' "$triage" | grep -oE '[[:alnum:]_.@/-]+:[0-9]+' | sed 's/:[0-9]*$//' \
+        | sort -u | while read -r p; do
+          if git cat-file -e "$fork:$p" 2>/dev/null; then echo "$p"; fi
+        done)
+      set -f
+      old_ifs=$IFS
+      IFS='
+'
+      paths=$(printf '%s\n%s\n' "$changed" "$named" | grep . | sort -u || true)
+      : >"$out/moved-since-triage.txt"
+      # why: \001 marks a commit's line, so a file name that looks like one stays a file name; with
+      # no path, git log would list every commit.
+      [ -z "$paths" ] || git --literal-pathspecs log --format='%x01%h %s' --name-only "$at..$fork" -- $paths \
+        | awk '/^\001/ { print substr($0, 2); next } NF { print "  " $0 }' >"$out/moved-since-triage.txt"
+      IFS=$old_ifs
+      set +f
+      moved=$(grep -c '^[^ ]' "$out/moved-since-triage.txt" || true)
+      [ -s "$out/moved-since-triage.txt" ] \
+        || echo "nothing: the files the report and the diff name did not change between the report's commit and the PR's base" \
+          >"$out/moved-since-triage.txt"
+    fi
   fi
 else
   say "PR #$pr closes no issue (branch $head_ref, no 'Closes #n' in the body)"
@@ -382,6 +450,6 @@ rm -f "$out/external-findings.err"
 
 say "#$pr at $(git rev-parse --short "$head"): issue ${issue:-none}, parent ${parent:-none}," \
   "ADRs $(ls "$out/spec" | grep -c '^[0-9]'), rules in play:${rules:- none}," \
-  "assumptions $assumed, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)," \
+  "assumptions $assumed, hardware line $hardware, moved since triage $moved, red commit $(if [ -n "$red" ]; then git rev-parse --short "$red"; else echo none; fi)," \
   "external findings $external ($out/external-findings.md)"
 echo "$out"

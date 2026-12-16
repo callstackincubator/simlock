@@ -19,7 +19,15 @@ file: `path: 12 34-40 true, 56 F3`:
 3. For each function, type, module or behaviour the diff changes: its doc
    comment, and every line in the docs that names it (search for its name
    and for the plain words that describe it).
-4. Read affected module manuals and linked flows for context. Check claims
+4. For each sentence of 1 that is in the user docs
+   (`website/src/content/docs/`) or in printed text, and is about an error
+   code, what a command prints or answers, an event's field or a config
+   key: search the whole source for every place that produces it (the
+   worker's handler and the gateway's, the driver and leasing, a command's
+   text view and its `--json`, each event's emitter) and check the
+   sentence against each. List them on the file's line: `errors.mdx: 41
+   leasing true, driver true, gateway F2`.
+5. Read affected module manuals and linked flows for context. Check claims
    the change makes false; do not audit unrelated lines simply because the
    manual or nearby comment was opened.
 
@@ -38,7 +46,13 @@ default, steps that follow one function) is blocking under rule 7 in
 A claim is false when the code at this commit contradicts it: a name or
 path that no longer exists, a behaviour, order, owner, default or limit that
 changed. Blocking: a false claim. A claim that is true but misleading is
-no finding.
+no finding, with one exception: a sentence of the user docs or of printed
+text that holds on one path or surface and not on another it does not
+exclude is false (true of `--json` and not of the text view, of a worker
+and not through a gateway, of a lease that names a model and not of one
+that names a class). A sentence that says a field or a message "names" a
+thing is checked against what a user reads, not against a field the wire
+or an error object carries.
 
 ## Assessment
 

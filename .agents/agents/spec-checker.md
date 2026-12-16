@@ -62,8 +62,9 @@ a finding.
 section order, that a `path:line` exists, Depends on against Used by or
 its `because:`, protocol bumps, Done when commands, or task size; nor
 that a Seam cell has `reached: <n>/<n>`, a Cases cell `today: <result>`,
-a Completion condition its row ids, or an Existing code search its hit
-counts. Do check that each is true: run the seam's helper path for
+a Completion condition its row ids, an Existing code search its hit
+counts, or that an Interfaces row's Shown on cell is filled and its row
+ids exist. Do check that each is true: run the seam's helper path for
 `reached`, the search for its counts.
 
 ## Lenses (`design`)
@@ -93,7 +94,12 @@ counts. Do check that each is true: run the seam's helper path for
   table lacks, or gives the wrong effect, is a finding. Check each call
   that can hang for a time limit, each state for what a restart mid-step
   leaves, each value sent to another module, process or tool against the
-  line that accepts it. Then write the five most likely reasons this
+  line that accepts it. For each Interfaces row with a Shown on cell, search
+  every printer, serializer and relay of the type, field or message it adds
+  (CLI text and `--json`, each event, each operation's answer, the gateway,
+  the console, each docs page): one the cell lacks is a finding, and so is
+  a path that takes the value from elsewhere than the row says (the request
+  where the driver resolves it). Then write the five most likely reasons this
   feature breaks in its first week; each one no row answers is a finding.
 
 ## `tasks`

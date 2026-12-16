@@ -136,14 +136,25 @@ the run its replies were captured from: `ran: <command> → <the line it
 printed>`. A contract shape change says
 "bumps the protocol by one" in its row, never a version number; an event
 names its EVENTS.md entry. A new module or a second implementation names
-its factory, handle and registry here (architecture rules 18 to 20). Task
+its factory, handle and registry here (architecture rules 18 to 20).
+Shown on, for a row that adds or changes anything a person or a caller
+reads (a field, a value, a message, an error, an event): every place that
+shows it, each followed by the Behaviours row whose case proves it there,
+or `not shown: <why>`. The places: a command's `--json` answer, its text
+view, each event's payload, the answer of each operation or route that
+returns it, the gateway's relay of it, doctor and status, the console, and
+each docs page that states it. Example: `seed --json (B7); events
+seed.settle-* (B23); doctor (not shown: lists the seed, not the settle)`.
+Where paths take the value from different places, say which on each ("the
+request", "what the driver resolved"). A row nothing outside the code
+reads (a port, a factory) holds `—`. Task
 is the one task that adds it; every task that calls, implements or
 extends it is under Used by. `none` for a feature with one task and no
 crossing call. -->
 
-| Id | What | Shape and bounds | Errors and limits | Where | Task | Used by |
-| -- | ---- | ---------------- | ----------------- | ----- | ---- | ------- |
-| I1 | ...  | ...              | ...               | ...   | ...  | ...     |
+| Id | What | Shape and bounds | Errors and limits | Shown on | Where | Task | Used by |
+| -- | ---- | ---------------- | ----------------- | -------- | ----- | ---- | ------- |
+| I1 | ...  | ...              | ...               | ...      | ...   | ...  | ...     |
 
 ## Existing code
 

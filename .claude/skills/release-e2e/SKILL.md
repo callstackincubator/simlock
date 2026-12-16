@@ -5,7 +5,10 @@ description: Before a release, run the scenario briefs in e2e/release/ on the pa
 
 Arguments: $ARGUMENTS (brief names to run; none: all, in file order)
 
-Real devices on this Mac: run only when the maintainer asked for it.
+Real devices on this Mac: run only when the maintainer asked for it, or
+as the weekly routine (`docs/internal/agent-rules/toolchain.md`,
+"Routines"), which runs the briefs on `main` so a feature meets a real
+device the week it merges, not on release day.
 
 ## 1. Machine
 
@@ -33,7 +36,17 @@ grep -ho '\$SL \(--gateway \)\?[a-z]\+' e2e/release/*.md | awk '{print $NF}' | s
 
 Any line printed: fix the brief in a `chore/` PR first. Do not run a stale brief.
 
-## 4. Run
+## 4. Re-check fixed bugs
+
+A fix is proved where its bug was seen. Every bug an earlier run filed names its step (`Scenario:`, step 6). Those closed in the last 14 days:
+
+```bash
+gh issue list --state closed --search "\"Scenario: e2e/release\" in:body closed:>$(date -v-14d +%F)" --json number,title,body
+```
+
+For each, before its brief runs: start an agent as step 5 does, its last line `Re-check #<n>: run the commands of that issue's body and say whether the output it reports is gone. Report to $RUN/reports/recheck-<n>.md.` Still wrong, wrong in a new way, or advice that cannot be followed: a new bug (step 6) whose first line is `Follow-up to #<n>`.
+
+## 5. Run
 
 One brief at a time, in file order: one Mac, one worker. For each, start an agent with the Agent tool, `model: "sonnet"`, `run_in_background: false`, its prompt the block below with the values filled in, then `Run e2e/release/<file>. Report to $RUN/reports/<file>.`
 Wait for its report. Next brief only when the report's Left running matches what the brief leaves.
@@ -51,20 +64,21 @@ A step fails: retry once, take the daemon.log lines, record FAIL, go on. Leave n
 Report, 40 lines at most: `# <brief>: PASS | FAIL | BLOCKED`; one line per Must see: met or not met, with evidence; Bugs: command, output, log lines; Not bugs: your own slips; Left running.
 ```
 
-## 5. Bugs
+## 6. Bugs
 
 For each bug a report shows that no open issue already has, file one:
 
 ```bash
-gh issue create --label bug:new --title "<what is wrong>" --body "<scenario and step, command, output, log lines>
-Seen on: <device | tool output | fakes>
+gh issue create --label bug:new --title "<what is wrong>" --body "<command, output, log lines; every variant that showed it, one line each>
+Scenario: e2e/release/<file> step <n>
+Seen on: <device | tool output | fakes> (<which device, tool or run>)
 Lowest lane: <unit | fast e2e | recorded fixture | slow>: <why nothing cheaper shows it>
 
 *Written by an agent.*"
 ```
 
-The lowest lane is the first row of testing rule 7's table that can show the bug. When the fix merges, add its test to that brief's `Fast tests` line.
+`Seen on:` starts with one of its three words, those exactly: the merge gate reads them to ask the fix for a hardware test or a recording (testing rule 9). `device`: it took the real simulator, emulator, phone or container engine; `tool output`: it shows in what an outside tool printed; `fakes`: the built CLI and daemon show it with no device. The lowest lane is the first row of testing rule 7's table that can show the bug; it says where the regression test goes, not that the fix needs no real run. When the fix merges, add its test to that brief's `Fast tests` line.
 
-## 6. Report
+## 7. Report
 
-A table: brief, PASS, FAIL or BLOCKED, the first Must see line not met, the issues filed. Then `$RUN`. Last line: `Release e2e: <p> pass, <f> fail, <b> blocked`.
+A table: brief, PASS, FAIL or BLOCKED, the first Must see line not met, the issues filed. Then one line per re-check: `#<n>: fixed` or `#<n>: follow-up #<m>`. Then `$RUN`. Last line: `Release e2e: <p> pass, <f> fail, <b> blocked`.

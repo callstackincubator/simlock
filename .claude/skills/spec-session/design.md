@@ -28,7 +28,12 @@ until this stage is done.
    says. Every Stored state row fills "Written by the old version, or
    under the old default" and "Absent or pruned" (`—` when neither can
    happen). Each new wait under Interfaces states `Limit:` and
-   `Late answer:`. Fill Existing code by searching for the state and the
+   `Late answer:`. Fill each Interfaces row's Shown on cell with every
+   place that shows what the row adds, each followed by the Behaviours
+   row that proves it there or `not shown: <why>` (`—` for a row nothing
+   outside the code reads), searching each printer, serializer and relay
+   before you write it; where a value reaches two places from two sources
+   (the request, what the driver resolved), the row says which. Fill Existing code by searching for the state and the
    code paths the feature changes, not for names, and always run these
    four: the tests that pin the old value or default; every implementation
    and fake of an interface the feature changes (`ast-grep`); the website

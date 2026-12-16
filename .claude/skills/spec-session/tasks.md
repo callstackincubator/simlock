@@ -24,6 +24,14 @@ One body per task, in dependency order, started from the task skeleton
   command of `toolchain.md`; one that needs the slow lane says so and
   names its test.
 - Retired words: every word whose meaning the task ends.
+- The scenario: the task that completes the feature's outcome adds or
+  extends a brief under `e2e/release/`, in the form of the briefs there
+  (Needs, Docs, Fast tests, Steps, Must see, Failure), that walks every
+  Completion condition with the feature's docs pages as the expected
+  behaviour. It is under Modules touched, and its Done when line reads
+  only "the brief `e2e/release/<file>` walks each Completion condition".
+  The weekly `release-e2e` routine runs it on `main`; a feature with no
+  brief first meets a real device on release day.
 - Nothing `always-in-scope.md` covers.
 
 A detail you find missing while writing is a row of the parent: add it

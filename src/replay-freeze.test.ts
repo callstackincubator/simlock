@@ -188,6 +188,26 @@ describe("replay-freeze.mjs", () => {
     expect(existsSync(join(at.work, ".agents", "replay", "7.json"))).toBe(false);
   });
 
+  it("pins an escaped bug marked outside whose places miss the diff, with outside: true, and refuses the same entry unmarked", () => {
+    const at = checkout();
+    const entry = { bug: 31, fix: at.later, places: [place(1, 3)] };
+
+    const unmarked = freeze(at, "1", at.head, escapedFile(at, "in.json", [entry]));
+    const marked = freeze(
+      at,
+      "1",
+      at.head,
+      escapedFile(at, "out.json", [{ ...entry, outside: true }]),
+    );
+
+    expect(unmarked).toMatchObject({ code: 65 });
+    expect(unmarked.err).toContain("no place overlaps a line the diff");
+    expect(marked).toMatchObject({ code: 0 });
+    expect(truth(at).escaped).toEqual([
+      { bug: 31, fix: at.later, outside: true, places: [place(1, 3)], round: "1" },
+    ]);
+  });
+
   it("refuses to change a pinned truth without --replace-truth, and with it keeps the other rounds' escaped bugs", () => {
     const at = checkout();
     const first = { bug: 31, fix: at.later, places: [place(4, 5)] };
