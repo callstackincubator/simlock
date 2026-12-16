@@ -229,7 +229,7 @@ describe("scripts/release.mjs changelog", () => {
     "## What's Changed\n* feat: a by @x in https://example/1\n\n## New Contributors\n* @x\n";
   const released = "## [0.3.0](x/compare/v0.2.0...v0.3.0) (2026-09-03)";
 
-  it("inserts the release above the first released section, with the compare link and today's date, formatted as oxfmt formats it, and moves the Unreleased section's text into it", () => {
+  it("inserts the release above the first released section, with the compare link and today's date, formatted as oxfmt formats it, and moves the Unreleased section's text into it and into the notes the GitHub release publishes", () => {
     const cwd = scratch({
       "CHANGELOG.md": `# Changelog\n\n## Unreleased\n\nsoon\n\n${released}\n\nold\n`,
       "notes.md": notes,
@@ -258,6 +258,16 @@ describe("scripts/release.mjs changelog", () => {
         "",
       ].join("\n"),
     );
+    expect(readFileSync(join(cwd, "notes.md"), "utf8")).toBe(`soon\n\n${notes}`);
+  });
+
+  it("leaves the notes file as GitHub wrote it when the changelog has no Unreleased section", () => {
+    const cwd = scratch({
+      "CHANGELOG.md": `# Changelog\n\n${released}\n\nold\n`,
+      "notes.md": notes,
+    });
+    expect(run(cwd, ["changelog", "0.4.0", "v0.3.0", "notes.md"]).status).toBe(0);
+    expect(readFileSync(join(cwd, "notes.md"), "utf8")).toBe(notes);
   });
 
   it("appends the first release, without a compare link, when no section has been released", () => {
