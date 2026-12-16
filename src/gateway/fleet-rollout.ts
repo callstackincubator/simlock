@@ -291,7 +291,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
   const joinedIdle = (view: WorkerView, to: string): boolean => {
-    if (skipped.has(view.id)) return false;
+    // why: a worker's first status read may land after a tick that counted it, and its refused update must not stand for a busy round.
+    if (skipped.get(view.id) === "busy") return false;
     if (!held.has(view.id)) hold(view);
     if (leaseCount(view) === 0) return true;
     if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
