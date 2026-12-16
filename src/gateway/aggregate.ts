@@ -217,6 +217,8 @@ interface CatalogBucket {
   images: Map<string, CatalogImage> | undefined;
   readonly customModels: Set<string>;
   readonly slimCategories: Set<string>;
+  /** why: each virtual device tag a connected worker reports, with the workers that report it. */
+  readonly virtualTags: Map<string, string[]>;
   /** why: ADR 0082 §4: the modes the workers that list `modes` serve; `anyServesBoth` is set by the first worker with no field, and then the merged entry has none. */
   readonly modes: Set<"slim" | "full">;
   anyServesBoth: boolean;
@@ -260,6 +262,7 @@ function addCatalogEntry(
   addModelModes(bucket.modelModes, entry);
   addCustomModels(bucket.customModels, entry);
   bucket.phonesOnly &&= entry.virtualDevices === false;
+  for (const tag of entry.virtualTags ?? []) annotate(bucket.virtualTags, tag, workerId);
   for (const category of entry.slimCategories ?? []) bucket.slimCategories.add(category);
   if (entry.modes === undefined) bucket.anyServesBoth = true;
   for (const mode of entry.modes ?? []) bucket.modes.add(mode);
@@ -294,6 +297,7 @@ function emptyBucket(): CatalogBucket {
     modes: new Set<"slim" | "full">(),
     phonesOnly: true,
     slimCategories: new Set<string>(),
+    virtualTags: new Map<string, string[]>(),
   };
 }
 
@@ -461,9 +465,22 @@ function renderPlatform(platform: Platform, bucket: CatalogBucket): PlatformCata
     runtimes,
     runtimeWorkers: Object.fromEntries(bucket.runtimes),
     ...slimFields(bucket),
+    ...virtualTagFields(bucket),
     ...(bucket.phonesOnly ? { virtualDevices: false as const } : {}),
     ...(agreedDefault === undefined ? {} : { defaultRuntime: agreedDefault }),
     ...(agreedImageTag === undefined ? {} : { defaultImageTag: agreedImageTag }),
+  };
+}
+
+/** why: the tags any connected worker's virtual devices carry, each with its workers, so a merged catalog names a backend a lease can ask for through `--requires`. */
+function virtualTagFields(bucket: CatalogBucket) {
+  if (bucket.virtualTags.size === 0) return {};
+  const tags = [...bucket.virtualTags]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .slice(0, CATALOG_LIST_LIMITS.virtualTags);
+  return {
+    virtualTags: tags.map(([tag]) => tag),
+    virtualTagWorkers: Object.fromEntries(tags),
   };
 }
 
