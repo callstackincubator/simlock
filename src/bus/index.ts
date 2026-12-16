@@ -90,6 +90,12 @@ export interface EventMap {
     readonly reason: EventMap["lease.rejected"]["reason"];
     readonly message?: string;
   };
+  "fleet.update-halted": {
+    readonly to: string;
+    readonly workerId: string | null;
+    readonly reason: "worker-failed" | "worker-unhealthy" | "gateway-failed";
+    readonly message: string;
+  };
   "request.granted": {
     readonly requestId: string;
     readonly worker: string;

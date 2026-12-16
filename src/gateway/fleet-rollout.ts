@@ -1,11 +1,28 @@
+import type { EventBus } from "../bus/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
+import type { AutoUpdateStatus } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { WorkerDirectory } from "./fleet-ports.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
 
+export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
+
+/** why: S1 (`auto-update.json`) is the daemon's file; the gateway sees only the keys the rollout owns and carries every other key through a write. */
+export interface FleetRolloutRecord {
+  readonly halted?: FleetHalt;
+  readonly [key: string]: unknown;
+}
+
+export interface FleetRolloutFile {
+  read(): Promise<FleetRolloutRecord>;
+  write(record: FleetRolloutRecord): Promise<void>;
+}
+
 export interface FleetRolloutOptions {
   readonly clock: Clock;
   readonly directory: Pick<WorkerDirectory, "target">;
+  readonly eventBus: Pick<EventBus, "emit">;
+  readonly file: FleetRolloutFile;
   readonly maxUnavailable: number;
   readonly version: string;
   readonly workers: Pick<WorkerRegistry, "views" | "setHeld">;

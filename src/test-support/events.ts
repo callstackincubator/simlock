@@ -41,6 +41,12 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     requestSpec: {},
     reason: "timeout",
   },
+  "fleet.update-halted": {
+    to: "1.0.1",
+    workerId: null,
+    reason: "worker-failed",
+    message: "test",
+  },
   "request.granted": {
     requestId: "req_test",
     worker: "wrk_test",

@@ -1,15 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { createFleetRollout } from "./fleet-rollout.js";
+import { createFleetRollout, type FleetRolloutRecord } from "./fleet-rollout.js";
 import { buildFleet, connectWorker } from "./test-fleet.js";
 import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
 
 const GATEWAY_VERSION = "0.12.0";
 
-function rolloutOver(fleet: ReturnType<typeof buildFleet>, maxUnavailable = 1) {
+function memoryFile(initial: FleetRolloutRecord = {}) {
+  const file = {
+    record: initial,
+    read: async (): Promise<FleetRolloutRecord> => structuredClone(file.record),
+    write: async (record: FleetRolloutRecord): Promise<void> => {
+      file.record = structuredClone(record);
+    },
+  };
+  return file;
+}
+
+function rolloutOver(
+  fleet: ReturnType<typeof buildFleet>,
+  maxUnavailable = 1,
+  file: ReturnType<typeof memoryFile> = memoryFile(),
+) {
   return createFleetRollout({
     clock: fleet.clock,
     directory: fleet.directory,
+    eventBus: fleet.eventBus,
+    file,
     maxUnavailable,
     version: GATEWAY_VERSION,
     workers: fleet.workers,
@@ -73,6 +90,78 @@ describe("the fleet rollout's soak", () => {
     expect(fleet.workers.view("wrk_b")?.held).toBe(true);
     expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(canary.updateInputs).toHaveLength(1);
+  });
+});
+
+describe("the fleet rollout's health", () => {
+  it.each([
+    {
+      name: "the canary disconnects 5 minutes after it came back",
+      after: 5 * 60_000,
+      halts: "worker wrk_a disconnected within 10 minutes of updating to 0.12.0",
+    },
+    {
+      name: "the canary disconnects 10 minutes after it came back",
+      after: 10 * 60_000,
+      halts: undefined,
+    },
+  ])("halts worker-unhealthy when $name", async ({ after, halts }) => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0", 1);
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+    await rollout.tick();
+    fleet.clock.advance(after);
+    fleet.workers.disconnected("wrk_a");
+    await rollout.tick();
+
+    expect(file.record.halted?.message).toBe(halts);
+    if (halts === undefined) return;
+    expect(file.record.halted).toMatchObject({
+      to: GATEWAY_VERSION,
+      workerId: "wrk_a",
+      reason: "worker-unhealthy",
+    });
+    expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+    await rollout.tick();
+    expect(next.updateInputs).toEqual([]);
+  });
+
+  it("halts worker-unhealthy once when the canary is not back within 30 minutes, announcing it once", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    addWorker(fleet, "wrk_b", "0.11.0", 1);
+    const file = memoryFile();
+    const halts: unknown[] = [];
+    fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    fleet.clock.advance(30 * 60_000 - 1);
+    await rollout.tick();
+    expect(file.record.halted).toBeUndefined();
+
+    fleet.clock.advance(1);
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(file.record.halted).toMatchObject({
+      to: GATEWAY_VERSION,
+      workerId: "wrk_a",
+      reason: "worker-unhealthy",
+      message: "worker wrk_a was not back on 0.12.0 within 30 minutes",
+    });
+    expect(halts).toEqual([
+      {
+        to: GATEWAY_VERSION,
+        workerId: "wrk_a",
+        reason: "worker-unhealthy",
+        message: "worker wrk_a was not back on 0.12.0 within 30 minutes",
+      },
+    ]);
+    expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
   });
 });
 

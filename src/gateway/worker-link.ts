@@ -789,6 +789,7 @@ const GATEWAY_OWN_EVENTS: ReadonlySet<string> = new Set([
   "worker.drain-ended",
   "request.dispatched",
   "request.granted",
+  "fleet.update-halted",
 ]);
 
 /** why: the one list of names only a gateway emits, read by the cursor fallback and the alert rule too. */
