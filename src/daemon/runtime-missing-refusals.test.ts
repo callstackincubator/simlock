@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -132,6 +134,12 @@ function adbAnswer(args: readonly string[]): ProcessResult | undefined {
 }
 
 const admin = session({ principal: "operator", role: "admin" });
+const uplink = session({
+  isGatewayUplink: true,
+  principal: "gateway",
+  role: "admin",
+  via: "uplink",
+});
 
 /** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
 async function worker(installed: readonly Image[], engineImages: readonly string[]) {
@@ -307,12 +315,27 @@ const rows: readonly Row[] = [
 
 type Worker = Awaited<ReturnType<typeof worker>>;
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. With `downloads`, the gateway may install for a lease request, and the link carries `lease.request` and `component.install` to the worker over its uplink session, and a refresh of the view reads the worker's catalog again, as a real uplink does. */
+async function gatewayOver({ dispatcher }: Worker, downloads?: GatewayDownloads) {
+  const gateway = gatewayHarness(downloads === undefined ? {} : { downloads });
   const link = new ScriptedWorkerClient();
   link.installComponentHandler = async (input) =>
-    dispatcher.dispatch("component.install", input, admin);
+    dispatcher.dispatch("component.install", input, downloads === undefined ? admin : uplink);
+  if (downloads !== undefined) {
+    link.requestLease = async (input, options = {}) =>
+      dispatcher
+        .dispatch("lease.request", input, {
+          ...uplink,
+          ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        })
+        .catch((error: unknown) => {
+          throw new DispatchError(classifyError(error) ?? "INTERNAL", (error as Error).message);
+        });
+    gateway.directory.onRefresh.set("wrk_a", async () => {
+      const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+      gateway.workers.refresh("wrk_a", { catalog: platforms });
+    });
+  }
   gateway.directory.add("wrk_a", link);
   connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
   const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
@@ -475,5 +498,36 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
       })),
     );
+  });
+
+  it("through a gateway that may install, a Redroid lease for a level the worker has only as an emulator image installs that level's Redroid image and is granted on Redroid", async () => {
+    const built = await worker([GOOGLE_34], []);
+    const gateway = await gatewayOver(built, { policy: "workers" });
+
+    const answer = await gateway
+      .dispatch(
+        "lease.request",
+        {
+          ...redroid,
+          allowDownload: true,
+          model: "Pixel 8",
+          osVersion: "34",
+          platform: "android",
+          requesterId: "a",
+        },
+        gatewaySession({ role: "agent" }),
+      )
+      .then(
+        (grant) => ({ granted: grant.device.spec }),
+        (error: unknown) => ({
+          refused: (error as DispatchError).code,
+          message: (error as Error).message,
+        }),
+      );
+
+    expect({ answer, supplied: built.host.supplied }).toEqual({
+      answer: { granted: expect.objectContaining({ backend: "redroid", osVersion: "34" }) },
+      supplied: [REDROID_34],
+    });
   });
 });
