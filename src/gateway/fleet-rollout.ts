@@ -346,6 +346,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     releaseUnsent();
     return false;
   };
+  const releaseJoined = (): void => {
+    const id = joinedView()?.id;
+    if (id === undefined || !held.delete(id)) return;
+    workers.setHeld(id, false);
+  };
   const releaseAll = (): void => {
     for (const id of held.keys()) workers.setHeld(id, false);
     held.clear();
@@ -603,7 +608,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         return;
       }
       if (behind.length === 0) await updateOwn();
-      else await roll(behind, counted.filter(isBack));
+      else {
+        // why: a tick that rolls does not attempt the gateway's own update, so the joined worker's wait for its leases ends with it.
+        releaseJoined();
+        await roll(behind, counted.filter(isBack));
+      }
     },
   };
 }

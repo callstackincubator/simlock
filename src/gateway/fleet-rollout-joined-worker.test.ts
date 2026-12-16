@@ -28,7 +28,7 @@ async function scenario(
   }
   addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
-  const controls = { step, queued: false };
+  const controls = { step, queued: false, refuse: false };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
   const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
     version: gateway,
@@ -41,7 +41,7 @@ async function scenario(
     update: {
       ready: () => true,
       requireInstall: async (options) => {
-        if (sharedInstall && options?.withWorker !== true) {
+        if (controls.refuse || (sharedInstall && options?.withWorker !== true)) {
           throw new SimlockError(
             "UPDATE_SHARED_INSTALL",
             "domain",
@@ -121,6 +121,31 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     withdrawn.controls.step = { ok: true, to: null };
     await withdrawn.rollout.tick();
     expect(heldOf(withdrawn.fleet), "no pick releases").toBe(false);
+
+    const refused = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
+    await refused.rollout.tick();
+    expect(heldOf(refused.fleet), "held while leased").toBe(true);
+    refused.controls.refuse = true;
+    await refused.rollout.tick();
+    expect(heldOf(refused.fleet), "a refused install releases").toBe(false);
+
+    const rolling = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
+    await rolling.rollout.tick();
+    expect(heldOf(rolling.fleet), "held while leased").toBe(true);
+    addWorker(rolling.fleet, "wrk_late", "0.10.0");
+    await rolling.rollout.tick();
+    expect(heldOf(rolling.fleet), "a tick that rolls releases").toBe(false);
+    rolling.fleet.clock.advance(60 * 60_000);
+    await rolling.rollout.tick();
+    expect(heldOf(rolling.fleet), "still released later").toBe(false);
 
     const drained = await scenario(
       "0.11.0",
