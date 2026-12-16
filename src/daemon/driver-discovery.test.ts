@@ -1,4 +1,4 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
@@ -35,6 +35,7 @@ import {
 import { advanceUntil } from "../test-support/advance-until.js";
 import { createBackendStartSink } from "./backend-start-sink.js";
 import { SIMLOCK_HOME, start, stopDaemons, writeModule } from "./test-main.js";
+import { buildDispatcher, session } from "./test-dispatcher.js";
 
 afterEach(stopDaemons);
 
@@ -458,6 +459,81 @@ describe("discoverDrivers", () => {
       ).toEqual(offeredRoot === undefined ? [] : [["ios", offeredRoot]]);
       // why: a refused start that finds no set must not leave one behind.
       if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
+    }
+  });
+
+  it("doctor.run puts exactly one period between an iOS refusal and the restart advice, whether the refusal ends with a period or not", async () => {
+    const udid = "00000000-0000-0000-0000-000000000001";
+    const withFolder = async (folder: string, mark?: string) => {
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(folder);
+      if (mark !== undefined) {
+        await filesystem.writeFileAtomic(join(folder, "simlock-mark.json"), mark);
+      }
+      return filesystem;
+    };
+    const cases: readonly [string, MemoryFilesystem, Parameters<typeof discoverIos>[0], string][] =
+      [
+        [
+          "headless false under deviceSet simlock (ends with a period)",
+          new MemoryFilesystem(),
+          {
+            iosConfig: {
+              ...iosDriverConfig.defaults,
+              simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
+            },
+          },
+          "or ios.simulator.headless to true. Driver discovery runs once, at daemon startup",
+        ],
+        [
+          "deviceRoot set under deviceSet default (ends with a period)",
+          new MemoryFilesystem(),
+          { driversConfig: { ios: { deviceRoot: CUSTOM_IOS_ROOT, deviceSet: "default" } } },
+          "Remove one of them. Driver discovery runs once, at daemon startup",
+        ],
+        [
+          "a simulator left in Simlock's own set under deviceSet default (ends with a period)",
+          await withFolder(join(IOS_ROOT, udid)),
+          { driversConfig: { ios: { deviceSet: "default" } } },
+          `\`xcrun simctl --set ${join(IOS_ROOT, "sources")} delete <udid>\`. Driver discovery runs once, at daemon startup`,
+        ],
+        [
+          "a seed left in the sources set of default under deviceSet simlock (ends with a period)",
+          await withFolder(join(SIMLOCK_HOME, "devices", "ios-sources", udid)),
+          {},
+          "so Simlock drops its record of them. Driver discovery runs once, at daemon startup",
+        ],
+        [
+          "a simulator of this instance left in Xcode's set under deviceSet simlock (ends with a period)",
+          await withFolder(
+            join(homedir(), "Library", "Developer", "CoreSimulator", "Devices", udid),
+            JSON.stringify({ instanceId: INSTANCE_ID, token: "t", udid }),
+          ),
+          {},
+          "`xcrun simctl delete <udid>`. Driver discovery runs once, at daemon startup",
+        ],
+        [
+          "a deviceSet that is neither simlock nor default (ends with no stop)",
+          new MemoryFilesystem(),
+          { driversConfig: { ios: { deviceSet: "bogus" } } },
+          'but it is "bogus". Driver discovery runs once, at daemon startup',
+        ],
+      ];
+
+    for (const [name, filesystem, overrides, junction] of cases) {
+      const { rejections } = await discoverIos({ ...overrides, filesystem });
+      const { dispatcher } = await buildDispatcher({ driverRejections: rejections });
+
+      const report = (await dispatcher.dispatch("doctor.run", {}, session({ role: "admin" }))) as {
+        findings: { kind: string; detail?: string }[];
+      };
+
+      const details = report.findings
+        .filter((finding) => finding.kind === "driver-unavailable")
+        .map((finding) => finding.detail);
+      expect(details, name).toHaveLength(1);
+      expect(details[0], name).toMatch(/^Refusing the ios device set: /);
+      expect(details[0], name).toContain(junction);
     }
   });
 
