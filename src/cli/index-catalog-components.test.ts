@@ -243,16 +243,10 @@ describe("CLI: catalog", () => {
         ...android,
         tagOnlyRuntimes: { "Pixel 8": ["35"] },
       }),
-      defaultTagCarriesLevel: await run(["catalog", "--platform", "android"], {
+      markedUnderDefaultTag: await run(["catalog", "--platform", "android"], {
         ...android,
         defaultImageTag: "google_atd",
-        images: [{ abi: "arm64-v8a", runtime: "35", tag: "google_atd" }],
-        tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
-      }),
-      defaultTagLacksLevel: await run(["catalog", "--platform", "android"], {
-        ...android,
-        defaultImageTag: "google_apis",
-        images: [{ abi: "arm64-v8a", runtime: "35", tag: "google_atd" }],
+        images: [{ abi: "x86_64", runtime: "35", tag: "google_atd" }],
         tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
       }),
       slim: await run(["catalog", "--platform", "ios"], {
@@ -288,28 +282,16 @@ describe("CLI: catalog", () => {
         "      Pixel 9: 35",
         "",
       ].join("\n"),
-      defaultTagCarriesLevel: [
+      markedUnderDefaultTag: [
         "Platform: android",
         "  Runtimes: 34, 35, 36 (default: (none))",
         "  Default image tag: google_atd",
         "  Models:",
         "    (no class):",
-        "      Pixel 8: 34, 35, 36",
-        "      Pixel 9: 35",
-        "  Images (runtime, tag, ABI):",
-        "    35 google_atd arm64-v8a",
-        "",
-      ].join("\n"),
-      defaultTagLacksLevel: [
-        "Platform: android",
-        "  Runtimes: 34, 35, 36 (default: (none))",
-        "  Default image tag: google_apis",
-        "  Models:",
-        "    (no class):",
         "      Pixel 8: 34, 35 (needs --image-tag), 36",
         "      Pixel 9: 35 (needs --image-tag)",
         "  Images (runtime, tag, ABI):",
-        "    35 google_atd arm64-v8a",
+        "    35 google_atd x86_64",
         "",
       ].join("\n"),
       slim: [

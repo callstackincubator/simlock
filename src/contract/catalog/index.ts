@@ -3,7 +3,6 @@ export {
   classCandidates,
   findCatalogModel,
   modelClass,
-  needsImageTag,
   pairedRuntimes,
   untaggedRuntimes,
 } from "./catalog-match.js";

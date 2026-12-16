@@ -346,7 +346,7 @@ For `emulator adb`:
 
 ## simlock catalog
 
-Show what you can lease on each platform: the installed OS versions and which one is the default, the models grouped by class with each class's default model, and, on Android, the installed system images. A platform that has them also lists the tags every virtual device of it carries, such as `avd` or `redroid` for a running way to make Android devices, as `Virtual device tags:` before the models (`--requires` takes them). A level a lease with no `--image-tag` never gets is marked `(needs --image-tag)`, and an iOS worker's slim categories, the names `--except` takes, are listed as `Slim categories (--except takes these):`. Through a gateway, the tags are the union over its workers. See [Lease a specific model or OS](/simlock/docs/using-devices/lease-a-specific-device).
+Show what you can lease on each platform: the installed OS versions and which one is the default, the models grouped by class with each class's default model, and, on Android, the installed system images. A platform that has them also lists the tags every virtual device of it carries, such as `avd` or `redroid` for a running way to make Android devices, as `Virtual device tags:` before the models (`--requires` takes them). A level that has only automated test device images is marked `(needs --image-tag)`: a lease that names no image tag gets it only on a worker whose default image tag names that tag. An iOS worker's slim categories, the names `--except` takes, are listed as `Slim categories (--except takes these):`. Through a gateway, the tags are the union over its workers. See [Lease a specific model or OS](/simlock/docs/using-devices/lease-a-specific-device).
 
 ```text
 simlock catalog [--platform <ios|android>] [--json]
