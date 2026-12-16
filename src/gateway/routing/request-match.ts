@@ -3,6 +3,7 @@ import {
   type OsConstraint,
   parseOsConstraint,
   satisfies,
+  zeroMinorSpelling,
 } from "../../contract/grammar/index.js";
 import { requestedClass } from "../../contract/index.js";
 import {
@@ -101,10 +102,10 @@ function servingModel(catalog: PlatformEntry, request: RoutableRequest): string 
  */
 function withZeroMinor(request: RoutableRequest, runtimes: readonly string[]): RoutableRequest {
   const { osVersion } = request;
-  if (request.platform !== "android" || osVersion === undefined || !/^\d+$/.test(osVersion)) {
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  if (request.platform !== "android" || osVersion === undefined || zeroMinor === undefined) {
     return request;
   }
-  const zeroMinor = `${osVersion}.0`;
   return runtimes.includes(osVersion) || !runtimes.includes(zeroMinor)
     ? request
     : { ...request, osVersion: zeroMinor };

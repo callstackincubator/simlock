@@ -249,8 +249,8 @@ function modelDetail(
   return legacy === undefined ? { id } : { id, legacy };
 }
 
-/** why: ADR 0015 §2 (#2489): the SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
-function zeroMinorFallback(
+/** why: ADR 0015 §2 (#2489): a driver cannot import the contract, so this is a copy of `zeroMinorSpelling` that `zero-minor-parity.test.ts` holds equal. The SDK lists API 37 as `37.0`; a bare level no installed level spells literally selects its zero-minor spelling, and never `37.1`. */
+export function zeroMinorFallback(
   requested: string | undefined,
   levels: readonly string[],
 ): string | undefined {

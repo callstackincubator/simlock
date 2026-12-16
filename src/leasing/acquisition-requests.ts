@@ -3,6 +3,7 @@ import {
   type OsRange,
   parseOsConstraint,
   satisfies,
+  zeroMinorSpelling,
 } from "../contract/grammar/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
 import {
@@ -83,16 +84,9 @@ function inRequest(
     (imageTag === undefined ||
       (entry.images ?? []).some((image) => image.runtime === runtime && image.tag === imageTag));
   const literal = levels.filter((runtime) => fits(runtime, osVersion));
-  if (literal.length > 0 || range !== undefined || !isBareAndroidLevel(request)) return literal;
-  return levels.filter((runtime) => fits(runtime, `${osVersion}.0`));
-}
-
-/** why: ADR 0015 §2 (#2489): the SDK lists API 37 as `37.0`, so a bare Android level the literal spelling misses may select its zero-minor spelling. */
-function isBareAndroidLevel({
-  osVersion,
-  platform,
-}: Pick<DeviceRequest, "osVersion" | "platform">) {
-  return platform === "android" && osVersion !== undefined && /^\d+$/.test(osVersion);
+  if (literal.length > 0 || range !== undefined || request.platform !== "android") return literal;
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  return zeroMinor === undefined ? literal : levels.filter((runtime) => fits(runtime, zeroMinor));
 }
 
 /** why: ADR 0118 §3: the refusal for a request no level fits; it names `--image-tag` when a level only a tag reaches would have fitted an untagged one. */

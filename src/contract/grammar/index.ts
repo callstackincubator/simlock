@@ -8,7 +8,7 @@ export {
   parseOrientation,
 } from "./orientation.js";
 export type { Orientation } from "./orientation.js";
-export { compareVersions, parseOsConstraint, satisfies } from "./os-range.js";
+export { compareVersions, parseOsConstraint, satisfies, zeroMinorSpelling } from "./os-range.js";
 export type { OsConstraint, OsRange } from "./os-range.js";
 export { usageWindow } from "./usage-window.js";
 export type { UsageWindowRefusal } from "./usage-window.js";
