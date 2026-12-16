@@ -187,6 +187,78 @@ describe("CLI: catalog", () => {
     ).toEqual({ platforms: [{ ...redroidWorker, virtualTags: ["avd", "redroid"] }] });
   });
 
+  it("marks each level a lease naming no image tag never gets, and names the iOS slim categories --except accepts", async () => {
+    const run = async (arguments_: string[], entry: Record<string, unknown>) => {
+      const output = outputCapture();
+      const environment = output.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({
+            getCatalog: () =>
+              Promise.resolve({
+                platforms: [
+                  {
+                    classDefaults: {},
+                    modelAliases: {},
+                    modelClasses: {},
+                    models: [],
+                    runtimes: [],
+                    ...entry,
+                  },
+                ],
+              } as never),
+          }),
+      });
+      await expect(runCli(arguments_, environment)).resolves.toBe(0);
+      return output.stdout;
+    };
+    const android = {
+      modelRuntimes: { "Pixel 8": ["34", "35", "36"], "Pixel 9": ["35"] },
+      models: ["Pixel 8", "Pixel 9"],
+      platform: "android",
+      runtimes: ["34", "35", "36"],
+    };
+
+    expect({
+      withTagOnly: await run(["catalog", "--platform", "android"], {
+        ...android,
+        tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
+      }),
+      withNone: await run(["catalog", "--platform", "android"], android),
+      slim: await run(["catalog", "--platform", "ios"], {
+        modelRuntimes: {},
+        platform: "ios",
+        slimCategories: ["mdm", "store"],
+      }),
+    }).toEqual({
+      withTagOnly: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35 (needs --image-tag), 36",
+        "      Pixel 9: 35 (needs --image-tag)",
+        "",
+      ].join("\n"),
+      withNone: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35, 36",
+        "      Pixel 9: 35",
+        "",
+      ].join("\n"),
+      slim: [
+        "Platform: ios",
+        "  Runtimes: (none) (default: (none))",
+        "  Modes served: slim, full",
+        "  Slim categories (--except takes these): mdm, store",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+    });
+  });
+
   it("prints each model with the runtimes it pairs with", async () => {
     const output = outputCapture();
     const environment = output.environmentWith({
