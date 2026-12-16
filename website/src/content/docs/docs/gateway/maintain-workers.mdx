@@ -120,7 +120,7 @@ Set `update.auto` to `latest` or `patch` on the gateway and it keeps its whole f
 2. It then updates one worker, the one holding the fewest leases, and waits 10 minutes for it to stay connected on the new release.
 3. It updates the rest, `update.maxUnavailable` at a time, the workers with the fewest leases first.
 
-A worker the gateway is about to update is held: it gets no new leases, and `worker list` shows ` -- held for an automatic update`. A held worker still leased after 30 minutes is released and tried again later. A worker you drained is never updated, and one that is `incompatible` is updated at once, inside the window or not.
+A worker the gateway is about to update is held: it gets no new leases, and `worker list` shows ` -- held for an automatic update`. A held worker still leased after 30 minutes is released and tried again later. A worker on the gateway's own Mac that runs from the same install is not one of the workers it counts. The gateway holds it until it is idle (30 minutes at most), then one update installs once, stops both, starts both and returns both to the old release if either does not start. If a worker runs from the gateway's install but is not connected to it, the gateway skips its own update as `shared-install`. A worker you drained is never updated, and one that is `incompatible` is updated at once, inside the window or not.
 
 The gateway starts no step once the window ends; the workers already sent finish. `simlock status` on the gateway shows the policy, the last skip and a halt. A skip is `fleet-window` (no release is within one release of the gateway), `fleet-queue`, `workers-behind` (a worker that refused its update), or one of the reasons a single worker gives.
 

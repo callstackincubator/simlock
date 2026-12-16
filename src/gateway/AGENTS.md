@@ -36,6 +36,7 @@ Fleet rollout (`fleet-rollout.ts`):
 - Its state is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
 - A tick starts nothing after a halt or a pause; a sent worker that disconnects stays in flight until back or 30 minutes pass.
 - From the gateway's own launch, a request that would queue fails `DAEMON_UPDATING` until its updater is ready.
+- The worker that reports the gateway's `host.install` (ADR 0125 §10) is no counted worker: never the canary, never sent `daemon.update`, absent from the daily check's oldest worker. It is held until idle, 30 minutes at most, and the gateway's one launch takes it along (`withWorker`).
 
 State and reads:
 

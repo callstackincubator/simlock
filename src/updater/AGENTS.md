@@ -1,6 +1,6 @@
 # Updater
 
-Does: the process a daemon starts to install a Simlock version with npm and restart the role's daemon, or, with `--restart`, to restart it with no install; it rolls back a version that does not start.
+Does: the process a daemon starts to install a Simlock version with npm and restart the role's daemon, or, with `--restart`, to restart it with no install; it rolls back a version that does not start. A gateway's updater with `--with-worker` does both for the worker of its install too.
 
 ## Rules
 
@@ -14,6 +14,7 @@ Does: the process a daemon starts to install a Simlock version with npm and rest
 - The daemon reads the updater's stdout, one JSON line per stage or failure, and `update-result.json` (`src/daemon/update-coordinator.ts`). Change both ends together.
 - Restart mode (`--restart --pid`, ADR 0099 §6) is no update: the daemon launches it apart from an update's state, so it shows in no update field and emits no event.
 - A worker's `daemon start` passes `--local`, in both modes, so a `SIMLOCK_URL` left in the daemon's environment cannot make it remote.
+- `--with-worker` (a gateway's update only, ADR 0125 §10) installs once, then stops the worker, waits for its socket to refuse, and stops the gateway; it backs up both roles' databases, starts the worker (`--local`), then the gateway, and rolls both back, with a result file in each folder, if either is not running the target. A worker still listening after `STOP_LIMIT_MS` ends the run with the old version reinstalled, the gateway never stopped and a `failed` line at `restarting`.
 - A rollback still exits 1. A failed rollback goes to stderr, which is `daemon.log`.
 
 ## Known gaps
