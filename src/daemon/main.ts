@@ -341,6 +341,15 @@ async function composeDaemon(
     clock,
     logger: logger.child("version-check"),
     enabled: config.update.check,
+    ...(role === "worker" && config.update.auto !== "off"
+      ? {
+          auto: {
+            policy: config.update.auto,
+            minAgeMs: config.update.minAgeMs,
+            running: version,
+          },
+        }
+      : {}),
   });
   onVersionCheck(versionCheck);
   if (role === "gateway") {

@@ -1,6 +1,9 @@
+import { z } from "zod";
+
 import type { Config } from "../core/config/index.js";
+import { isNewerVersion } from "../contract/grammar/index.js";
 import type { UpdateHold } from "../leasing/index.js";
-import type { Clock } from "../ports/clock/index.js";
+import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
 
@@ -11,14 +14,34 @@ export type AutoPick =
   | { readonly ok: false; readonly message: string };
 
 export async function pickAutoUpdate(
-  _policy: AutoPolicy,
-  _running: string,
-  _minAgeMs: number,
-  _now: number,
-  _npm: NpmCli,
-  _signal?: AbortSignal,
+  policy: AutoPolicy,
+  running: string,
+  minAgeMs: number,
+  now: number,
+  npm: NpmCli,
+  signal?: AbortSignal,
 ): Promise<AutoPick> {
-  return { ok: true, to: null };
+  const [tag, versions, times] = await Promise.all([
+    npm.view("simlock@latest", signal),
+    npm.versions(signal),
+    npm.times(signal),
+  ]);
+  if (!tag.ok) return unresolved(policy, tag.message);
+  if (!versions.ok) return unresolved(policy, versions.message);
+  if (!times.ok) return unresolved(policy, times.message);
+  const published = z.record(z.string(), z.string()).safeParse(times.value);
+  const list = z.array(z.string()).safeParse(versions.value);
+  if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
+  const allowed = list.data
+    .filter((version) => !version.includes("-") && isNewerVersion(version, running))
+    .filter((version) => !isNewerVersion(version, tag.output))
+    .filter((version) => now - Date.parse(published.data[version] ?? "") >= minAgeMs)
+    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1));
+  return { ok: true, to: allowed[0] ?? null };
+}
+
+function unresolved(policy: AutoPolicy, message: string): AutoPick {
+  return { ok: false, message: `could not resolve simlock@${policy}: ${message}` };
 }
 
 export interface AutoUpdateOptions {
@@ -33,6 +56,24 @@ export interface AutoUpdate {
   dispose(): void;
 }
 
-export function startAutoUpdate(_options: AutoUpdateOptions): AutoUpdate {
-  return { dispose: () => undefined };
+const TICK_INTERVAL_MS = 5 * 60_000;
+
+export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
+  const { clock, leasing, coordinator, pick } = options;
+  let timer: TimerHandle | undefined;
+  let disposed = false;
+  const tick = async (): Promise<void> => {
+    const picked = pick();
+    if (picked?.ok === true && picked.to !== null && (await leasing.holdForUpdateIfIdle())) {
+      await coordinator.startAutomatic(picked.to);
+    }
+    if (!disposed) timer = clock.setTimer(TICK_INTERVAL_MS, () => void tick());
+  };
+  timer = clock.setTimer(TICK_INTERVAL_MS, () => void tick());
+  return {
+    dispose: () => {
+      disposed = true;
+      if (timer !== undefined) clock.cancel(timer);
+    },
+  };
 }

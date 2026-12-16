@@ -145,7 +145,33 @@ class Coordinator implements UpdateCoordinator {
     return result;
   }
 
-  async startAutomatic(_to: string): Promise<void> {}
+  // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait.
+  startAutomatic(to: string): Promise<void> {
+    const result = this.#calls.then(() => this.#automatic(to));
+    this.#calls = result.catch(() => undefined);
+    return result;
+  }
+
+  async #automatic(to: string): Promise<void> {
+    await this.#requireNpmInstall();
+    const { clock, eventBus, version: from } = this.options;
+    const run: Run = {
+      from,
+      to,
+      startedAt: clock.now(),
+      forced: false,
+      stage: "waiting",
+      leases: 0,
+    };
+    this.#run = run;
+    this.#lastFailure = null;
+    eventBus.emit(
+      "daemon.update-started",
+      { from, to, forced: false, automatic: true },
+      "update-coordinator",
+    );
+    await this.#install(run);
+  }
 
   async #restart(): Promise<void> {
     if (this.#run !== undefined) {

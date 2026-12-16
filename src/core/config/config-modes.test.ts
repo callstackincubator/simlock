@@ -190,7 +190,7 @@ describe("loadConfig modes (ADR 0005)", () => {
 
     const config = await load({ update: { check: false } }, { role: "gateway", warn });
 
-    expect(config.update).toEqual({ check: false });
+    expect(config.update).toMatchObject({ check: false });
     expect(warn).not.toHaveBeenCalled();
   });
 
