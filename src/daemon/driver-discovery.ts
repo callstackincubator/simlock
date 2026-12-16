@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EventBus } from "../bus/index.js";
 import { type Config } from "../core/config/index.js";
-import { type Registry } from "../core/index.js";
 import { OwnedRootError } from "../drivers/device-root/index.js";
 import {
   AVD_BACKEND,
@@ -61,7 +60,8 @@ import {
   type TcpProbe,
 } from "../ports/tcp/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
-import { logSilenceFailure, logWindowFailure } from "./ios-driver-logging.js";
+import { deviceIdFields, registryIdOf, type RegistryDevices } from "./driver-device-id.js";
+import { logSilenceFailure, logSlimSkipped, logWindowFailure } from "./ios-driver-logging.js";
 
 // why: `pnpm build` puts both capture artifacts beside the compiled daemon (scripts/build-capture.mjs),
 // so a checkout that built finds them without configuration, and no config key names another program (ADR 0099 §5).
@@ -104,8 +104,8 @@ export interface DriverDiscoveryContext {
   /** why: the drivers' idle check reads the booted tree's CPU from it (ADR 0090). */
   readonly processTable?: ProcessTable;
   readonly processSupervisor: ProcessSupervisor;
-  /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the slim bridge translates into the registry's. */
-  readonly registry: Pick<Registry, "snapshot">;
+  /** why: the registry is loaded before the drivers are discovered; a driver's fact names its device by the driver's own id, which the bridge and the log lines translate into the registry's. */
+  readonly registry: RegistryDevices;
   readonly simlockHome: string;
   readonly tcpProbe: TcpProbe;
   readonly iosConfig?: IosDriverConfig;
@@ -350,8 +350,8 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       leaseFilesRoot: join(options.simlockHome, "lease-files"),
     },
     logsRoot: `${homedir()}/Library/Logs/CoreSimulator`,
-    onSilenceFailed: logSilenceFailure(logger),
-    onWindowFailed: logWindowFailure(logger),
+    onSilenceFailed: logSilenceFailure(logger, options.registry),
+    onWindowFailed: logWindowFailure(logger, options.registry),
     onSlimmed: emitSlimDiagnostic(options.eventBus, options.registry),
     sqliteOpener: new NodeSqliteOpener(),
     screenCapture: {
@@ -361,13 +361,7 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
       launcher: new NodeBytePipeLauncher(),
       onLog: (line) => logger.debug("Screen capture", { line }),
     },
-    onSlimSkipped: (fact) => {
-      logger.warn("Skipped iOS device slim", {
-        deviceId: fact.deviceId,
-        detail: fact.detail,
-        reason: fact.reason,
-      });
-    },
+    onSlimSkipped: logSlimSkipped(logger, options.registry),
     processRunner: options.processRunner,
     processSupervisor: options.processSupervisor,
     ...(options.processTable === undefined ? {} : { processTable: options.processTable }),
@@ -384,10 +378,14 @@ function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlD
   };
 }
 
-export function logAndroidDiagnostic(logger: Logger, diagnostic: AndroidDriverDiagnostic): void {
+export function logAndroidDiagnostic(
+  logger: Logger,
+  diagnostic: AndroidDriverDiagnostic,
+  registry: RegistryDevices,
+): void {
   if (diagnostic.kind === "snapshot-cold-boot") {
     logger.warn("Android snapshot boot fell back to a cold boot", {
-      deviceId: diagnostic.deviceId,
+      ...deviceIdFields(registry, "android", diagnostic.deviceId),
       readyAfterMs: diagnostic.readyAfterMs,
     });
     return;
@@ -437,7 +435,7 @@ async function discoverAndroidDriver(
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
       logger: logger.child("android"),
-      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic),
+      onDiagnostic: (diagnostic) => logAndroidDiagnostic(logger, diagnostic, options.registry),
       processRunner: options.processRunner,
       processTable: options.processTable,
       processSupervisor: options.processSupervisor,
@@ -651,13 +649,11 @@ async function loadDriversModule(
 // why: the iOS driver never depends on the event bus directly (architecture rule 5); this is the one place that bridges its `onSlimmed` callback to a post-commit fact. A skipped slim is not bridged: `onSlimSkipped` in `discoverDrivers` logs it instead.
 export function emitSlimDiagnostic(
   eventBus: Pick<EventBus, "emit">,
-  registry: Pick<Registry, "snapshot">,
+  registry: RegistryDevices,
 ): (fact: SlimmedFact) => void {
   return (fact) => {
     // why: the driver slimmed a simulator it owns, and every simulator it boots is registered first (`DeviceProvisioner`); a fact with no record has no registry id to join the other device events by, so it is not announced.
-    const deviceId = registry.snapshot.virtualDevices.find(
-      (device) => device.spec.platform === "ios" && device.driverDeviceId === fact.deviceId,
-    )?.id;
+    const deviceId = registryIdOf(registry, "ios", fact.deviceId);
     if (deviceId === undefined) return;
     eventBus.emit(
       "device.slimmed",
