@@ -64,6 +64,10 @@ interface RigExtra {
   readonly npm?: FakeNpmCli;
 }
 
+function npmFor(extra: RigExtra): FakeNpmCli {
+  return extra.npm ?? npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
+}
+
 describe("a worker with update.auto on", () => {
   const rigFor = (extra: RigExtra) => rig({ auto: "latest" }, undefined, undefined, extra);
   async function rig(
@@ -72,8 +76,7 @@ describe("a worker with update.auto on", () => {
     leaseConfig: { defaultTtlMs: number; maxTtlMs?: number } | undefined = undefined,
     extra: RigExtra = {},
   ) {
-    const npm =
-      extra.npm ?? npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
+    const npm = npmFor(extra);
     const launcher = extra.launcher ?? new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
