@@ -112,6 +112,9 @@ interface Held {
 const tagField = (imageTag: string | undefined): { imageTag?: string } =>
   imageTag === undefined ? {} : { imageTag };
 
+const sizeField = (sizeBytes: number | undefined): { sizeBytes?: number } =>
+  sizeBytes === undefined ? {} : { sizeBytes };
+
 export function createSeedSettler(options: SeedSettlerOptions): SeedSettler {
   return new SeedSettlerImpl(options);
 }
@@ -344,7 +347,7 @@ class SeedSettlerImpl implements SeedSettler {
       entry.resolve({
         outcome: "already-settled",
         sourceId: found.id,
-        ...(found.sizeBytes === undefined ? {} : { sizeBytes: found.sizeBytes }),
+        ...sizeField(found.sizeBytes),
       });
       return;
     }
@@ -742,7 +745,7 @@ class SeedSettlerImpl implements SeedSettler {
       operator.resolve({
         outcome: "already-settled",
         sourceId: ensured.sourceId,
-        ...(ensured.sizeBytes === undefined ? {} : { sizeBytes: ensured.sizeBytes }),
+        ...sizeField(ensured.sizeBytes),
         ...tagField(ensured.imageTag),
       });
       return undefined;
@@ -785,14 +788,14 @@ class SeedSettlerImpl implements SeedSettler {
       durationMs: this.options.clock.now() - startedAt,
       newSourceId: result.sourceId,
       outcome: result.reason === "cap" ? "cap" : "settled",
-      ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
+      ...sizeField(result.sizeBytes),
     });
     const answerTag = chosen.imageTag ?? target.kind.imageTag;
     const answer: SeedSettleResult = {
       outcome: "settled",
       settledAfterMs: result.settledAfterMs,
       sourceId: result.sourceId,
-      ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
+      ...sizeField(result.sizeBytes),
       ...tagField(answerTag),
     };
     operator?.resolve(answer);
