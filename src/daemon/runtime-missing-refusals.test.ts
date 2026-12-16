@@ -42,6 +42,7 @@ const REGISTRY_OFFERS = [
   "redroid/redroid:15.0.0_64only-250627",
 ];
 const REDROID_34 = "redroid/redroid:14.0.0_64only-240527";
+const REDROID_35 = "redroid/redroid:15.0.0_64only-250627";
 const ANDROID_36 = "system-images;android-36;google_apis;arm64-v8a";
 
 type Image = readonly [level: string, tag: string];
@@ -266,6 +267,12 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     request: { ...redroid, model: "Pixel 8", osVersion: "34" },
     commandSupplies: REDROID_34,
+  },
+  {
+    name: "redroid, model, no level, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, model: "Pixel 8" },
+    commandSupplies: REDROID_35,
   },
   {
     name: "redroid, model, a level Redroid has no image of",
