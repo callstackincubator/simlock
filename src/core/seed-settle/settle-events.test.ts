@@ -22,11 +22,15 @@ const abortable = (signal: AbortSignal) =>
 
 describe("seed settler: events", () => {
   it("reports the Android seed's imageTag in both operator settle events when the request omits it", async () => {
-    for (const outcome of ["settled", "failed"] as const) {
+    const cases = [
+      { imageTag: "google_apis", outcome: "settled" },
+      { imageTag: "google_apis_playstore", outcome: "failed" },
+    ] as const;
+    for (const { imageTag, outcome } of cases) {
       const rig = await settlerRig({ androidApi: "36" });
       const seen = seedEvents(rig);
       const kind = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
-      const seed = { ...quick("seed", 7, kind), imageTag: "google_apis" };
+      const seed = { ...quick("seed", 7, kind), imageTag };
       rig.android.sources = [seed];
       rig.android.ensureSeed = async () => ({
         imageTag: seed.imageTag,
@@ -51,7 +55,7 @@ describe("seed settler: events", () => {
         await settle;
       }
 
-      const identity = { ...kind, imageTag: "google_apis", sourceId: "seed" };
+      const identity = { ...kind, imageTag, sourceId: "seed" };
       expect(seen, outcome).toMatchObject([
         {
           event: "seed.settle-started",

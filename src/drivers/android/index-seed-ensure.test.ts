@@ -15,9 +15,12 @@ const imageProperties = `${ANDROID_SDK_ROOT}/system-images/android-34/google_api
 const request = { model: "Pixel 5", osVersion: "34", platform: "android" } as const;
 
 describe("AndroidDriver ensureSeed", () => {
-  it("answers the kind's fresh seed, or makes it as a provision would, without creating a device", async () => {
-    const filesystem = await androidFilesystem();
-    await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=1\n");
+  it("returns the fresh or newly made seed with its resolved image tag and creates no device", async () => {
+    const filesystem = await androidFilesystem({
+      images: [["34", "google_apis_playstore", "arm64-v8a"]],
+    });
+    const playstoreProperties = imageProperties.replace("/google_apis/", "/google_apis_playstore/");
+    await filesystem.writeFileAtomic(playstoreProperties, "Pkg.Revision=1\n");
     const runner = new RecordingRunner(new EmulatorHost(filesystem).runner());
     const driver = await createDriver(filesystem, runner, { ids: ["one", "two", "three", "four"] });
     const spec = { ...request, physical: false } as const;
@@ -34,19 +37,19 @@ describe("AndroidDriver ensureSeed", () => {
       "seed_one",
     ]);
     expect(made(), "none: the seed is made").toBe(1);
-    expect(first).toMatchObject({ imageTag: "google_apis", leases: 0, settled: false });
+    expect(first).toMatchObject({ imageTag: "google_apis_playstore", leases: 0, settled: false });
     await expect(
       filesystem.readdir(avdDirectory),
       "no device folder is created",
     ).resolves.not.toContainEqual(expect.stringMatching(/^simlock_/));
 
     await expect(ensure(), "fresh: answered as it is").resolves.toMatchObject({
-      imageTag: "google_apis",
+      imageTag: "google_apis_playstore",
       sourceId: "seed_one",
     });
     expect(made(), "fresh: nothing is made again").toBe(1);
 
-    await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=2\n");
+    await filesystem.writeFileAtomic(playstoreProperties, "Pkg.Revision=2\n");
     await expect(ensure(), "stale: remade").resolves.toMatchObject({ sourceId: "seed_two" });
     expect(made()).toBe(2);
     await expect(driver.listSources()).resolves.toMatchObject([{ id: "seed_two" }]);
