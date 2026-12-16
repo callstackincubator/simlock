@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
-import type { FleetRollout } from "./fleet-rollout.js";
+import type { FleetRollout, FleetRolloutOptions } from "./fleet-rollout.js";
 import { gatewayUpdateControl } from "./update-control.js";
 import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { harness, session } from "./test-dispatcher.js";
@@ -23,13 +23,17 @@ function rolloutHarness(
     readonly file?: ReturnType<typeof memoryFile>;
     readonly off?: boolean;
     readonly window?: string;
+    readonly rollout?: Partial<FleetRolloutOptions>;
   } = {},
 ) {
   const file = options.file ?? memoryFile();
   let rollout: FleetRollout | undefined;
   const fleet = harness({
     updateControl: (over) => {
-      const current = options.off === true ? undefined : rolloutOver(over, 1, file, options.window);
+      const current =
+        options.off === true
+          ? undefined
+          : rolloutOver(over, 1, file, options.window, options.rollout);
       rollout = current;
       return gatewayUpdateControl({
         autoUpdate: () => {
@@ -97,6 +101,77 @@ describe("update.status on a gateway", () => {
   });
 });
 
+const OWN_INSTALL = "install-of-the-gateway";
+
+describe("update.status on a gateway, worker states and steps", () => {
+  it("shows a held worker with its leases, a worker past the gateway as ahead, and leaves out a disconnected worker never sent and the worker on the gateway's install", async () => {
+    const { fleet, tick } = rolloutHarness({ rollout: { install: OWN_INSTALL } });
+    addWorker(fleet, "wrk_a", "0.11.0", 1);
+    addWorker(fleet, "wrk_b", "0.13.0");
+    addWorker(fleet, "wrk_c", "0.11.0");
+    fleet.workers.disconnected("wrk_c");
+    addWorker(fleet, "wrk_joined", "0.11.0");
+    fleet.workers.refresh("wrk_joined", {
+      host: { os: "macOS", osVersion: "15.0", arch: "arm64", tools: [], install: OWN_INSTALL },
+    });
+    await tick();
+
+    const answer = await fleet.dispatcher.dispatch("update.status", {}, session());
+
+    expect(answer.rollout?.workers).toEqual([
+      {
+        workerId: "wrk_a",
+        version: "0.11.0",
+        state: "held",
+        heldAt: fleet.clock.now(),
+        leases: 1,
+      },
+      { workerId: "wrk_b", version: "0.13.0", state: "ahead" },
+    ]);
+  });
+
+  it("names the step canary before a worker is back, workers once one is, gateway when only the gateway is behind, done when nothing is, and halted with the version the halt names", async () => {
+    const steps = [
+      { workers: [["wrk_a", "0.11.0"]], step: "canary", to: GATEWAY_VERSION },
+      {
+        workers: [
+          ["wrk_a", "0.11.0"],
+          ["wrk_b", GATEWAY_VERSION],
+        ],
+        step: "workers",
+        to: GATEWAY_VERSION,
+      },
+      {
+        workers: [["wrk_a", GATEWAY_VERSION]],
+        pick: { ok: true as const, to: "0.13.0" },
+        step: "gateway",
+        to: "0.13.0",
+      },
+      { workers: [["wrk_a", GATEWAY_VERSION]], step: "done", to: GATEWAY_VERSION },
+      {
+        workers: [["wrk_a", "0.11.0"]],
+        halted: { ...HALTED, to: "0.13.0" },
+        step: "halted",
+        to: "0.13.0",
+      },
+    ] as const;
+
+    for (const row of steps) {
+      const { fleet, tick } = rolloutHarness({
+        ...("halted" in row ? { file: memoryFile({ halted: row.halted }) } : {}),
+        rollout: { step: () => ("pick" in row ? row.pick : null) },
+      });
+      for (const [id, version] of row.workers) addWorker(fleet, id, version);
+      // why: the halt is read from the file by a tick, as the daemon's ticks do before a status is asked.
+      if ("halted" in row) await tick();
+
+      const answer = await fleet.dispatcher.dispatch("update.status", {}, session());
+
+      expect(answer.rollout, row.step).toMatchObject({ step: row.step, to: row.to });
+    }
+  });
+});
+
 describe("update.pause, update.resume and update.now on a gateway", () => {
   it("pause releases the holds and starts nothing more, resume clears a halt so the worker is sent its update, and now starts outside the window; each answers the status it left", async () => {
     const paused = rolloutHarness();
@@ -120,7 +195,9 @@ describe("update.pause, update.resume and update.now on a gateway", () => {
       message: "worker wrk_x failed to update (restarting): no start",
       at: 1,
     };
-    const stopped = rolloutHarness({ file: memoryFile({ halted }) });
+    const failed = { from: GATEWAY_VERSION, to: "0.13.0", stage: "restarting" };
+    const stoppedFile = memoryFile({ halted, failed });
+    const stopped = rolloutHarness({ file: stoppedFile });
     const waiting = addWorker(stopped.fleet, "wrk_a", "0.11.0");
     await stopped.tick();
     expect(waiting.updateInputs).toEqual([]);
@@ -130,6 +207,7 @@ describe("update.pause, update.resume and update.now on a gateway", () => {
 
     expect(afterResume.autoUpdate.halted).toBeNull();
     expect(afterResume.rollout?.halted).toBeNull();
+    expect(stoppedFile.record.failed).toBeUndefined();
     expect(waiting.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
 
     const closed = rolloutHarness({ window: "01:00-02:00" });
@@ -153,7 +231,7 @@ const HALTED = {
 };
 
 describe("update.pause, update.resume and update.now on a gateway that refuses or has update.auto off", () => {
-  it("refuses now while halted and pause and now with update.auto off as BAD_REQUEST, and lets a halt be seen and resumed with it off", async () => {
+  it("refuses now while halted, allows pause while halted, and refuses pause and now with update.auto off as BAD_REQUEST, and lets a halt be seen and resumed with it off", async () => {
     const halted = rolloutHarness({ file: memoryFile({ halted: HALTED }) });
     await halted.tick();
     await expect(
@@ -162,6 +240,9 @@ describe("update.pause, update.resume and update.now on a gateway that refuses o
       code: "BAD_REQUEST",
       message: "the rollout is halted: run simlock update resume first",
     });
+
+    const pausedWhileHalted = await halted.fleet.dispatcher.dispatch("update.pause", {}, session());
+    expect(pausedWhileHalted.autoUpdate).toMatchObject({ paused: true, halted: HALTED });
 
     const file = memoryFile({ halted: HALTED });
     const off = rolloutHarness({ file, off: true });
