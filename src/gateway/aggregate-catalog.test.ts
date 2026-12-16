@@ -388,7 +388,7 @@ describe("aggregateCatalog", () => {
     expect(catalog.platforms[0]?.models).toEqual(["iPhone 17"]);
   });
 
-  it("pairs a model with a runtime when at least one connected worker pairs them, and carries no tag-only levels of any worker (ADR 0118)", () => {
+  it("pairs a model with a runtime when at least one connected worker pairs them, and lists a level as tag-only only when every worker pairing it says so (ADR 0118)", () => {
     const iosOnC = {
       modelAliases: {},
       classDefaults: {},
@@ -414,7 +414,48 @@ describe("aggregateCatalog", () => {
     ]);
 
     expect(tagOnly.platforms[0]?.modelRuntimes).toEqual({ "iPhone 17": ["25.4", "26.0"] });
-    expect(tagOnly.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+    // why: only wrk_c pairs 25.4, and it marks it
+    expect(tagOnly.platforms[0]?.tagOnlyRuntimes).toEqual({ "iPhone 17": ["25.4"] });
+
+    const plainElsewhere = aggregateCatalog([
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+          },
+        ],
+        id: "wrk_d",
+      }),
+    ]);
+
+    // why: wrk_d pairs 25.4 with no mark, so a plain lease may land there
+    expect(plainElsewhere.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+
+    const every = aggregateCatalog([
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+            tagOnlyRuntimes: { "iPhone 17": ["25.4"] },
+          },
+        ],
+        id: "wrk_d",
+      }),
+    ]);
+
+    expect(every.platforms[0]?.tagOnlyRuntimes).toEqual({ "iPhone 17": ["25.4"] });
   });
 
   it("does not pair a model with a runtime that only another model has", () => {

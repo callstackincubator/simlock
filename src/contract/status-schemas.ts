@@ -305,7 +305,7 @@ export const platformCatalogSchema = z.object({
     .refine((classes) => Object.keys(classes).length <= CATALOG_ALIASED_MODELS_MAX),
   classDefaults: z.partialRecord(deviceClassSchema, z.string().max(CATALOG_NAME_MAX)),
   images: z.array(catalogImageSchema).max(CATALOG_IMAGES_MAX).optional(),
-  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` a lease naming no image tag must not take; absent on a worker with none and on a gateway's merged catalog. */
+  /** why: ADR 0118 §2: per model, the levels of `modelRuntimes` a lease naming no image tag must not take; absent on a worker with none; a gateway's merged catalog lists a level only when every worker that pairs it with the model does. */
   tagOnlyRuntimes: z
     .record(
       z.string().max(CATALOG_NAME_MAX),
