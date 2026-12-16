@@ -9,6 +9,14 @@ afterEach(stopTestDaemons);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
 
+async function flush(): Promise<void> {
+  for (let count = 0; count < 100; count += 1) await Promise.resolve();
+}
+
+function utcMinuteOfDay(epochMs: number): number {
+  return Math.floor((epochMs % DAY_MS) / 60_000);
+}
+
 function npmWith(published: Record<string, string>, latest: string): FakeNpmCli {
   return new FakeNpmCli({
     view: [{ ok: true, output: latest }],
@@ -20,14 +28,17 @@ function npmWith(published: Record<string, string>, latest: string): FakeNpmCli 
 }
 
 describe("a lone worker with update.auto on", () => {
-  async function rig(config: { auto: "latest" | "patch"; window?: string }) {
+  async function rig(
+    config: { auto: "latest" | "patch"; window?: string },
+    gateway: { url: string; token: string } | undefined = undefined,
+  ) {
     const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0");
     const launcher = new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
       clock,
-      config: { update: config },
-      update: { npm, launcher, version: "0.11.0" },
+      config: { update: config, ...(gateway === undefined ? {} : { gateway }) },
+      update: { npm, launcher, version: "0.11.0", localMinuteOfDay: utcMinuteOfDay },
     });
     const started: unknown[] = [];
     harness.eventBus.subscribe("daemon.update-started", (envelope) => {
@@ -36,7 +47,7 @@ describe("a lone worker with update.auto on", () => {
     return { ...harness, clock, launcher, npm, started };
   }
 
-  it("starts the update as simlock update would at an idle moment, and daemon.update-started says automatic", async () => {
+  it("starts the update as simlock update would at an idle moment inside its window, and daemon.update-started says automatic", async () => {
     const idle = await rig({ auto: "latest" });
     await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
       withinMs: DAY_MS,
@@ -50,5 +61,21 @@ describe("a lone worker with update.auto on", () => {
     ]);
     idle.clock.advance(60 * 60_000);
     expect(idle.launcher.launches).toHaveLength(1);
+
+    const windowed = await rig({ auto: "latest", window: "02:00-05:00" });
+    windowed.clock.advance(13 * 60 * 60_000);
+    await flush();
+    expect(windowed.launcher.launches).toEqual([]);
+    await advanceUntil(windowed.clock, () => windowed.launcher.launches.length > 0, {
+      withinMs: 2 * 60 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(windowed.clock.now()).toBeGreaterThanOrEqual(Date.parse("2026-12-17T02:00:00.000Z"));
+    expect(windowed.clock.now()).toBeLessThan(Date.parse("2026-12-17T05:00:00.000Z"));
+
+    const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
+    joined.clock.advance(DAY_MS);
+    await flush();
+    expect(joined.launcher.launches).toEqual([]);
   });
 });

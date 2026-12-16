@@ -79,7 +79,7 @@ import {
 } from "../modules/index.js";
 import { DaemonServer } from "./server.js";
 import type { Settings } from "./settings.js";
-import { startAutoUpdate, type AutoUpdate } from "./auto-update.js";
+import { localMinuteOfDay, startAutoUpdate, type AutoUpdate } from "./auto-update.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { type VersionCheck } from "./version-check.js";
 import { DaemonEndpointHost } from "./connection-host.js";
@@ -891,6 +891,8 @@ export async function composeWorker(
     autoUpdate = startAutoUpdate({
       clock,
       update: config.update,
+      joined: gatewayUplink !== undefined,
+      localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing,
       coordinator: update,

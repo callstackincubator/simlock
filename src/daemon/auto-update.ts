@@ -47,6 +47,8 @@ function unresolved(policy: AutoPolicy, message: string): AutoPick {
 export interface AutoUpdateOptions {
   readonly clock: Clock;
   readonly update: Config["update"];
+  readonly joined: boolean;
+  readonly localMinuteOfDay: (epochMs: number) => number;
   readonly pick: () => AutoPick | null;
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
   readonly coordinator: Pick<UpdateCoordinator, "startAutomatic">;
@@ -54,6 +56,10 @@ export interface AutoUpdateOptions {
 
 export interface AutoUpdate {
   dispose(): void;
+}
+
+export function localMinuteOfDay(_epochMs: number): number {
+  return 0;
 }
 
 const TICK_INTERVAL_MS = 5 * 60_000;

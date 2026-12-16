@@ -48,7 +48,7 @@ import { describeLeaseRequestFailure } from "./error-code.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
-import { startAutoUpdate } from "./auto-update.js";
+import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
 import { startVersionCheck } from "./version-check.js";
 import type { RelayTargets } from "./relay.js";
@@ -214,6 +214,7 @@ export async function createHarness(
       readonly version: string;
       readonly packageRoot?: string;
       readonly otherRoleRunning?: boolean;
+      readonly localMinuteOfDay?: (epochMs: number) => number;
       readonly resultFile?: string | Error;
       readonly resultFileGate?: Promise<void>;
     };
@@ -442,6 +443,8 @@ export async function createHarness(
     autoUpdate = startAutoUpdate({
       clock,
       update: config.update,
+      joined: config.gateway.url !== undefined && config.gateway.token !== undefined,
+      localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,
       coordinator: updateCoordinator,
