@@ -3,6 +3,7 @@ import { requestedClass } from "../contract/index.js";
 import {
   AVD_BACKEND,
   BadDeviceRequestError,
+  componentInstallHint,
   type DeviceRequest,
   type Driver,
   type DriverCatalogEntry,
@@ -226,7 +227,7 @@ export class AcquisitionSpecResolver {
     const mode = request.mode ?? this.defaultMode(request.platform);
     this.#requireMode(request, mode, requireServed);
     const range = requestedRange(request);
-    const target = await this.#target(request, mode, range, fresh);
+    const target = await this.#target(driver, request, mode, range, fresh);
     // why: A range was settled against the catalog above, so it never installs (ADR 0015 §5).
     const exact = defaultTag ? { ...target.exact, defaultTag: true as const } : target.exact;
     const resolved = await this.#resolveOrInstall(onProgress, driver, exact, {
@@ -244,6 +245,7 @@ export class AcquisitionSpecResolver {
 
   /** why: an exact model reads no listing itself, but the driver resolves its OS from the kept one, so a retry drops it first. */
   async #target(
+    driver: Driver,
     request: DeviceRequest,
     mode: DeviceMode,
     range: OsRange | undefined,
@@ -251,7 +253,7 @@ export class AcquisitionSpecResolver {
   ): Promise<ResolvedTarget> {
     if (range !== undefined) return this.#resolveRanged(request, mode, range, fresh);
     const exact = this.#exactTarget(request, mode);
-    if (exact === undefined) return this.#resolveClass(request, mode, undefined, fresh);
+    if (exact === undefined) return this.#resolveExactClass(driver, request, mode, fresh);
     if (fresh) await this.options.catalog.listCatalog(request.platform, catalogRead(request, true));
     return exact;
   }
@@ -350,16 +352,52 @@ export class AcquisitionSpecResolver {
     return model === undefined ? undefined : { exact: { ...rest, mode, model } };
   }
 
+  /**
+   * why: a class request for an exact untagged version no candidate fits is refused before any driver is asked, so the driver is asked here, with downloads off, for the first candidate at that level: its refusal names the component to install, and the refusal stays not downloadable.
+   */
+  async #resolveExactClass(
+    driver: Driver,
+    request: DeviceRequest,
+    mode: DeviceMode,
+    fresh: boolean,
+  ): Promise<ResolvedTarget> {
+    let first: string | undefined;
+    try {
+      return await this.#resolveClass(request, mode, undefined, fresh, (candidates) => {
+        first = candidates[0];
+      });
+    } catch (error: unknown) {
+      if (
+        !(error instanceof RuntimeMissingError) ||
+        first === undefined ||
+        request.osVersion === undefined ||
+        request.imageTag !== undefined
+      ) {
+        throw error;
+      }
+      const { class: _class, ...rest } = request;
+      try {
+        await driver.resolveSpec({ ...rest, mode, model: first });
+      } catch (missing: unknown) {
+        if (missing instanceof RuntimeMissingError && missing.component !== undefined) {
+          error.message += `: ${componentInstallHint(request.platform, missing.component)}`;
+        }
+      }
+      throw error;
+    }
+  }
+
   async #resolveClass(
     request: DeviceRequest,
     mode: DeviceMode,
     range: OsRange | undefined,
     fresh: boolean,
+    onRefused?: (candidates: readonly string[]) => void,
   ): Promise<ResolvedTarget> {
     const deviceClass = requestedClass({ class: request.class });
     return this.#fromListing(
       request,
-      (entry) => this.#classTarget(entry, deviceClass, request, mode, range),
+      (entry) => this.#classTarget(entry, deviceClass, request, mode, range, onRefused),
       fresh,
     );
   }
@@ -393,6 +431,7 @@ export class AcquisitionSpecResolver {
     request: DeviceRequest,
     mode: DeviceMode,
     range: OsRange | undefined,
+    onRefused?: (candidates: readonly string[]) => void,
   ): ResolvedTarget {
     if (entry === undefined) throw new UnknownModelError(request.platform, undefined, deviceClass);
     const candidates = classCandidates(
@@ -407,6 +446,7 @@ export class AcquisitionSpecResolver {
       (candidate) => matchingRuntimes(entry, candidate, request, range).length > 0,
     );
     if (chosen === undefined) {
+      onRefused?.(candidates);
       throw runtimeMissing(entry, candidates, request, range, request.osVersion ?? "default");
     }
     return {
