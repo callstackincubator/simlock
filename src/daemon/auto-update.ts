@@ -275,6 +275,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     );
     busyTo = null;
   };
+  const halted = (): boolean => disposed || coordinator.autoState().paused === true;
   const launch = async (to: string): Promise<void> => {
     try {
       await coordinator.requireInstall();
@@ -289,19 +290,16 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     }
     busyTo = null;
     // why: a pause that landed while the install check or the hold ran stops this attempt, as a tick that began after it would.
-    if (disposed || coordinator.autoState().paused === true) {
+    if (halted()) {
       await leasing.releaseUpdateHold();
       return;
     }
     try {
       // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released; `proceed` is asked after each await before the launch, so a pause landing in any of them stops it.
-      await coordinator.startAutomatic(
-        to,
-        () => !disposed && coordinator.autoState().paused !== true,
-      );
+      await coordinator.startAutomatic(to, () => !halted());
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed || coordinator.autoState().paused === true) return;
+      if (halted()) return;
       if (!skipFor(to, error)) throw error;
       await dropNow();
     }
