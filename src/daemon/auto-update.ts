@@ -17,7 +17,12 @@ type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 export type AutoPolicy = "latest" | "patch";
 
 export type AutoPick =
-  | { readonly ok: true; readonly to: string | null; readonly blocked?: string }
+  | {
+      readonly ok: true;
+      readonly to: string | null;
+      readonly blocked?: string;
+      readonly oldestWorker?: string;
+    }
   | { readonly ok: false; readonly message: string };
 
 const MAX_DEPRECATION_LOOKUPS = 3;
@@ -98,7 +103,7 @@ async function firstUndeprecated(
 const MAX_STEP_LOOKUPS = 20;
 
 /**
- * why: I12: the gateway's step is the newest candidate that is not deprecated and whose `oldestWorker` is at or before the gateway's own release (a release that serves no older worker than the gateway's is safe to step to), or with no counted workers the newest not deprecated. Run by the daily check, so no tick runs npm.
+ * why: I12: the gateway's step is the newest candidate that is not deprecated and whose `oldestWorker` is at or before the gateway's own release (a release that serves no older worker than the gateway's is safe to step to), or with no counted workers the newest not deprecated, kept with its `oldestWorker` for a worker that connects before the gateway steps. Run by the daily check, so no tick runs npm.
  */
 export async function resolveStep(
   candidates: readonly string[],
@@ -111,11 +116,12 @@ export async function resolveStep(
     const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
     if (!flagged.ok) return { ok: false, message: flagged.message };
     if (flagged.value !== null) continue;
-    if (counted.length === 0) return { ok: true, to: version };
     const oldest = await npm.field(`simlock@${version}`, "simlock.oldestWorker", signal);
     if (!oldest.ok) return { ok: false, message: oldest.message };
     const from = typeof oldest.value === "string" ? oldest.value : version;
-    if (!isNewerVersion(from, gatewayRelease)) return { ok: true, to: version };
+    if (counted.length === 0 || !isNewerVersion(from, gatewayRelease)) {
+      return { ok: true, to: version, oldestWorker: from };
+    }
   }
   const [newest] = candidates;
   return newest === undefined ? { ok: true, to: null } : { ok: true, to: null, blocked: newest };

@@ -32,7 +32,12 @@ export interface FleetRolloutFile {
 
 /** why: the daily check's step (I12), kept with the pick; a tick never runs npm. */
 export type FleetStep =
-  | { readonly ok: true; readonly to: string | null; readonly blocked?: string }
+  | {
+      readonly ok: true;
+      readonly to: string | null;
+      readonly blocked?: string;
+      readonly oldestWorker?: string;
+    }
   | { readonly ok: false; readonly message: string };
 
 /** why: the gateway's own update runs in the daemon's coordinator; the composition hands the rollout this narrow seam. */
@@ -200,6 +205,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       return false;
     }
     const { to } = picked;
+    const counting = workers
+      .views()
+      .some((view) => view.connection === "connected" && !view.drained);
+    if (
+      counting &&
+      picked.oldestWorker !== undefined &&
+      isNewerVersion(picked.oldestWorker, version)
+    ) {
+      skip(to, "fleet-window", `${to} serves no worker older than ${picked.oldestWorker}`);
+      return false;
+    }
     try {
       await options.update.requireInstall();
     } catch (error: unknown) {
