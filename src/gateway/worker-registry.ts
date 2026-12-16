@@ -1,7 +1,11 @@
 import type { z } from "zod";
 
 import type { EventBus, WorkerRejectedReason } from "../bus/index.js";
-import { type grantedDeviceSchema, workerViewSchema } from "../contract/index.js";
+import {
+  type AutoUpdateStatus,
+  type grantedDeviceSchema,
+  workerViewSchema,
+} from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -14,6 +18,7 @@ export type WorkerView = z.infer<typeof workerViewSchema>;
 
 export type WorkerViewSnapshot = Pick<
   WorkerView,
+  | "autoUpdate"
   | "baselines"
   | "capabilities"
   | "capacity"
@@ -115,6 +120,7 @@ export class WorkerRegistry {
    * set is what `load()` restores and what `setDrained` writes back.
    */
   readonly #drained = new Set<string>();
+  readonly #skips = new Map<string, NonNullable<AutoUpdateStatus["lastSkip"]>>();
   readonly #viewsChangedListeners = new Set<() => void>();
   /** why: ADR 0109 §3: the workers whose link is catching up; a snapshot that lands meanwhile may lack a lease the catch-up is about to end, so the lease index only adds from it. */
   readonly #catchingUp = new Set<string>();
@@ -133,11 +139,27 @@ export class WorkerRegistry {
   }
 
   views(): readonly WorkerView[] {
-    return [...this.#workers.values()].sort((left, right) => left.id.localeCompare(right.id));
+    return [...this.#workers.values()]
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((view) => this.#withSkip(view));
   }
 
   view(workerId: string): WorkerView | undefined {
-    return this.#workers.get(workerId);
+    const view = this.#workers.get(workerId);
+    return view === undefined ? undefined : this.#withSkip(view);
+  }
+
+  /** why: a worker joined to a gateway never skips an update itself, so the rollout's skip of it shows as the `lastSkip` of its `autoUpdate`; a read of the worker leaves it be, since it lives apart from the view. */
+  setSkip(workerId: string, skip: AutoUpdateStatus["lastSkip"]): void {
+    if (skip === null) this.#skips.delete(workerId);
+    else this.#skips.set(workerId, skip);
+  }
+
+  #withSkip(view: WorkerView): WorkerView {
+    const skip = this.#skips.get(view.id);
+    return skip === undefined || view.autoUpdate === undefined
+      ? view
+      : { ...view, autoUpdate: { ...view.autoUpdate, lastSkip: skip } };
   }
 
   /**

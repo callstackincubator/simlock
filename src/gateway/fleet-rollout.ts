@@ -65,7 +65,7 @@ export interface FleetRolloutOptions {
   readonly step: () => FleetStep | null;
   readonly update: GatewayOwnUpdate;
   readonly version: string;
-  readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
+  readonly workers: Pick<WorkerRegistry, "setHeld" | "setSkip" | "view" | "views">;
 }
 
 export interface FleetRolloutStatus {
@@ -136,6 +136,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   let record: FleetRolloutRecord | undefined;
   const held = new Map<string, number>();
   const skipped = new Map<string, SkipReason>();
+  // why: the worker's own status never says it was skipped, so the gateway shows the skip on its view, for the console's version line.
+  const skipWorker = (id: string, reason: SkipReason, message: string, to = version): void => {
+    skipped.set(id, reason);
+    workers.setSkip(id, { to, reason, message: message.slice(0, MESSAGE_MAX), at: clock.now() });
+  };
   const sent = new Map<string, { readonly at: number; backAt?: number }>();
   const everSent = new Set<string>();
   let firstBackAt: number | undefined;
@@ -145,7 +150,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const code = isSimlockError(error) ? error.code : undefined;
     const reason = code === undefined ? undefined : SKIPPING_CODES[code];
     if (reason !== undefined) {
-      skipped.set(view.id, reason);
+      skipWorker(view.id, reason, errorMessage(error));
       held.delete(view.id);
       workers.setHeld(view.id, false);
     } else if (code === "DAEMON_STOPPING" || (isSimlockError(error) && isUplinkLost(error))) {
@@ -312,14 +317,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (!held.has(view.id)) hold(view);
     if (leaseCount(view) === 0) return true;
     if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
-      skipped.set(view.id, "busy");
+      const message = `worker ${view.id} shares the gateway's install and was leased for 30 minutes`;
+      skipWorker(view.id, "busy", message, to);
       held.delete(view.id);
       workers.setHeld(view.id, false);
-      skip(
-        to,
-        "busy",
-        `worker ${view.id} shares the gateway's install and was leased for 30 minutes`,
-      );
+      skip(to, "busy", message);
     }
     return false;
   };
@@ -488,7 +490,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const openNow = (): boolean => {
     const minute = options.localMinuteOfDay(clock.now());
     const windowOpen = inWindow(options.window(), minute);
-    if (roundEnded(minute, windowOpen)) skipped.clear();
+    if (roundEnded(minute, windowOpen)) {
+      for (const id of skipped.keys()) workers.setSkip(id, null);
+      skipped.clear();
+    }
     const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
     return windowOpen || asked;
   };
@@ -520,7 +525,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         continue;
       }
       if (view !== undefined) {
-        skipped.set(id, "busy");
+        skipWorker(id, "busy", `worker ${id} was leased for 30 minutes`);
         sent.delete(id);
       }
       held.delete(id);

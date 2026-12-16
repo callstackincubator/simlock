@@ -524,17 +524,34 @@ describe("the fleet rollout's operations", () => {
   });
 });
 
+const SKIPPING = {
+  UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
+  UPDATE_SHARED_INSTALL: "shared-install",
+  UPDATE_RESOLVE_FAILED: "resolve-failed",
+} as const;
+const JOINED_AUTO = {
+  policy: "latest",
+  window: null,
+  minAgeMs: 0,
+  managedBy: "gateway",
+  lastUpdate: null,
+  lastSkip: null,
+  paused: false,
+  halted: null,
+} as const;
+
 describe("the fleet rollout's refusals", () => {
   it.each([
     "UPDATE_UNSUPPORTED_INSTALL",
     "UPDATE_SHARED_INSTALL",
     "UPDATE_RESOLVE_FAILED",
   ] as const)(
-    "skips a worker that refuses its update with %s, halts nothing and takes the next",
+    "skips a worker that refuses its update with %s, shows the skip on its view until the round ends, halts nothing and takes the next",
     async (code) => {
       const fleet = buildFleet();
       const refusing = addWorker(fleet, "wrk_a", "0.11.0");
       refusing.updateFailWith = new SimlockError(code, "domain", "not here", {});
+      fleet.workers.refresh("wrk_a", { autoUpdate: JOINED_AUTO });
       const next = addWorker(fleet, "wrk_b", "0.11.0");
       const file = memoryFile();
       const rollout = rolloutOver(fleet, 1, file);
@@ -542,11 +559,36 @@ describe("the fleet rollout's refusals", () => {
       await rollout.tick();
       await rollout.tick();
 
+      expect(
+        fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip,
+        "the worker's view says it",
+      ).toEqual({
+        to: GATEWAY_VERSION,
+        reason: SKIPPING[code],
+        message: "not here",
+        at: fleet.clock.now(),
+      });
+      fleet.workers.refresh("wrk_a", { autoUpdate: JOINED_AUTO });
+      expect(fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip?.reason, "a read keeps it").toBe(
+        SKIPPING[code],
+      );
+
       expect(file.record.halted).toBeUndefined();
       expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
       expect(fleet.workers.view("wrk_b")?.held).toBe(true);
       expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
       expect(refusing.updateInputs).toHaveLength(1);
+
+      refusing.updateFailWith = undefined;
+      fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION, health: "running" });
+      fleet.clock.advance(23 * 60 * 60_000);
+      await rollout.tick();
+      fleet.clock.advance(60 * 60_000);
+      await rollout.tick();
+      expect(
+        fleet.workers.view("wrk_a")?.autoUpdate?.lastSkip,
+        "the round's end takes it away",
+      ).toBeNull();
     },
   );
 
