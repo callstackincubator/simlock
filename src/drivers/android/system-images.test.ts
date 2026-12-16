@@ -4,6 +4,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
+import { recorded } from "../test-recordings.js";
 import { AndroidLicenseNotAcceptedError, SystemImages } from "./system-images.js";
 import { testLibraryProfile } from "./test-sdk-fixtures.js";
 import {
@@ -224,16 +225,18 @@ describe("SystemImages", () => {
 
     it("fails with sdkmanager's own output when the install is rejected outright", async () => {
       const filesystem = await androidFilesystem();
+      // why: what the real sdkmanager answers for a level the SDK has no package for: it spells 37 `android-37.0`. #2515 reports the DriverCrashError this pins.
+      const absentPackage = "system-images;android-37;google_apis;arm64-v8a";
       const runner = new ScriptedProcessRunner([
         {
-          match: { args: ["--install", package35], command: sdkmanager },
-          result: { code: 1, stderr: "no network", stdout: "" },
+          match: { args: ["--install", absentPackage], command: sdkmanager },
+          result: recorded(sdkmanager, ["--install", absentPackage]),
         },
       ]);
       const part = createPart(filesystem, runner);
 
-      await expect(installFor(part, "35")).rejects.toMatchObject({
-        message: expect.stringContaining("no network"),
+      await expect(installFor(part, "37")).rejects.toMatchObject({
+        message: expect.stringContaining(`Warning: Failed to find package '${absentPackage}'`),
         name: "DriverCrashError",
       });
     });

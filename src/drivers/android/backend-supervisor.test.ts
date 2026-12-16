@@ -11,11 +11,14 @@ import {
   type ScriptedProcessExpectation,
 } from "../../ports/process/testing.js";
 import { FakeTcpProbe } from "../../ports/tcp/index.js";
+import { recorded } from "../test-recordings.js";
 import { BackendSupervisor } from "./backend-supervisor.js";
 import { startRedroidBackend } from "./redroid/index.js";
 
 const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
 const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
+// why: what docker itself prints for a `--context` it cannot find, as recorded.
+const contextNotFound = recorded("docker", ["--context", "simlock-no-such-context", ...INFO.args]);
 const unreachable: ScriptedProcessExpectation = {
   match: INFO,
   result: {
@@ -70,19 +73,9 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     ["docker is not found", undefined, "docker-missing", "docker was not found on the PATH"],
     [
       "the context is not found",
-      [
-        {
-          match: INFO,
-          result: {
-            code: 1,
-            stderr:
-              'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json\n',
-            stdout: "",
-          },
-        },
-      ],
+      [{ match: INFO, result: contextNotFound }],
       "engine-unreachable",
-      'Failed to initialize: unable to resolve docker endpoint: context "colima": context not found: open /h/.docker/contexts/meta/x/meta.json',
+      'Failed to initialize: unable to resolve docker endpoint: context "simlock-no-such-context": context not found: open <home>/.docker/contexts/meta/b600dfd602167c1b83788834cf03b459c36136cd30b7192a192e17e65b2bb2e3/meta.json: no such file or directory',
     ],
     [
       "the engine is unreachable",

@@ -86,6 +86,12 @@ const COMMAND_LINE_TOOLS: VersionProbe = {
 const VERSION_PROBES: Readonly<Record<string, VersionProbe>> = {
   adb: { args: ["version"], command: sameCommand, read: firstGroup(/^Version (\S+)/m) },
   avdmanager: COMMAND_LINE_TOOLS,
+  // why: the client's version: a call the engine never sees (a `--context` docker cannot find) is the client's own text.
+  docker: {
+    args: ["--version"],
+    command: sameCommand,
+    read: firstGroup(/Docker version ([^\s,]+)/),
+  },
   emulator: {
     args: ["-version"],
     command: sameCommand,

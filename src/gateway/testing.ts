@@ -1,5 +1,10 @@
 import { WorkerLink } from "./worker-link.js";
 
+// why: a test outside the gateway that needs a gateway's dispatcher over a worker it built enters these helpers here, as it may not import them past this entry.
+export { harness as gatewayHarness, session as gatewaySession } from "./test-dispatcher.js";
+export { connectWorker } from "./test-fleet.js";
+export { ScriptedWorkerClient } from "./test-support.js";
+
 const inFlight = new Set<Promise<void>>();
 
 // why: a test rig that moves a fake clock needs to know when the worker views the gateway is reading have settled; `WorkerLink` exposes no such signal, and a rig that does not wait outruns a worker whose replies take real time (#2143).

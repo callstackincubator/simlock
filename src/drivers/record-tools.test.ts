@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { join as recordedPath } from "node:path/posix";
 
 import { describe, expect, it } from "vitest";
@@ -20,6 +20,10 @@ const SECOND_AVD = "simlock_second";
 const SYSTEM_IMAGE =
   process.env.SIMLOCK_RECORD_SYSTEM_IMAGE ?? "system-images;android-35;default;arm64-v8a";
 const NO_SUCH_UDID = "00000000-0000-0000-0000-00000000DEAD";
+// why: the package `component install android 37` asks for (#2515): the SDK spells that level `android-37.0`, so sdkmanager finds none and downloads nothing.
+const ABSENT_PACKAGE = "system-images;android-37;google_apis;arm64-v8a";
+// why: a context docker cannot find fails in the client, so no engine is asked and none has to run.
+const NO_SUCH_CONTEXT = "simlock-no-such-context";
 const TIMEOUT_MS = 120_000;
 
 // why: what the Android driver's library profile leaves of an AVD's config.ini: its `hw.` lines without `hw.device.hash2`.
@@ -28,6 +32,13 @@ function dropDeviceHash(path: string): void {
     .split("\n")
     .filter((line) => !line.startsWith("hw.device.hash2"));
   writeFileSync(path, kept.join("\n"));
+}
+
+// why: docker is no part of the Android SDK or Xcode; a machine without it records the other tools.
+function onPath(tool: string): boolean {
+  return (process.env.PATH ?? "")
+    .split(delimiter)
+    .some((directory) => directory !== "" && existsSync(join(directory, tool)));
 }
 
 // why: what each tool prints with no device made, booted or attached, so any machine with the tools can record it.
@@ -52,14 +63,28 @@ function devicelessCalls(
     ["xcrun", ["simctl", "--set", root, "shutdown", NO_SUCH_UDID]],
     ["xcrun", ["simctl", "--set", root, "delete", NO_SUCH_UDID]],
   ];
-  if (sdk === undefined) return ios;
+  // why: the Redroid backend's own engine check, aimed at a context that does not exist (#2496).
+  const docker: readonly Call[] = onPath("docker")
+    ? [
+        [
+          "docker",
+          ["--context", NO_SUCH_CONTEXT, "info", "--format", "{{.OSType}} {{.Architecture}}"],
+        ],
+      ]
+    : [];
+  if (sdk === undefined) return [...ios, ...docker];
   const tools = join(sdk, "cmdline-tools", "latest", "bin");
   return [
     ...ios,
+    ...docker,
     [join(sdk, "platform-tools", "adb"), ["version"]],
     [join(sdk, "emulator", "emulator"), ["-version"]],
     [join(sdk, "emulator", "emulator"), ["-help"]],
     [join(tools, "sdkmanager"), ["--version"]],
+    // why: the catalog names every system image as the SDK spells its level (`android-37.0`, #2489); it needs the network.
+    [join(tools, "sdkmanager"), ["--list"]],
+    // why: the driver's own install call for a level with no package; `runAll` makes it only while the catalog offers none.
+    [join(tools, "sdkmanager"), ["--install", ABSENT_PACKAGE]],
     [join(tools, "avdmanager"), ["list", "device"]],
     // why: makes an AVD's files and boots nothing; the driver's own call, whose config.ini it later reads.
     [join(tools, "avdmanager"), ["create", "avd", "-n", AVD, "-k", SYSTEM_IMAGE, "-d", "pixel_6"]],
@@ -96,12 +121,16 @@ async function runAll(
   root: string,
   calls: readonly Call[],
 ): Promise<void> {
+  let catalog = "";
   for (const [command, args] of calls) {
     if (args.includes(SECOND_AVD)) dropDeviceHash(join(root, `${AVD}.avd`, "config.ini"));
-    await runner.run(command, args, {
+    // why: the day the SDK offers this package the install would download it: the run stops here, and the recording needs another absent package.
+    if (args[0] === "--install") expect(catalog).not.toContain(ABSENT_PACKAGE);
+    const result = await runner.run(command, args, {
       env: { ...process.env, ANDROID_AVD_HOME: root },
       timeoutMs: TIMEOUT_MS,
     });
+    if (args[0] === "--list") catalog = result.stdout;
   }
 }
 
@@ -172,6 +201,12 @@ describe.runIf(process.env.SIMLOCK_RECORD_TOOLS !== undefined)("recording the de
           ? answerTo(recordings, "xcodebuild", ["-version"])?.stdout
           : "Xcode 0",
       ).toMatch(/^Xcode \d/);
+      // why: a run without the network lists only what is installed; that is no catalog to keep.
+      expect(
+        made.has("sdkmanager")
+          ? answerTo(recordings, "sdkmanager", ["--list"])?.stdout
+          : "Available Packages:\n  system-images;android-0;default;x86",
+      ).toMatch(/^Available Packages:[\s\S]*^\s+system-images;android-\d/m);
       // why: #1048: making a second AVD writes hw.device.hash2 back into the first one's config.ini.
       const second = calls.find(([, args]) => args.includes(SECOND_AVD))?.[1];
       const firstConfig = recordedPath("<root>", `${AVD}.avd`, "config.ini");

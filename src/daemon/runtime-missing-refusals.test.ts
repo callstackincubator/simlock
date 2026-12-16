@@ -1,0 +1,448 @@
+import { describe, expect, it } from "vitest";
+
+import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
+import type { Driver, DriverDevice } from "../driver-api/index.js";
+import { createAndroidPlatformDriver } from "../drivers/android/index.js";
+import { createRedroidBackend } from "../drivers/android/redroid/index.js";
+import {
+  ANDROID_SDK_ROOT,
+  androidFilesystem,
+  binaries,
+  createDriver,
+  installedImage,
+} from "../drivers/android/testing.js";
+import {
+  connectWorker,
+  gatewayHarness,
+  gatewaySession,
+  ScriptedWorkerClient,
+} from "../gateway/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { MemoryIpcTransport } from "../ports/link/index.js";
+import type { ProcessHandle, ProcessResult, ProcessRunner } from "../ports/process/index.js";
+import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { FakeDaemonLauncher } from "../ports/service/index.js";
+import { FakeSystemStats } from "../ports/stats/index.js";
+import { classifyError } from "./error-code.js";
+import { buildDispatcher, session } from "./test-dispatcher.js";
+
+// why: the packages the real SDK lists for these levels: API 37 is `android-37.0`, and there is no `android-37`.
+const SDK_OFFERS = [
+  "system-images;android-34;google_apis;arm64-v8a",
+  "system-images;android-35;google_apis;arm64-v8a",
+  "system-images;android-36;google_apis;arm64-v8a",
+  "system-images;android-37.0;google_apis;arm64-v8a",
+];
+// why: the tags the Redroid repository publishes for API 31, 33, 34 and 35; it has none for 32 or 36.
+const REGISTRY_OFFERS = [
+  "redroid/redroid:12.0.0_64only-240527",
+  "redroid/redroid:13.0.0_64only-240527",
+  "redroid/redroid:14.0.0_64only-240527",
+  "redroid/redroid:15.0.0_64only-250627",
+];
+const REDROID_34 = "redroid/redroid:14.0.0_64only-240527";
+const ANDROID_36 = "system-images;android-36;google_apis;arm64-v8a";
+
+type Image = readonly [level: string, tag: string];
+
+/** why: the SDK and the Docker engine of one worker, answering by what is installed and what is offered, however often and in whatever order they are asked: an install supplies only a package that is offered, as `sdkmanager` and `docker pull` do. */
+class FakedHost implements ProcessRunner {
+  readonly supplied: string[] = [];
+  readonly #engine: Set<string>;
+
+  constructor(
+    private readonly filesystem: MemoryFilesystem,
+    engineImages: readonly string[],
+  ) {
+    this.#engine = new Set(engineImages);
+  }
+
+  async run(command: string, args: readonly string[]): Promise<ProcessResult> {
+    return this.spawn(command, args).wait();
+  }
+
+  spawn(command: string, args: readonly string[]): ProcessHandle {
+    const result = this.#answer(command, args);
+    return new ScriptedProcessRunner([{ match: { args: [...args], command }, result }]).spawn(
+      command,
+      args,
+    );
+  }
+
+  spawnStreaming(command: string, args: readonly string[]): never {
+    throw new Error(`the faked host streams no process: ${command} ${args.join(" ")}`);
+  }
+
+  #answer(command: string, args: readonly string[]): ProcessResult {
+    const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
+    const failed = (stderr: string): ProcessResult => ({ code: 1, stderr, stdout: "" });
+    const [verb, name = ""] = args;
+    if (command === binaries.avdmanager && verb === "list") return ok("Available devices:\n");
+    if (command === binaries.sdkmanager && verb === "--install") {
+      if (!SDK_OFFERS.includes(name)) return failed(`Warning: Failed to find package '${name}'\n`);
+      const [, level = "", tag = "", abi = ""] = name.split(";");
+      void installedImage(
+        this.filesystem,
+        `${ANDROID_SDK_ROOT}/system-images/${level}/${tag}/${abi}`,
+      );
+      this.supplied.push(name);
+      return ok();
+    }
+    if (command === "docker" && verb === "image" && name === "inspect") {
+      const image = args[2] ?? "";
+      return this.#engine.has(image)
+        ? ok("sha256:aa 1000\n")
+        : failed(`Error response from daemon: No such image: ${image}\n`);
+    }
+    if (command === "docker" && verb === "pull") {
+      if (!REGISTRY_OFFERS.includes(name)) {
+        return failed(`Error response from daemon: manifest for ${name} not found\n`);
+      }
+      this.#engine.add(name);
+      this.supplied.push(name);
+      return ok();
+    }
+    if (command === "docker" && verb === "inspect") return ok("running 0 sha256:aa\n");
+    if (command === "docker" && ["create", "ps", "start"].includes(verb ?? "")) return ok();
+    if (command === binaries.adb && verb === "connect") return ok(`connected to ${name}\n`);
+    if (command === binaries.adb && args.includes("sys.boot_completed")) return ok("1\n");
+    if (command === binaries.adb && args.includes("pm")) return ok("package:/system/framework\n");
+    throw new Error(`the faked host has no answer for: ${command} ${args.join(" ")}`);
+  }
+}
+
+const admin = session({ principal: "operator", role: "admin" });
+
+/** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
+async function worker(installed: readonly Image[], engineImages: readonly string[]) {
+  const clock = new FakeClock(1_000);
+  const filesystem = await androidFilesystem({
+    images: installed.map(([level, tag]) => [level, tag, "arm64-v8a"]),
+  });
+  const host = new FakedHost(filesystem, engineImages);
+  const emulator = await createDriver(filesystem, host, { clock });
+  const driver = createAndroidPlatformDriver({
+    backends: [
+      { backend: emulator, id: "avd", imageTags: true },
+      { backend: createRedroidBackend(emulator.redroidBackendOptions()), id: "redroid" },
+    ],
+    phones: emulator,
+  });
+  const { dispatcher } = await buildDispatcher({
+    clock,
+    engine: { modelPreferences: { android: driver.defaultModels } },
+    extraDrivers: [inFakeDeviceData(driver)],
+  });
+  return { dispatcher, host };
+}
+
+/** why: the registry of `buildDispatcher` stores only the fake driver's `{ fakeDeviceId }` for a device, so a device the real driver made keeps its own data in that one string, and the driver gets it back on every call. */
+function inFakeDeviceData(driver: Driver): Driver {
+  const packed = <Device extends DriverDevice>(device: Device): Device => ({
+    ...device,
+    driverData: { fakeDeviceId: JSON.stringify(device.driverData) },
+  });
+  const unpacked = (value: unknown): unknown => {
+    const stored = (value as { driverData?: { fakeDeviceId?: unknown } } | null)?.driverData;
+    return typeof stored?.fakeDeviceId === "string"
+      ? { ...(value as object), driverData: JSON.parse(stored.fakeDeviceId) as unknown }
+      : value;
+  };
+  return new Proxy(driver, {
+    get(target, key) {
+      const member: unknown = Reflect.get(target, key, target);
+      if (typeof member !== "function") return member;
+      const call = (...args: unknown[]): unknown => member.apply(target, args.map(unpacked));
+      return key === "provision" || key === "makeReady"
+        ? async (...args: unknown[]) => packed((await call(...args)) as DriverDevice)
+        : call;
+    },
+  });
+}
+
+interface Row {
+  readonly name: string;
+  readonly installed: readonly Image[];
+  readonly engine?: readonly string[];
+  readonly request: Readonly<Record<string, unknown>>;
+  readonly through?: "gateway";
+  /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
+  readonly commandSupplies?: string;
+}
+
+const GOOGLE_34: Image = ["34", "google_apis"];
+const avd = { requires: ["avd"] } as const;
+const redroid = { requires: ["redroid"] } as const;
+
+const rows: readonly Row[] = [
+  {
+    name: "emulator, model, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, model: "Pixel 9", osVersion: "36" },
+  },
+  {
+    name: "emulator, model, no level, nothing installed",
+    installed: [],
+    request: { ...avd, model: "Pixel 9" },
+  },
+  {
+    name: "emulator, model, level installed but outside the model's range",
+    installed: [GOOGLE_34],
+    request: { ...avd, model: "Pixel 9", osVersion: "34" },
+  },
+  {
+    name: "emulator, model, level not installed and outside the model's range",
+    installed: [["35", "google_apis"]],
+    request: { ...avd, model: "Pixel 9", osVersion: "34" },
+  },
+  {
+    name: "emulator, model, level installed only as an automated test device image",
+    installed: [GOOGLE_34, ["36", "aosp_atd"]],
+    request: { ...avd, model: "Pixel 9", osVersion: "36" },
+  },
+  {
+    name: "emulator, model, image tag not installed for the level",
+    installed: [GOOGLE_34, ["36", "google_apis"]],
+    request: { ...avd, imageTag: "aosp_atd", model: "Pixel 9", osVersion: "36" },
+  },
+  {
+    name: "emulator, model, image tag not installed for a bare 37",
+    installed: [GOOGLE_34, ["37.0", "google_apis"]],
+    request: { ...avd, imageTag: "aosp_atd", model: "Pixel 9", osVersion: "37" },
+  },
+  {
+    name: "emulator, model, image tag installed but unfit for the model",
+    installed: [GOOGLE_34, ["34", "aosp_atd"]],
+    request: { ...avd, imageTag: "aosp_atd", model: "Pixel 9", osVersion: "34" },
+  },
+  {
+    name: "emulator, model, image tag with no level, tag not installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, imageTag: "aosp_atd", model: "Pixel 9" },
+  },
+  {
+    name: "emulator, class, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, class: "phone", osVersion: "36" },
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "emulator, class, no level, nothing installed",
+    installed: [],
+    request: { ...avd, class: "phone" },
+  },
+  {
+    name: "emulator, class, exact level with an image tag not installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, class: "phone", imageTag: "aosp_atd", osVersion: "34" },
+  },
+  {
+    name: "emulator, class, level installed only as an automated test device image",
+    installed: [GOOGLE_34, ["36", "aosp_atd"]],
+    request: { ...avd, class: "phone", osVersion: "36" },
+  },
+  {
+    name: "redroid, model, exact level whose image is missing",
+    installed: [GOOGLE_34],
+    request: { ...redroid, model: "Pixel 8", osVersion: "34" },
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "redroid, model, a level Redroid has no image of",
+    installed: [GOOGLE_34],
+    engine: [REDROID_34],
+    request: { ...redroid, model: "Pixel 8", osVersion: "36" },
+  },
+  {
+    name: "redroid, class, exact level whose image is missing",
+    installed: [GOOGLE_34],
+    request: { ...redroid, class: "phone", osVersion: "34" },
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "redroid, class, no level, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, class: "phone" },
+  },
+  {
+    name: "redroid, class, a level Redroid has no image of",
+    installed: [GOOGLE_34],
+    engine: [REDROID_34],
+    request: { ...redroid, class: "phone", osVersion: "36" },
+  },
+  {
+    name: "gateway, model, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, model: "Pixel 9", osVersion: "36" },
+    through: "gateway",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, no level, nothing installed",
+    installed: [],
+    request: { allowDownload: true, class: "phone" },
+    through: "gateway",
+  },
+];
+
+type Worker = Awaited<ReturnType<typeof worker>>;
+
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
+async function gatewayOver({ dispatcher }: Worker) {
+  const gateway = gatewayHarness();
+  const link = new ScriptedWorkerClient();
+  link.installComponentHandler = async (input) =>
+    dispatcher.dispatch("component.install", input, admin);
+  gateway.directory.add("wrk_a", link);
+  connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
+  const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+  gateway.workers.refresh("wrk_a", { catalog: platforms });
+  return gateway.dispatcher;
+}
+
+type Gateway = Awaited<ReturnType<typeof gatewayOver>>;
+
+const COMMAND = /simlock( --gateway)? component install (\S+) (\S+)( --worker \S+)?/;
+
+type CliClient = Awaited<ReturnType<CliEnvironment["connectAdmin"]>>;
+
+/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it. */
+async function runCommand(command: string, built: Worker, gateway: Gateway | undefined) {
+  const printed = { stderr: "", stdout: "" };
+  // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
+  const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
+    close: async () => undefined,
+    installComponent: async (input) => built.dispatcher.dispatch("component.install", input, admin),
+    installComponentOnWorkers: async (input) => {
+      if (gateway === undefined) throw new Error("no gateway fronts this worker");
+      return gateway.dispatch("worker.install-component", input, gatewaySession());
+    },
+  };
+  const environment = buildCliEnvironment(
+    {
+      clock: new FakeClock(0),
+      daemonHome: {
+        dataDirectory: "/simlock",
+        gatewayPresent: gateway !== undefined,
+        role: "worker",
+      },
+      filesystem: new MemoryFilesystem(),
+      homeDirectory: "/home/operator",
+      hostPlatform: "linux",
+      ipc: new MemoryIpcTransport(),
+      launcher: new FakeDaemonLauncher(),
+      runTool: async () => ({ outcome: "not-found" }),
+      stderr: { write: (value) => (printed.stderr += value) },
+      stdout: { write: (value) => (printed.stdout += value) },
+      systemStats: new FakeSystemStats({ cpuCount: 2, totalRamBytes: 2 ** 30 }),
+      workingDirectory: "/work",
+    },
+    {},
+  );
+  const exit = await runCli(command.split(" ").slice(1), {
+    ...environment,
+    connectAdmin: async () => client as CliClient,
+  });
+  return { exit, said: (printed.stdout.trim() || printed.stderr.trim()).split("\n").at(-1) };
+}
+
+// why: a worker's refusal carries its component on the error the dispatcher throws, a gateway's in its details.
+interface Refusal extends Error {
+  readonly component?: string;
+  readonly details?: { readonly component?: string };
+}
+
+/** why: what is wrong with one refusal, as sentences: none for a refusal whose message and advice hold. */
+async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gateway | undefined) {
+  const breaks: string[] = [];
+  const { message } = refusal;
+  const component = refusal.component ?? refusal.details?.component;
+  const version = row.request["osVersion"];
+  if (message.split(" ").includes("")) breaks.push(`the message has an empty word: "${message}"`);
+  if (typeof version === "string") {
+    const names = (word: string): boolean =>
+      new RegExp(`(^|[^\\w.])${word.replace(".", "\\.")}($|[^\\w.])`, "i").test(message);
+    if (!names("android")) breaks.push("the message does not name the platform");
+    if (!names(version)) breaks.push(`the message does not name the version ${version}`);
+  }
+
+  const command = COMMAND.exec(message);
+  let commandSupplied: string | undefined;
+  if (command === null && message.includes("component install")) {
+    breaks.push("the message names component install with no whole command");
+  }
+  if (command !== null) {
+    const ran = await runCommand(command[0], built, gateway);
+    [commandSupplied] = built.host.supplied;
+    if (ran.exit !== 0) {
+      breaks.push(`\`${command[0]}\` exits ${ran.exit}: ${ran.said}`);
+    } else if (built.host.supplied.length !== 1) {
+      breaks.push(`\`${command[0]}\` supplied ${built.host.supplied.length} offered packages`);
+    }
+  }
+  if (component !== undefined && command !== null && command[3] !== component) {
+    breaks.push(`the refusal's component is ${component}, the command's is ${command[3]}`);
+  }
+  if (component !== undefined && command === null) {
+    const installed = await built.dispatcher
+      .dispatch("component.install", { platform: "android", version: component }, admin)
+      .then(
+        () => undefined,
+        (error: unknown) => (error as Error).message,
+      );
+    if (installed !== undefined || built.host.supplied.length !== 1) {
+      breaks.push(`the refusal's component ${component} cannot be installed: ${installed}`);
+    }
+  }
+  return {
+    breaks,
+    ...(row.commandSupplies === undefined ? {} : { commandSupplies: commandSupplied ?? "nothing" }),
+  };
+}
+
+// why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
+describe("RUNTIME_MISSING refusals of an Android lease", () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, and a component field that the command names or that `component install` supplies", async () => {
+    const control = await worker([GOOGLE_34], [REDROID_34]);
+    const granted = await control.dispatcher.dispatch(
+      "lease.request",
+      { ...redroid, model: "Pixel 8", noWait: true, osVersion: "34", platform: "android" },
+      session(),
+    );
+    expect(granted.device.spec).toMatchObject({ backend: "redroid", osVersion: "34" });
+
+    const verdicts = [];
+    for (const row of rows) {
+      const built = await worker(row.installed, row.engine ?? []);
+      const gateway = row.through === "gateway" ? await gatewayOver(built) : undefined;
+      const request = { noWait: true, platform: "android", requesterId: "a", ...row.request };
+      const refusal: unknown = await (
+        gateway === undefined
+          ? built.dispatcher.dispatch("lease.request", request, session())
+          : gateway.dispatch("lease.request", request, gatewaySession({ role: "agent" }))
+      ).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      if (!(refusal instanceof Error)) {
+        verdicts.push({ row: row.name, code: "granted", breaks: [] });
+        continue;
+      }
+      verdicts.push({
+        row: row.name,
+        code: classifyError(refusal) ?? (refusal as { readonly code?: unknown }).code,
+        ...(await breaksOf(row, refusal, built, gateway)),
+      });
+    }
+
+    expect(verdicts).toEqual(
+      rows.map((row) => ({
+        row: row.name,
+        code: "RUNTIME_MISSING",
+        breaks: [],
+        ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
+      })),
+    );
+  });
+});
