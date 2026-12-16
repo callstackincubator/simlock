@@ -358,6 +358,60 @@ describe("IosSimctlDriver device set", () => {
     }
   });
 
+  it("the advice for leftovers in a set given up under deviceSet simlock restarts the daemon after setting drivers.ios.deviceSet back to default and before the nuke that needs it, for the sources set of default and for Xcode's set", async () => {
+    const leftover = "00000000-0000-0000-0000-000000000002";
+    const xcodeDevices = join(coreSimulatorRoot, "Devices");
+    const rows: readonly [string, (fs: MemoryFilesystem) => Promise<void>, string][] = [
+      [
+        "a seed in the sources set of default",
+        (fs) => fs.mkdirp(`${simlockDeviceRoot}-sources/${leftover}`),
+        `${simlockDeviceRoot}-sources`,
+      ],
+      [
+        "a simulator of this instance in Xcode's set",
+        async (fs) => {
+          await fs.mkdirp(join(xcodeDevices, leftover));
+          await fs.writeFileAtomic(
+            join(xcodeDevices, leftover, "simlock-mark.json"),
+            JSON.stringify({ instanceId, token: "t", udid: leftover }),
+          );
+        },
+        xcodeDevices,
+      ],
+    ];
+
+    for (const [name, plant, path] of rows) {
+      const filesystem = new MemoryFilesystem();
+      await plant(filesystem);
+      const failure = await IosSimctlDriver.create({
+        database: await memorySourceDatabase(),
+        clock: new FakeClock(),
+        coreSimulatorRoot,
+        driverConfig: { deviceSet: "simlock" },
+        filesystem,
+        idGenerator: { generate: () => "device-1" },
+        instanceId,
+        processRunner: new ScriptedProcessRunner([]),
+        simlockHome: "/home/.simlock",
+      })
+        .then(() => undefined)
+        .catch((error: unknown) => error);
+
+      expect(failure, name).toBeInstanceOf(OwnedRootError);
+      expect(failure, name).toMatchObject({ path, platform: "ios", reason: "device-set-changed" });
+      const message = (failure as OwnedRootError).message;
+      const setBack = message.indexOf("Set drivers.ios.deviceSet back to default");
+      const nuke = message.indexOf("`simlock nuke --delete-devices --platform ios`");
+      expect(setBack, name).toBeGreaterThanOrEqual(0);
+      expect(nuke, name).toBeGreaterThan(setBack);
+      expect(message.slice(nuke), name).toContain("`simlock doctor --purge-orphans`");
+      // why: the daemon reads drivers.ios.deviceSet only when it starts, and nuke reaches these sets only through a driver started under default.
+      expect(message.slice(setBack, nuke), name).toMatch(
+        /restart the daemon|`simlock daemon stop`/,
+      );
+    }
+  });
+
   it.each([
     ["simlock", { deviceRoot, deviceSet: "simlock" }, deviceRoot],
     ["default", { deviceSet: "default" }, join(coreSimulatorRoot, "Devices")],
