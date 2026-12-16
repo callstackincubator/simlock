@@ -5,6 +5,7 @@ import { isNewerVersion } from "../contract/grammar/index.js";
 import type { AutoUpdateStatus } from "../contract/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import { isUplinkLost, type WorkerDirectory } from "./fleet-ports.js";
 import type { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
@@ -403,4 +404,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       }
     },
   };
+}
+
+export interface FleetRolloutTicksOptions {
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly rollout: Pick<FleetRollout, "tick">;
+  readonly workers: Pick<WorkerRegistry, "onViewsChanged">;
+}
+
+export function startFleetRolloutTicks(_options: FleetRolloutTicksOptions): {
+  dispose(): void;
+} {
+  return { dispose: () => undefined };
 }

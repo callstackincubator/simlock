@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import type { FleetRolloutRecord } from "./fleet-rollout.js";
-import { buildFleet } from "./test-fleet.js";
+import { NoopLogger } from "../ports/logging/index.js";
+import { startFleetRolloutTicks } from "./fleet-rollout.js";
+import { buildFleet, tick } from "./test-fleet.js";
 import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 
@@ -527,5 +529,37 @@ describe("the fleet rollout's catch-up", () => {
 
     expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
+  });
+});
+
+describe("the fleet rollout's ticks", () => {
+  it.each([
+    { name: "on each view change", window: undefined, act: "connect" },
+    { name: "every 5 minutes", window: "00:05-01:00", act: "advance" },
+  ] as const)("runs a tick $name", async ({ window, act }) => {
+    const fleet = buildFleet();
+    const rollout = rolloutOver(fleet, 1, memoryFile(), window);
+    let canary: ScriptedWorkerClient | undefined;
+    if (act === "advance") canary = addWorker(fleet, "wrk_a", "0.11.0");
+    const ticks = startFleetRolloutTicks({
+      clock: fleet.clock,
+      logger: new NoopLogger(),
+      rollout,
+      workers: fleet.workers,
+    });
+    onTestFinished(() => ticks.dispose());
+    await tick(64);
+    expect(canary?.updateInputs ?? []).toEqual([]);
+
+    if (act === "connect") canary = addWorker(fleet, "wrk_a", "0.11.0");
+    else fleet.clock.advance(5 * 60_000 - 1);
+    await tick(64);
+    expect(canary?.updateInputs).toEqual(act === "advance" ? [] : [{ version: GATEWAY_VERSION }]);
+    if (act === "advance") {
+      fleet.clock.advance(1);
+      await tick(64);
+    }
+
+    expect(canary?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 });
