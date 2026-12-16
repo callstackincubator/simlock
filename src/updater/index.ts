@@ -310,8 +310,14 @@ export type UpdaterArguments =
       readonly to: string;
       readonly pid: number;
       readonly role: DaemonRole;
+      readonly withWorker?: true;
     }
-  | { readonly restart: true; readonly pid: number; readonly role: DaemonRole };
+  | {
+      readonly restart: true;
+      readonly pid: number;
+      readonly role: DaemonRole;
+      readonly withWorker?: undefined;
+    };
 
 const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 
@@ -319,16 +325,20 @@ function readFlags(argv: readonly string[]): {
   readonly values: Map<string, string>;
   readonly role: DaemonRole;
   readonly restart: boolean;
+  readonly withWorker: boolean;
 } {
   const values = new Map<string, string>();
   let role: DaemonRole = "worker";
   let restart = false;
+  let withWorker = false;
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? "";
     if (flag === "--gateway") {
       role = "gateway";
     } else if (flag === "--restart") {
       restart = true;
+    } else if (flag === "--with-worker") {
+      withWorker = true;
     } else if (["--from", "--to", "--pid"].includes(flag) && argv[index + 1] !== undefined) {
       values.set(flag, argv[index + 1] ?? "");
       index += 1;
@@ -336,11 +346,11 @@ function readFlags(argv: readonly string[]): {
       throw new Error(`bad updater arguments: ${flag}`);
     }
   }
-  return { values, role, restart };
+  return { values, role, restart, withWorker };
 }
 
 export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
-  const { values, role, restart } = readFlags(argv);
+  const { values, role, restart, withWorker } = readFlags(argv);
   const pid = Number(values.get("--pid"));
   if (!Number.isInteger(pid) || pid < 1) {
     throw new Error("bad updater arguments: --pid is required");
@@ -349,6 +359,7 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
     if (values.has("--from") || values.has("--to")) {
       throw new Error("bad updater arguments: --restart takes neither --from nor --to");
     }
+    if (withWorker) throw new Error("bad updater arguments: --restart takes no --with-worker");
     return { restart: true, pid, role };
   }
   const from = values.get("--from") ?? "";
@@ -356,5 +367,8 @@ export function parseUpdaterArgs(argv: readonly string[]): UpdaterArguments {
   if (!VERSION_PATTERN.test(from) || !VERSION_PATTERN.test(to)) {
     throw new Error("bad updater arguments: --from, --to and --pid are required");
   }
-  return { from, to, pid, role };
+  if (withWorker && role !== "gateway") {
+    throw new Error("bad updater arguments: --with-worker is for a gateway's update");
+  }
+  return { from, to, pid, role, ...(withWorker ? { withWorker } : {}) };
 }

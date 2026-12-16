@@ -999,6 +999,21 @@ describe("parseUpdaterArgs", () => {
       argv: ["--from", "0.3.0", "--to", "0.4.0-rc.1", "--pid", "7", "--gateway"],
       parsed: { from: "0.3.0", to: "0.4.0-rc.1", pid: 7, role: "gateway" },
     },
+    {
+      name: "a gateway's update with its worker",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: { from: "0.3.0", to: "0.4.0", pid: 7, role: "gateway", withWorker: true },
+    },
+    {
+      name: "--with-worker on a worker's update",
+      argv: ["--from", "0.3.0", "--to", "0.4.0", "--pid", "7", "--with-worker"],
+      parsed: undefined,
+    },
+    {
+      name: "--with-worker on a gateway's restart",
+      argv: ["--restart", "--pid", "7", "--gateway", "--with-worker"],
+      parsed: undefined,
+    },
     { name: "a missing --to", argv: ["--from", "0.3.0", "--pid", "7"], parsed: undefined },
     {
       name: "a pid that is not a positive integer",

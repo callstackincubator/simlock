@@ -17,8 +17,19 @@ async function update(args: UpdaterArguments): Promise<number> {
   const filesystem = new NodeFilesystem({ processRunner: new NodeProcessRunner() });
   const dataDirectory = daemonDataDirectory(resolveSimlockHome(process.env), args.role);
   const processes = new NodeProcessRunner();
+  const { withWorker, ...given } = args;
+  // why: ADR 0125 §10: the worker of the gateway's install is a daemon of the same user, in the worker role's folder of the same home.
+  const workerDirectory = daemonDataDirectory(resolveSimlockHome(process.env), "worker");
   return runUpdater({
-    ...args,
+    ...given,
+    ...(withWorker === true
+      ? {
+          withWorker: {
+            probe: createDaemonProbe({ dataDirectory: workerDirectory, filesystem }),
+            dataDirectory: workerDirectory,
+          },
+        }
+      : {}),
     npm: new NodeNpmCli({ runner: new NodeProcessRunner(), filesystem, dataDirectory }),
     probe: createDaemonProbe({ dataDirectory, filesystem }),
     processes,

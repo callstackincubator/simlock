@@ -54,6 +54,7 @@ export class NodeUpdaterLauncher implements UpdaterLauncher {
           "--pid",
           String(options.pid),
           ...(options.role === "gateway" ? ["--gateway"] : []),
+          ...(options.restart !== true && options.withWorker === true ? ["--with-worker"] : []),
         ],
         {
           detached: true,
