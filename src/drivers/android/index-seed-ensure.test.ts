@@ -20,7 +20,7 @@ describe("AndroidDriver ensureSeed", () => {
     await filesystem.writeFileAtomic(imageProperties, "Pkg.Revision=1\n");
     const runner = new RecordingRunner(new EmulatorHost(filesystem).runner());
     const driver = await createDriver(filesystem, runner, { ids: ["one", "two", "three", "four"] });
-    const spec = await driver.resolveSpec(request);
+    const spec = { ...request, physical: false } as const;
     const ensure = () => {
       const ensured = driver.ensureSeed?.(spec);
       if (ensured === undefined) throw new Error("the driver offers no ensureSeed");
@@ -34,13 +34,14 @@ describe("AndroidDriver ensureSeed", () => {
       "seed_one",
     ]);
     expect(made(), "none: the seed is made").toBe(1);
-    expect(first).toMatchObject({ leases: 0, settled: false });
+    expect(first).toMatchObject({ imageTag: "google_apis", leases: 0, settled: false });
     await expect(
       filesystem.readdir(avdDirectory),
       "no device folder is created",
     ).resolves.not.toContainEqual(expect.stringMatching(/^simlock_/));
 
     await expect(ensure(), "fresh: answered as it is").resolves.toMatchObject({
+      imageTag: "google_apis",
       sourceId: "seed_one",
     });
     expect(made(), "fresh: nothing is made again").toBe(1);
