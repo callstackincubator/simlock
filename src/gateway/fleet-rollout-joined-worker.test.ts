@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { SimlockError } from "../contract/errors/index.js";
 import { buildFleet } from "./test-fleet.js";
 import type { FleetStep } from "./fleet-rollout.js";
 import type { ScriptedWorkerClient } from "./test-support.js";
@@ -16,6 +17,7 @@ async function scenario(
   step: FleetStep,
   worker: { readonly version: string; readonly leases?: number } = { version: gateway },
   others: ReadonlyArray<{ readonly version: string; readonly drained?: true }> = [],
+  sharedInstall = false,
 ) {
   const fleet = buildFleet();
   const clients = new Map<string, ScriptedWorkerClient>();
@@ -33,7 +35,16 @@ async function scenario(
     step: () => step,
     update: {
       ready: () => true,
-      requireInstall: async () => {},
+      requireInstall: async (options) => {
+        if (sharedInstall && options?.withWorker !== true) {
+          throw new SimlockError(
+            "UPDATE_SHARED_INSTALL",
+            "domain",
+            "the worker runs from the same install",
+            {},
+          );
+        }
+      },
       start: async (to, options) => {
         launches.push({ to, withWorker: options?.withWorker });
         return new Promise<boolean>(() => {});
@@ -98,5 +109,21 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
       "daemon.update",
     );
     expect(canary.launches, "the gateway waits for the canary").toEqual([]);
+
+    const alone = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0" },
+      [{ version: "0.11.0" }],
+      true,
+    );
+    alone.fleet.workers.disconnected("wrk_joined");
+    await alone.rollout.tick();
+    expect(alone.launches, "no connected worker on its install").toEqual([]);
+    expect(alone.rollout.status().lastSkip, "skipped shared-install").toMatchObject({
+      reason: "shared-install",
+      to: "0.12.0",
+      message: "the worker runs from the same install",
+    });
   });
 });
