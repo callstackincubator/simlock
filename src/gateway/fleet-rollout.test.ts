@@ -418,6 +418,47 @@ describe("the fleet rollout's gateway failures", () => {
   });
 });
 
+describe("the fleet rollout's operations", () => {
+  it("reports its holds, skips and halt in status, and now opens a closed window while resume clears a halt and a pause", async () => {
+    const fleet = buildFleet();
+    const refusing = addWorker(fleet, "wrk_a", "0.11.0");
+    refusing.updateFailWith = new SimlockError("UPDATE_SHARED_INSTALL", "domain", "not here", {});
+    addWorker(fleet, "wrk_b", "0.11.0");
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file, "01:00-02:00");
+    await rollout.tick();
+    expect(rollout.status().held).toEqual([]);
+
+    await rollout.now();
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(rollout.status()).toMatchObject({
+      paused: false,
+      halted: null,
+      held: [{ workerId: "wrk_b" }],
+      skipped: [{ workerId: "wrk_a", reason: "shared-install" }],
+    });
+    await rollout.pause();
+    expect(rollout.status()).toMatchObject({ paused: true, held: [] });
+    await rollout.resume();
+    expect(rollout.status().paused).toBe(false);
+    expect(file.record.paused).toBeUndefined();
+
+    file.record = {
+      ...file.record,
+      failed: { from: GATEWAY_VERSION, to: "0.13.0", stage: "installing" },
+    };
+    await rollout.tick();
+    expect(rollout.status().halted).toMatchObject({ reason: "gateway-failed" });
+    await rollout.resume();
+    await rollout.tick();
+    expect(rollout.status().halted).toBeNull();
+    expect(file.record.halted).toBeUndefined();
+    expect(file.record.failed).toBeUndefined();
+  });
+});
+
 describe("the fleet rollout's refusals", () => {
   it.each([
     "UPDATE_UNSUPPORTED_INSTALL",

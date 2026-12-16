@@ -8,6 +8,7 @@ import type { Clock } from "../ports/clock/index.js";
 import { isUplinkLost, type WorkerDirectory } from "./fleet-ports.js";
 import type { WorkerRegistry, WorkerView } from "./worker-registry.js";
 
+export type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 export type FleetHalt = NonNullable<AutoUpdateStatus["halted"]>;
 
 /** why: S1 (`auto-update.json`) is the daemon's file; the gateway sees only the keys the rollout owns and carries every other key through a write. */
@@ -38,8 +39,18 @@ export interface FleetRolloutOptions {
   readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
 }
 
+export interface FleetRolloutStatus {
+  readonly halted: FleetHalt | null;
+  readonly held: ReadonlyArray<{ readonly workerId: string; readonly at: number }>;
+  readonly paused: boolean;
+  readonly skipped: ReadonlyArray<{ readonly workerId: string; readonly reason: SkipReason }>;
+}
+
 export interface FleetRollout {
+  now(): Promise<void>;
   pause(): Promise<void>;
+  resume(): Promise<void>;
+  status(): FleetRolloutStatus;
   tick(): Promise<void>;
 }
 
@@ -188,6 +199,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   return {
+    now: async () => {},
+    resume: async () => {},
+    status: () => ({ halted: null, held: [], paused: false, skipped: [] }),
     async pause() {
       record = { ...(await file.read()), paused: true };
       await file.write(record);
