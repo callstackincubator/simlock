@@ -130,8 +130,7 @@ A lease that names an API level whose image is missing pulls it when downloads a
 | --- | --- | --- |
 | `android-platform-tools` | `adb` is in no Android SDK Simlock searched and not on the `PATH`. A worker that does not list `avd` needs only `adb`. | Install Android's platform-tools and put `adb` on the `PATH`, or set `ANDROID_HOME` to an SDK that holds `platform-tools/adb`. |
 | `redroid-docker-missing` | `docker` is not on the `PATH`. | Install Docker, or `brew install colima docker` on a Mac. |
-| `redroid-context-missing` | `android.redroid.context` names a context `docker context ls` does not list. | Name a listed context, or remove the setting. |
-| `redroid-engine-unreachable` | The engine does not answer. | `colima start` on a Mac, `sudo systemctl start docker` on Linux. |
+| `redroid-engine-unreachable` | The engine does not answer, or Docker cannot find the context `android.redroid.context` names: an engine such as Colima removes its context when it stops. | Start the engine that serves the context or host: `colima start` for Colima, Docker Desktop, or `sudo systemctl start docker` on Linux. When no engine makes the context, name one `docker context ls` lists, or remove the setting. |
 | `redroid-engine-not-linux` | The engine runs something other than Linux. | Point `android.redroid.context` at a Linux engine such as Colima's. |
 | `redroid-binder-missing` | The engine's kernel has no binder. | The two commands above for your engine. |
 | `redroid-binder-unknown` | The binder check did not finish: it runs `docker run --rm alpine:3.20 grep -w binder /proc/filesystems`, which pulls `alpine:3.20` (about 4 MB) once and gets 120 seconds. | Run that command yourself and read what it prints. An engine with no route to Docker Hub fails here. |

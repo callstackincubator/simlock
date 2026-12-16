@@ -13,17 +13,15 @@ export interface RedroidPrerequisitesOptions {
 const BINDER_LIMIT_SECONDS = 120;
 const BINDER_PACKAGES = "apt-get install -y linux-modules-extra-$(uname -r)";
 const BINDER_MODULE = "modprobe binder_linux devices=binder,hwbinder,vndbinder";
+const ENGINE_START =
+  "Start the container engine that serves the configured context or host: `colima start` for Colima, Docker Desktop, or `sudo systemctl start docker` on Linux.";
+const NO_ENGINE_FOR_CONTEXT =
+  "If no engine makes that context, set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.";
 const BINDER_CHECK = "docker run --rm alpine:3.20 grep -w binder /proc/filesystems";
 
 /** why: I13: the engine's own refusal (`verifyEngine` throws the reasons ADR 0102 §7 lists) as the finding that names it and its fix. */
 function engineFinding(error: BackendRejectedError): MissingPrerequisite | undefined {
   const byReason: Partial<Record<BackendRejectedError["reason"], MissingPrerequisite>> = {
-    "context-missing": {
-      message: `the Docker context is not found: ${error.message}`,
-      prerequisite: "redroid-context-missing",
-      remedy:
-        "Set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.",
-    },
     "docker-missing": {
       message: "docker was not found on the PATH, so no Redroid device can boot",
       prerequisite: "redroid-docker-missing",
@@ -39,7 +37,10 @@ function engineFinding(error: BackendRejectedError): MissingPrerequisite | undef
     "engine-unreachable": {
       message: `the Docker engine does not answer: ${error.message}`,
       prerequisite: "redroid-engine-unreachable",
-      remedy: "Start the engine: `colima start` on a Mac, `sudo systemctl start docker` on Linux.",
+      // why: #2496: an engine such as Colima removes its context when it stops, so a context docker cannot find reads as a stopped engine first; no engine is named as the one the operator runs.
+      remedy: error.message.includes("context not found")
+        ? `${ENGINE_START} ${NO_ENGINE_FOR_CONTEXT}`
+        : ENGINE_START,
     },
   };
   return byReason[error.reason];
