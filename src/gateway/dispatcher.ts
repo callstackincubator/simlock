@@ -399,6 +399,7 @@ export class GatewayDispatcher {
       version: this.options.version,
       latestVersion: this.options.latestVersion(),
       progress: this.options.update.state(),
+      ...(this.options.autoUpdate === undefined ? {} : { autoUpdate: this.options.autoUpdate() }),
       host: this.options.host,
       ...(load === undefined ? {} : { load }),
       physicalQueueDepth: this.options.coordinator.physicalQueueDepth,

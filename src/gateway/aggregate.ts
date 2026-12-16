@@ -75,6 +75,7 @@ export function aggregateStatus(
       mode: "gateway",
       version: options.version,
       update: options.progress?.update ?? null,
+      ...(options.autoUpdate === undefined ? {} : { autoUpdate: options.autoUpdate }),
       lastUpdateFailure: options.progress?.lastUpdateFailure ?? null,
       latestVersion: options.latestVersion ?? null,
     },
