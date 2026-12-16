@@ -510,3 +510,25 @@ describe("AndroidDriver custom profile fit from devices.xml", () => {
     expect(createdPackage()).toBeUndefined();
   });
 });
+
+describe("AndroidDriver installed API levels", () => {
+  it.each([
+    { installedTag: "aosp_atd", requestedTag: "aosp_atd" },
+    { installedTag: "google_apis", requestedTag: undefined },
+  ])(
+    "resolves API 37 to the installed 37.0 $installedTag image",
+    async ({ installedTag, requestedTag }) => {
+      const { resolve } = await fitHarness([
+        ["37.0", installedTag, "arm64-v8a"],
+        ["37.1", installedTag, "arm64-v8a"],
+      ]);
+
+      await expect(resolve("Pixel 5", "37.0", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+      await expect(resolve("Pixel 5", "37", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+    },
+  );
+});
