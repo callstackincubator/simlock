@@ -92,7 +92,9 @@ describe("a worker with update.auto on", () => {
       ((await client.request("status.get", {})).payload as { daemon: { autoUpdate: unknown } })
         .daemon.autoUpdate;
     const stored = async (): Promise<unknown> =>
-      JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"));
+      JSON.parse(
+        await harness.updateFilesystem.readFile("/data/auto-update.json").catch(() => "{}"),
+      );
     return {
       ...harness,
       autoUpdate,
@@ -119,6 +121,9 @@ describe("a worker with update.auto on", () => {
     expect(idle.started).toEqual([
       { from: "0.11.0", to: "0.12.0", forced: false, automatic: true },
     ]);
+    expect(await idle.stored(), "S1 holds the update from before the launch").toEqual({
+      pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
+    });
     idle.clock.advance(60 * 60_000);
     expect(idle.launcher.launches).toHaveLength(1);
 
@@ -234,6 +239,7 @@ describe("a worker with update.auto on", () => {
     expect(await between.autoUpdate()).toMatchObject({
       lastSkip: { reason: "shared-install" },
     });
+    expect(await between.stored(), "the pending update was dropped").toEqual({});
     await expect(between.lease("next")).resolves.toMatchObject({ ok: true });
   });
   it("shows what an automatic update finished when the daemon starts, and holds back a release that failed", async () => {
