@@ -130,7 +130,8 @@ type Updating = UpdateRun & RunCommon;
 
 // why: the gateway is still running, and so is the worker unless it stops late, so nothing is restored: the old version goes back on disk and the failure is reported at `restarting`.
 async function stopWorker(options: Updating, worker: RunCommon): Promise<boolean> {
-  await worker.probe.stop();
+  // why: a worker that is not running has no admin token to stop it with; nothing then holds its socket, which `waitUntilStopped` confirms.
+  await worker.probe.stop().catch(() => undefined);
   if (await waitUntilStopped(worker)) return true;
   await options.npm.install(`simlock@${options.from}`);
   writeLine(options, {

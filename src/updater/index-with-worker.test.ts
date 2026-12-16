@@ -25,10 +25,14 @@ class RoleProbe implements DaemonProbe {
     private readonly log: string[],
     private readonly onStopped: () => void = () => undefined,
     private readonly staysUp = false,
-  ) {}
+    private readonly down = false,
+  ) {
+    if (down) this.listeningNow = false;
+  }
 
   async stop(): Promise<void> {
     this.log.push(`stop:${this.role}`);
+    if (this.down) throw new Error("ENOENT: no admin.token");
     if (this.staysUp) return;
     this.listeningNow = false;
     this.running = undefined;
@@ -56,13 +60,22 @@ interface StartStep {
   readonly code?: number;
 }
 
-async function run(starts: readonly StartStep[], options: { readonly workerStaysUp?: true } = {}) {
+async function run(
+  starts: readonly StartStep[],
+  options: { readonly workerStaysUp?: true; readonly workerDown?: true } = {},
+) {
   const clock = new FakeClock(EPOCH);
   const filesystem = new MemoryFilesystem();
   const log: string[] = [];
   const supervisor = new FakeProcessSupervisor([PID]);
   const probes = {
-    worker: new RoleProbe("worker", log, () => undefined, options.workerStaysUp === true),
+    worker: new RoleProbe(
+      "worker",
+      log,
+      () => undefined,
+      options.workerStaysUp === true,
+      options.workerDown === true,
+    ),
     gateway: new RoleProbe("gateway", log, () => supervisor.markDead(PID)),
   };
   const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
@@ -213,6 +226,18 @@ describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
       worker: expect.stringContaining("0.4.0 did not start"),
       gateway: expect.stringContaining("0.4.0 did not start"),
     });
+
+    const down = await run(
+      [
+        { role: "worker", running: "0.4.0" },
+        { role: "gateway", running: "0.4.0" },
+      ],
+      { workerDown: true },
+    );
+
+    expect(down.exit, "a worker that is not running is started on the new version").toBe(0);
+    expect(down.installs).toEqual(["simlock@0.4.0"]);
+    expect(down.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);
 
     const stuck = await run([], { workerStaysUp: true });
 
