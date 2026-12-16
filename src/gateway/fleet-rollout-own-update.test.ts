@@ -79,6 +79,8 @@ interface Row {
   readonly skip?: "fleet-window";
   readonly window?: string;
   readonly halted?: true;
+  /** why: workers that connect after the daily check, as at a gateway's start, when the first check runs before any worker dialled in. */
+  readonly later?: ReadonlyArray<{ readonly version: string }>;
 }
 
 const ROWS: readonly Row[] = [
@@ -155,6 +157,15 @@ const ROWS: readonly Row[] = [
     skip: "fleet-window",
   },
   {
+    name: "a worker that connected after the daily check is older than the step's oldest worker",
+    gateway: "0.11.0",
+    releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [],
+    later: [{ version: "0.11.0" }],
+    started: [],
+    skip: "fleet-window",
+  },
+  {
     name: "the rollout is halted and a newer release is picked",
     gateway: "0.11.0",
     releases: { "0.12.0": { oldestWorker: "0.11.0" } },
@@ -175,7 +186,7 @@ const ROWS: readonly Row[] = [
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
     "updates itself first, once, to the step the daily check resolved, when the fleet allows: $name",
-    async ({ gateway, releases, workers, started: expected, skip, window, halted }) => {
+    async ({ gateway, releases, workers, started: expected, skip, window, halted, later }) => {
       const fleet = buildFleet();
       for (const [index, { version, drained, disconnected }] of workers.entries()) {
         const id = `wrk_${index}`;
@@ -184,6 +195,9 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
         if (disconnected === true) fleet.workers.disconnected(id);
       }
       const check = await dailyCheck(fleet, gateway, releases);
+      for (const [index, { version }] of (later ?? []).entries()) {
+        addWorker(fleet, `wrk_late${index}`, version);
+      }
       const started: string[] = [];
       const file = memoryFile(
         halted === true
