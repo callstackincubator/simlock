@@ -21,6 +21,35 @@ const abortable = (signal: AbortSignal) =>
   });
 
 describe("seed settler: events", () => {
+  it("reports the Android seed's imageTag in both operator settle events when the request omits it", async () => {
+    const rig = await settlerRig({ androidApi: "36" });
+    const seen = seedEvents(rig);
+    const kind = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
+    const seed = { ...quick("seed", 7, kind), imageTag: "google_apis" };
+    rig.android.sources = [seed];
+    rig.android.ensureSeed = async () => ({
+      imageTag: seed.imageTag,
+      leases: seed.leases ?? 0,
+      settled: false,
+      sourceId: seed.id,
+    });
+
+    await rig.started();
+    await rig.settler.settle({ ...kind, physical: false }, { onProgress: () => undefined });
+
+    const identity = { ...kind, imageTag: "google_apis", sourceId: "seed" };
+    expect(seen).toMatchObject([
+      {
+        event: "seed.settle-started",
+        payload: { ...identity, leases: 7, trigger: "operator" },
+      },
+      {
+        event: "seed.settle-ended",
+        payload: { ...identity, outcome: "settled" },
+      },
+    ]);
+  });
+
   it("emits seed.settle-started when the driver is called and seed.settle-ended with the outcome for a settle, a cap, a failure, an abort and an operator's settle, and none for a kind already settled", async () => {
     const ended = async (
       arrange: (
