@@ -218,6 +218,68 @@ describe("the Inbox view", () => {
     expect(within(drawer).queryByRole("region", { name: "What happened" })).not.toBeInTheDocument();
   });
 
+  // why: a gap (#2548): the sentence after "This is no longer in the Inbox." is the triage's
+  // proposal, the same words the Queue drawer gives that request's end.
+  it.each<{
+    ending: string;
+    mode: "gateway" | "worker";
+    name: string;
+    payload: Record<string, unknown>;
+    says: string;
+  }>([
+    {
+      ending: "failed on a worker",
+      mode: "gateway",
+      name: "lease.rejected",
+      payload: {
+        code: "PROVISION_FAILED",
+        message: "emulator terminated by SIGSEGV",
+        reason: "worker-failed",
+        requester: "long-waiter",
+        worker: "wrk_a",
+      },
+      says: "Request failed: worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
+    },
+    {
+      ending: "granted",
+      mode: "worker",
+      name: "lease.granted",
+      payload: {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        platform: "ios",
+        requester: "long-waiter",
+        source: "warm",
+      },
+      says: "Request granted.",
+    },
+  ])(
+    "says how the request of an open waiting item ended ($ending, $mode console) once the item leaves the Inbox",
+    async ({ mode, name, payload, says }) => {
+      let items: InboxItem[] = [waiting("long-waiter", 61_000)];
+      const { events, user } = renderConsole({
+        mode,
+        path: "/inbox",
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      await screen.findByRole("region", { name: "Needs a look" });
+      await user.click(item("waiting", "long-waiter") as HTMLElement);
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByRole("region", { name: "What happened" })).toBeVisible();
+
+      items = [];
+      events.push(
+        "lease.rejected",
+        event("lease.rejected", { reason: "no-wait", requestId: "req_other", requester: "x" }),
+      );
+      events.push(name, event(name, { requestId: "long-waiter", ...payload }));
+      events.push("queue.changed", event("queue.changed", { depth: 0 }));
+
+      expect(await within(drawer).findByText("This is no longer in the Inbox.")).toBeVisible();
+      expect(await within(drawer).findByText(says)).toBeVisible();
+    },
+  );
+
   it("shows the daemon's refusal when /v1/inbox fails, and not Nothing needs you", async () => {
     renderConsole({
       path: "/inbox",
