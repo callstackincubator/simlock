@@ -3,6 +3,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
@@ -517,10 +518,42 @@ describe("a worker with update.auto on", () => {
       expect(stopping.clock.pendingTimerCount, "the tick did not arm its next run").toBe(timers);
       finish();
       await stopped;
+      expect(await stopping.stored(), `nothing a crash would read, ${where}`).toEqual({});
       stopping.clock.advance(DAY_MS);
       await flush();
       expect(stopping.launcher.launches).toEqual([]);
     }
+
+    let release = (): void => undefined;
+    const writeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let released = (): void => undefined;
+    const dropGate = new Promise<void>((resolve) => {
+      released = resolve;
+    });
+    const writing = await rigFor({});
+    const write = writing.updateFilesystem.writeFileAtomic.bind(writing.updateFilesystem);
+    writing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+      if (path === "/data/auto-update.json") {
+        if (String(contents).includes("pending")) await writeGate;
+        else await dropGate;
+      }
+      return write(path, contents, options);
+    };
+    writing.clock.advance(5 * 60_000);
+    await flush();
+    const stoppedWriting = writing.daemon.stop("test");
+    await flush();
+    release();
+    await flush();
+    const stopState = promiseState(stoppedWriting);
+    await flush();
+    expect(stopState.state, "the stop waits for the take-back of pending").toBe("pending");
+    released();
+    await stoppedWriting;
+    expect(await writing.stored(), "a stop during the write of pending takes it back").toEqual({});
+    expect(writing.launcher.launches).toEqual([]);
   });
 
   it("starts no second updater while a manual update or a restart runs", async () => {

@@ -51,6 +51,7 @@ export interface UpdateCoordinator {
   autoState(): AutoUpdateRecord;
   automaticReady(): boolean;
   startAutomatic(to: string, proceed: () => boolean): Promise<boolean>;
+  settleAutomatic(): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
 }
@@ -126,6 +127,7 @@ class Coordinator implements UpdateCoordinator {
   #restarting = false;
   #auto: AutoUpdateRecord = {};
   #autoLoaded = false;
+  #committing: Promise<void> = Promise.resolve();
   readonly #autoFile: AutoUpdateFile;
 
   constructor(private readonly options: UpdateCoordinatorOptions) {
@@ -189,17 +191,14 @@ class Coordinator implements UpdateCoordinator {
     if (this.#restarting) throw new DispatchError("DAEMON_STOPPING", "The daemon is restarting");
     if (this.#run !== undefined) return false;
     const startedAt = clock.now();
-    await this.#storeAuto({ ...this.#auto, pending: { from, to, at: startedAt } });
-    try {
-      await this.#requireNpmInstall();
-    } catch (error: unknown) {
-      await this.#dropPending();
-      throw error;
-    }
-    if (!proceed()) {
-      await this.#dropPending();
-      throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
-    }
+    await this.#requireNpmInstall();
+    if (!proceed()) throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
+    const commit = this.#commitPending({ from, to, at: startedAt }, proceed);
+    this.#committing = commit.then(
+      () => undefined,
+      () => undefined,
+    );
+    if (!(await commit)) throw new DispatchError("DAEMON_STOPPING", "The daemon is stopping");
     const run: Run = {
       from,
       to,
@@ -218,6 +217,18 @@ class Coordinator implements UpdateCoordinator {
     );
     await this.#install(run);
     return true;
+  }
+
+  // why: `pending` is the only thing an automatic attempt writes before its updater runs, and a next start reads it as a crash; a stop that arrives while it is written takes it back, and `settleAutomatic` lets the stop wait for that.
+  async #commitPending(pending: NonNullable<AutoUpdateRecord["pending"]>, proceed: () => boolean) {
+    await this.#storeAuto({ ...this.#auto, pending });
+    if (proceed()) return true;
+    await this.#dropPending();
+    return false;
+  }
+
+  settleAutomatic(): Promise<void> {
+    return this.#committing;
   }
 
   async #restart(): Promise<void> {

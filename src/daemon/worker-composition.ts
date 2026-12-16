@@ -739,6 +739,7 @@ export async function composeWorker(
     converge: convergeStartup,
     settle: async () => {
       stopping = true;
+      await update?.settleAutomatic();
       await leasing.settle();
       await core.autoEnrollment.settle();
       // why: before the drain cancels a creation: a cancelled make frees its slot, and a queued request would start its own creation in front of the stop.

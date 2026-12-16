@@ -412,7 +412,11 @@ export async function createHarness(
     reaper,
     registry,
     resolveRole: options.resolveRole ?? { resolve: () => "admin" },
-    settle: options.settle ?? (async () => engine.settle()),
+    // why: mirrors the worker's settle, which lets an automatic attempt's write of `pending` end first.
+    settle: async () => {
+      await updateCoordinator?.settleAutomatic();
+      await (options.settle ?? (async () => engine.settle()))();
+    },
     autoUpdateStatus: () => autoUpdate?.status(),
     ...(options.dispose === undefined && !autoOn
       ? {}
