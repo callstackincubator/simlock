@@ -25,7 +25,10 @@ const DOCKER_ABSENT: ProcessRunner = Object.assign(new ScriptedProcessRunner([])
 });
 const contextMissing = (name: string): string =>
   `Failed to initialize: unable to resolve docker endpoint: context "${name}": context not found: open /h/.docker/contexts/meta/x/meta.json`;
-const CONTEXT_MISSING = contextMissing("remote");
+const ENGINE_START =
+  "Start the container engine that serves the configured context or host: `colima start` for Colima, Docker Desktop, or `sudo systemctl start docker` on Linux.";
+const NO_ENGINE_FOR_CONTEXT =
+  "If no engine makes that context, set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.";
 const UNREACHABLE = "failed to connect to the docker API at unix:///colima.sock; check the path";
 
 describe("the Redroid prerequisites name what keeps Redroid from booting, with a fix", () => {
@@ -57,18 +60,21 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
         },
       ],
     ],
-    [
-      "the context is not found",
-      new ScriptedProcessRunner([{ match: INFO, result: fails(`${CONTEXT_MISSING}\n`) }]),
-      [
-        {
-          message: `the Docker context is not found: ${CONTEXT_MISSING}`,
-          prerequisite: "redroid-context-missing",
-          remedy:
-            "Set `android.redroid.context` to a name `docker context ls` lists, or leave the setting out.",
-        },
-      ],
-    ],
+    // why: #2496: a stopped engine may remove its own context (Colima's `stop` runs `docker context rm`), and simlock cannot tell that from a wrong name, so no name is read as a setting to change first and none names an engine.
+    ...["colima", "colima-work", "remote"].map(
+      (name) =>
+        [
+          `the context \`${name}\` is not found`,
+          new ScriptedProcessRunner([{ match: INFO, result: fails(`${contextMissing(name)}\n`) }]),
+          [
+            {
+              message: `the Docker engine does not answer: ${contextMissing(name)}`,
+              prerequisite: "redroid-engine-unreachable",
+              remedy: `${ENGINE_START} ${NO_ENGINE_FOR_CONTEXT}`,
+            },
+          ],
+        ] as const,
+    ),
     [
       "the engine is unreachable",
       new ScriptedProcessRunner([{ match: INFO, result: fails(`${UNREACHABLE}\n`) }]),
@@ -76,8 +82,7 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
         {
           message: `the Docker engine does not answer: ${UNREACHABLE}`,
           prerequisite: "redroid-engine-unreachable",
-          remedy:
-            "Start the engine: `colima start` on a Mac, `sudo systemctl start docker` on Linux.",
+          remedy: ENGINE_START,
         },
       ],
     ],
@@ -231,34 +236,5 @@ describe("the Redroid prerequisites name what keeps Redroid from booting, with a
       "tcp://engine:2375",
       "tcp://engine:2375",
     ]);
-  });
-
-  // why: #2496: `colima stop` removes the Docker context Colima made (`docker context rm --force <profile id>`), so a correct `android.redroid.context colima` reads as a missing context until `colima start`.
-  it("reports a missing Colima context, named by the setting or by docker's current context, with `colima start` of its profile as the remedy", async () => {
-    const cases = [
-      [{ context: "colima" }, "colima", ["--context", "colima"], "colima start"],
-      [{}, "colima-work", [], "colima start work"],
-    ] as const;
-    for (const [docker, name, aim, command] of cases) {
-      const runner = new ScriptedProcessRunner([
-        {
-          match: { ...INFO, args: [...aim, ...INFO.args] },
-          result: fails(`${contextMissing(name)}\n`),
-        },
-      ]);
-      const found = await missingRedroidPrerequisites({
-        baseEnv: {},
-        docker,
-        hostPlatform: "darwin",
-        processRunner: runner,
-      });
-      expect(found, name).toEqual([
-        {
-          message: `the Docker context is not found: ${contextMissing(name)}`,
-          prerequisite: "redroid-context-missing",
-          remedy: `Start Colima with \`${command}\`: Colima removes its Docker context \`${name}\` when it stops.`,
-        },
-      ]);
-    }
   });
 });
