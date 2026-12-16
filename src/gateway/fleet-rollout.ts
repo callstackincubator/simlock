@@ -342,6 +342,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       ? `worker ${id} failed to update (${failed.stage}): ${failed.message}`
       : undefined;
   };
+  const soakMessage = (id: string, view: WorkerView | undefined): string =>
+    view?.connection === "connected"
+      ? `worker ${id} was unhealthy within 10 minutes of updating to ${version}`
+      : `worker ${id} disconnected within 10 minutes of updating to ${version}`;
   const healthProblem = (
     id: string,
     entry: { readonly at: number; backAt?: number },
@@ -357,13 +361,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     if (isBack(view)) return undefined;
     if (entry.backAt !== undefined) {
-      return {
-        reason: "worker-unhealthy",
-        message:
-          view?.connection === "connected"
-            ? `worker ${id} was unhealthy within 10 minutes of updating to ${version}`
-            : `worker ${id} disconnected within 10 minutes of updating to ${version}`,
-      };
+      return { reason: "worker-unhealthy", message: soakMessage(id, view) };
     }
     return now - entry.at >= HEALTH_MS
       ? {
