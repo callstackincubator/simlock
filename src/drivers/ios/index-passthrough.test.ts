@@ -196,16 +196,7 @@ describe("IosSimctlDriver", () => {
     ).rejects.toThrow(PassthroughRefusedError);
   });
 
-  it("refuses to shut down every device in the set at once", async () => {
-    const driver = await createDriver(new ScriptedProcessRunner([]));
-
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(
-      PassthroughRefusedError,
-    );
-    await expect(simctlPassthrough(driver, ["shutdown", "all"])).rejects.toThrow(/simlock release/);
-  });
-
-  it("still proxies shutting a single device down by udid", async () => {
+  it("refuses on a worker a shutdown of `all` or `booted`, either of which can stop another agent's simulator, and proxies one by udid", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
     expect((await simctlPassthrough(driver, ["shutdown", "ABCD"])).args).toEqual([
@@ -215,6 +206,15 @@ describe("IosSimctlDriver", () => {
       "shutdown",
       "ABCD",
     ]);
+    for (const target of ["all", "booted"]) {
+      await expect(simctlPassthrough(driver, ["shutdown", target]), target).rejects.toMatchObject({
+        message: expect.stringMatching(
+          new RegExp(`^Refusing \`simlock simctl shutdown ${target}\`: .*\\bby (its )?udid\\b`),
+        ),
+        name: "PassthroughRefusedError",
+        tool: "simctl",
+      });
+    }
   });
 
   it("refuses to delete a runtime shared with Xcode and other tools", async () => {
