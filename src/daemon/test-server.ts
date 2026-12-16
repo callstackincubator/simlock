@@ -213,7 +213,7 @@ export async function createHarness(
       readonly launcher: FakeUpdaterLauncher;
       readonly version: string;
       readonly packageRoot?: string;
-      readonly otherRoleRunning?: boolean;
+      readonly otherRoleRunning?: boolean | (() => boolean);
       readonly localMinuteOfDay?: (epochMs: number) => number;
       readonly resultFile?: string | Error;
       readonly resultFileGate?: Promise<void>;
@@ -428,7 +428,10 @@ export async function createHarness(
             version: options.update.version,
             filesystem: updateFilesystem,
             dataDirectory: "/data",
-            otherRoleRunning: async () => options.update?.otherRoleRunning ?? false,
+            otherRoleRunning: async () => {
+              const running = options.update?.otherRoleRunning ?? false;
+              return typeof running === "function" ? running() : running;
+            },
             packageRoot: options.update.packageRoot ?? "/opt/simlock",
             simlockHome: "/home/simlock",
             role: "worker",

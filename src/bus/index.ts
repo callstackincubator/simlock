@@ -314,6 +314,19 @@ export interface EventMap {
     readonly forced: boolean;
     readonly automatic: boolean;
   };
+  "daemon.update-skipped": {
+    readonly to: string | null;
+    readonly reason:
+      | "unsupported-install"
+      | "shared-install"
+      | "resolve-failed"
+      | "failed-before"
+      | "busy"
+      | "fleet-window"
+      | "fleet-queue"
+      | "workers-behind";
+    readonly message: string;
+  };
   "disk.pressure-detected": { readonly freeBytes: number; readonly threshold: number };
   "memory.pressure-changed": {
     readonly from: "none" | "warming-paused" | "new-devices-paused";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
-import { FakeNpmCli, FakeUpdaterLauncher } from "../ports/service/index.js";
+import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import {
   createClient,
@@ -20,9 +20,13 @@ function utcMinuteOfDay(epochMs: number): number {
   return Math.floor((epochMs % DAY_MS) / 60_000);
 }
 
-function npmWith(published: Record<string, string>, latest: string): FakeNpmCli {
+function npmWith(
+  published: Record<string, string>,
+  latest: string,
+  view: NpmOutcome = { ok: true, output: latest },
+): FakeNpmCli {
   return new FakeNpmCli({
-    view: [{ ok: true, output: latest }],
+    view: [view],
     globalRoot: [{ ok: true, output: "/opt" }],
     versions: [{ ok: true, value: ["0.11.0", ...Object.keys(published)] }],
     times: [{ ok: true, value: { "0.11.0": "2026-11-01T00:00:00.000Z", ...published } }],
@@ -30,13 +34,21 @@ function npmWith(published: Record<string, string>, latest: string): FakeNpmCli 
   });
 }
 
-describe("a lone worker with update.auto on", () => {
+interface RigExtra {
+  readonly view?: NpmOutcome;
+  readonly packageRoot?: string;
+  readonly otherRoleRunning?: boolean | (() => boolean);
+}
+
+describe("a worker with update.auto on", () => {
+  const rigFor = (extra: RigExtra) => rig({ auto: "latest" }, undefined, undefined, extra);
   async function rig(
     config: { auto: "latest" | "patch"; window?: string },
     gateway: { url: string; token: string } | undefined = undefined,
     leaseConfig: { defaultTtlMs: number } | undefined = undefined,
+    extra: RigExtra = {},
   ) {
-    const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0");
+    const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
     const launcher = new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
@@ -44,7 +56,16 @@ describe("a lone worker with update.auto on", () => {
       iosMaxDevices: 1,
       ...(leaseConfig === undefined ? {} : { lease: leaseConfig }),
       config: { update: config, ...(gateway === undefined ? {} : { gateway }) },
-      update: { npm, launcher, version: "0.11.0", localMinuteOfDay: utcMinuteOfDay },
+      update: {
+        npm,
+        launcher,
+        version: "0.11.0",
+        localMinuteOfDay: utcMinuteOfDay,
+        ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
+        ...(extra.otherRoleRunning === undefined
+          ? {}
+          : { otherRoleRunning: extra.otherRoleRunning }),
+      },
     });
     const started: unknown[] = [];
     harness.eventBus.subscribe("daemon.update-started", (envelope) => {
@@ -59,7 +80,14 @@ describe("a lone worker with update.auto on", () => {
         osVersion: "26.5",
         platform: "ios",
       });
-    return { ...harness, client, clock, launcher, lease, npm, started };
+    const skipped: unknown[] = [];
+    harness.eventBus.subscribe("daemon.update-skipped", (envelope) => {
+      skipped.push(envelope.payload);
+    });
+    const autoUpdate = async (): Promise<unknown> =>
+      ((await client.request("status.get", {})).payload as { daemon: { autoUpdate: unknown } })
+        .daemon.autoUpdate;
+    return { ...harness, autoUpdate, client, clock, launcher, lease, npm, skipped, started };
   }
 
   it("starts the update as simlock update would at an idle moment inside its window, and daemon.update-started says automatic", async () => {
@@ -108,9 +136,7 @@ describe("a lone worker with update.auto on", () => {
     await flush();
     expect(joined.launcher.launches).toEqual([]);
   });
-});
 
-describe("status.get on a worker", () => {
   const off = {
     policy: "off",
     window: null,
@@ -131,7 +157,7 @@ describe("status.get on a worker", () => {
     return (status.payload as { daemon: { autoUpdate?: unknown } }).daemon.autoUpdate;
   }
 
-  it("carries the automatic update policy as autoUpdate, and says a joined worker is managed by its gateway", async () => {
+  it("carries autoUpdate (the policy, who manages it, the last skip), and emits one daemon.update-skipped for each new skip", async () => {
     expect(await autoUpdateOf(undefined)).toEqual(off);
     expect(await autoUpdateOf({ update: { auto: "latest", window: "02:00-05:00" } })).toEqual({
       ...off,
@@ -144,5 +170,53 @@ describe("status.get on a worker", () => {
         gateway: { url: "https://gateway.test", token: "t" },
       }),
     ).toEqual({ ...off, policy: "patch", minAgeMs: 0, managedBy: "gateway" });
+
+    const skipOf = async (extra: RigExtra) => {
+      const worker = await rigFor(extra);
+      worker.clock.advance(11 * 60_000);
+      await flush();
+      return worker;
+    };
+    const unsupported = await skipOf({ packageRoot: "/src/simlock" });
+    expect(unsupported.launcher.launches).toEqual([]);
+    expect(await unsupported.autoUpdate()).toMatchObject({
+      lastSkip: {
+        to: "0.12.0",
+        reason: "unsupported-install",
+        message: expect.stringContaining("found /src/simlock"),
+      },
+    });
+    expect(unsupported.skipped, "one event over two ticks").toHaveLength(1);
+
+    const shared = await skipOf({ otherRoleRunning: true });
+    expect(await shared.autoUpdate()).toMatchObject({
+      lastSkip: { to: "0.12.0", reason: "shared-install" },
+    });
+
+    const failing = await skipOf({ view: { ok: false, message: "network down" } });
+    expect(await failing.autoUpdate()).toMatchObject({
+      lastSkip: {
+        to: null,
+        reason: "resolve-failed",
+        message: "could not resolve simlock@latest: network down",
+      },
+    });
+    expect(failing.skipped).toEqual([
+      {
+        to: null,
+        reason: "resolve-failed",
+        message: "could not resolve simlock@latest: network down",
+      },
+    ]);
+
+    let calls = 0;
+    const between = await rigFor({ otherRoleRunning: () => (calls += 1) > 1 });
+    between.clock.advance(6 * 60_000);
+    await flush();
+    expect(between.launcher.launches).toEqual([]);
+    expect(await between.autoUpdate()).toMatchObject({
+      lastSkip: { reason: "shared-install" },
+    });
+    await expect(between.lease("next")).resolves.toMatchObject({ ok: true });
   });
 });

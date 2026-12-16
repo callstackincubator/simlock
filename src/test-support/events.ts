@@ -184,6 +184,7 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
   "daemon.started": { version: "test", configSnapshot: {} },
   "daemon.stopping": { reason: "test" },
   "daemon.update-failed": { stage: "installing", from: "1.0.0", to: "1.0.1", message: "test" },
+  "daemon.update-skipped": { to: "1.0.1", reason: "busy", message: "test" },
   "daemon.update-started": { from: "1.0.0", to: "1.0.1", forced: false, automatic: false },
   "disk.pressure-detected": { freeBytes: 0, threshold: 1 },
   "memory.pressure-changed": { from: "none", to: "warming-paused" },
