@@ -4,6 +4,7 @@ import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.j
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
+import { recorded, recordedSystemImages } from "../drivers/test-recordings.js";
 import {
   ANDROID_SDK_ROOT,
   androidFilesystem,
@@ -27,13 +28,10 @@ import { FakeSystemStats } from "../ports/stats/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
-// why: the packages the real SDK lists for these levels: API 37 is `android-37.0`, and there is no `android-37`.
-const SDK_OFFERS = [
-  "system-images;android-34;google_apis;arm64-v8a",
-  "system-images;android-35;google_apis;arm64-v8a",
-  "system-images;android-36;google_apis;arm64-v8a",
-  "system-images;android-37.0;google_apis;arm64-v8a",
-];
+// why: the packages the recorded `sdkmanager --list` offers: API 37 is `android-37.0`, and there is no `android-37`.
+const SDK_OFFERS = recordedSystemImages().map(
+  ({ abi, apiLevel, tag }) => `system-images;android-${apiLevel};${tag};${abi}`,
+);
 // why: the tags the Redroid repository publishes for API 31, 33, 34 and 35; it has none for 32 or 36.
 const REGISTRY_OFFERS = [
   "redroid/redroid:12.0.0_64only-240527",
@@ -43,6 +41,7 @@ const REGISTRY_OFFERS = [
 ];
 const REDROID_34 = "redroid/redroid:14.0.0_64only-240527";
 const ANDROID_36 = "system-images;android-36;google_apis;arm64-v8a";
+const ANDROID_37 = "system-images;android-37.0;google_apis;arm64-v8a";
 
 type Image = readonly [level: string, tag: string];
 
@@ -89,7 +88,7 @@ class FakedHost implements ProcessRunner {
     const [verb, name = ""] = args;
     if (command === binaries.avdmanager && verb === "list") return ok("Available devices:\n");
     if (command !== binaries.sdkmanager || verb !== "--install") return undefined;
-    if (!SDK_OFFERS.includes(name)) return failed(`Warning: Failed to find package '${name}'\n`);
+    if (!SDK_OFFERS.includes(name)) return notOffered(command, args, name);
     const [, level = "", tag = "", abi = ""] = name.split(";");
     void installedImage(
       this.filesystem,
@@ -123,6 +122,15 @@ class FakedHost implements ProcessRunner {
 
 const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
 const failed = (stderr: string): ProcessResult => ({ code: 1, stderr, stdout: "" });
+
+/** why: what `sdkmanager --install` of a package it does not offer prints: the recorded run where one exists, its words for any other. */
+function notOffered(command: string, args: readonly string[], name: string): ProcessResult {
+  try {
+    return recorded(command, args);
+  } catch {
+    return failed(`Warning: Failed to find package '${name}'\n`);
+  }
+}
 
 function adbAnswer(args: readonly string[]): ProcessResult | undefined {
   const [verb, name = ""] = args;
@@ -247,6 +255,29 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "emulator, no model, bare 37 with no level-37 image installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, osVersion: "37" },
+    commandSupplies: ANDROID_37,
+  },
+  {
+    name: "emulator, class, bare 37 with no level-37 image installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, class: "phone", osVersion: "37" },
+    commandSupplies: ANDROID_37,
+  },
+  {
+    name: "emulator, class, bare 37 installed only as an automated test device image",
+    installed: [GOOGLE_34, ["37.0", "aosp_atd"]],
+    request: { ...avd, class: "phone", osVersion: "37" },
+    commandSupplies: ANDROID_37,
+  },
+  {
+    name: "emulator, model, bare 37 with no level-37 image installed",
+    installed: [GOOGLE_34],
+    request: { ...avd, model: "Pixel 9", osVersion: "37" },
+  },
+  {
     name: "emulator, class, no level, nothing installed",
     installed: [],
     request: { ...avd, class: "phone" },
@@ -296,6 +327,13 @@ const rows: readonly Row[] = [
     request: { allowDownload: true, model: "Pixel 9", osVersion: "36" },
     through: "gateway",
     commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, model, bare 37 with no level-37 image installed",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, model: "Pixel 9", osVersion: "37" },
+    through: "gateway",
+    commandSupplies: ANDROID_37,
   },
   {
     name: "gateway, class, no level, nothing installed",
@@ -475,5 +513,36 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
       })),
     );
+  });
+});
+
+describe("an Android lease that may download", () => {
+  it("downloads android-37.0, the package the SDK offers, for a model lease at a bare 37, and android-36 for one at 36", async () => {
+    const supplied: { readonly osVersion: string; readonly supplied: readonly string[] }[] = [];
+    for (const osVersion of ["36", "37"]) {
+      const built = await worker([GOOGLE_34], []);
+      // why: the faked SDK lists no device profile, so the lease fails after its download; the claim is the package it downloads.
+      await built.dispatcher
+        .dispatch(
+          "lease.request",
+          {
+            ...avd,
+            allowDownload: true,
+            model: "Pixel 9",
+            noWait: true,
+            osVersion,
+            platform: "android",
+            requesterId: "a",
+          },
+          session(),
+        )
+        .catch(() => undefined);
+      supplied.push({ osVersion, supplied: built.host.supplied });
+    }
+
+    expect(supplied).toEqual([
+      { osVersion: "36", supplied: [ANDROID_36] },
+      { osVersion: "37", supplied: [ANDROID_37] },
+    ]);
   });
 });
