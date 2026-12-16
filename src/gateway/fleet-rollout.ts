@@ -79,6 +79,7 @@ const IDLE_WAIT_MS = 30 * 60_000;
 const HEALTH_MS = 30 * 60_000;
 // why: above the worker's own npm `view` and `root -g` (30 s each), as `worker.update`'s bound is; at it the call counts as sent and the next tick reads the view (ADR 0125, I6).
 const UPDATE_BOUND_MS = 90_000;
+const SKIP_MESSAGE_MAX = 2000;
 const NOW_MS = 24 * 60 * 60_000;
 const SKIPPING_CODES: Readonly<Record<string, SkipReason>> = {
   UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
@@ -150,11 +151,32 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         },
       );
     });
+  let lastSkip: AutoUpdateStatus["lastSkip"] = null;
+  // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
+  const skip = (to: string | null, reason: SkipReason, message: string): void => {
+    if (lastSkip?.reason === reason && lastSkip.to === to) return;
+    lastSkip = { to, reason, message: message.slice(0, SKIP_MESSAGE_MAX), at: clock.now() };
+    eventBus.emit(
+      "daemon.update-skipped",
+      { to, reason, message: lastSkip.message },
+      "fleet-rollout",
+    );
+  };
   let launching: Promise<void> | undefined;
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it.
   const updateSelf = (): void => {
     const picked = options.step();
-    if (launching !== undefined || picked?.ok !== true || picked.to === null) return;
+    if (launching !== undefined || picked?.ok !== true) return;
+    if (picked.to === null) {
+      if (picked.blocked !== undefined) {
+        skip(
+          picked.blocked,
+          "fleet-window",
+          `no release between ${version} and ${picked.blocked} keeps the fleet within one release`,
+        );
+      }
+      return;
+    }
     launching = options.update
       .start(picked.to)
       .then(() => undefined)
@@ -242,7 +264,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     status: () => ({
       halted: record?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),
-      lastSkip: null,
+      lastSkip,
       paused: record?.paused === true,
       skipped: [...skipped].map(([workerId, reason]) => ({ workerId, reason })),
     }),
