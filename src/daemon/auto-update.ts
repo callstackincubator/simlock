@@ -20,6 +20,8 @@ export type AutoPick =
   | { readonly ok: true; readonly to: string | null }
   | { readonly ok: false; readonly message: string };
 
+const MAX_DEPRECATION_LOOKUPS = 3;
+
 export async function pickAutoUpdate(
   policy: AutoPolicy,
   running: string,
@@ -39,12 +41,23 @@ export async function pickAutoUpdate(
   const published = z.record(z.string(), z.string()).safeParse(times.value);
   const list = z.array(z.string()).safeParse(versions.value);
   if (!published.success || !list.success) return unresolved(policy, "npm's answer was unreadable");
-  const allowed = list.data
+  const [runningMajor, runningMinor] = running.split(".");
+  const candidates = list.data
     .filter((version) => !version.includes("-") && isNewerVersion(version, running))
-    .filter((version) => !isNewerVersion(version, tag.output))
+    .filter((version) =>
+      policy === "latest"
+        ? !isNewerVersion(version, tag.output)
+        : version.split(".").slice(0, 2).join(".") === `${runningMajor}.${runningMinor}`,
+    )
     .filter((version) => now - Date.parse(published.data[version] ?? "") >= minAgeMs)
-    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1));
-  return { ok: true, to: allowed[0] ?? null };
+    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1))
+    .slice(0, MAX_DEPRECATION_LOOKUPS);
+  for (const version of candidates) {
+    const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
+    if (!flagged.ok) return unresolved(policy, flagged.message);
+    if (flagged.value === null) return { ok: true, to: version };
+  }
+  return { ok: true, to: null };
 }
 
 function unresolved(policy: AutoPolicy, message: string): AutoPick {
