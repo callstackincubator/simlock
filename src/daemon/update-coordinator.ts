@@ -49,6 +49,7 @@ export interface UpdateCoordinator {
   restart(): Promise<void>;
   requireInstall(): Promise<void>;
   autoState(): AutoUpdateRecord;
+  autoFile(): AutoUpdateFile;
   automaticReady(): boolean;
   startAutomatic(to: string, proceed: () => boolean): Promise<boolean>;
   settleAutomatic(): Promise<void>;
@@ -172,6 +173,10 @@ class Coordinator implements UpdateCoordinator {
 
   autoState(): AutoUpdateRecord {
     return this.#auto;
+  }
+
+  autoFile(): AutoUpdateFile {
+    return { read: async () => ({}), write: async () => {} };
   }
 
   // why: S1 is read once at start; before that `autoState()` is empty, so a failed release would read as never tried. A run or a restart in progress is an update already, and a second updater would replace its run.
