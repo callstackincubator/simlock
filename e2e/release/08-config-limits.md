@@ -23,6 +23,6 @@ Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config/config.te
 
 ## Failure
 
-- `Unknown config key` for a documented key, `INTERNAL` or another reason for a timeout, a leftover seed or emulator, or a deleted record that stays.
+- `No value for <key>` for a documented key, `INTERNAL` or another reason for a timeout, a leftover seed or emulator, or a deleted record that stays.
 
 Restore every key and restart.
