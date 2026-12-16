@@ -97,13 +97,14 @@ describe("assess", () => {
     });
   });
 
-  it("row 4: names osVersion default when the request named no runtime", () => {
+  it("row 4: names osVersion default in the details when the request named no runtime, and no version in the message", () => {
     const unpaired = view("wrk_a", { ...IOS, modelRuntimes: { "iPhone 17": [] } });
     const { osVersion: _named, ...unnamed } = REQUEST;
 
     expect(rejectionOf([unpaired], unnamed)).toMatchObject({
       code: "RUNTIME_MISSING",
       details: { downloadable: false, osVersion: "default", platform: "ios" },
+      message: "No worker has an installed ios runtime that fits iPhone 17",
     });
   });
 

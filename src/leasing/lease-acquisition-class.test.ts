@@ -1048,11 +1048,11 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
 
     it.each([
-      ["names none", undefined, "default"],
-      ["names a version", "18.4", "18.4"],
+      ["names none", undefined, "default", "No installed ios runtime fits a phone"],
+      ["names a version", "18.4", "18.4", "Runtime missing for ios 18.4"],
     ])(
-      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s",
-      async (_label, osVersion, named) => {
+      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s, and words its message with no version the request did not name",
+      async (_label, osVersion, named, message) => {
         const driver = iosDriver({ modelRuntimes: { "iPhone 16": [] } });
         const harness = await classHarness(driver, { ios: { phone: ["iPhone 16"] } });
 
@@ -1061,7 +1061,7 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
             { ...phone, ...(osVersion === undefined ? {} : { osVersion }) },
             owner("agent"),
           ),
-        ).rejects.toMatchObject({ name: "RuntimeMissingError", osVersion: named });
+        ).rejects.toMatchObject({ message, name: "RuntimeMissingError", osVersion: named });
       },
     );
 
