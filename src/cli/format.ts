@@ -79,13 +79,15 @@ function workerState(worker: WorkerView): string {
 }
 
 function workerVersion(worker: WorkerView): string {
-  const { latestVersion, update, version } = worker;
+  const { held, latestVersion, update, version } = worker;
   const available =
     version !== undefined && latestVersion != null && isNewerVersion(latestVersion, version)
       ? ` (${esc(latestVersion)} available)`
       : "";
   const running = version === undefined ? "" : ` -- simlock ${esc(version)}${available}`;
-  return `${running}${update == null ? "" : ` -- updating to ${esc(update.to)}: ${updateStage(update)}`}`;
+  const updating =
+    update == null ? "" : ` -- updating to ${esc(update.to)}: ${updateStage(update)}`;
+  return `${running}${updating}${held === true ? " -- held for an automatic update" : ""}`;
 }
 
 function updateStage(update: NonNullable<WorkerView["update"]>): string {

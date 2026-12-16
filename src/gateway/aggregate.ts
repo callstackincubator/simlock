@@ -50,6 +50,8 @@ export interface AggregateStatusOptions {
   readonly latestVersion?: string | null;
   // why: the gateway's own update and its last failure; none when nothing is running.
   readonly progress?: Pick<StatusOutput["daemon"], "update" | "lastUpdateFailure">;
+  // why: the gateway's automatic update as a worker's `status.get` carries its own: the policy, the last skip and a halt.
+  readonly autoUpdate?: StatusOutput["daemon"]["autoUpdate"];
   readonly host: StatusOutput["host"];
   readonly load?: StatusOutput["load"];
   readonly queueDepth: number;
@@ -73,6 +75,7 @@ export function aggregateStatus(
       mode: "gateway",
       version: options.version,
       update: options.progress?.update ?? null,
+      ...(options.autoUpdate === undefined ? {} : { autoUpdate: options.autoUpdate }),
       lastUpdateFailure: options.progress?.lastUpdateFailure ?? null,
       latestVersion: options.latestVersion ?? null,
     },

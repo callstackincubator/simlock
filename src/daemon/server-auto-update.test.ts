@@ -253,6 +253,27 @@ describe("a worker with update.auto on", () => {
     return (status.payload as { daemon: { autoUpdate?: unknown } }).daemon.autoUpdate;
   }
 
+  it("keeps what a gateway's rollout wrote to auto-update.json when an automatic attempt stores its pending", async () => {
+    const spy = new SpyLauncher();
+    const idle = await rig({ auto: "latest" }, undefined, undefined, { launcher: spy });
+    const file = idle.updateCoordinator?.autoFile();
+    await file?.write({ ...(await file.read()), paused: true });
+    let storedAtLaunch: unknown;
+    spy.atLaunch = async () => {
+      storedAtLaunch = await idle.stored();
+    };
+
+    await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+
+    expect(storedAtLaunch).toEqual({
+      paused: true,
+      pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
+    });
+  });
+
   it("carries autoUpdate (the policy, who manages it, the last skip), and emits one daemon.update-skipped for each new skip", async () => {
     expect(await autoUpdateOf(undefined)).toEqual(off);
     expect(await autoUpdateOf({ update: { auto: "latest", window: "02:00-05:00" } })).toEqual({

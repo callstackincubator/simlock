@@ -493,6 +493,7 @@ export async function createHarness(
     registry,
     socketPath,
     state,
+    updateCoordinator,
     updateFilesystem,
   };
 }

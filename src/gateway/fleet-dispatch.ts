@@ -56,6 +56,7 @@ const COULD_TAKE_LATER: ReadonlySet<WorkerReason["reason"]> = new Set([
   "not-ready",
   "unhealthy",
   "updating",
+  "held",
 ]);
 
 // why: ADR 0042 §3: a worker that began its update after the gateway's last read refuses with `DAEMON_UPDATING`, and its view is as stale as after `NO_CAPACITY`.
@@ -85,6 +86,8 @@ export interface FleetDispatchOptions {
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
+  /** why: ADR 0125 §6: from the gateway's own update's start until its stop, a request that would queue is refused. */
+  readonly refusingQueuing: () => boolean;
 }
 
 export class FleetDispatch {
@@ -152,6 +155,14 @@ export class FleetDispatch {
         waiter,
         new DispatchError("NO_CAPACITY", "No worker in the fleet can currently serve this request"),
         "no-wait",
+      );
+      return;
+    }
+    if (this.options.refusingQueuing()) {
+      this.options.outcomes.reject(
+        waiter,
+        new DispatchError("DAEMON_UPDATING", "The gateway is updating"),
+        "updating",
       );
       return;
     }

@@ -93,6 +93,7 @@ export class FleetLeaseCoordinator {
   readonly #admission: FleetAdmission;
   readonly #upkeep: FleetIndexUpkeep;
   readonly requests: LeaseRequestBook<FleetLeaseGrant>;
+  #refusingQueuing = false;
   readonly #logger: Logger;
   readonly #unsubscribeViews: () => void;
 
@@ -140,6 +141,7 @@ export class FleetLeaseCoordinator {
       outcomes,
       grants,
       ...(options.downloads === undefined ? {} : { downloads: options.downloads }),
+      refusingQueuing: () => this.#refusingQueuing,
     });
     this.#admission = new FleetAdmission({
       ...(options.admission === undefined ? {} : { admission: options.admission }),
@@ -195,6 +197,10 @@ export class FleetLeaseCoordinator {
         ? { ...entry, workers: [...workers] }
         : entry;
     });
+  }
+
+  refuseQueuing(refuse: boolean): void {
+    this.#refusingQueuing = refuse;
   }
 
   ownerId(gatewayLeaseId: string): string | undefined {

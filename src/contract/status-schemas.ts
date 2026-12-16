@@ -501,6 +501,8 @@ export const workerViewSchema = z.object({
   label: z.string().optional(),
   connection: workerConnectionStateSchema,
   drained: z.boolean(),
+  /** why: the gateway's rollout holds this worker out of routing for an automatic update; absent on a view an older gateway built. */
+  held: z.boolean().optional(),
   lastSeenAt: z.number(),
   health: daemonHealthSchema.optional(),
   version: z.string().optional(),
