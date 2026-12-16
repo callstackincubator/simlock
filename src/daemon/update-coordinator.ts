@@ -41,6 +41,7 @@ export interface UpdateCoordinator {
   request(input: UpdateInput): Promise<UpdateOutcome>;
   state(): UpdateProgress;
   restart(): Promise<void>;
+  requireInstall(): Promise<void>;
   startAutomatic(to: string): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
@@ -143,6 +144,10 @@ class Coordinator implements UpdateCoordinator {
     const result = this.#calls.then(() => this.#restart());
     this.#calls = result.catch(() => undefined);
     return result;
+  }
+
+  requireInstall(): Promise<void> {
+    return this.#requireNpmInstall();
   }
 
   // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait.

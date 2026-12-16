@@ -712,6 +712,7 @@ export async function composeWorker(
     adminSecret: auth.adminSecret,
     tokens: auth.tokens,
     handovers: auth.handovers,
+    autoUpdateStatus: () => autoUpdate?.status(),
     update: (update = createUpdateCoordinator({
       ...updateOptionsFor({
         clock,
@@ -890,9 +891,9 @@ export async function composeWorker(
   if (update !== undefined && config.update.auto !== "off") {
     autoUpdate = startAutoUpdate({
       clock,
-      update: config.update,
+      config,
       eventBus,
-      joined: gatewayUplink !== undefined,
+      logger: logger.child("auto-update"),
       localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing,

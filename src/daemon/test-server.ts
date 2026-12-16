@@ -402,6 +402,7 @@ export async function createHarness(
     registry,
     resolveRole: options.resolveRole ?? { resolve: () => "admin" },
     settle: options.settle ?? (async () => engine.settle()),
+    autoUpdateStatus: () => autoUpdate?.status(),
     ...(options.dispose === undefined && !autoOn
       ? {}
       : {
@@ -445,9 +446,9 @@ export async function createHarness(
   if (versionCheck !== undefined && updateCoordinator !== undefined) {
     autoUpdate = startAutoUpdate({
       clock,
-      update: config.update,
+      config,
       eventBus,
-      joined: config.gateway.url !== undefined && config.gateway.token !== undefined,
+      logger: new NoopLogger(),
       localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,

@@ -7,7 +7,12 @@ import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
+import { DispatchError } from "../dispatch/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import { errorMessage } from "../shared/error-message/index.js";
 import type { UpdateCoordinator } from "./update-coordinator.js";
+
+type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 
 export type AutoPolicy = "latest" | "patch";
 
@@ -46,32 +51,40 @@ function unresolved(policy: AutoPolicy, message: string): AutoPick {
   return { ok: false, message: `could not resolve simlock@${policy}: ${message}` };
 }
 
-export function autoUpdateStatusOf(config: Pick<Config, "gateway" | "update">): AutoUpdateStatus {
-  const { gateway, update } = config;
+export function autoUpdateStatusOf(
+  config: Pick<Config, "gateway" | "update">,
+  lastSkip: AutoUpdateStatus["lastSkip"] = null,
+): AutoUpdateStatus {
+  const { update } = config;
   return {
     policy: update.auto,
     window: update.window ?? null,
     minAgeMs: update.minAgeMs,
-    managedBy: gateway.url !== undefined && gateway.token !== undefined ? "gateway" : null,
+    managedBy: isJoined(config) ? "gateway" : null,
     lastUpdate: null,
-    lastSkip: null,
+    lastSkip,
     paused: false,
     halted: null,
   };
 }
 
+function isJoined(config: Pick<Config, "gateway">): boolean {
+  return config.gateway.url !== undefined && config.gateway.token !== undefined;
+}
+
 export interface AutoUpdateOptions {
   readonly clock: Clock;
-  readonly update: Config["update"];
-  readonly eventBus: Pick<EventBus, "subscribe">;
-  readonly joined: boolean;
+  readonly config: Pick<Config, "gateway" | "update">;
+  readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly localMinuteOfDay: (epochMs: number) => number;
+  readonly logger: Logger;
   readonly pick: () => AutoPick | null;
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
-  readonly coordinator: Pick<UpdateCoordinator, "startAutomatic">;
+  readonly coordinator: Pick<UpdateCoordinator, "requireInstall" | "startAutomatic">;
 }
 
 export interface AutoUpdate {
+  status(): AutoUpdateStatus;
   dispose(): void;
 }
 
@@ -82,26 +95,67 @@ export function localMinuteOfDay(epochMs: number): number {
 
 const TICK_INTERVAL_MS = 5 * 60_000;
 
+const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
+  UPDATE_UNSUPPORTED_INSTALL: "unsupported-install",
+  UPDATE_SHARED_INSTALL: "shared-install",
+  UPDATE_RESOLVE_FAILED: "resolve-failed",
+};
+
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
-  const { clock, leasing, coordinator, pick, eventBus } = options;
-  if (options.joined) return { dispose: () => undefined };
+  const { clock, config, leasing, coordinator, pick, eventBus, logger } = options;
+  let lastSkip: AutoUpdateStatus["lastSkip"] = null;
+  const status = (): AutoUpdateStatus => autoUpdateStatusOf(config, lastSkip);
+  if (isJoined(config)) return { status, dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;
   let attempting = false;
+  // why: a repeat of the same skip changes nothing a reader sees, so it emits nothing.
+  const skip = (to: string | null, reason: SkipReason, message: string): void => {
+    if (lastSkip?.reason === reason && lastSkip.to === to) return;
+    lastSkip = { to, reason, message: message.slice(0, 2000), at: clock.now() };
+    eventBus.emit(
+      "daemon.update-skipped",
+      { to, reason, message: lastSkip.message },
+      "auto-update",
+    );
+  };
+  const skipFor = (to: string, error: unknown): boolean => {
+    const reason = error instanceof DispatchError ? SKIP_REASONS[error.code] : undefined;
+    if (reason === undefined) return false;
+    skip(to, reason, errorMessage(error));
+    return true;
+  };
+  const run = async (): Promise<void> => {
+    if (!inWindow(config.update.window, options.localMinuteOfDay(clock.now()))) return;
+    const picked = pick();
+    if (picked === null) return;
+    if (!picked.ok) {
+      skip(null, "resolve-failed", picked.message);
+      return;
+    }
+    if (picked.to === null) return;
+    const to = picked.to;
+    try {
+      await coordinator.requireInstall();
+    } catch (error: unknown) {
+      if (skipFor(to, error)) return;
+      throw error;
+    }
+    if (!(await leasing.holdForUpdateIfIdle())) return;
+    try {
+      await coordinator.startAutomatic(to);
+    } catch (error: unknown) {
+      await leasing.releaseUpdateHold();
+      if (!skipFor(to, error)) throw error;
+    }
+  };
   const attempt = async (): Promise<void> => {
     if (attempting) return;
     attempting = true;
     try {
-      const picked = pick();
-      const open = inWindow(options.update.window, options.localMinuteOfDay(clock.now()));
-      if (
-        open &&
-        picked?.ok === true &&
-        picked.to !== null &&
-        (await leasing.holdForUpdateIfIdle())
-      ) {
-        await coordinator.startAutomatic(picked.to);
-      }
+      await run();
+    } catch (error: unknown) {
+      logger.warn("The automatic update failed to start", { message: errorMessage(error) });
     } finally {
       attempting = false;
     }
@@ -119,6 +173,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     eventBus.subscribe("lease.expired", leaseEnded),
   ];
   return {
+    status,
     dispose: () => {
       disposed = true;
       for (const off of unsubscribe) off();
