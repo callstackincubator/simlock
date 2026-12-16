@@ -153,6 +153,49 @@ export const daemonUpdateFields = {
   latestVersion: updateVersionSchema.nullable(),
 };
 
+const AUTO_UPDATE_MESSAGE_MAX = 2000;
+const autoUpdateTimestampSchema = z.number().int().min(0);
+
+/** why: ADR 0125 §6 and I4: optional where it is read, because a gateway parses a worker one release older, whose `status.get` has none. */
+export const autoUpdateStatusSchema = z.object({
+  policy: z.enum(["off", "latest", "patch"]),
+  window: z.string().max(11).nullable(),
+  minAgeMs: z.number().int().min(0),
+  managedBy: z.literal("gateway").nullable(),
+  lastUpdate: z
+    .object({ from: updateVersionSchema, to: updateVersionSchema, at: autoUpdateTimestampSchema })
+    .nullable(),
+  lastSkip: z
+    .object({
+      to: updateVersionSchema.nullable(),
+      reason: z.enum([
+        "unsupported-install",
+        "shared-install",
+        "resolve-failed",
+        "failed-before",
+        "busy",
+        "fleet-window",
+        "fleet-queue",
+        "workers-behind",
+      ]),
+      message: z.string().max(AUTO_UPDATE_MESSAGE_MAX),
+      at: autoUpdateTimestampSchema,
+    })
+    .nullable(),
+  paused: z.boolean(),
+  halted: z
+    .object({
+      to: updateVersionSchema,
+      workerId: z.string().max(UPDATE_VERSION_MAX).nullable(),
+      reason: z.enum(["worker-failed", "worker-unhealthy", "gateway-failed"]),
+      message: z.string().max(AUTO_UPDATE_MESSAGE_MAX),
+      at: autoUpdateTimestampSchema,
+    })
+    .nullable(),
+});
+
+export type AutoUpdateStatus = z.infer<typeof autoUpdateStatusSchema>;
+
 const CATALOG_ALIASES_PER_MODEL_MAX = 32;
 const CATALOG_ALIASED_MODELS_MAX = 4096;
 const CATALOG_IMAGE_FIELD_MAX = 128;

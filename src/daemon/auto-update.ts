@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { EventBus } from "../bus/index.js";
 import { inWindow, type Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
+import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
 import type { NpmCli } from "../ports/service/index.js";
@@ -43,6 +44,20 @@ export async function pickAutoUpdate(
 
 function unresolved(policy: AutoPolicy, message: string): AutoPick {
   return { ok: false, message: `could not resolve simlock@${policy}: ${message}` };
+}
+
+export function autoUpdateStatusOf(config: Pick<Config, "gateway" | "update">): AutoUpdateStatus {
+  const { gateway, update } = config;
+  return {
+    policy: update.auto,
+    window: update.window ?? null,
+    minAgeMs: update.minAgeMs,
+    managedBy: gateway.url !== undefined && gateway.token !== undefined ? "gateway" : null,
+    lastUpdate: null,
+    lastSkip: null,
+    paused: false,
+    halted: null,
+  };
 }
 
 export interface AutoUpdateOptions {
