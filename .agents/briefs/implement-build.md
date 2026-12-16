@@ -9,7 +9,10 @@ marks `pinned:` is a row of the triage test, and every site its Same
 cause elsewhere marks `in this fix` is part of the fix: one that the
 triage test does not fail on gets a cycle of its own. A message the fix
 adds or changes that tells the user what to run is tested by running that
-command with the values the code puts in it (testing rule 8). The report
+command with the values the code puts in it (testing rule 8). Where the
+bug or its fix turns on how a real tool spells or shapes what it prints,
+the test reads that value from `src/drivers/recordings/`, never a typed
+copy (testing rule 9). The report
 is a snapshot: before the first cycle run `git log --oneline <its
 Commit>..HEAD -- <the files it names>`, and read each commit listed. One
 that changed what the Simplest fix or a `## Decision` rests on is a `spec

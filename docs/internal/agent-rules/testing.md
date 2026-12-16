@@ -156,7 +156,7 @@ here and moves into its module's test file.
    behaviour rule 3 or the spec requires: never for a case that cannot
    happen.
    A bug seen on a device or in a real tool's output keeps a slow-lane test or a recorded fixture as its regression test, or its PR says `No hardware test: <reason>`.
-   Its triage report says which on its `Seen on:` line, one of `device`, `tool output` and `fakes`, which the `gh` shim holds to those words; the spec review judges the reason, and "a fake covers it" is none when the fake was typed by hand and the bug was in what the real tool does.
+   Its triage report says which on its `Seen on:` line, one of `device`, `tool output` and `fakes`, which the `gh` shim holds to those words; the spec review judges the reason, and "a fake covers it" is none when the fake was typed by hand and the bug or its fix turns on how the real tool spells or shapes what it prints.
    What stands for a tool's output in a test is its recording (`src/drivers/recordings/`, replayed through `src/drivers/test-recordings.ts`), never a string typed to look like it; a level, a package id or an error line a fixture needs is read from there.
 
 10. **The usual ways an assertion cannot fail.** Each of these passes
