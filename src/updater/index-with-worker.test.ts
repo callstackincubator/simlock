@@ -47,36 +47,53 @@ async function settle<T>(promise: Promise<T>, clock: FakeClock): Promise<T> {
   return promise;
 }
 
-async function run() {
+interface StartStep {
+  readonly role: "worker" | "gateway";
+  /** why: the version the role answers once started, or none when its start fails or it never answers. */
+  readonly running?: string;
+  readonly code?: number;
+}
+
+async function run(starts: readonly StartStep[]) {
   const clock = new FakeClock(EPOCH);
   const filesystem = new MemoryFilesystem();
   const log: string[] = [];
   const supervisor = new FakeProcessSupervisor([PID]);
-  const worker = new RoleProbe("worker", log);
-  const gateway = new RoleProbe("gateway", log, () => supervisor.markDead(PID));
-  for (const directory of [WORKER_DIRECTORY, GATEWAY_DIRECTORY]) {
+  const probes = {
+    worker: new RoleProbe("worker", log),
+    gateway: new RoleProbe("gateway", log, () => supervisor.markDead(PID)),
+  };
+  const directories = { worker: WORKER_DIRECTORY, gateway: GATEWAY_DIRECTORY };
+  for (const directory of Object.values(directories)) {
     await filesystem.mkdirp(directory);
-    await filesystem.writeFileAtomic(`${directory}/state.db`, `${directory} before`);
+    await filesystem.writeFileAtomic(`${directory}/state.db`, "before");
   }
   const npm = new FakeNpmCli({});
-  const start = (role: "worker" | "gateway", probe: RoleProbe, version: string) => ({
-    match: {
-      command: process.execPath,
-      args:
-        role === "worker"
-          ? [CLI, "--local", "daemon", "start"]
-          : [CLI, "daemon", "start", "--gateway"],
-    },
-    result: { code: 0, stdout: "", stderr: "" },
-    onSpawn: () => {
-      log.push(`start:${role}`);
-      probe.running = { health: "running", version };
-    },
-  });
-  const processes = new ScriptedProcessRunner([
-    start("worker", worker, "0.4.0"),
-    start("gateway", gateway, "0.4.0"),
-  ]);
+  const statesAtStart: string[] = [];
+  const processes = new ScriptedProcessRunner(
+    starts.map(({ role, running, code = 0 }) => ({
+      match: {
+        command: process.execPath,
+        args:
+          role === "worker"
+            ? [CLI, "--local", "daemon", "start"]
+            : [CLI, "daemon", "start", "--gateway"],
+      },
+      result: { code, stdout: "", stderr: code === 0 ? "" : "boom" },
+      onSpawn: () => {
+        log.push(`start:${role}`);
+        probes[role].running =
+          running === undefined ? undefined : { health: "running", version: running };
+        void (async () => {
+          statesAtStart.push(await filesystem.readFile(`${directories[role]}/state.db`));
+          await filesystem.writeFileAtomic(
+            `${directories[role]}/state.db`,
+            `migrated by ${running ?? "none"}`,
+          );
+        })();
+      },
+    })),
+  );
   const exit = await settle(
     runUpdater({
       from: "0.3.0",
@@ -84,8 +101,8 @@ async function run() {
       role: "gateway",
       pid: PID,
       npm,
-      probe: gateway,
-      withWorker: { probe: worker, dataDirectory: WORKER_DIRECTORY },
+      probe: probes.gateway,
+      withWorker: { probe: probes.worker, dataDirectory: WORKER_DIRECTORY },
       processes,
       supervisor,
       filesystem,
@@ -97,19 +114,71 @@ async function run() {
     }),
     clock,
   );
-  return { exit, filesystem, log, npm };
+  const files = async (name: string) =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.entries(directories).map(async ([role, directory]) => [
+          role,
+          (await filesystem.exists(`${directory}/${name}`))
+            ? await filesystem.readFile(`${directory}/${name}`)
+            : undefined,
+        ]),
+      ),
+    );
+  return {
+    exit,
+    files,
+    statesAtStart,
+    log,
+    installs: npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
+    backups: async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries(directories).map(async ([role, directory]) => [
+            role,
+            await filesystem.exists(`${directory}/update-backup`),
+          ]),
+        ),
+      ),
+  };
 }
 
 describe("runUpdater with the worker of its install (ADR 0125 §10)", () => {
   it("installs once, stops the worker then the gateway, starts the worker then the gateway, and rolls both back if either does not start", async () => {
-    const both = await run();
+    const both = await run([
+      { role: "worker", running: "0.4.0" },
+      { role: "gateway", running: "0.4.0" },
+    ]);
 
     expect(both.exit, "both start").toBe(0);
-    expect(
-      both.npm.calls.filter((call) => call.method === "install").map((call) => call.spec),
-    ).toEqual(["simlock@0.4.0"]);
+    expect(both.installs).toEqual(["simlock@0.4.0"]);
     expect(both.log).toEqual(["stop:worker", "stop:gateway", "start:worker", "start:gateway"]);
-    expect(await both.filesystem.exists(`${WORKER_DIRECTORY}/update-backup`)).toBe(false);
-    expect(await both.filesystem.exists(`${GATEWAY_DIRECTORY}/update-backup`)).toBe(false);
+    expect(await both.backups()).toEqual({ worker: false, gateway: false });
+
+    const workerFails = await run([
+      { role: "worker", code: 1 },
+      { role: "worker", running: "0.3.0" },
+      { role: "gateway", running: "0.3.0" },
+    ]);
+
+    expect(workerFails.exit, "the worker does not start").toBe(1);
+    expect(workerFails.installs).toEqual(["simlock@0.4.0", "simlock@0.3.0"]);
+    expect(workerFails.log).toEqual([
+      "stop:worker",
+      "stop:gateway",
+      "start:worker",
+      "start:worker",
+      "start:gateway",
+    ]);
+    expect(workerFails.statesAtStart, "databases restored before each rollback start").toEqual([
+      "before",
+      "before",
+      "before",
+    ]);
+    expect(await workerFails.backups()).toEqual({ worker: false, gateway: false });
+    expect(await workerFails.files("update-result.json"), "a result in both folders").toEqual({
+      worker: expect.stringContaining("0.4.0 did not start"),
+      gateway: expect.stringContaining("0.4.0 did not start"),
+    });
   });
 });
