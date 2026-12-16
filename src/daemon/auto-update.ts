@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { Config } from "../core/config/index.js";
+import { inWindow, type Config } from "../core/config/index.js";
 import { isNewerVersion } from "../contract/grammar/index.js";
 import type { UpdateHold } from "../leasing/index.js";
 import type { Clock, TimerHandle } from "../ports/clock/index.js";
@@ -58,19 +58,27 @@ export interface AutoUpdate {
   dispose(): void;
 }
 
-export function localMinuteOfDay(_epochMs: number): number {
-  return 0;
+export function localMinuteOfDay(epochMs: number): number {
+  const date = new Date(epochMs);
+  return date.getHours() * 60 + date.getMinutes();
 }
 
 const TICK_INTERVAL_MS = 5 * 60_000;
 
 export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const { clock, leasing, coordinator, pick } = options;
+  if (options.joined) return { dispose: () => undefined };
   let timer: TimerHandle | undefined;
   let disposed = false;
   const tick = async (): Promise<void> => {
     const picked = pick();
-    if (picked?.ok === true && picked.to !== null && (await leasing.holdForUpdateIfIdle())) {
+    const open = inWindow(options.update.window, options.localMinuteOfDay(clock.now()));
+    if (
+      open &&
+      picked?.ok === true &&
+      picked.to !== null &&
+      (await leasing.holdForUpdateIfIdle())
+    ) {
       await coordinator.startAutomatic(picked.to);
     }
     if (!disposed) timer = clock.setTimer(TICK_INTERVAL_MS, () => void tick());
