@@ -91,7 +91,7 @@ Quote a range, so your shell does not read `>` or `<` as a redirect.
 
 - A range is one or more of `>=`, `>`, `<=`, `<` followed by a version, separated by single spaces, or two versions with ` - ` between them.
 - A short version covers everything under it: `<=26` includes 26.1.
-- With a range, you get an idle device inside it if there is one. Otherwise Simlock creates one on the newest installed OS inside it.
+- With a range, you get an idle device inside it if there is one. Otherwise Simlock creates one on the newest installed OS inside it, on Android without an image tag, never an API level that has only automated test device images.
 - A range never downloads. If no installed OS is inside it, the lease fails with `RUNTIME_MISSING`.
 - Anything that is not a range is read as an exact version. That is how Android names like `Baklava` or `34-ext12` work.
 - On Android, a whole number such as `37` matches an installed level of that exact name first. When none is installed, it matches `37.0`, which is how the SDK lists some API levels. It never matches `37.1`.

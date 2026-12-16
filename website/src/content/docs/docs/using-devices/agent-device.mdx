@@ -135,7 +135,7 @@ Each agent-device session holds one device. For a second device, open a second s
 | --- | --- |
 | `--device "iPhone 16"` | That model. |
 | `--target mobile`, `tv` or `desktop` | A phone, a TV or a desktop device. |
-| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it. |
+| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it, on Android without an image tag, never an API level that has only automated test device images. |
 | `--image-tag` | On Android, a system image tag, such as `google_apis_playstore`. |
 | `--device-baseline` (`deviceBaseline` in an allocate) | A fresh copy of a saved baseline ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). `--target` is ignored beside it, and `--physical` is refused with it. |
 | `--device-mode` (`deviceMode` in an allocate) | A `full` or `slim` iOS simulator. Without it, the worker's default. Below iOS 18.5 you get full. |
