@@ -623,6 +623,12 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     return ownPending ? "gateway" : "done";
   };
+  const ownUpdateTo = (): string | undefined => {
+    const picked = options.step();
+    return picked?.ok === true && picked.to !== null ? picked.to : undefined;
+  };
+  const reportedTo = (haltedTo: string | undefined, ownTo: string | undefined): string =>
+    haltedTo ?? ownTo ?? version;
   // why: ADR 0125 §11: what an operator sees of the rollout; the worker on the gateway's install and a disconnected one that was never sent take no part in its steps.
   const report = (): NonNullable<UpdateStatus["rollout"]> => {
     const listed = workers
@@ -631,11 +637,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .sort((left, right) => left.id.localeCompare(right.id))
       .map(reportedWorker);
     const halted = record?.halted ?? null;
-    const picked = options.step();
-    const ownUpdate = picked?.ok === true && picked.to !== null ? picked.to : undefined;
+    const ownUpdate = ownUpdateTo();
     const step = reportedStep(listed, halted !== null, ownUpdate !== undefined);
-    const to = halted?.to ?? (step === "gateway" ? ownUpdate : undefined) ?? version;
-    return { to, step, workers: listed, halted };
+    return {
+      to: reportedTo(halted?.to, step === "gateway" ? ownUpdate : undefined),
+      step,
+      workers: listed,
+      halted,
+    };
   };
   return {
     async now() {
