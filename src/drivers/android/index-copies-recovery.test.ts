@@ -241,7 +241,14 @@ describe("AndroidDriver image fit", () => {
         {
           hangs: true,
           match: {
-            args: ["-avd", "simlock_old", ...seedEmulatorLine, "-wipe-data", "-no-snapshot-load"],
+            args: [
+              "-avd",
+              "simlock_old",
+              ...seedEmulatorLine,
+              "-no-window",
+              "-wipe-data",
+              "-no-snapshot-load",
+            ],
             command: binaries.emulator,
           },
         },

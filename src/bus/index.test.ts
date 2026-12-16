@@ -38,6 +38,7 @@ const EVENT_NAMES: Record<EventName, true> = {
   "device.deleted": true,
   "device.enrolled": true,
   "device.tags-changed": true,
+  "device.cpu-measured": true,
   "device.slimmed": true,
   "component.install-started": true,
   "component.installed": true,

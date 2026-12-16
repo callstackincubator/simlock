@@ -45,6 +45,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |
+| core/device-cpu | A running simulator's or emulator's CPU, now and in its first minute | [core](../../src/core/AGENTS.md) |
 | core/capacity | Limits, RAM budget, reservations | [capacity](../../src/core/capacity/AGENTS.md) |
 | core/usage | Usage figures from the history rows, read on a thread | [usage](../../src/core/usage/AGENTS.md) |
 | core/domain | The pure decision functions: the state machine, matching, unmet names, the lease request store | [core](../../src/core/AGENTS.md) |

@@ -1,5 +1,6 @@
 import type { EventMap } from "../bus/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { ProcessEntry } from "../ports/supervision/index.js";
 import type { SqliteDatabase, SqliteSchemaOwner } from "../ports/storage/index.js";
 import type { DeviceInputFactory } from "./io/input/index.js";
 import type { AppFiles } from "./io/app-files/index.js";
@@ -355,6 +356,10 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /**
+   * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
+   */
+  cpuRoot?(device: VirtualDriverDevice, processes: readonly ProcessEntry[]): number | undefined;
   /**
    * why: ADR 0090 §3: boots a copy of the ready quick seed `sourceId`, waits until the copy's own
    * processes are idle, saves it as the kind's new seed and deletes the quick seed. Absent on a

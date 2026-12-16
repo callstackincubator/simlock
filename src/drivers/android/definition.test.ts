@@ -26,12 +26,14 @@ const accepted = {
   bootTimeoutMs: 600_000,
   emulator: { audio: false, bootAnimation: false, gpu: "swiftshader_indirect", headless: true },
 };
-const defaults = { audio: true, bootAnimation: true, gpu: "host-if-usable", headless: false };
+const defaults = { audio: true, bootAnimation: true, gpu: "host-if-usable", headless: true };
 
 describe("the Android driver's keys of the android config section", () => {
-  it("default android.bootTimeoutMs to 5 minutes and android.emulator to a windowed launch on the host GPU where it works (host-if-usable), with audio and the boot animation, and take each value a config file sets", async () => {
+  it("default android.bootTimeoutMs to 5 minutes and android.emulator to a launch with no window on the host GPU where it works (host-if-usable), with audio and the boot animation, and take each value a config file sets", async () => {
     const defaulted = await load({});
     const set = await load({ android: accepted });
+    const headlessSet = async (headless: boolean) =>
+      (await load({ android: { emulator: { headless } } })).section.emulator.headless;
     const gpuSet = async (gpu: string) =>
       (await load({ android: { emulator: { gpu } } })).section.emulator.gpu;
 
@@ -41,6 +43,7 @@ describe("the Android driver's keys of the android config section", () => {
     expect(set.section.bootTimeoutMs).toBe(600_000);
     expect(set.section.emulator).toEqual(accepted.emulator);
     expect(set.warn).not.toHaveBeenCalled();
+    expect([await headlessSet(true), await headlessSet(false)]).toEqual([true, false]);
     expect([await gpuSet("auto"), await gpuSet("host"), await gpuSet("host-if-usable")]).toEqual([
       "auto",
       "host",

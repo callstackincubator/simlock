@@ -1,6 +1,6 @@
 /**
  * why: A refusal holds while this key is unchanged, so it leaves out what changes on every read
- * (`lastSeenAt`, `transitionAgeMs`), or the memo would never hold.
+ * (`lastSeenAt`, `transitionAgeMs`, a device's `cpu`), or the memo would never hold.
  */
 import type { WorkerView } from "../worker-registry.js";
 
@@ -10,7 +10,9 @@ export type RoutingView = WorkerView & { readonly unansweredBoots?: number };
 export function viewLoadKey(view: WorkerView): string {
   return canonicalJson({
     capacity: view.capacity,
-    devices: (view.devices ?? []).map(({ transitionAgeMs: _transitionAgeMs, ...device }) => device),
+    devices: (view.devices ?? []).map(
+      ({ transitionAgeMs: _transitionAgeMs, cpu: _cpu, ...device }) => device,
+    ),
     health: view.health,
     leases: (view.leases ?? []).map((lease) => lease.id),
     physicalQueueDepth: view.physicalQueueDepth,

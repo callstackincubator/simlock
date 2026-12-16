@@ -78,6 +78,19 @@
 //              A prompt that already carries the text is left alone.
 //
 // A refusal exits 2 with the reason on stderr, which the agent reads.
+//
+// On Codex (codex-hook.mjs runs this with `SIMLOCK_HARNESS=codex`) a hook cannot change a call,
+// so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
+// test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
+// shows a hook no agent's prompt (the header of codex-hook.mjs).
+//
+// On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
+// timeout to set: one that outlasts its wait goes on in the background and Antigravity tells the
+// agent when it ends. So a test run is left as it is, and the `waiting` refusals say that in
+// place of naming a timeout. The other repairs are made. Of the `prompt` row, three things
+// differ: every agent there starts in the background and wakes its parent with a message, so a
+// sub-agent's helper is not refused; a stage agent's file pins no model, so any `Model` but
+// `inherit` is refused; and no model there is Opus, so a strict area routes no code review.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -181,6 +194,10 @@ const TSC_RUN =
 const TIMEOUT_NOTE =
   "The tool guard set `timeout: 600000` on this Bash call: a test run under the default 120 s " +
   "moves to the background.";
+const FOREGROUND = "Run the command in the foreground with `timeout: 600000` on the Bash call.";
+const OWN_WAIT =
+  "Antigravity moves a command that outlasts its wait to the background and tells you when it " +
+  "ends: there is nothing to poll.";
 const TYPECHECK_NOTE =
   "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
   'check agents run (toolchain.md, "Tests agents run").';
@@ -229,18 +246,22 @@ const AGENT_RULES = [
   {
     when: (c) => Boolean(args.isolation) && STAGES.has(c.type),
     reason: (c) =>
-      `Refused: pass no \`isolation\` to the ${c.type}. Every stage of a task works in ` +
+      `Refused: pass no ${antigravity ? '`Workspace: "branch"`' : "`isolation`"} to the ` +
+      `${c.type}. Every stage of a task works in ` +
       "the task's one worktree (`.agents/scripts/worktree.sh <branch>`), one stage after " +
-      "another. Start the agent again without `isolation`.",
+      `another. Start the agent again without ${antigravity ? "`Workspace`" : "`isolation`"}.`,
   },
   {
     when: (c) => STAGES.has(c.type) && typeof args.model === "string" && args.model !== "",
     reason: (c) =>
-      `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter pins. ` +
-      "Start the agent again without `model`.",
+      antigravity
+        ? `Refused: pass no \`Model\` to the ${c.type}: it runs on the model of the session ` +
+          "that starts it. Start the agent again without `Model`."
+        : `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter ` +
+          "pins. Start the agent again without `model`.",
   },
   {
-    when: () => subAgent && args.run_in_background !== false,
+    when: () => subAgent && !antigravity && args.run_in_background !== false,
     reason:
       "Refused: a helper agent runs in the foreground: pass `run_in_background: false`. A " +
       "background helper reports to the orchestrator, not to you, and nothing wakes you when " +
@@ -276,7 +297,7 @@ function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
   const tagged = taggedPrompt(ctx);
-  if (ctx.type === "code-reviewer") strictAreaCheck(tagged.prompt);
+  if (ctx.type === "code-reviewer" && !antigravity) strictAreaCheck(tagged.prompt);
   const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
   if (text === "" && tagged.note === undefined) return;
   const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
@@ -1124,7 +1145,7 @@ function stageCall(raw) {
   }
   const fixed = { ...args };
   const notes = [];
-  const typecheck = asTypecheck(raw);
+  const typecheck = codex ? null : asTypecheck(raw);
   if (typecheck !== null) {
     fixed.command = typecheck;
     notes.push(TYPECHECK_NOTE);
@@ -1132,7 +1153,7 @@ function stageCall(raw) {
   const command = fixed.command ?? "";
   const shell = code(command);
   if (!/slow-e2e\.sh|\.exit\b/.test(command)) {
-    if (TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
+    if (!codex && !antigravity && TEST_RUNNER.test(shell) && !(Number(args.timeout) >= 300000)) {
       fixed.timeout = 600000;
       notes.push(TIMEOUT_NOTE);
     }
@@ -1155,13 +1176,16 @@ function waitingRules(raw, shell) {
     refuse(
       "Refused: nothing runs in the background in a delivery stage. A background job holds " +
         "your report until it ends or hits its 30-minute cap, and polling it costs the turn. " +
-        "Run the command in the foreground with `timeout: 600000` on the Bash call.",
+        (antigravity ? `Run the command itself, with no \`&\`. ${OWN_WAIT}` : FOREGROUND),
     );
   }
   if (SLEEP_LOOP.test(shell)) {
     refuse(
-      "Refused: no loop that sleeps. Nothing you started runs in the background, so there is " +
-        "nothing to wait for: run the command itself in the foreground with `timeout: 600000`.",
+      antigravity
+        ? `Refused: no loop that sleeps. Run the command itself. ${OWN_WAIT}`
+        : "Refused: no loop that sleeps. Nothing you started runs in the background, so there " +
+            "is nothing to wait for: run the command itself in the foreground with " +
+            "`timeout: 600000`.",
     );
   }
   if (BARE_CAT.test(raw)) {
@@ -1312,6 +1336,8 @@ const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const tool = input.tool_name;
 const args = input.tool_input ?? {};
 const subAgent = typeof input.agent_id === "string";
+const codex = process.env.SIMLOCK_HARNESS === "codex";
+const antigravity = process.env.SIMLOCK_HARNESS === "antigravity";
 const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
 
 if (tool === "Agent" || tool === "Task") agentRules();

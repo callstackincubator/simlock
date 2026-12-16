@@ -18,6 +18,7 @@
 import type { EventBus, EventName } from "../bus/index.js";
 import { grantedDeviceSchema } from "../contract/index.js";
 import { isSimlockError } from "../contract/errors/index.js";
+import { LAST_RELEASE, PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import {
   WORKER_VIEW_BASELINE_EVENTS,
   WORKER_VIEW_CATALOG_EVENTS,
@@ -30,6 +31,7 @@ import type { AcceptedUplink } from "../ports/link/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
+import { workerProtocolRange } from "./protocol-window.js";
 import type { RelayCursor, RelayCursors } from "./relay-cursors.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
 import type { GatewayUplinkSession } from "./uplink-session.js";
@@ -888,7 +890,12 @@ const WORKER_REPLY_MAX_LINE_CHARS = 8 * 1024 * 1024;
 /** why: the host opens the client (ADR 0106 §2); the reply cap that bounds a worker is still the gateway's to set. */
 export function workerClientFactory(open: GatewayUplinkSession["client"]): WorkerClientFactory {
   return (connection, principal) =>
-    open({ connection, principal, maxLineChars: WORKER_REPLY_MAX_LINE_CHARS });
+    open({
+      connection,
+      principal,
+      maxLineChars: WORKER_REPLY_MAX_LINE_CHARS,
+      protocolRange: workerProtocolRange(LAST_RELEASE, PROTOCOL_VERSION_RANGE),
+    });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

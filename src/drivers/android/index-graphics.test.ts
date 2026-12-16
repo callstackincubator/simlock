@@ -351,7 +351,7 @@ describe("AndroidDriver graphics of a source", () => {
   it("keeps a baseline usable whatever the config says now, and boots its copy under the graphics the baseline has", async () => {
     const outcome = async (
       made: AndroidEmulatorLaunchOptions,
-      now: AndroidEmulatorLaunchOptions,
+      now: AndroidEmulatorLaunchOptions | undefined,
       older: readonly string[] | undefined,
       copyFlags: readonly string[],
     ) => {
@@ -365,7 +365,7 @@ describe("AndroidDriver graphics of a source", () => {
       ]);
       const restarted = await createDriver(world.filesystem, runner, {
         database: world.database,
-        emulator: now,
+        ...(now === undefined ? {} : { emulator: now }),
         ids: ["four", "five", "six"],
       });
       const [listed] = (await restarted.listSources()).filter(({ kind }) => kind === "baseline");
@@ -400,6 +400,13 @@ describe("AndroidDriver graphics of a source", () => {
         ["headless=false", "gpu=custom_mode"],
         ["-gpu", "custom_mode"],
       ),
+      "older, names no graphics, config unset": await outcome(launch, undefined, [], []),
+      "made headless, config unset": await outcome(
+        { ...launch, headless: true },
+        undefined,
+        undefined,
+        ["-no-window"],
+      ),
       "older, a hash no graphics match": await outcome(
         launch,
         host,
@@ -418,6 +425,8 @@ describe("AndroidDriver graphics of a source", () => {
       "older, names the mode configured now, which no list holds": [
         ["-gpu", "custom_mode", ...snapshot],
       ],
+      "older, names no graphics, config unset": [snapshot],
+      "made headless, config unset": [["-no-window", ...snapshot]],
       "older, a hash no graphics match": changed,
     });
   });

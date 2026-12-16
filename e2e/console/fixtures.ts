@@ -436,7 +436,8 @@ async function startDaemonOn(
       url: url ?? "",
     };
   } catch (error: unknown) {
-    await dispose();
+    // why: a failed start must not close the test's own page, which the test still uses after the start returns or throws
+    await dispose({ preservePages: [...activePages] });
     throw error;
   }
 }

@@ -212,6 +212,15 @@ export interface EventMap {
     readonly platform: string;
     readonly tags: readonly string[];
   };
+  "device.cpu-measured": {
+    readonly deviceId: string;
+    readonly platform: "ios" | "android";
+    readonly model: string;
+    readonly osVersion: string;
+    readonly mode: "slim" | "full";
+    readonly cpuSeconds: number;
+    readonly windowMs: number;
+  };
   "device.slimmed": {
     readonly deviceId: string;
     readonly address: string;

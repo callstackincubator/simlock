@@ -625,7 +625,22 @@ export class WorkerRegistry {
   }
 }
 
+/** why: a view that is not connected shows no host load and no CPU now of a device; its first minute is a finished fact and stays. */
 function withoutLoad<View extends { load?: unknown }>(view: View): Omit<View, "load"> {
   const { load: _load, ...rest } = view;
-  return rest;
+  const devices = (rest as { devices?: readonly { readonly cpu?: DeviceCpu }[] }).devices;
+  if (devices === undefined) return rest;
+  return { ...rest, devices: devices.map(withoutCpuNow) } as Omit<View, "load">;
+}
+
+interface DeviceCpu {
+  readonly cores?: number;
+  readonly firstMinuteSeconds?: number;
+}
+
+function withoutCpuNow<Device extends { readonly cpu?: DeviceCpu }>(device: Device): Device {
+  if (device.cpu === undefined) return device;
+  const { cores: _cores, ...kept } = device.cpu;
+  const { cpu: _cpu, ...bare } = device;
+  return (Object.keys(kept).length === 0 ? bare : { ...bare, cpu: kept }) as Device;
 }

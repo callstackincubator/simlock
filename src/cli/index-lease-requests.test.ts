@@ -708,6 +708,7 @@ describe("simlock list --requests", () => {
       ["full", "android", "platform-running-limit", "full: running limit for Android"],
       ["no-free-physical", "ios", undefined, "every matching device is leased or absent"],
       ["not-chosen", "ios", undefined, "not chosen this time"],
+      ["worker-too-old", "ios", undefined, "on an older release; waits for an updated worker"],
       ["no-baseline", "ios", undefined, "does not hold the baseline"],
       ["baseline-stale", "ios", undefined, "baseline is stale"],
       ["baseline-mismatch", "ios", undefined, "baseline is for another device"],

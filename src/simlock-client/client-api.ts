@@ -255,6 +255,8 @@ export type OperationOutput<Name extends OperationName> = z.infer<
 // why: not part of `SimlockAdminClient`, so `simlock/admin` does not export it (ADR 0026).
 
 export interface RelayClientMethods {
+  /** why: the version the gateway's `hello` negotiated with this worker; undefined on the degraded client of a mismatch. */
+  readonly protocolVersion: number | undefined;
   relayRequest(
     input: OperationInput<"relay.request">,
     hooks: Pick<CallHooks, "onRelayHead" | "onRelayInvalid">,

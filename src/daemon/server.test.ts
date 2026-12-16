@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { NodeIpcTransport } from "../ports/link/index.js";
+import type { RelayClientMethods } from "../simlock-client/client.js";
+import { connectSimlockClient } from "../simlock-client/client.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
 import {
@@ -94,6 +97,28 @@ describe("DaemonServer", () => {
       },
       ok: false,
     });
+  });
+
+  it("a worker at the offered range connects and its session keeps the negotiated version, while a worker outside it answers PROTOCOL_VERSION_UNSUPPORTED", async () => {
+    const worker = { min: PROTOCOL_VERSION_RANGE.max - 1, max: PROTOCOL_VERSION_RANGE.max - 1 };
+    const harness = await createHarness({ protocolVersion: worker });
+    const connect = (protocolRange: { min: number; max: number }) =>
+      connectSimlockClient(
+        { connector: new NodeIpcTransport(), endpoint: harness.socketPath, protocolRange },
+        true,
+      ) as Promise<Awaited<ReturnType<typeof connectSimlockClient>> & RelayClientMethods>;
+
+    const inside = await connect({ min: worker.min, max: PROTOCOL_VERSION_RANGE.max });
+    await expect(inside.getStatus()).resolves.toMatchObject({ leases: [] });
+    expect(inside.protocolVersion).toBe(worker.max);
+    await inside.close();
+
+    const outside = await connect(PROTOCOL_VERSION_RANGE);
+    await expect(outside.getStatus()).rejects.toMatchObject({
+      code: "PROTOCOL_VERSION_UNSUPPORTED",
+    });
+    expect(outside.protocolVersion).toBeUndefined();
+    await outside.close();
   });
 
   it.each([

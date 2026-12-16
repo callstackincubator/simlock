@@ -65,6 +65,7 @@ export interface DaemonServerEngineOptions {
   readonly instanceId: string;
   readonly queue: QueueControl;
   readonly presence?: DispatcherOptions["presence"];
+  readonly deviceCpu?: DispatcherOptions["deviceCpu"];
   readonly reaper: CleanupReaper;
   readonly healthMonitor?: LeaseHealthMonitor | undefined;
   readonly physicalDeviceWatcher?: PhysicalDeviceWatcher | undefined;
@@ -253,6 +254,7 @@ export function buildDispatcher(
     ...(options.execEnv === undefined ? {} : { execEnv: options.execEnv }),
     queue: options.queue,
     ...(options.presence === undefined ? {} : { presence: options.presence }),
+    ...(options.deviceCpu === undefined ? {} : { deviceCpu: options.deviceCpu }),
     reaper: options.reaper,
     registry: options.registry,
     ...(options.stalls === undefined ? {} : { stalls: options.stalls }),

@@ -248,6 +248,7 @@ export async function buildDispatcher(
     /** why: the `state.db` of an earlier build, for a test that restarts the daemon on it. */
     readonly state?: StateDatabase;
     readonly presence?: (driverDeviceId: string) => LatestPresence | undefined;
+    readonly deviceCpu?: DispatcherOptions["deviceCpu"];
     readonly capabilitySources?: DispatcherOptions["capabilitySources"];
     readonly load?: DispatcherOptions["load"];
     readonly driverRejections?: ConstructorParameters<typeof Doctor>[0]["driverRejections"];
@@ -440,6 +441,7 @@ export async function buildDispatcher(
     execEnv: overrides.execEnv ?? { PATH: "/usr/bin" },
     queue: engine,
     ...(overrides.presence === undefined ? {} : { presence: overrides.presence }),
+    ...(overrides.deviceCpu === undefined ? {} : { deviceCpu: overrides.deviceCpu }),
     reaper,
     registry,
     stalls: stallOptions(engine, driver, overrides),

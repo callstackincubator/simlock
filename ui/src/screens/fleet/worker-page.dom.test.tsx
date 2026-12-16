@@ -235,6 +235,44 @@ describe("the worker page", () => {
     expect(rowOf("iPhone 16").queryByText(/^tags /)).not.toBeInTheDocument();
   });
 
+  it("a device's drawer shows CPU now and First minute when the device has them, and neither label when it has none", async () => {
+    const view = ofWorkers(
+      [
+        worker({
+          devices: [
+            device({
+              cpu: { cores: 1.3, firstMinuteSeconds: 95.2 },
+              id: "dev_busy",
+              spec: { model: "iPhone 17", osVersion: "26.0", physical: false, platform: "ios" },
+            }),
+            device({ id: "dev_quiet" }),
+          ],
+          id: "wrk_host",
+          label: "mac-1",
+        }),
+      ],
+      "/fleet/wrk_host",
+    );
+    const tile = async (model: string) =>
+      within(await devicesTable())
+        .getAllByRole("link", { name: model })
+        .at(0)!;
+
+    await view.user.click(await tile("iPhone 17"));
+    const drawer = await screen.findByRole("dialog");
+    expect(fact("CPU now")).toHaveTextContent("1.3 cores");
+    expect(fact("First minute")).toHaveTextContent("95 CPU-seconds");
+    await view.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await view.user.click(await tile("iPhone 16"));
+    const quiet = await screen.findByRole("dialog");
+    expect(within(quiet).getByText("Model", { selector: "dt" })).toBeVisible();
+    expect(within(quiet).queryByText("CPU now")).not.toBeInTheDocument();
+    expect(within(quiet).queryByText("First minute")).not.toBeInTheDocument();
+    expect(drawer).not.toBe(quiet);
+  });
+
   it("a Devices row opens the drawer at /fleet/<id>/<deviceId> with the device's model, runtime, state word, and holder and lease when leased; a leased device shows its UDID and an unleased simulator shows no UDID field", async () => {
     const held = lease({ deviceId: "dev_leased", id: "lse_1", requesterId: "console-e2e-3" });
     const view = ofWorkers(

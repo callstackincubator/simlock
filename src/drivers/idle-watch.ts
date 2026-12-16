@@ -1,4 +1,4 @@
-import type { ProcessEntry } from "../ports/supervision/index.js";
+import { descendants, PeakCpu, type ProcessEntry } from "../ports/supervision/index.js";
 
 export interface IdleWatchOptions {
   /** why: finds the tree's root in a process table read; the driver knows which process that is. */
@@ -33,7 +33,7 @@ const CAP_AFTER_READY_MS = 900_000;
 export class IdleWatch {
   readonly #windowMs: number;
   readonly #capAfterReadyMs: number;
-  readonly #peak = new Map<number, number>();
+  readonly #peak = new PeakCpu();
   #samples: Sample[] = [];
   readonly #signal: SignalPoll | undefined;
   #rootFound = false;
@@ -53,12 +53,8 @@ export class IdleWatch {
     const root = this.options.root(processes);
     this.#rootFound = root !== undefined;
     if (root === undefined) return;
-    for (const entry of descendants(root, processes)) {
-      this.#peak.set(entry.pid, Math.max(this.#peak.get(entry.pid) ?? 0, entry.cpuSeconds));
-    }
-    let cpuSeconds = 0;
-    for (const peak of this.#peak.values()) cpuSeconds += peak;
-    this.#samples.push({ at: now, cpuSeconds });
+    this.#peak.add(descendants(root, processes));
+    this.#samples.push({ at: now, cpuSeconds: this.#peak.total() });
     // why: keep the newest sample at or before the window's start, the baseline, and everything after it.
     const start = now - this.#windowMs;
     const baseline = this.#samples.findLastIndex((sample) => sample.at <= start);
@@ -123,19 +119,4 @@ export class SignalPoll {
   quiet(now: number): boolean {
     return this.#lastWorkAt !== undefined && now - this.#lastWorkAt >= IDLE_WINDOW_MS;
   }
-}
-
-function descendants(root: ProcessEntry, processes: readonly ProcessEntry[]): ProcessEntry[] {
-  const found = new Map<number, ProcessEntry>([[root.pid, root]]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const entry of processes) {
-      if (!found.has(entry.pid) && found.has(entry.ppid)) {
-        found.set(entry.pid, entry);
-        grew = true;
-      }
-    }
-  }
-  return [...found.values()];
 }

@@ -56,16 +56,25 @@ describe("AndroidDriver", () => {
       gpu: "auto",
       headless: false,
     };
-    it("launches with the same arguments as before these options existed under the default config", async () => {
-      for (const emulator of [undefined, defaults]) {
-        const harness = await provisionedHarness(emulator === undefined ? {} : { emulator });
+    it("starts the seed's two boots and the copy's with -no-window when android.emulator is unset or headless, and with no window flag when headless is false", async () => {
+      const cases = [
+        { emulator: undefined, window: ["-no-window"] },
+        { emulator: { ...defaults, headless: true }, window: ["-no-window"] },
+        { emulator: defaults, window: [] },
+      ];
+      for (const { emulator, window } of cases) {
+        const harness = await provisionedHarness({
+          ...(emulator === undefined ? {} : { emulator }),
+          emulatorFlags: window,
+        });
 
         await harness.driver.makeReady(harness.device);
 
+        const launch = [...seedLaunch, ...window];
         expect(emulatorLaunchArgs(harness.runner)).toEqual([
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-no-snapshot-load"],
-          [...seedLaunch, "-snapshot", "simlock_boot"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-no-snapshot-load"],
+          [...launch, "-snapshot", "simlock_boot"],
         ]);
       }
     });
@@ -99,7 +108,10 @@ describe("AndroidDriver", () => {
         "-no-snapshot-load",
       ]);
 
-      const auto = await provisionedHarness({ emulator: { ...defaults, gpu: "auto" } });
+      const auto = await provisionedHarness({
+        emulator: { ...defaults, gpu: "auto" },
+        emulatorFlags: [],
+      });
       await auto.driver.makeReady(auto.device);
       for (const args of emulatorLaunchArgs(auto.runner)) {
         expect(args).not.toContain("-gpu");
@@ -123,7 +135,7 @@ describe("AndroidDriver", () => {
         ]);
       }
 
-      const unset = await provisionedHarness({ emulator: defaults });
+      const unset = await provisionedHarness({ emulator: defaults, emulatorFlags: [] });
       await unset.driver.makeReady(unset.device);
       for (const args of emulatorLaunchArgs(unset.runner)) {
         expect(args).not.toContain("-dns-server");
@@ -313,7 +325,7 @@ describe("AndroidDriver", () => {
 
     failureFilesystem.armed = false;
     await expect(harness.filesystem.readFile(configPath)).resolves.toBe(
-      "hw.ramSize=2048\nsimlock.headless=false\nsimlock.gpu=auto\n",
+      "hw.ramSize=2048\nsimlock.headless=true\nsimlock.gpu=auto\n",
     );
   });
 });

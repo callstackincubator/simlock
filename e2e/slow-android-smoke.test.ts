@@ -29,6 +29,21 @@ async function adbDevices(sdk: AndroidSdkPaths, serverPort: number): Promise<str
     .map((line) => line.split(/\s+/)[0] as string);
 }
 
+/** why: the leased emulator behind a serial such as `emulator-5554` is found by its console port in the process list, and its command line must carry `flag`. */
+async function expectLaunchedWith(serial: string | undefined, flag: string): Promise<void> {
+  const port = /^emulator-(\d+)$/.exec(serial ?? "")?.[1];
+  expect(port, `the serial ${serial} names a console port`).toBeDefined();
+  const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
+  const launched = stdout
+    .split("\n")
+    .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
+  expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
+  expect(
+    launched.some((line) => line.includes(flag)),
+    `the emulator's command line carries ${flag}: ${launched.join("\n")}`,
+  ).toBe(true);
+}
+
 /**
  * why: the daemon's "fell back to a cold boot" warning is raised unless the emulator's log holds this line, so the same line is the evidence here that the snapshot loaded, however long the boot took.
  */
@@ -388,14 +403,13 @@ describe.skipIf(ANDROID_SDK === undefined)(
       },
     );
     it(
-      "two plain leases of Pixel 9 at once are copies of one seed, a file written on one is absent from the next lease, and a released copy's folder is gone",
+      "two plain leases of Pixel 9 at once, with no android.emulator setting, run with no window and are copies of one seed, a file written on one is absent from the next lease, and a released copy's folder is gone",
       { timeout: 900_000 },
       async () => {
         const env = await withDaemon({
           driver: "real",
-          // why: B14: `gpu` stays unset and `headless` is true; a window makes `auto` draw on the host too, so only the trial's answer is proved.
+          // why: B4: no `android.emulator` override, so the leases run under the defaults: no window, and `gpu` unset, where a window would make `auto` draw on the host too and only the trial's answer is proved (B14).
           configOverrides: {
-            android: { emulator: { headless: true } },
             idle: { shutdownAfterMs: 300 },
             warmPool: { learn: false },
           },
@@ -445,6 +459,9 @@ describe.skipIf(ANDROID_SDK === undefined)(
               "a copy boots from the seed's snapshot",
             ).toBe(true);
           }
+          // why: B4: a copy leased under the defaults runs with no window, which its emulator process's command line shows.
+          await expectLaunchedWith(first.device.address, "-no-window");
+          await expectLaunchedWith(second.device.address, "-no-window");
           // why: B14: with `android.emulator.gpu` unset and `headless` true the default is `host-if-usable`, and on a Mac the trial finds the GPU usable, so a copy draws on it.
           if (process.platform === "darwin") {
             for (const grant of [first, second]) {
@@ -768,18 +785,7 @@ describe.skipIf(ANDROID_SDK === undefined)(
           await env.withConfig({ android: { dnsServers: servers } }, async () => {
             const after = await lease("dns-after");
             const address = after.device.address ?? "";
-            const port = /^emulator-(\d+)$/.exec(address)?.[1];
-            expect(port, `the serial ${address} names a console port`).toBeDefined();
-
-            const { stdout } = await execFileAsync("ps", ["-axww", "-o", "command="]);
-            const launched = stdout
-              .split("\n")
-              .filter((line) => /emulator|qemu/.test(line) && line.includes(`-port ${port}`));
-            expect(launched.length, "the leased emulator's process is listed").toBeGreaterThan(0);
-            expect(
-              launched.some((line) => line.includes(`-dns-server ${servers}`)),
-              `the emulator's command line carries -dns-server ${servers}: ${launched.join("\n")}`,
-            ).toBe(true);
+            await expectLaunchedWith(address, `-dns-server ${servers}`);
             // why: a snapshot that does not load cold-boots the same disk, which follows -dns-server too, so only the log shows the copy ran from the seed made before the setting.
             expect(
               await bootedFromSnapshot(

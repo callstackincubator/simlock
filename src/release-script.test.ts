@@ -57,11 +57,17 @@ describe("scripts/release.mjs plan", () => {
     expect(planned("fix: a\n\nBREAKING CHANGE: the wire moved\n")).toContain("bump=feature\n");
   });
 
-  it("fails with nothing to release when no message arrives, and prints no version", () => {
-    const result = run(scratch({}), ["plan", "--bump", "feature"], "\n");
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("nothing to release");
+  it("fails with nothing to release when no message arrives or only record commits do, and prints no version", () => {
+    for (const messages of ["\n", "chore(release): record 0.12.0 for the fleet window\n\n"]) {
+      const result = run(scratch({}), ["plan", "--bump", "feature"], messages);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("nothing to release");
+    }
+    const beside = "chore(release): record 0.12.0 for the fleet window\n\nfix: a (#1)\n";
+    expect(run(scratch({}), ["plan", "--bump", "patch"], beside).stdout).toContain(
+      "version=0.3.1\n",
+    );
   });
 
   it("fails without a bump, and on a version that is not three numbers", () => {
@@ -73,6 +79,8 @@ describe("scripts/release.mjs plan", () => {
 });
 
 describe("scripts/release.mjs bump", () => {
+  const closedRecord = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
+
   it("writes the version into package.json and every packages/*/package.json and changes nothing else, keeping the formatting", () => {
     const manifest = (name: string) =>
       `${JSON.stringify({ name, version: "0.3.0", private: true }, null, 2)}\n`;
@@ -80,21 +88,124 @@ describe("scripts/release.mjs bump", () => {
     const cwd = scratch({
       [packages[0] as string]: manifest("@simlock/e2e"),
       [packages[1] as string]: manifest("@simlock/other"),
+      [RECORD_PATH]: closedRecord,
     });
     const before = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map((path) =>
       readFileSync(path, "utf8"),
     );
     expect(run(cwd, ["bump", "0.4.0"]).status).toBe(0);
-    const after = [join(cwd, "package.json"), ...packages.map((p) => join(cwd, p))].map((path) =>
-      readFileSync(path, "utf8"),
+    const [rootAfter, ...rest] = [
+      join(cwd, "package.json"),
+      ...packages.map((p) => join(cwd, p)),
+    ].map((path) => readFileSync(path, "utf8"));
+    const [rootBefore, ...restBefore] = before;
+    const bumped = (text: string) => text.replace('"0.3.0"', '"0.4.0"');
+    expect(rootAfter).toBe(
+      `${bumped(rootBefore as string).slice(0, -"\n}\n".length)},\n  "simlock": {\n    "oldestWorker": "0.4.0"\n  }\n}\n`,
     );
-    expect(after).toEqual(before.map((text) => text.replace('"0.3.0"', '"0.4.0"')));
+    expect(rest).toEqual(restBefore.map(bumped));
+  });
+
+  it("writes simlock.oldestWorker into package.json: the record's oldest release when it is open, the release when it is closed", () => {
+    const cases = [
+      { record: openRecord("0.11.0", "0.11.0", 121, 121), oldestWorker: "0.11.0" },
+      { record: closedRecord, oldestWorker: "0.12.0" },
+    ];
+    for (const { record, oldestWorker } of cases) {
+      const cwd = scratch({ [RECORD_PATH]: record });
+      expect(run(cwd, ["bump", "0.12.0"]).status).toBe(0);
+      const written = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
+        simlock?: { oldestWorker?: string };
+      };
+      expect(written.simlock?.oldestWorker).toBe(oldestWorker);
+      rmSync(cwd, { force: true, recursive: true });
+    }
   });
 
   it("refuses a version that is not three numbers", () => {
     const cwd = scratch({});
     expect(run(cwd, ["bump", "v0.4.0"]).status).toBe(1);
     expect(JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).version).toBe("0.3.0");
+  });
+});
+
+const LAST_RELEASE_HEAD =
+  'import type { ProtocolRange } from "./protocol.js";\n\nexport type LastRelease = unknown;\n\n';
+const RECORD_PATH = "src/contract/protocol/last-release.ts";
+
+function protocolFile(min: number, max: number): string {
+  return `export const PROTOCOL_VERSION_RANGE: ProtocolRange = { min: ${min}, max: ${max} };\n`;
+}
+
+function openRecord(version: string, oldest: string, min: number, max: number): string {
+  return `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  version: "${version}",\n  oldest: "${oldest}",\n  protocol: { min: ${min}, max: ${max} },\n};\n`;
+}
+
+describe("scripts/release.mjs record-release", () => {
+  it("writes the release, the oldest release (kept while the range is unchanged) and the range in the formatter's form, and refuses a version unlike package.json's or a record without the LAST_RELEASE marker, writing nothing", () => {
+    const closed = `${LAST_RELEASE_HEAD}export const LAST_RELEASE: LastRelease = {\n  closed: "the window opens with the first release after #2433",\n};\n`;
+    const unmarked = `${LAST_RELEASE_HEAD}export const OTHER = 1;\n`;
+    const written = [
+      { record: openRecord("0.11.0", "0.11.0", 121, 121), version: "0.12.0", oldest: "0.12.0" },
+      { record: openRecord("0.12.0", "0.12.0", 130, 130), version: "0.12.1", oldest: "0.12.0" },
+      { record: closed, version: "0.13.0", oldest: "0.13.0" },
+      { record: openRecord("0.12.0", "0.11.0", 129, 130), version: "0.12.1", oldest: "0.12.1" },
+      { record: openRecord("0.12.0", "0.11.0", 130, 131), version: "0.12.1", oldest: "0.12.1" },
+    ];
+    for (const { record, version, oldest } of written) {
+      const cwd = scratch(
+        { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+        version,
+      );
+      const result = run(cwd, ["record-release", version]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(
+        openRecord(version, oldest, 130, 130),
+      );
+      rmSync(cwd, { force: true, recursive: true });
+    }
+
+    const refused = [
+      {
+        record: openRecord("0.11.0", "0.11.0", 121, 121),
+        version: "0.12.1",
+        message: "record-release: 0.12.1 is not package.json's version 0.12.0",
+      },
+      {
+        record: unmarked,
+        version: "0.12.0",
+        message: `record-release: ${RECORD_PATH} holds no LAST_RELEASE`,
+      },
+    ];
+    for (const { record, version, message } of refused) {
+      const cwd = scratch(
+        { [RECORD_PATH]: record, "src/contract/protocol/protocol.ts": protocolFile(130, 130) },
+        "0.12.0",
+      );
+      const result = run(cwd, ["record-release", version]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(readFileSync(join(cwd, RECORD_PATH), "utf8")).toBe(record);
+      rmSync(cwd, { force: true, recursive: true });
+    }
+
+    const repo = join(import.meta.dirname, "..");
+    const cwd = scratch(
+      {
+        [RECORD_PATH]: readFileSync(join(repo, RECORD_PATH), "utf8"),
+        "src/contract/protocol/protocol.ts": protocolFile(130, 130),
+      },
+      "0.12.0",
+    );
+    expect(run(cwd, ["record-release", "0.12.0"]).status).toBe(0);
+    // why: node_modules/.bin/oxfmt is a .cmd shim on Windows, which spawnSync cannot start without a shell.
+    const checked = spawnSync(
+      process.execPath,
+      [join(repo, "node_modules", "oxfmt", "bin", "oxfmt"), "--check", join(cwd, RECORD_PATH)],
+      { cwd, encoding: "utf8" },
+    );
+    expect(checked.stdout + checked.stderr).toContain("All matched files use the correct format");
+    expect(checked.status).toBe(0);
   });
 });
 

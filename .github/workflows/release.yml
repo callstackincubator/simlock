@@ -10,7 +10,8 @@ name: Release
 #             capture programs (Linux cannot build them); their two tarballs are the artifacts
 #             every later job ships
 #   tag       the release commit (both package.json files, CHANGELOG.md) and the tag v0.X.Y,
-#             pushed to main
+#             then a second commit recording the release for the fleet window
+#             (src/contract/protocol/last-release.ts), all pushed to main in one push
 #   publish   both tarballs to npm, @simlock/e2e first, through trusted publishing (OIDC, no
 #             stored token), with provenance
 #   release   the GitHub release, with the same notes as CHANGELOG.md and both tarballs attached
@@ -95,11 +96,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # why: no CI runs on a record commit, which changes only last-release.ts, so the check is on
+          # the newest commit whose subject is not one; a body line that reads like one does not count.
+          checked=$(git log -n 5 --format='%H %s' "$GITHUB_SHA" | grep -v -m1 -E '^[0-9a-f]+ chore\(release\): record ' | cut -d' ' -f1)
           for name in Quality Fallow Console; do
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name&per_page=20" \
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$checked/check-runs?check_name=$name&per_page=20" \
               --jq '[.check_runs[] | select(.conclusion == "success")] | length')
             if [ "$passed" -eq 0 ]; then
-              echo "::error::$name has not passed on $GITHUB_SHA; release a commit main's CI is green on"
+              echo "::error::$name has not passed on $checked; release a commit main's CI is green on"
               exit 1
             fi
           done
@@ -269,6 +273,11 @@ jobs:
           git tag -a "$TAG" -m "simlock $VERSION"
           git show --stat HEAD
           echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+          # why: the release is built with the record of the release before it, and the tag must point at
+          # what was built, so the record of this one is a second commit after the tag.
+          node scripts/release.mjs record-release "$VERSION"
+          git add src/contract/protocol/last-release.ts
+          git commit -m "chore(release): record $VERSION for the fleet window"
       - name: Push
         env:
           GITHUB_TOKEN: ${{ github.token }}
