@@ -474,7 +474,13 @@ export class WorkerRegistry {
   }
 
   /** why: the rollout's hold (ADR 0125 §7) is memory only and apart from the drain set. */
-  setHeld(_workerId: string, _held: boolean): void {}
+  setHeld(workerId: string, held: boolean): void {
+    const existing = this.#workers.get(workerId);
+    if (existing === undefined || (existing.held === true) === held) return;
+    const { held: _held, ...rest } = existing;
+    this.#workers.set(workerId, held ? { ...rest, held } : rest);
+    this.#notifyViewsChanged();
+  }
 
   /**
    * why: ADR 0005 §9. Idempotent by design: draining an already-drained worker succeeds and emits
