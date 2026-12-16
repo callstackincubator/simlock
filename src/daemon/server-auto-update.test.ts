@@ -377,6 +377,8 @@ describe("a worker with update.auto on", () => {
       return worker.launcher.launches.length;
     };
     expect(await launchesAfter(60 * 60_000), "asked an hour ago, outside the window").toBe(1);
+    expect(await launchesAfter(DAY_MS - 1), "asked 1 ms short of 24 hours ago").toBe(1);
+    expect(await launchesAfter(DAY_MS), "asked exactly 24 hours ago").toBe(0);
     expect(await launchesAfter(25 * 60 * 60_000), "asked 25 hours ago, outside the window").toBe(0);
   });
 
