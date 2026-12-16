@@ -83,6 +83,8 @@ const ADB_SELECTION_KEYS = new Set([
 ]);
 
 export interface AgentDeviceSupervisorOptions {
+  /** why: agent-device's own folder, where it finds its plugins; config is its only way in (ADR 0043). */
+  readonly agentDeviceHome?: string;
   readonly baseEnvironment: NodeJS.ProcessEnv;
   readonly clock: Clock;
   readonly config: { readonly command: string };
@@ -567,11 +569,7 @@ export class AgentDeviceSupervisor {
     const phones = o.role === "phones";
     const env: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(o.baseEnvironment)) {
-      if (
-        (key.startsWith("AGENT_DEVICE_") && key !== "AGENT_DEVICE_HOME") ||
-        (phones && ADB_SELECTION_KEYS.has(key))
-      )
-        continue;
+      if (key.startsWith("AGENT_DEVICE_") || (phones && ADB_SELECTION_KEYS.has(key))) continue;
       env[key] = value;
     }
     Object.assign(
@@ -583,6 +581,7 @@ export class AgentDeviceSupervisor {
         stateDir: this.#stateDir,
       }),
     );
+    if (o.agentDeviceHome !== undefined) env["AGENT_DEVICE_HOME"] = o.agentDeviceHome;
     if (phones) Object.assign(env, this.#phoneEnvironment());
     else if (o.iosRunnerIdleStopMs !== undefined) {
       env["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"] = String(o.iosRunnerIdleStopMs);

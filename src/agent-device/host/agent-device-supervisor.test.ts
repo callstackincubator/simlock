@@ -292,6 +292,7 @@ describe("AgentDeviceSupervisor spawning", () => {
     const harness = await run({
       baseEnvironment: {
         AGENT_DEVICE_CLAIMS_DIR: "/operator/claims",
+        AGENT_DEVICE_HOME: "/operator/agent-device-home",
         AGENT_DEVICE_SESSION: "operator-session",
         AGENT_DEVICE_STATE_DIR: "/operator/state",
         HOME: "/home/operator",
@@ -311,20 +312,25 @@ describe("AgentDeviceSupervisor spawning", () => {
     });
   });
 
-  it("passes AGENT_DEVICE_HOME from the base environment through while stripping other AGENT_DEVICE_ keys (#2392)", async () => {
-    const harness = await run({
-      baseEnvironment: {
-        AGENT_DEVICE_HOME: "/custom/agent-device-home",
-        AGENT_DEVICE_SESSION: "operator-session",
-        HOME: "/home/operator",
-        PATH: "/usr/local/bin:/usr/bin",
-      },
-    });
+  it.each(["simulators", "phones"] as const)(
+    "gives the %s daemon AGENT_DEVICE_HOME from capabilities.agent-device.home, not from the base environment (#2392)",
+    async (role) => {
+      const harness = await run({
+        agentDeviceHome: "/custom/agent-device-home",
+        baseEnvironment: {
+          AGENT_DEVICE_HOME: "/operator/agent-device-home",
+          AGENT_DEVICE_SESSION: "operator-session",
+          HOME: "/home/operator",
+          PATH: "/usr/local/bin:/usr/bin",
+        },
+        role,
+      });
 
-    const env = harness.runner.calls[1]?.options.env;
-    expect(env?.["AGENT_DEVICE_HOME"]).toBe("/custom/agent-device-home");
-    expect(env?.["AGENT_DEVICE_SESSION"]).toBeUndefined();
-  });
+      const env = harness.runner.calls[1]?.options.env;
+      expect(env?.["AGENT_DEVICE_HOME"]).toBe("/custom/agent-device-home");
+      expect(env).not.toHaveProperty("AGENT_DEVICE_SESSION");
+    },
+  );
 
   it.each([
     ["0", { iosRunnerIdleStopMs: 0 }, "0"],
