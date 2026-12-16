@@ -359,8 +359,8 @@ describe("startDaemon version check", () => {
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
     expect(
       gatewayNpm.calls.map((call) => call.method),
-      "a gateway makes no daily pick",
-    ).toEqual(["view"]);
+      "a gateway with update.auto on resolves its step at the daily check, as a worker resolves its pick",
+    ).toEqual(["view", "view", "versions", "times"]);
   });
 
   // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).
@@ -496,6 +496,48 @@ describe("startDaemon gateway update", () => {
         to: "0.4.0",
       });
     expect(await daemonOf(daemon)).toMatchObject({ health: "running", update: null });
+  });
+
+  it("a gateway with update.auto on updates itself at its next tick to the release its daily check picked, and its status.get carries autoUpdate", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-auto-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const { started: daemon } = await startOnFreePort((port) =>
+      startDaemon({
+        clock,
+        configOverrides: {
+          http: { enabled: true, host: "127.0.0.1", port },
+          update: { auto: "latest", minAgeMs: 0 },
+        },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        logger: new NoopLogger(),
+        npm: new FakeNpmCli({
+          field: [{ ok: true, value: null }],
+          globalRoot: [{ ok: true, output: "/opt" }],
+          times: [{ ok: true, value: { "0.4.0": "1970-01-01T00:00:00.000Z" } }],
+          versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+          view: [{ ok: true, output: "0.4.0" }],
+        }),
+        role: "gateway",
+        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+        version: "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    expect((await daemonOf(daemon)).autoUpdate).toMatchObject({ policy: "latest", halted: null });
+
+    await expect
+      .poll(() => {
+        clock.advance(5 * 60_000);
+        return launcher.launches;
+      })
+      .toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "gateway" }]);
   });
 
   it("a gateway that starts after a rolled-back update reports the failure in status.get and announces daemon.update-failed", async () => {
