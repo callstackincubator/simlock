@@ -56,7 +56,7 @@ async function scenario(
 
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
-    const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" });
+    const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" }, undefined, [], true);
     await idle.rollout.tick();
     await idle.rollout.tick();
     expect(idle.launches, "idle worker").toEqual([{ to: "0.12.0", withWorker: true }]);
