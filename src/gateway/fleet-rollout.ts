@@ -179,6 +179,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       }
       return;
     }
+    if (options.coordinator.waitingRequests().length > 0) {
+      skip(picked.to, "fleet-queue", "a fleet request is waiting for a worker");
+      return;
+    }
     launching = options.update
       .start(picked.to)
       .then(() => undefined)
