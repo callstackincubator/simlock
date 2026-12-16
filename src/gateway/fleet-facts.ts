@@ -88,6 +88,7 @@ export class FleetOutcomes {
       | "no-wait"
       | "cancelled"
       | "timeout"
+      | "updating"
       | "lease-id-taken"
       | "worker-failed",
     failedOn?: { readonly code: string; readonly worker: string },

@@ -183,6 +183,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skip(picked.to, "fleet-queue", "a fleet request is waiting for a worker");
       return;
     }
+    options.coordinator.refuseQueuing(true);
     launching = options.update
       .start(picked.to)
       .then(() => undefined)
