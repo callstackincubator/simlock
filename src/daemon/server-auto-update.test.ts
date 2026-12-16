@@ -50,7 +50,7 @@ describe("a worker with update.auto on", () => {
   async function rig(
     config: { auto: "latest" | "patch"; window?: string },
     gateway: { url: string; token: string } | undefined = undefined,
-    leaseConfig: { defaultTtlMs: number } | undefined = undefined,
+    leaseConfig: { defaultTtlMs: number; maxTtlMs?: number } | undefined = undefined,
     extra: RigExtra = {},
   ) {
     const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
@@ -234,6 +234,21 @@ describe("a worker with update.auto on", () => {
         message: "could not resolve simlock@latest: network down",
       },
     ]);
+
+    for (const [config, message, closesAt] of [
+      [{ auto: "latest", window: "02:00-05:00" }, "leases were held for the whole window", "05:00"],
+      [{ auto: "latest" }, "leases were held all day", "00:00"],
+    ] as const) {
+      const held = await rig(config, undefined, { defaultTtlMs: 3 * DAY_MS, maxTtlMs: 3 * DAY_MS });
+      await held.lease("holder");
+      const closed = Date.parse(`2026-12-17T${closesAt}:00.000Z`);
+      await advanceUntil(held.clock, () => held.clock.now() >= closed + 10 * 60_000, {
+        withinMs: 2 * DAY_MS,
+        stepMs: 5 * 60_000,
+      });
+      expect(held.skipped).toEqual([{ to: "0.12.0", reason: "busy", message }]);
+      expect(held.launcher.launches).toEqual([]);
+    }
 
     let calls = 0;
     const between = await rigFor({ otherRoleRunning: () => (calls += 1) > 1 });
