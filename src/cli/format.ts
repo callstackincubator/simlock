@@ -283,7 +283,7 @@ function autoUpdateLines(
 ): string[] {
   if (autoUpdate === undefined) return [];
   const { halted, lastSkip, lastUpdate, managedBy, paused, policy } = autoUpdate;
-  const policyText = `${policy}, ${autoUpdate.window ?? "any time"}, ${formatMinAge(autoUpdate.minAgeMs)}`;
+  const policyText = `${policy}, ${autoUpdate.window === null ? "any time" : esc(autoUpdate.window)}, ${formatMinAge(autoUpdate.minAgeMs)}`;
   const state =
     managedBy === "gateway"
       ? "managed by the gateway"

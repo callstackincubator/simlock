@@ -622,8 +622,9 @@ export async function composeWorker(
   let update: ReturnType<typeof createUpdateCoordinator> | undefined;
   let autoUpdate: AutoUpdate | undefined;
   const daemon = new DaemonServer({
-    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop.
+    // why: Closes the warm pool the moment a stop is asked for, ahead of every await in the stop. The automatic update is disposed here too, so an attempt already running launches no updater into a stop.
     beginStop: () => {
+      autoUpdate?.dispose();
       core.closeWarmPool();
       core.seedSettler.beginStop();
     },

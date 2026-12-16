@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { EventBus } from "../bus/index.js";
+import { testConfig } from "../core/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { NoopLogger } from "../ports/logging/index.js";
 import { FakeNpmCli, type NpmJsonOutcome, type NpmOutcome } from "../ports/service/index.js";
-import { pickAutoUpdate, type AutoPick, type AutoPolicy } from "./auto-update.js";
+import { eventPayload } from "../test-support/events.js";
+import { pickAutoUpdate, startAutoUpdate, type AutoPick, type AutoPolicy } from "./auto-update.js";
 
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -181,4 +186,85 @@ describe("pickAutoUpdate (ADR 0125 §2)", () => {
       });
     },
   );
+
+  it.each(["view", "versions", "times", "field"] as const)(
+    "answers an npm call, %s, that rejects as unresolved with its message",
+    async (method) => {
+      class Rejecting extends FakeNpmCli {
+        override async view(...args: Parameters<FakeNpmCli["view"]>) {
+          if (method === "view") throw new Error("spawn npm ENOENT");
+          return super.view(...args);
+        }
+
+        override async versions(...args: Parameters<FakeNpmCli["versions"]>) {
+          if (method === "versions") throw new Error("spawn npm ENOENT");
+          return super.versions(...args);
+        }
+
+        override async times(...args: Parameters<FakeNpmCli["times"]>) {
+          if (method === "times") throw new Error("spawn npm ENOENT");
+          return super.times(...args);
+        }
+
+        override async field(...args: Parameters<FakeNpmCli["field"]>) {
+          if (method === "field") throw new Error("spawn npm ENOENT");
+          return super.field(...args);
+        }
+      }
+      const npm = new Rejecting({
+        view: [{ ok: true, output: "0.12.0" }],
+        versions: [{ ok: true, value: ["0.11.0", "0.12.0"] }],
+        times: [{ ok: true, value: { "0.12.0": agoDays(5) } }],
+        field: [none],
+      });
+
+      await expect(pickAutoUpdate("latest", "0.11.0", 0, NOW, npm)).resolves.toEqual({
+        ok: false,
+        message: "could not resolve simlock@latest: spawn npm ENOENT",
+      });
+    },
+  );
+});
+
+describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
+  function rig(holds: readonly boolean[]) {
+    const eventBus = new EventBus(new FakeClock(NOW));
+    const answers = [...holds];
+    const started: string[] = [];
+    const update = startAutoUpdate({
+      clock: new FakeClock(NOW),
+      config: testConfig({ update: { auto: "latest", minAgeMs: 0 } }),
+      eventBus,
+      localMinuteOfDay: () => 0,
+      logger: new NoopLogger(),
+      pick: () => ({ ok: true, to: "0.12.0" }),
+      leasing: {
+        holdForUpdateIfIdle: async () => answers.shift() ?? false,
+        releaseUpdateHold: async () => undefined,
+      },
+      coordinator: {
+        requireInstall: async () => undefined,
+        autoState: () => ({}),
+        automaticReady: () => true,
+        startAutomatic: async (to) => {
+          started.push(to);
+          return true;
+        },
+      },
+    });
+    return { eventBus, started, update };
+  }
+
+  it.each([
+    ["lease.released", ["0.12.0"]],
+    ["lease.expired", ["0.12.0"]],
+    ["lease.rejected", ["0.12.0"]],
+    ["lease.queued", []],
+  ] as const)("after %s an idle worker launches %j", async (event, launched) => {
+    const { eventBus, started, update } = rig([true]);
+    eventBus.emit(event, eventPayload(event) as never, "test");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toEqual(launched);
+    update.dispose();
+  });
 });

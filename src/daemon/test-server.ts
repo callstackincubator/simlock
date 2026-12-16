@@ -418,7 +418,14 @@ export async function createHarness(
             await options.dispose?.();
           },
         }),
-    ...(options.beginStop === undefined ? {} : { beginStop: options.beginStop }),
+    ...(options.beginStop === undefined && !autoOn
+      ? {}
+      : {
+          beginStop: () => {
+            autoUpdate?.dispose();
+            options.beginStop?.();
+          },
+        }),
     ...(options.stopAuxiliary === undefined ? {} : { stopAuxiliary: options.stopAuxiliary }),
     ...(options.update === undefined
       ? {}

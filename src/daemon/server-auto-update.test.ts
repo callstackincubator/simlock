@@ -3,6 +3,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
+import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
   createHarness,
@@ -53,6 +54,16 @@ class GatedNpm extends FakeNpmCli {
   }
 }
 
+// why: reads what a test asks for at the moment the updater is launched, so it can tell what was stored before the launch from what was stored after.
+class SpyLauncher extends FakeUpdaterLauncher {
+  atLaunch: (() => Promise<void>) | undefined;
+
+  override async launch(...args: Parameters<FakeUpdaterLauncher["launch"]>) {
+    await this.atLaunch?.();
+    return super.launch(...args);
+  }
+}
+
 interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
@@ -62,6 +73,7 @@ interface RigExtra {
   readonly launcher?: FakeUpdaterLauncher;
   readonly logger?: Logger;
   readonly npm?: FakeNpmCli;
+  readonly settle?: () => Promise<void>;
 }
 
 function npmFor(extra: RigExtra): FakeNpmCli {
@@ -82,6 +94,7 @@ describe("a worker with update.auto on", () => {
     const harness = await createHarness({
       clock,
       iosMaxDevices: 1,
+      ...(extra.settle === undefined ? {} : { settle: extra.settle }),
       ...(leaseConfig === undefined ? {} : { lease: leaseConfig }),
       config: { update: config, ...(gateway === undefined ? {} : { gateway }) },
       update: {
@@ -137,7 +150,12 @@ describe("a worker with update.auto on", () => {
   }
 
   it("starts the update as simlock update would at an idle moment inside its window, and daemon.update-started says automatic", async () => {
-    const idle = await rig({ auto: "latest" });
+    const spy = new SpyLauncher();
+    const idle = await rig({ auto: "latest" }, undefined, undefined, { launcher: spy });
+    let storedAtLaunch: unknown;
+    spy.atLaunch = async () => {
+      storedAtLaunch = await idle.stored();
+    };
     await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
       withinMs: DAY_MS,
       stepMs: 60_000,
@@ -148,11 +166,15 @@ describe("a worker with update.auto on", () => {
     expect(idle.started).toEqual([
       { from: "0.11.0", to: "0.12.0", forced: false, automatic: true },
     ]);
-    expect(await idle.stored(), "S1 holds the update from before the launch").toEqual({
+    expect(storedAtLaunch, "S1 holds the update from before the launch").toEqual({
       pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
     });
     idle.clock.advance(60 * 60_000);
-    expect(idle.launcher.launches).toHaveLength(1);
+    await flush();
+    expect(
+      idle.launcher.launches,
+      "the ticks while it installs launch no second updater",
+    ).toHaveLength(1);
 
     const windowed = await rig({ auto: "latest", window: "02:00-05:00" });
     windowed.clock.advance(13 * 60 * 60_000);
@@ -358,7 +380,7 @@ describe("a worker with update.auto on", () => {
         {
           to: "0.12.0",
           reason: "failed-before",
-          message: `0.12.0 failed before (${stage}); waiting for a newer release or simlock update resume`,
+          message: `0.12.0 failed before (${stage}); waiting for a newer release`,
         },
       ]);
       expect(await failed.stored()).toEqual({
@@ -393,16 +415,17 @@ describe("a worker with update.auto on", () => {
 
     const older = await rigFor({
       autoUpdateFile: JSON.stringify({
-        failed: { from: "0.10.0", to: "0.11.5", stage: "installing", at: 5 },
+        failed: { from: "0.10.0", to: "0.12.0", stage: "installing", at: 5 },
       }),
     });
+    expect(await older.stored(), "a start on another version drops the failure").toEqual({});
     await advanceUntil(older.clock, () => older.launcher.launches.length > 0, {
       withinMs: DAY_MS,
       stepMs: 60_000,
     });
     expect(
       older.launcher.launches,
-      "a failure of an older release holds nothing back",
+      "a failure recorded on another version holds nothing back",
     ).toHaveLength(1);
 
     const refused = await rigFor({
@@ -442,22 +465,99 @@ describe("a worker with update.auto on", () => {
     expect(overlapped.started).toHaveLength(1);
   });
 
-  it("stops ticking once the daemon is stopped", async () => {
-    let open = (): void => undefined;
-    const gate = new Promise<void>((resolve) => {
-      open = resolve;
+  it("stops ticking and launches nothing once the daemon is stopping or stopped", async () => {
+    for (const mode of ["stopped", "stopping"] as const) {
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      let finish = (): void => undefined;
+      const settled = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const stopping = await rigFor({
+        npm: new GatedNpm(gate),
+        ...(mode === "stopping" ? { settle: () => settled } : {}),
+      });
+      stopping.clock.advance(5 * 60_000);
+      await flush();
+      const stopped = stopping.daemon.stop("test");
+      if (mode === "stopped") await stopped;
+      else await flush();
+      const timers = stopping.clock.pendingTimerCount;
+      open();
+      await flush();
+      expect(stopping.launcher.launches, `no launch while ${mode}`).toEqual([]);
+      expect(stopping.clock.pendingTimerCount, "the tick did not arm its next run").toBe(timers);
+      finish();
+      await stopped;
+      stopping.clock.advance(DAY_MS);
+      await flush();
+      expect(stopping.launcher.launches).toEqual([]);
+    }
+  });
+
+  it("starts no second updater while a manual update or a restart runs", async () => {
+    for (const [name, operation] of [
+      ["a manual update", "daemon.update"],
+      ["a restart", "daemon.restart"],
+    ] as const) {
+      const running = await rigFor({});
+      await running.client.request(operation, {});
+      expect(running.launcher.launches, `${name} launched its updater`).toHaveLength(1);
+      running.clock.advance(60 * 60_000);
+      await flush();
+      expect(running.launcher.launches, `the ticks during ${name}`).toHaveLength(1);
+      expect(running.started.map((start) => (start as { automatic: boolean }).automatic)).toEqual(
+        name === "a manual update" ? [false] : [],
+      );
+    }
+  });
+
+  it("reads auto-update.json before it acts, even when the update result file cannot be read", async () => {
+    const failed = JSON.stringify({
+      failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 },
     });
-    const stopping = await rigFor({ npm: new GatedNpm(gate), otherRoleRunning: true });
-    stopping.clock.advance(5 * 60_000);
-    await flush();
-    await stopping.daemon.stop("test");
-    const timers = stopping.clock.pendingTimerCount;
-    open();
-    await flush();
-    expect(stopping.clock.pendingTimerCount, "the tick did not arm its next run").toBe(timers);
-    stopping.clock.advance(DAY_MS);
-    await flush();
-    expect(stopping.launcher.launches).toEqual([]);
+    for (const [name, resultFile] of [
+      ["the start is still converging", undefined],
+      ["the result file is unreadable", new Error("EIO")],
+    ] as const) {
+      let open = (): void => undefined;
+      const converged = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const launcher = new FakeUpdaterLauncher();
+      const clock = new FakeClock(NOW);
+      const harness = await createHarness({
+        clock,
+        start: false,
+        converge: () => converged,
+        config: { update: { auto: "latest" } },
+        update: {
+          npm: npmFor({}),
+          launcher,
+          version: "0.11.0",
+          localMinuteOfDay: utcMinuteOfDay,
+          autoUpdateFile: failed,
+          ...(resultFile === undefined ? {} : { resultFile }),
+        },
+      });
+      const skipped: unknown[] = [];
+      harness.eventBus.subscribe("daemon.update-skipped", (envelope) => {
+        skipped.push(envelope.payload);
+      });
+      const starting = harness.daemon.start();
+      await flush();
+      harness.eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+      await flush();
+      expect(launcher.launches, `a lease ended while ${name}`).toEqual([]);
+      open();
+      await starting;
+      clock.advance(5 * 60_000);
+      await flush();
+      expect(launcher.launches, `the release that failed, ${name}`).toEqual([]);
+      expect(skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+    }
   });
 
   it("clears a busy round once a later attempt takes the hold, so its round end says nothing", async () => {

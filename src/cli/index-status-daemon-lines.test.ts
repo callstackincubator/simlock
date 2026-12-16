@@ -190,6 +190,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     ];
     cases.push([
       {
+        window: "02:00-05:\u001b[2J",
         lastUpdate: { from: "0.1\u001b[0m", to: "0.2\u0007", at },
         lastSkip: { to: null, reason: "resolve-failed", message: "npm \u001b[31mfailed", at },
         halted: {
@@ -201,7 +202,7 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
         },
       },
       [
-        "Automatic updates: latest, 02:00-05:00, releases at least 3 days old",
+        "Automatic updates: latest, 02:00-05:\\u001b[2J, releases at least 3 days old",
         "Automatic updates halted: stopped \\u001b[2J",
         "Last automatic update: 0.1\\u001b[0m to 0.2\\u0007, 2026-12-16 12:05",
         "Automatic update skipped (resolve-failed): npm \\u001b[31mfailed",

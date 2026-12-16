@@ -22,6 +22,7 @@ export type AutoPick =
 
 const MAX_DEPRECATION_LOOKUPS = 3;
 
+// why: a port that rejects (a spawn failure) is an unresolved pick like a failed outcome, so the daily check goes on and re-arms.
 export async function pickAutoUpdate(
   policy: AutoPolicy,
   running: string,
@@ -29,6 +30,21 @@ export async function pickAutoUpdate(
   now: number,
   npm: NpmCli,
   signal?: AbortSignal,
+): Promise<AutoPick> {
+  try {
+    return await resolvePick(policy, running, minAgeMs, now, npm, signal);
+  } catch (error: unknown) {
+    return unresolved(policy, errorMessage(error));
+  }
+}
+
+async function resolvePick(
+  policy: AutoPolicy,
+  running: string,
+  minAgeMs: number,
+  now: number,
+  npm: NpmCli,
+  signal: AbortSignal | undefined,
 ): Promise<AutoPick> {
   const [tag, versions, times] = await Promise.all([
     npm.view("simlock@latest", signal),
@@ -94,7 +110,10 @@ export interface AutoUpdateOptions {
   readonly logger: Logger;
   readonly pick: () => AutoPick | null;
   readonly leasing: Pick<UpdateHold, "holdForUpdateIfIdle" | "releaseUpdateHold">;
-  readonly coordinator: Pick<UpdateCoordinator, "requireInstall" | "startAutomatic" | "autoState">;
+  readonly coordinator: Pick<
+    UpdateCoordinator,
+    "requireInstall" | "startAutomatic" | "autoState" | "automaticReady"
+  >;
 }
 
 export interface AutoUpdate {
@@ -171,12 +190,18 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       if (skipFor(to, error)) return;
       throw error;
     }
+    if (disposed) return;
     if (!(await leasing.holdForUpdateIfIdle())) {
       busyTo = to;
       return;
     }
     busyTo = null;
+    if (disposed) {
+      await leasing.releaseUpdateHold();
+      return;
+    }
     try {
+      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
       await coordinator.startAutomatic(to);
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
@@ -187,7 +212,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     const minute = options.localMinuteOfDay(clock.now());
     const open = inWindow(config.update.window, minute);
     endRound(minute, open);
-    if (!open) return;
+    if (!open || disposed || !coordinator.automaticReady()) return;
     const picked = pick();
     if (picked === null) return;
     if (!picked.ok) {
@@ -201,7 +226,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       skip(
         to,
         "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
+        `${to} failed before (${failed.stage}); waiting for a newer release`,
       );
       return;
     }
@@ -226,13 +251,16 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
   const leaseEnded = (): void => {
     void attempt();
   };
+  // why: a queued request that leaves (cancelled, timed out, refused) can be the last thing that kept the worker busy, and it ends no lease.
   const unsubscribe = [
     eventBus.subscribe("lease.released", leaseEnded),
     eventBus.subscribe("lease.expired", leaseEnded),
+    eventBus.subscribe("lease.rejected", leaseEnded),
   ];
   return {
     status,
     dispose: () => {
+      if (disposed) return;
       disposed = true;
       for (const off of unsubscribe) off();
       if (timer !== undefined) clock.cancel(timer);
