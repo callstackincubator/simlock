@@ -30,10 +30,15 @@ Answer five questions, and only these:
    `Site 1: <hunk path:line>` or `Site 1: not changed`. For each command,
    input or symptom `issue.md` states that no Cases line names: `issue:
    <the case, quoted short>: not in Cases`. A report with no Cases section
-   was written before that section: check each case `issue.md` states
-   against the diff's tests instead, `issue: <the case>: <test file:line>`
-   or `issue: <the case>: not pinned`. A test that pins the reported
-   output as the expected one is `not pinned`.
+   was written before that section: list each case `issue.md` states on a
+   line of its own, never grouped ("the same with `--os 32`, `36` or none"
+   is three lines), as `issue: <the case>: <test file:line>`, `issue: <the
+   case>: answered: <the line of triage.md that names this very case and
+   says why what the user gets there is right>` or `issue: <the case>: not
+   pinned`. The test is one the diff adds or one the worktree already
+   has: search before writing `not pinned`. A line of the report about
+   other cases answers only those. A test that pins the reported output
+   as the expected one is `not pinned`.
 2. Does the diff do anything the specification did not ask for? Anything
    `always-in-scope.md` lists is asked for, and so is a site the triage
    report marks `in this fix`: never a finding.
@@ -50,18 +55,28 @@ Answer five questions, and only these:
    the specification? One that contradicts a line of it, or decides
    behaviour a user would see that nobody decided, is blocking. For a
    bug, keeping what the report is about "as today" is never the
-   conservative choice. An assumption or a Decision that leaves something
-   "as today" or "unchanged" in a file `moved-since-triage.txt` lists is
-   checked against that file in the worktree, not against the report: one
-   that describes what the code did before the listed commit is blocking.
+   conservative choice. The report and its Decisions were written before
+   the commits `moved-since-triage.txt` lists. For each one, a line:
+   `moved <sha>: <the assumption or Decision line its subject bears on,
+   or none>`. A line that keeps a message, a field or a choice "as today"
+   or "unchanged" where such a commit changed it is read against the
+   worktree for the report's own input: open the files that commit
+   touched, follow the input through them, and quote what the user gets
+   now with the line that builds it (`moved 1a2b3c4: Assumption 2: "timed
+   out: retry with --wait" src/cli/wait.ts:88`). Blocking when that is
+   not what the assumption or Decision describes, or is something nobody
+   decided.
 5. Only for a bug whose `hardware.md` says `Seen on: device` or `Seen on:
-   tool output` and lists no hardware test in the diff: is the `No
-   hardware test:` reason true of this bug? A reason that rests on a fake
-   or a fixture someone typed, where what the real tool prints or the
-   real device does is what the report was about, is blocking [testing
-   9]. A test that replays a recording under `src/drivers/recordings/` is
-   a recorded fixture and passes. One line: `hardware: <holds | does not
-   hold: why, at most 15 words>`.
+   tool output` and lists no hardware test in the diff. Does the bug, or
+   its fix, turn on the spelling or the shape of something a real tool or
+   device produced: a level as `sdkmanager` lists it, a line `docker`
+   prints, a state `simctl` returns? Then the tests take that value from
+   a recording under `src/drivers/recordings/`, and one someone typed is
+   blocking [testing 9], whatever the `No hardware test:` reason says and
+   however true to the tool the typed value looks. When it turns only on
+   what Simlock does with a value, whatever its spelling (a field not
+   passed on, a message built wrong), the reason holds. One line:
+   `hardware: <holds | does not hold: why, at most 15 words>`.
 
 Blocking: a line not delivered or delivered differently, a Tests line with
 no test or with several, a new test nothing asks for, a line of the
