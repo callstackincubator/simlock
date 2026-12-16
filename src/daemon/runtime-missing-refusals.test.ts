@@ -43,6 +43,7 @@ const REGISTRY_OFFERS = [
   "redroid/redroid:14.0.0_64only-240527",
   "redroid/redroid:15.0.0_64only-250627",
 ];
+const REDROID_31 = "redroid/redroid:12.0.0_64only-240527";
 const REDROID_34 = "redroid/redroid:14.0.0_64only-240527";
 const REDROID_35 = "redroid/redroid:15.0.0_64only-250627";
 const ANDROID_36 = "system-images;android-36;google_apis;arm64-v8a";
@@ -189,7 +190,7 @@ interface Row {
   readonly engine?: readonly string[];
   readonly request: Readonly<Record<string, unknown>>;
   readonly through?: "gateway";
-  /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
+  /** why: set where the user docs promise the message carries an install command: the package running that command supplies; `nothing` where no download makes the model fit the level, so the message gives no command. */
   readonly commandSupplies?: string;
   /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
   readonly message?: string;
@@ -292,6 +293,19 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     engine: [REDROID_34],
     request: { ...redroid, model: "Pixel 8", osVersion: "36" },
+  },
+  {
+    name: "redroid, model, level installed but below the model's range",
+    installed: [GOOGLE_34],
+    engine: [REDROID_31],
+    request: { ...redroid, model: "Pixel 8", osVersion: "31" },
+    commandSupplies: "nothing",
+  },
+  {
+    name: "redroid, model, no level, only a level below the model's range installed",
+    installed: [GOOGLE_34],
+    engine: [REDROID_31],
+    request: { ...redroid, model: "Pixel 8" },
   },
   {
     name: "redroid, class, exact level whose image is missing",
