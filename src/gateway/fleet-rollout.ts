@@ -107,6 +107,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     for (const [id, entry] of sent) {
       const view = workers.view(id);
       const now = clock.now();
+      const failed = view?.lastUpdateFailure;
+      if (
+        failed !== undefined &&
+        failed !== null &&
+        failed.to === version &&
+        failed.at >= entry.at
+      ) {
+        await halt(
+          "worker-failed",
+          id,
+          `worker ${id} failed to update (${failed.stage}): ${failed.message}`,
+        );
+        return true;
+      }
       if (view?.connection === "connected" && view.version === version) {
         entry.backAt ??= now;
         if (now - entry.backAt >= SOAK_MS) sent.delete(id);
