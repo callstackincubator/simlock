@@ -32,6 +32,14 @@ Leases:
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
 - `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
+Fleet rollout (`fleet-rollout.ts`):
+
+- Its state is S1 (`auto-update.json`), written only through `update.autoFile()` so the daemon's own pending write never overwrites it; a halt survives a restart.
+- A tick runs no npm: the step comes from the daily check's kept pick. A tick runs every 5 minutes and on each view change, one at a time.
+- Each worker call is bounded by its own 90 s timer; one worker's hang never stalls the rest.
+- The gateway's own update waits while a worker is behind it or a request waits; from its start `refuseQueuing` makes a request that would queue fail `DAEMON_UPDATING`, and it ends when the update fails or the gateway is ready again.
+- A skip is one `daemon.update-skipped` per reason and target, and shows as `autoUpdate.lastSkip` on `status.get`.
+
 State and reads:
 
 - Persisted: the drained ids, tokens, the ended chosen lease ids and cursors in `state.db`, `instance.json` and the event history; the lease index, views and fleet requests are memory only. The registry loads the drained ids before the uplink listener opens.
