@@ -209,6 +209,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     refusing = false;
     options.coordinator.refuseQueuing(false);
   };
+  // why: the updater stops the joined worker, so its hold lasts as long as the queue refusal: from the launch until the updater is ready again, not only until `start` resolves.
+  const updaterRunning = (): boolean => refusing;
   let startedThisTick = false;
   // why: S1's `now` counts as an open window only while a tick still finds something it may start; a worker skipped or refused this round is not something (ADR 0125 §7).
   const dropNow = async (): Promise<void> => {
@@ -332,7 +334,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const updateSelf = async (): Promise<boolean> => {
     const to = ownPick();
     if (to === undefined) {
-      if (launching === undefined) releaseUnsent();
+      if (!updaterRunning()) releaseUnsent();
       return false;
     }
     const joined = joinedView();
@@ -604,14 +606,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       releaseSettled(behind);
       await announceFinished(behind);
       if (!open) {
-        // why: a launch pending keeps the joined worker's hold, as the updater will stop that worker.
-        if (launching === undefined) releaseUnsent();
+        // why: a running updater keeps the joined worker's hold, as it will stop that worker.
+        if (!updaterRunning()) releaseUnsent();
         return;
       }
       if (behind.length === 0) await updateOwn();
       else {
-        // why: a tick that rolls does not attempt the gateway's own update, so the joined worker's wait for its leases ends with it; a launch pending keeps its hold, as the updater will stop that worker.
-        if (launching === undefined) releaseJoined();
+        // why: a tick that rolls does not attempt the gateway's own update, so the joined worker's wait for its leases ends with it; a running updater keeps its hold, as it will stop that worker.
+        if (!updaterRunning()) releaseJoined();
         await roll(behind, counted.filter(isBack));
       }
     },

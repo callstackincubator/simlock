@@ -29,7 +29,7 @@ async function scenario(
   }
   addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
-  const controls = { step, queued: false, refuse: false };
+  const controls = { step, queued: false, refuse: false, running: false };
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
   const rollout = rolloutOver(fleet, 1, memoryFile(), window, {
     version: gateway,
@@ -40,7 +40,7 @@ async function scenario(
       waitingRequests: () => (controls.queued ? [{} as never] : []),
     },
     update: {
-      ready: () => true,
+      ready: () => !controls.running,
       requireInstall: async (options) => {
         if (controls.refuse || (sharedInstall && options?.withWorker !== true)) {
           throw new SimlockError(
@@ -53,7 +53,9 @@ async function scenario(
       },
       start: async (to, options) => {
         launches.push({ to, withWorker: options?.withWorker });
-        return new Promise<boolean>(() => {});
+        // why: production's `start` resolves once the updater is spawned, and the updater is busy until the daemon stops.
+        controls.running = true;
+        return true;
       },
     },
   });
