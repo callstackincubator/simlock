@@ -69,6 +69,10 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await idle.rollout.tick();
     await idle.rollout.tick();
     expect(idle.launches, "idle worker").toEqual([{ to: "0.12.0", withWorker: true }]);
+    expect(heldOf(idle.fleet), "held while the launch is pending").toBe(true);
+    addWorker(idle.fleet, "wrk_late", "0.10.0");
+    await idle.rollout.tick();
+    expect(heldOf(idle.fleet), "a worker joining mid-launch keeps the hold").toBe(true);
 
     const leased = await scenario(
       "0.11.0",
