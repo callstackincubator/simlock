@@ -181,3 +181,24 @@ describe("update.pause, update.resume and update.now on a gateway that refuses o
     expect(file.record.halted).toBeUndefined();
   });
 });
+
+describe("inbox.get on a gateway whose rollout is halted", () => {
+  it("lists the halt as an update halted item on the worker it names, and none once resume has cleared it", async () => {
+    const halted = rolloutHarness({ file: memoryFile({ halted: HALTED }) });
+    await halted.tick();
+
+    const before = await halted.fleet.dispatcher.dispatch("inbox.get", {}, session());
+    await halted.fleet.dispatcher.dispatch("update.resume", {}, session());
+    const after = await halted.fleet.dispatcher.dispatch("inbox.get", {}, session());
+
+    expect(before.items).toMatchObject([
+      {
+        condition: "update halted",
+        group: "Needs a look",
+        halt: { workerId: "wrk_x", to: HALTED.to, reason: "worker-failed" },
+        key: "wrk_x/update-halted",
+      },
+    ]);
+    expect(after.items).toEqual([]);
+  });
+});

@@ -520,6 +520,7 @@ export class GatewayDispatcher {
           now: this.options.clock.now(),
           requests: this.#fleetWaiting(),
           tokens,
+          updateHalt: this.options.updateControl?.status().autoUpdate.halted,
         }),
       ],
     };

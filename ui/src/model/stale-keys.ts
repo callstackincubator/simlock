@@ -21,7 +21,8 @@ function staleKeysByPrefix(name: string, payload: unknown): readonly StaleKey[] 
   if (
     name.startsWith("worker.") ||
     name.startsWith("component.") ||
-    name.startsWith("daemon.update-")
+    name.startsWith("daemon.update-") ||
+    name.startsWith("fleet.update-")
   ) {
     return WORKERS;
   }

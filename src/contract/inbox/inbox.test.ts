@@ -226,4 +226,35 @@ describe("the inbox rules", () => {
     ]);
     expect(items[0]).toMatchObject({ lease: { idleDeadline: NOW + 30_000 } });
   });
+
+  it.each([
+    ["a worker", "wrk_a", "wrk_a/update-halted", "mac-01"],
+    ["a worker the gateway no longer lists", "wrk_gone", "wrk_gone/update-halted", undefined],
+    ["the gateway", null, "gateway/update-halted", undefined],
+  ])(
+    "an update halt on %s is one Needs a look item that names it, and no halt is no item",
+    (_name, workerId, key, label) => {
+      const workers = [worker("wrk_a", { label: "mac-01" })];
+      const halt = {
+        at: NOW - 1_000,
+        message: "wrk_a did not come back",
+        reason: "worker-failed" as const,
+        to: "1.0.1",
+        workerId,
+      };
+
+      const items = inboxItems(workers, { now: NOW, updateHalt: halt });
+
+      expect(items).toEqual([
+        {
+          condition: "update halted",
+          group: "Needs a look",
+          halt: { ...halt, ...(label === undefined ? {} : { workerLabel: label }) },
+          key,
+        },
+      ]);
+      expect(inboxItems(workers, { now: NOW, updateHalt: null })).toEqual([]);
+      expect(inboxItems(workers, { now: NOW })).toEqual([]);
+    },
+  );
 });

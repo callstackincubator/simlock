@@ -34,6 +34,17 @@ const CAPACITY = {
   ios: ENTRY,
 };
 
+const AUTO_UPDATE = {
+  policy: "latest",
+  window: null,
+  minAgeMs: 0,
+  managedBy: null,
+  lastUpdate: null,
+  lastSkip: null,
+  paused: false,
+  halted: null,
+} as const;
+
 function worker(overrides: Partial<WorkerView> = {}): WorkerView {
   return {
     capacity: CAPACITY,
@@ -145,7 +156,7 @@ describe("a worker's row in the list", () => {
 });
 
 describe("a worker's version line", () => {
-  it("shows the version and the latest when newer, on the row and beside the page title, and nothing without a version", () => {
+  it("shows the version and the latest when newer, and the skip that holds it back, on the row and beside the page title, and nothing without a version", () => {
     const cases: readonly [
       string,
       string | undefined,
@@ -174,6 +185,20 @@ describe("a worker's version line", () => {
       expect(workerRow(view).version, `${name}, row`).toBe(line);
       expect(inspect(view).version, `${name}, page`).toBe(line);
     }
+    const skipped = {
+      to: "0.4.0",
+      reason: "busy" as const,
+      message: "the worker holds leases",
+      at: NOW,
+    };
+    const withSkip = (version: string, latestVersion: string) =>
+      worker({ autoUpdate: { ...AUTO_UPDATE, lastSkip: skipped }, latestVersion, version });
+    const line = "simlock 0.3.0 · 0.4.0 available · skipped: the worker holds leases";
+    expect(workerRow(withSkip("0.3.0", "0.4.0")).version, "a skip, row").toBe(line);
+    expect(inspect(withSkip("0.3.0", "0.4.0")).version, "a skip, page").toBe(line);
+    expect(workerRow(withSkip("0.4.0", "0.4.0")).version, "a skip once it is up to date").toBe(
+      "simlock 0.4.0",
+    );
   });
 });
 
@@ -252,6 +277,9 @@ describe("a worker page's update banners", () => {
       }).map(([text]) => String(text).split(" ")[0]),
     ).toEqual(["Disconnected", "Update", "Updating", "Drained"]);
     expect(banners({ lastUpdateFailure: null, update: null })).toEqual([]);
+    expect(banners({ held: true })).toEqual([
+      ["Held for an automatic update. It takes no new leases.", "warn", false],
+    ]);
   });
 });
 
