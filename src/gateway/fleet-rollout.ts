@@ -583,17 +583,23 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   ): Partial<ReportedWorker> =>
     Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
   type ReportedWorker = NonNullable<UpdateStatus["rollout"]>["workers"][number];
-  const reportedState = (view: WorkerView): ReportedWorker["state"] => {
+  // why: `waitingFor` is the release the gateway's own update is to reach first: a worker on the old release is not done, it waits for the workers' turn.
+  const reportedState = (view: WorkerView, waitingFor?: string): ReportedWorker["state"] => {
     if (view.drained) return "drained";
-    if (!isBehind(view)) return isNewerVersion(view.version ?? version, version) ? "ahead" : "done";
+    if (!isBehind(view)) {
+      if (isNewerVersion(view.version ?? version, version)) return "ahead";
+      return waitingFor !== undefined && isNewerVersion(waitingFor, view.version ?? version)
+        ? "next"
+        : "done";
+    }
     if (skipped.has(view.id)) return "skipped";
     if (sent.has(view.id)) return "sent";
     return held.has(view.id) ? "held" : "next";
   };
   // why: a worker that is done, skipped, drained or ahead has no hold a lease count would explain.
   const LEASES_SHOWN: ReadonlySet<string> = new Set(["held", "sent", "next"]);
-  const reportedWorker = (view: WorkerView): ReportedWorker => {
-    const state = reportedState(view);
+  const reportedWorker = (view: WorkerView, waitingFor?: string): ReportedWorker => {
+    const state = reportedState(view, waitingFor);
     return {
       workerId: view.id,
       version: view.version ?? "",
@@ -631,18 +637,23 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     haltedTo ?? ownTo ?? version;
   // why: ADR 0125 §11: what an operator sees of the rollout; the worker on the gateway's install and a disconnected one that was never sent take no part in its steps.
   const report = (): NonNullable<UpdateStatus["rollout"]> => {
-    const listed = workers
+    const views = workers
       .views()
       .filter(reported)
-      .sort((left, right) => left.id.localeCompare(right.id))
-      .map(reportedWorker);
+      .sort((left, right) => left.id.localeCompare(right.id));
     const halted = record?.halted ?? null;
     const ownUpdate = ownUpdateTo();
-    const step = reportedStep(listed, halted !== null, ownUpdate !== undefined);
+    const step = reportedStep(
+      views.map((view) => reportedWorker(view)),
+      halted !== null,
+      ownUpdate !== undefined,
+    );
     return {
       to: reportedTo(halted?.to, step === "gateway" ? ownUpdate : undefined),
       step,
-      workers: listed,
+      workers: views.map((view) =>
+        reportedWorker(view, step === "gateway" ? ownUpdate : undefined),
+      ),
       halted,
     };
   };

@@ -145,9 +145,15 @@ describe("update.status on a gateway, worker states and steps", () => {
         workers: [["wrk_a", GATEWAY_VERSION]],
         pick: { ok: true as const, to: "0.13.0" },
         step: "gateway",
+        states: ["next"],
         to: "0.13.0",
       },
-      { workers: [["wrk_a", GATEWAY_VERSION]], step: "done", to: GATEWAY_VERSION },
+      {
+        workers: [["wrk_a", GATEWAY_VERSION]],
+        step: "done",
+        states: ["done"],
+        to: GATEWAY_VERSION,
+      },
       {
         workers: [["wrk_a", "0.11.0"]],
         halted: { ...HALTED, to: "0.13.0" },
@@ -168,6 +174,12 @@ describe("update.status on a gateway, worker states and steps", () => {
       const answer = await fleet.dispatcher.dispatch("update.status", {}, session());
 
       expect(answer.rollout, row.step).toMatchObject({ step: row.step, to: row.to });
+      if ("states" in row) {
+        expect(
+          answer.rollout?.workers.map((worker) => worker.state),
+          `${row.step}: a worker still on the old release is not done`,
+        ).toEqual(row.states);
+      }
     }
   });
 });
