@@ -76,11 +76,13 @@ async function drained(sink: Writable): Promise<void> {
 
 /** why: an entry the lease's folder cannot take, named by its path in the tar and the reason a person reads after it. */
 export class TreeEntryError extends Error {
-  constructor(
-    readonly entry: string,
-    readonly reason: string,
-  ) {
+  readonly entry: string;
+  readonly reason: string;
+
+  constructor(entry: string, reason: string) {
     super(`${entry} ${reason}`);
+    this.entry = entry;
+    this.reason = reason;
     this.name = "TreeEntryError";
   }
 }
