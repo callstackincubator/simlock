@@ -256,6 +256,7 @@ export async function composeWorker(
           processRunner,
           processSupervisor,
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
+          registry,
           simlockHome: dataDirectory,
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,

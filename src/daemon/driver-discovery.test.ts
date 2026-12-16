@@ -39,6 +39,15 @@ import { SIMLOCK_HOME, start, stopDaemons, writeModule } from "./test-main.js";
 
 afterEach(stopDaemons);
 
+async function emptyRegistry() {
+  const clock = new FakeClock();
+  return loadTestRegistry({
+    clock,
+    eventBus: new EventBus(clock),
+    idGenerator: new CryptoIdGenerator(),
+  });
+}
+
 function backendsOf(driver: Driver | undefined): readonly string[] {
   if (driver?.backends === undefined) throw new Error("the platform driver lists no backends");
   return driver.backends();
@@ -73,6 +82,7 @@ describe("discoverDrivers", () => {
       logger,
       processRunner: new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(),
+      registry: await emptyRegistry(),
       simlockHome: "/home/.simlock",
       tcpProbe: new FakeTcpProbe(),
     });
@@ -120,6 +130,7 @@ describe("discoverDrivers", () => {
         processRunner: runner,
         processSupervisor: new FakeProcessSupervisor(),
         redroidSettings: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
+        registry: await emptyRegistry(),
         simlockHome: "/home/.simlock",
         tcpProbe: new FakeTcpProbe(),
       });
@@ -237,6 +248,7 @@ describe("discoverDrivers", () => {
           }),
           processRunner: engineAnswers(),
           processSupervisor: new FakeProcessSupervisor(),
+          registry: await emptyRegistry(),
           simlockHome: SIMLOCK_HOME,
           tcpProbe: new FakeTcpProbe(),
         });
@@ -1023,47 +1035,81 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     }
   });
 
-  it("logs a warning, with the device id and how long the boot took, when a snapshot boot fell back to a cold boot", () => {
-    const sink = new MemoryLogSink();
-
-    logAndroidDiagnostic(new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink }), {
-      deviceId: "simlock_one",
-      kind: "snapshot-cold-boot",
-      readyAfterMs: 30_000,
+  it("logs a warning, with the registry's device id or else driverDeviceId, and how long the boot took, when a snapshot boot fell back to a cold boot", async () => {
+    const clock = new FakeClock();
+    const registry = await loadTestRegistry({
+      clock,
+      eventBus: new EventBus(clock),
+      idGenerator: { generate: () => "avd" },
+    });
+    await registry.registerDevice({
+      driverData: { fakeDeviceId: "simlock_one" },
+      driverDeviceId: "simlock_one",
+      provisionDuration: 0,
+      spec: { physical: false, model: "Pixel 8", osVersion: "35", platform: "android" },
     });
 
-    expect(sink.records).toEqual([
+    const logged = (driverId: string) => {
+      const sink = new MemoryLogSink();
+      logAndroidDiagnostic(
+        new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink }),
+        { deviceId: driverId, kind: "snapshot-cold-boot", readyAfterMs: 30_000 },
+        registry,
+      );
+      return sink.records;
+    };
+
+    expect(logged("simlock_one")).toEqual([
       expect.objectContaining({
-        fields: { deviceId: "simlock_one", readyAfterMs: 30_000 },
+        fields: { deviceId: "dev_avd", readyAfterMs: 30_000 },
+        level: "warn",
+      }),
+    ]);
+    expect(logged("simlock_two")).toEqual([
+      expect.objectContaining({
+        fields: { driverDeviceId: "simlock_two", readyAfterMs: 30_000 },
         level: "warn",
       }),
     ]);
   });
 
-  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", () => {
+  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", async () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink });
     const emulatorVersion = "Android emulator version 36.5.11.0";
+    const registry = await emptyRegistry();
 
-    logAndroidDiagnostic(logger, {
-      detail: "Apple M3 Pro",
-      emulatorVersion,
-      kind: "host-gpu-checked",
-      usable: true,
-    });
-    logAndroidDiagnostic(logger, {
-      detail: "the emulator chose swangle",
-      emulatorVersion,
-      kind: "host-gpu-checked",
-      usable: false,
-    });
-    logAndroidDiagnostic(logger, {
-      detail: "the emulator exited (code 1) before it booted; its log ends: bye",
-      emulatorVersion,
-      kind: "host-gpu-checked",
-      output: ["starting", "bye"],
-      usable: false,
-    });
+    logAndroidDiagnostic(
+      logger,
+      {
+        detail: "Apple M3 Pro",
+        emulatorVersion,
+        kind: "host-gpu-checked",
+        usable: true,
+      },
+      registry,
+    );
+    logAndroidDiagnostic(
+      logger,
+      {
+        detail: "the emulator chose swangle",
+        emulatorVersion,
+        kind: "host-gpu-checked",
+        usable: false,
+      },
+      registry,
+    );
+    logAndroidDiagnostic(
+      logger,
+      {
+        detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+        emulatorVersion,
+        kind: "host-gpu-checked",
+        output: ["starting", "bye"],
+        usable: false,
+      },
+      registry,
+    );
 
     expect(sink.records.map(({ fields, level, message }) => ({ fields, level, message }))).toEqual([
       {
@@ -1365,6 +1411,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         }),
       processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(livePids),
+      registry: await emptyRegistry(),
       simlockHome: SIMLOCK_HOME,
       tcpProbe,
     });
@@ -1441,6 +1488,7 @@ async function discoverIos(
     }),
     processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
     processSupervisor: new FakeProcessSupervisor(),
+    registry: await emptyRegistry(),
     simlockHome: SIMLOCK_HOME,
     tcpProbe: new FakeTcpProbe(),
   });
@@ -1546,7 +1594,7 @@ describe("modelPreferenceWiring", () => {
 });
 
 describe("slim diagnostic bridging", () => {
-  it("emits device.slimmed under the registry's id of the simulator the driver slimmed, not its UDID", async () => {
+  it("emits device.slimmed under the registry's id of the simulator the driver slimmed, not its UDID, and none for a simulator the registry does not hold", async () => {
     const clock = new FakeClock(1_000);
     const eventBus = new EventBus(clock);
     const ids = ["other-simulator", "slimmed-simulator"];
@@ -1575,7 +1623,6 @@ describe("slim diagnostic bridging", () => {
     });
     const seen: unknown[] = [];
     eventBus.subscribeAll((envelope) => seen.push(envelope));
-    // @ts-expect-error -- the fix of #2520 adds the registry parameter; remove this line with it.
     const bridge = emitSlimDiagnostic(eventBus, registry);
 
     // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosSimctlDriver.listManaged`).
@@ -1605,6 +1652,18 @@ describe("slim diagnostic bridging", () => {
         },
       }),
     ]);
+
+    bridge({
+      address: "FFFFFFFF-0000-4000-8000-000000000009",
+      categories: [],
+      deviceId: "FFFFFFFF-0000-4000-8000-000000000009",
+      durationMs: 1,
+      labelCount: 0,
+      signature: "sig-unregistered",
+      unknownLabels: [],
+    });
+
+    expect(seen).toHaveLength(1);
   });
 });
 
@@ -1669,6 +1728,7 @@ describe("discoverDrivers with SIMLOCK_DRIVERS_MODULE", () => {
       logger,
       processRunner: new ScriptedProcessRunner([]),
       processSupervisor: new FakeProcessSupervisor(),
+      registry: await emptyRegistry(),
       simlockHome: "/home/.simlock",
       tcpProbe: new FakeTcpProbe(),
     });
