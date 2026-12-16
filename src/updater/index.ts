@@ -115,6 +115,17 @@ async function runRestart(given: RestartRun): Promise<number> {
   return 1;
 }
 
+// why: the worker of the gateway's install is run through the same steps as the gateway, as the worker role with its own probe and data directory.
+function workerOf(options: UpdateRun & RunCommon): RunCommon | undefined {
+  if (options.withWorker === undefined) return undefined;
+  return {
+    ...options,
+    role: "worker",
+    probe: boundProbe(options.clock, options.withWorker.probe),
+    dataDirectory: options.withWorker.dataDirectory,
+  };
+}
+
 export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
   if (given.restart === true) return runRestart(given);
   const options = { ...given, probe: boundProbe(given.clock, given.probe) };
@@ -126,14 +137,24 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     return 1;
   }
   writeLine(options, { stage: "restarting" });
+  const worker = workerOf(options);
+  if (worker !== undefined) {
+    await worker.probe.stop();
+    await waitUntilStopped(worker);
+  }
   await probe.stop();
   if (!(await waitUntilStopped(options, options.pid))) {
     options.supervisor.signal(options.pid, "SIGKILL");
   }
-  await backupDatabases(options);
-  const reason = await startDaemon(options, to);
+  const roles = worker === undefined ? [options] : [worker, options];
+  for (const role of roles) await backupDatabases(role);
+  let reason: string | undefined;
+  for (const role of roles) {
+    reason = await startDaemon(role, to);
+    if (reason !== undefined) break;
+  }
   if (reason === undefined) {
-    await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
+    for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
     return 0;
   }
   if ((await probe.state()) !== undefined) {
@@ -173,13 +194,13 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
 }
 
 // why: under a service manager the service may have restarted a daemon by now; its live databases must not be overwritten.
-async function stopAnsweringDaemon(options: RunUpdaterOptions): Promise<boolean> {
+async function stopAnsweringDaemon(options: RunCommon): Promise<boolean> {
   if (!(await options.probe.listening())) return true;
   await options.probe.stop();
   return waitUntilStopped(options);
 }
 
-async function backupDatabases(options: RunUpdaterOptions): Promise<void> {
+async function backupDatabases(options: RunCommon): Promise<void> {
   const { dataDirectory, filesystem } = options;
   // why: an earlier failed rollback leaves its copies here, and a stale -wal restored beside a newer database corrupts it.
   await filesystem.rm(join(dataDirectory, BACKUP_DIRECTORY));
@@ -194,7 +215,7 @@ async function backupDatabases(options: RunUpdaterOptions): Promise<void> {
   }
 }
 
-async function restoreDatabases(options: RunUpdaterOptions): Promise<void> {
+async function restoreDatabases(options: RunCommon): Promise<void> {
   const { dataDirectory, filesystem } = options;
   for (const name of DATABASE_FILES) {
     const copy = join(dataDirectory, BACKUP_DIRECTORY, name);
