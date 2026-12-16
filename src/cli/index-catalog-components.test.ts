@@ -133,6 +133,60 @@ describe("CLI: catalog", () => {
     });
   });
 
+  it("prints the tags every virtual device of a platform carries, each running Android backend among them, before the models, nothing when there are none, and --json carries them as sent", async () => {
+    const entryOf = (platform: "android" | "ios", virtualTags?: string[]) => ({
+      classDefaults: {},
+      modelAliases: {},
+      modelClasses: {},
+      modelRuntimes: {},
+      models: [],
+      platform,
+      runtimes: [],
+      ...(virtualTags === undefined ? {} : { virtualTags }),
+    });
+    const run = async (arguments_: string[], entry: ReturnType<typeof entryOf>) => {
+      const output = outputCapture();
+      const environment = output.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({ getCatalog: () => Promise.resolve({ platforms: [entry] }) }),
+      });
+      await expect(runCli(arguments_, environment)).resolves.toBe(0);
+      return output.stdout;
+    };
+    const redroidWorker = entryOf("android", ["avd", "redroid"]);
+
+    expect({
+      android: await run(["catalog", "--platform", "android"], redroidWorker),
+      ios: await run(["catalog", "--platform", "ios"], entryOf("ios", ["bank-network"])),
+      none: await run(["catalog", "--platform", "android"], entryOf("android")),
+    }).toEqual({
+      android: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Virtual device tags: avd, redroid",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      ios: [
+        "Platform: ios",
+        "  Runtimes: (none) (default: (none))",
+        "  Modes served: slim, full",
+        "  Virtual device tags: bank-network",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      none: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+    });
+    expect(
+      JSON.parse(await run(["catalog", "--platform", "android", "--json"], redroidWorker)),
+    ).toEqual({ platforms: [{ ...redroidWorker, virtualTags: ["avd", "redroid"] }] });
+  });
+
   it("prints each model with the runtimes it pairs with", async () => {
     const output = outputCapture();
     const environment = output.environmentWith({
