@@ -190,7 +190,6 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       if (skipFor(to, error)) return;
       throw error;
     }
-    if (disposed) return;
     if (!(await leasing.holdForUpdateIfIdle())) {
       busyTo = to;
       return;
