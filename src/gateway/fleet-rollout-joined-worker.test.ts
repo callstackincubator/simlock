@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildFleet } from "./test-fleet.js";
 import type { FleetStep } from "./fleet-rollout.js";
+import type { ScriptedWorkerClient } from "./test-support.js";
 import { addWorker, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 
 const INSTALL = "0123456789abcdef";
@@ -10,12 +11,19 @@ function hostOf(install: string | undefined) {
   return { os: "macOS", osVersion: "15.0", arch: "arm64", tools: [], install };
 }
 
-function scenario(
+async function scenario(
   gateway: string,
   step: FleetStep,
   worker: { readonly version: string; readonly leases?: number } = { version: gateway },
+  others: ReadonlyArray<{ readonly version: string; readonly drained?: true }> = [],
 ) {
   const fleet = buildFleet();
+  const clients = new Map<string, ScriptedWorkerClient>();
+  for (const [index, { version, drained }] of others.entries()) {
+    const id = `wrk_${String.fromCharCode(97 + index)}`;
+    clients.set(id, addWorker(fleet, id, version));
+    if (drained === true) await fleet.workers.setDrained(id, true);
+  }
   addWorker(fleet, "wrk_joined", worker.version, worker.leases ?? 0);
   fleet.workers.refresh("wrk_joined", { host: hostOf(INSTALL) });
   const launches: Array<{ to: string; withWorker: boolean | undefined }> = [];
@@ -32,17 +40,21 @@ function scenario(
       },
     },
   });
-  return { fleet, launches, rollout };
+  return { clients, fleet, launches, rollout };
 }
 
 describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
   it("holds the worker on its install until idle, then launches once for both, never counting that worker", async () => {
-    const idle = scenario("0.11.0", { ok: true, to: "0.12.0" });
+    const idle = await scenario("0.11.0", { ok: true, to: "0.12.0" });
     await idle.rollout.tick();
     await idle.rollout.tick();
     expect(idle.launches, "idle worker").toEqual([{ to: "0.12.0", withWorker: true }]);
 
-    const leased = scenario("0.11.0", { ok: true, to: "0.12.0" }, { version: "0.11.0", leases: 1 });
+    const leased = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
     await leased.rollout.tick();
     await leased.rollout.tick();
     expect(leased.launches, "leased worker").toEqual([]);
@@ -51,7 +63,11 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await leased.rollout.tick();
     expect(leased.launches, "lease ended").toEqual([{ to: "0.12.0", withWorker: true }]);
 
-    const busy = scenario("0.11.0", { ok: true, to: "0.12.0" }, { version: "0.11.0", leases: 1 });
+    const busy = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.12.0" },
+      { version: "0.11.0", leases: 1 },
+    );
     await busy.rollout.tick();
     busy.fleet.clock.advance(30 * 60_000);
     await busy.rollout.tick();
@@ -62,5 +78,25 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
       reason: "busy",
       to: "0.12.0",
     });
+
+    const drained = await scenario(
+      "0.11.0",
+      { ok: true, to: "0.13.0", oldestWorker: "0.12.0" },
+      { version: "0.11.0" },
+      [{ version: "0.10.0", drained: true }],
+    );
+    await drained.rollout.tick();
+    expect(drained.launches, "only drained workers beside it").toEqual([
+      { to: "0.13.0", withWorker: true },
+    ]);
+
+    const canary = await scenario("0.12.0", { ok: true, to: "0.13.0" }, { version: "0.12.0" }, [
+      { version: "0.11.0" },
+    ]);
+    await canary.rollout.tick();
+    expect(canary.clients.get("wrk_a")?.calls, "a behind worker is the canary").toContain(
+      "daemon.update",
+    );
+    expect(canary.launches, "the gateway waits for the canary").toEqual([]);
   });
 });
