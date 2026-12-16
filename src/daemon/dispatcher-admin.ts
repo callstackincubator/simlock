@@ -33,10 +33,6 @@ export class AdminHandlers {
 
   readonly updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
 
-  readonly updateNotBuilt = async (): Promise<never> => {
-    throw new DispatchError("INTERNAL", "not built");
-  };
-
   #updateControl() {
     const control = this.options.updateControl;
     if (control === undefined) {

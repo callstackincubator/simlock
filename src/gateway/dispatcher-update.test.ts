@@ -18,12 +18,21 @@ const AUTO: AutoUpdateStatus = {
   halted: null,
 };
 
-function rolloutHarness() {
+function rolloutHarness(
+  options: { readonly file?: ReturnType<typeof memoryFile>; readonly window?: string } = {},
+) {
   let rollout: FleetRollout | undefined;
   const fleet = harness({
     updateControl: (over) => {
-      rollout = rolloutOver(over, 1, memoryFile());
-      return gatewayUpdateControl({ autoUpdate: () => AUTO, rollout });
+      rollout = rolloutOver(over, 1, options.file ?? memoryFile(), options.window);
+      const current = rollout;
+      return gatewayUpdateControl({
+        autoUpdate: () => {
+          const { halted, paused } = current.status();
+          return { ...AUTO, halted, paused };
+        },
+        rollout: current,
+      });
     },
   });
   return { fleet, tick: () => (rollout as FleetRollout).tick() };
@@ -76,5 +85,52 @@ describe("update.status on a gateway", () => {
         ],
       },
     });
+  });
+});
+
+describe("update.pause, update.resume and update.now on a gateway", () => {
+  it("pause releases the holds and starts nothing more, resume clears a halt so the worker is sent its update, and now starts outside the window; each answers the status it left", async () => {
+    const paused = rolloutHarness();
+    const first = addWorker(paused.fleet, "wrk_a", "0.11.0");
+    const second = addWorker(paused.fleet, "wrk_b", "0.11.0");
+    await paused.tick();
+    expect(first.updateInputs).toHaveLength(1);
+
+    const afterPause = await paused.fleet.dispatcher.dispatch("update.pause", {}, session());
+    await paused.tick();
+
+    expect(afterPause.autoUpdate.paused).toBe(true);
+    expect(afterPause.rollout?.step).toBe("paused");
+    expect(paused.fleet.workers.view("wrk_a")?.held).not.toBe(true);
+    expect(second.updateInputs).toEqual([]);
+
+    const halted = {
+      to: GATEWAY_VERSION,
+      workerId: "wrk_x",
+      reason: "worker-failed" as const,
+      message: "worker wrk_x failed to update (restarting): no start",
+      at: 1,
+    };
+    const stopped = rolloutHarness({ file: memoryFile({ halted }) });
+    const waiting = addWorker(stopped.fleet, "wrk_a", "0.11.0");
+    await stopped.tick();
+    expect(waiting.updateInputs).toEqual([]);
+
+    const afterResume = await stopped.fleet.dispatcher.dispatch("update.resume", {}, session());
+    await stopped.tick();
+
+    expect(afterResume.autoUpdate.halted).toBeNull();
+    expect(afterResume.rollout?.halted).toBeNull();
+    expect(waiting.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+
+    const closed = rolloutHarness({ window: "01:00-02:00" });
+    const outside = addWorker(closed.fleet, "wrk_a", "0.11.0");
+    await closed.tick();
+    expect(outside.updateInputs).toEqual([]);
+
+    await closed.fleet.dispatcher.dispatch("update.now", {}, session());
+    await closed.tick();
+
+    expect(outside.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 });

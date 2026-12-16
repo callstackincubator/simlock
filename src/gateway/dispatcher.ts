@@ -282,9 +282,9 @@ export class GatewayDispatcher {
       "daemon.restart": this.#daemonRestart,
       "daemon.update": this.#daemonUpdate,
       "update.status": this.#updateStatus,
-      "update.pause": this.#updateNotBuilt,
-      "update.resume": this.#updateNotBuilt,
-      "update.now": this.#updateNotBuilt,
+      "update.pause": this.#updateStatus,
+      "update.resume": this.#updateStatus,
+      "update.now": this.#updateStatus,
       "worker.install-component": this.#workerInstallComponent,
       "baseline.save": this.#baselineSave,
       "baseline.list": this.#baselineList,
@@ -572,10 +572,6 @@ export class GatewayDispatcher {
   }
 
   #updateStatus: Handler<"update.status"> = async () => this.#updateControl().status();
-
-  #updateNotBuilt = async (): Promise<never> => {
-    throw new DispatchError("INTERNAL", "not built");
-  };
 
   #workerUpdate: Handler<"worker.update"> = async (input) => {
     const { client, target } = this.#connectedWorker(input.workerId);

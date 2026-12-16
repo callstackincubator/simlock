@@ -5,12 +5,15 @@ import type { FleetRollout } from "./fleet-rollout.js";
 /** why: ADR 0125 §11: a gateway's `update.*` read its policy from the daemon's status and its rollout from the one it built, which is absent with `update.auto` off. */
 export function gatewayUpdateControl(options: {
   readonly autoUpdate: () => AutoUpdateStatus;
-  readonly rollout: Pick<FleetRollout, "report"> | undefined;
+  readonly rollout: Pick<FleetRollout, "report" | "pause" | "resume" | "now"> | undefined;
 }): UpdateControl {
   return {
     status: () => ({
       autoUpdate: options.autoUpdate(),
       rollout: options.rollout?.report() ?? null,
     }),
+    pause: async () => undefined,
+    resume: async () => undefined,
+    now: async () => undefined,
   };
 }
