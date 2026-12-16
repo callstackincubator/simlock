@@ -166,6 +166,7 @@ export function createWorkerWith(
   return (ctx) => {
     const supervise = (role: AgentDeviceRole) =>
       new AgentDeviceSupervisor({
+        ...(ctx.config.home === undefined ? {} : { agentDeviceHome: ctx.config.home }),
         baseEnvironment: ctx.environment,
         clock: ctx.clock,
         config: ctx.config,

@@ -198,7 +198,7 @@ Any other field in a target stops the daemon from starting. A target never downl
 | Key                               | Type                                | Default              | Meaning                                                                                                             | Applies to |
 | --------------------------------- | ----------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------- |
 | `downloads.policy`                | `never`, `on-request` or `always`   | `on-request`         | Who may start a download of a missing iOS runtime or Android system image (table below).                            | Worker     |
-| `downloads.acceptAndroidLicenses` | boolean                             | `false`              | Accept the Android SDK licences an image install asks for. While `false`, an Android image install fails with `LICENSE_NOT_ACCEPTED`. | Worker     |
+| `downloads.acceptAndroidLicenses` | boolean                             | `false`              | Accept the Android SDK licences an image install asks for. While `false`, an install that needs a licence not yet accepted fails with `LICENSE_NOT_ACCEPTED`; licences already accepted with `sdkmanager --licenses` need no key. | Worker     |
 | `downloads.timeoutMs`             | positive number                     | `1200000` (20 min)   | Time one request for a missing component has, counted from when it arrives, waiting behind another download included. Past it the request fails with `DOWNLOAD_TIMEOUT`. | Worker     |
 
 | `downloads.policy` | Lease without `--allow-download` | Lease with `--allow-download` | `simlock component install` |
@@ -207,7 +207,7 @@ Any other field in a target stops the daemon from starting. A target never downl
 | `on-request`       | refused                          | allowed                       | allowed                     |
 | `always`           | allowed                          | allowed                       | allowed                     |
 
-The warm pool never downloads. A worker never downloads for a lease request a gateway sends it. Through a gateway, `--allow-download` is
+The warm pool never downloads. A lease without `--device` never downloads: it is a class request and gets only an OS already installed. A worker never downloads for a lease request a gateway sends it. Through a gateway, `--allow-download` is
 refused with a reason unless `gateway.downloads` allows it; when it does, the gateway asks one worker to install the exact version with that worker's own `component.install`, then routes the request.
 
 ## Devices and drivers
@@ -367,6 +367,7 @@ A name Simlock does not know is warned about and ignored.
 | `capabilities.agent-device.enabled`         | boolean                              | `true` on a standalone worker, `false` on a worker with `gateway.url` set and on a gateway | On a worker: run an agent-device daemon that sees Simlock's devices, and a phone daemon beside it. On a gateway: serve agent-device and send each agent to a worker that has it. On a standalone worker where you never set it and `agent-device` is not installed, the capability reads `off` and `simlock doctor` says nothing. | Both       |
 | `capabilities.agent-device.command`         | non-empty string                     | `agent-device`   | The agent-device program: a name looked up on `PATH`, or a path.                                             | Worker     |
 | `capabilities.agent-device.leaseTtlCapMs`   | integer from `5000` to `lease.maxTtlMs` | not set (no cap) | Longest TTL for leases agent-device takes through Simlock. A longer TTL is lowered to it; a lease with none gets it. | Both       |
+| `capabilities.agent-device.home` | absolute path | not set (agent-device's own default, `~/.agent-device`) | The folder agent-device keeps its files and plugins in. Passed to both of the worker's agent-device daemons as `AGENT_DEVICE_HOME`; the worker's own `AGENT_DEVICE_HOME` is not passed. | Worker     |
 | `capabilities.agent-device.ios.teamId`      | non-empty string                     | not set          | Apple developer team ID agent-device signs its iPhone runner with. Passed to the phone daemon.               | Worker     |
 | `capabilities.agent-device.ios.bundleId`    | non-empty string                     | not set          | Bundle ID of agent-device's iPhone runner. Passed to the phone daemon.                                       | Worker     |
 | `capabilities.agent-device.ios.provisioningProfile` | non-empty string             | not set          | Provisioning profile for manual signing of the iPhone runner. Setting it switches agent-device to manual signing. Passed to the phone daemon. | Worker     |

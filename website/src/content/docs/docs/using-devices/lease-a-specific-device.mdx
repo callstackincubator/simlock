@@ -190,7 +190,7 @@ simlock lease --platform ios --device "iPhone 16" --os 26.2 --allow-download
 - **One download at a time per platform.** A lease that needs another OS waits for the current download. Leases that need the same OS share it.
 - **Time limit.** The whole wait, including time behind another download, is limited by `downloads.timeoutMs` (20 minutes by default). Running out fails with `DOWNLOAD_TIMEOUT`; the download may be further along when you retry.
 - **The worker's policy decides.** `downloads.policy` `never` downloads nothing, even with `--allow-download`. `always` downloads without the flag. The default, `on-request`, downloads only with the flag.
-- **Android licences.** An Android image downloads only when the operator set `downloads.acceptAndroidLicenses` to `true`.
+- **Android licences.** An Android image downloads when its SDK licences are already accepted on the worker (`sdkmanager --licenses`). A licence not yet accepted fails the download with `LICENSE_NOT_ACCEPTED`, unless the operator set `downloads.acceptAndroidLicenses` to `true`, which accepts it.
 - **Impossible pairs**, such as an OS older than the model supports, fail at once and download nothing.
 - **Through a gateway**, `--allow-download` makes the gateway ask one worker to install the exact version first, when its `gateway.downloads.policy` allows it and you did not pass `--no-wait`; your lease then waits as `installing` and is routed once the install ends. Otherwise the request fails with `RUNTIME_MISSING` and a `reason`. See [Maintain workers](/simlock/docs/gateway/maintain-workers#install-runtimes-and-images-on-workers).
 

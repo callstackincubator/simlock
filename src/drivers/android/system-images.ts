@@ -21,7 +21,7 @@ import { runBoundedProcess, runInstallerProcess } from "../installer-process.js"
 import { iniValues } from "./avd-config.js";
 import type { SystemImage } from "./data.js";
 import { type DeviceProfile } from "./device-profile-source.js";
-import { fits, isAtdImage, misfitReason } from "./image-fit.js";
+import { apiRangeMisfit, fits, isAtdImage, misfitReason } from "./image-fit.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
@@ -108,7 +108,7 @@ export class SystemImages {
     } else if (images.length === 0) {
       reason = "no system image is installed";
     } else if (considered.length === 0) {
-      reason = `Android ${level} is not installed`;
+      reason = apiRangeMisfit(profile, level as string) ?? `Android ${level} is not installed`;
     } else {
       reason = misfitReason(profile, considered) ?? "none of the installed images fit it";
     }

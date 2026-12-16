@@ -16,7 +16,11 @@ const command = "/opt/ad/bin/agent-device";
 const dataDirectory = "/data/simlock";
 const nodePath = "/usr/bin/node";
 
-async function startWorker(config: Partial<AgentDeviceModuleConfig>) {
+async function startWorker(
+  config: Partial<AgentDeviceModuleConfig>,
+  environment: NodeJS.ProcessEnv = {},
+  daemons = 1,
+) {
   const { ctx, clock } = await fakeWorkerContext<AgentDeviceModuleConfig>("agent-device", {
     command,
     enabled: true,
@@ -62,7 +66,7 @@ async function startWorker(config: Partial<AgentDeviceModuleConfig>) {
   const worker = createWorkerWith({ health, runnerPrebuild })({
     ...ctx,
     dataDirectory,
-    environment: {},
+    environment,
     filesystem,
     hostPlatform: "darwin",
     nodePath,
@@ -72,7 +76,7 @@ async function startWorker(config: Partial<AgentDeviceModuleConfig>) {
     tcpProbe,
   });
   void worker.hooks?.afterSocketClaimed?.();
-  await advanceUntil(clock, () => processRunner.calls.length >= 2, {
+  await advanceUntil(clock, () => processRunner.calls.length >= 2 * daemons, {
     stepMs: 100,
     withinMs: 60_000,
   });
@@ -87,5 +91,25 @@ describe("the agent-device worker's runner idle stop", () => {
 
     expect(set.calls[1]?.options.env?.["AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS"]).toBe("600000");
     expect(unset.calls[1]?.options.env).not.toHaveProperty("AGENT_DEVICE_IOS_RUNNER_IDLE_STOP_MS");
+  });
+});
+
+describe("the agent-device worker's agent-device home", () => {
+  it("hands capabilities.agent-device.home from config to both daemons as AGENT_DEVICE_HOME, over the worker's own value (#2392)", async () => {
+    const set = await startWorker(
+      { home: "/custom/agent-device-home" },
+      { AGENT_DEVICE_HOME: "/operator/agent-device-home" },
+      2,
+    );
+
+    expect(set.calls[1]?.options.env?.["AGENT_DEVICE_HOME"]).toBe("/custom/agent-device-home");
+    expect(set.calls[3]?.options.env?.["AGENT_DEVICE_HOME"]).toBe("/custom/agent-device-home");
+  });
+
+  it("passes no AGENT_DEVICE_HOME when the key is not set, even when the worker's environment has one", async () => {
+    const unset = await startWorker({}, { AGENT_DEVICE_HOME: "/operator/agent-device-home" }, 2);
+
+    expect(unset.calls[1]?.options.env).not.toHaveProperty("AGENT_DEVICE_HOME");
+    expect(unset.calls[3]?.options.env).not.toHaveProperty("AGENT_DEVICE_HOME");
   });
 });
