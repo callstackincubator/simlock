@@ -2,16 +2,19 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
-import { createHarness, stopTestDaemons } from "./test-server.js";
+import {
+  createClient,
+  createHarness,
+  flush,
+  hello,
+  leaseIdOf,
+  stopTestDaemons,
+} from "./test-server.js";
 
 afterEach(stopTestDaemons);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
-
-async function flush(): Promise<void> {
-  for (let count = 0; count < 100; count += 1) await Promise.resolve();
-}
 
 function utcMinuteOfDay(epochMs: number): number {
   return Math.floor((epochMs % DAY_MS) / 60_000);
@@ -31,12 +34,15 @@ describe("a lone worker with update.auto on", () => {
   async function rig(
     config: { auto: "latest" | "patch"; window?: string },
     gateway: { url: string; token: string } | undefined = undefined,
+    leaseConfig: { defaultTtlMs: number } | undefined = undefined,
   ) {
     const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0");
     const launcher = new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
       clock,
+      iosMaxDevices: 1,
+      ...(leaseConfig === undefined ? {} : { lease: leaseConfig }),
       config: { update: config, ...(gateway === undefined ? {} : { gateway }) },
       update: { npm, launcher, version: "0.11.0", localMinuteOfDay: utcMinuteOfDay },
     });
@@ -44,7 +50,16 @@ describe("a lone worker with update.auto on", () => {
     harness.eventBus.subscribe("daemon.update-started", (envelope) => {
       started.push(envelope.payload);
     });
-    return { ...harness, clock, launcher, npm, started };
+    const client = await createClient(harness.socketPath);
+    await hello(client);
+    const lease = async (requesterId: string) =>
+      client.request("lease.request", {
+        requesterId,
+        model: "iPhone 16",
+        osVersion: "26.5",
+        platform: "ios",
+      });
+    return { ...harness, client, clock, launcher, lease, npm, started };
   }
 
   it("starts the update as simlock update would at an idle moment inside its window, and daemon.update-started says automatic", async () => {
@@ -72,6 +87,21 @@ describe("a lone worker with update.auto on", () => {
     });
     expect(windowed.clock.now()).toBeGreaterThanOrEqual(Date.parse("2026-12-17T02:00:00.000Z"));
     expect(windowed.clock.now()).toBeLessThan(Date.parse("2026-12-17T05:00:00.000Z"));
+
+    const busy = await rig({ auto: "latest" }, undefined, { defaultTtlMs: 3_600_000 });
+    const holder = leaseIdOf(await busy.lease("holder"));
+    const behind = busy.lease("behind");
+    await flush();
+    busy.clock.advance(30 * 60_000);
+    await flush();
+    expect(busy.launcher.launches, "a lease is held and a request waits").toEqual([]);
+    await busy.client.request("lease.release", { leaseId: holder });
+    const granted = leaseIdOf(await behind);
+    await flush();
+    expect(busy.launcher.launches, "the queued request took the lease").toEqual([]);
+    await busy.client.request("lease.release", { leaseId: granted });
+    await expect.poll(() => busy.launcher.launches.length).toBe(1);
+    expect(busy.clock.now()).toBe(NOW + 30 * 60_000);
 
     const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
     joined.clock.advance(DAY_MS);
