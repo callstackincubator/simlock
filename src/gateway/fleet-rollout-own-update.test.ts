@@ -20,7 +20,7 @@ class ReleaseTable extends FakeNpmCli {
       times: [
         {
           ok: true,
-          value: Object.fromEntries(Object.keys(releases).map((v) => [v, "2020-01-01T00:00:00Z"])),
+          value: Object.fromEntries(Object.keys(releases).map((v) => [v, "1970-01-01T00:00:00Z"])),
         },
       ],
     });

@@ -149,6 +149,18 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         },
       );
     });
+  let launching: Promise<void> | undefined;
+  // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it.
+  const updateSelf = (): void => {
+    const picked = options.step();
+    if (launching !== undefined || picked?.ok !== true || picked.to === null) return;
+    launching = options.update
+      .start(picked.to)
+      .then(() => undefined)
+      .finally(() => {
+        launching = undefined;
+      });
+  };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
@@ -313,7 +325,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         }
         return;
       }
-      if (behind.length === 0) return;
+      if (behind.length === 0) {
+        updateSelf();
+        return;
+      }
       if (back.length > 0) firstBackAt ??= clock.now();
       const inFlight = behind.filter((view) => held.has(view.id));
       for (const view of inFlight) await send(view);

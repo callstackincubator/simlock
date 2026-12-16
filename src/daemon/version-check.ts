@@ -54,6 +54,7 @@ export function startVersionCheck(options: VersionCheckOptions): VersionCheck {
         clock.now(),
         npm,
         controller.signal,
+        options.auto.counted?.(),
       );
       if (disposed) return;
       picked = pick;

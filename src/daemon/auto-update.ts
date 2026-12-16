@@ -30,22 +30,34 @@ export async function pickAutoUpdate(
   now: number,
   npm: NpmCli,
   signal?: AbortSignal,
+  counted?: readonly string[],
 ): Promise<AutoPick> {
   try {
-    return await resolvePick(policy, running, minAgeMs, now, npm, signal);
+    const found = await qualifying(policy, running, minAgeMs, now, npm, signal);
+    if (!found.ok) return found;
+    const picked =
+      counted === undefined
+        ? await firstUndeprecated(found.candidates.slice(0, MAX_DEPRECATION_LOOKUPS), npm, signal)
+        : await resolveStep(found.candidates, running, counted, npm, signal);
+    return picked.ok ? picked : unresolved(policy, picked.message);
   } catch (error: unknown) {
     return unresolved(policy, errorMessage(error));
   }
 }
 
-async function resolvePick(
+type Qualifying =
+  | { readonly ok: true; readonly candidates: readonly string[] }
+  | { readonly ok: false; readonly message: string };
+
+// why: the releases newer than the running one that the policy allows and that are old enough, newest first.
+async function qualifying(
   policy: AutoPolicy,
   running: string,
   minAgeMs: number,
   now: number,
   npm: NpmCli,
   signal: AbortSignal | undefined,
-): Promise<AutoPick> {
+): Promise<Qualifying> {
   const [tag, versions, times] = await Promise.all([
     npm.view("simlock@latest", signal),
     npm.versions(signal),
@@ -66,27 +78,50 @@ async function resolvePick(
         : version.split(".").slice(0, 2).join(".") === `${runningMajor}.${runningMinor}`,
     )
     .filter((version) => now - Date.parse(published.data[version] ?? "") >= minAgeMs)
-    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1))
-    .slice(0, MAX_DEPRECATION_LOOKUPS);
+    .sort((left, right) => (isNewerVersion(left, right) ? -1 : 1));
+  return { ok: true, candidates };
+}
+
+async function firstUndeprecated(
+  candidates: readonly string[],
+  npm: NpmCli,
+  signal: AbortSignal | undefined,
+): Promise<AutoPick> {
   for (const version of candidates) {
     const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
-    if (!flagged.ok) return unresolved(policy, flagged.message);
+    if (!flagged.ok) return { ok: false, message: flagged.message };
     if (flagged.value === null) return { ok: true, to: version };
   }
   return { ok: true, to: null };
 }
 
+const MAX_STEP_LOOKUPS = 20;
+
+/**
+ * why: I12: the gateway's step is the newest candidate that is not deprecated and whose `oldestWorker` is at or before the gateway's own release (a release that serves no older worker than the gateway's is safe to step to), or with no counted workers the newest not deprecated. Run by the daily check, so no tick runs npm.
+ */
 export async function resolveStep(
-  _candidates: readonly string[],
-  _gatewayRelease: string,
-  _counted: readonly string[],
-  _npm: NpmCli,
-  _signal?: AbortSignal,
+  candidates: readonly string[],
+  gatewayRelease: string,
+  counted: readonly string[],
+  npm: NpmCli,
+  signal?: AbortSignal,
 ): Promise<AutoPick> {
-  return { ok: true, to: null };
+  for (const version of candidates.slice(0, MAX_STEP_LOOKUPS)) {
+    const flagged = await npm.field(`simlock@${version}`, "deprecated", signal);
+    if (!flagged.ok) return { ok: false, message: flagged.message };
+    if (flagged.value !== null) continue;
+    if (counted.length === 0) return { ok: true, to: version };
+    const oldest = await npm.field(`simlock@${version}`, "simlock.oldestWorker", signal);
+    if (!oldest.ok) return { ok: false, message: oldest.message };
+    const from = typeof oldest.value === "string" ? oldest.value : version;
+    if (!isNewerVersion(from, gatewayRelease)) return { ok: true, to: version };
+  }
+  const [newest] = candidates;
+  return newest === undefined ? { ok: true, to: null } : { ok: true, to: null, blocked: newest };
 }
 
-function unresolved(policy: AutoPolicy, message: string): AutoPick {
+function unresolved(policy: AutoPolicy, message: string): { ok: false; message: string } {
   return { ok: false, message: `could not resolve simlock@${policy}: ${message}` };
 }
 
