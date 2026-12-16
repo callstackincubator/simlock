@@ -1,3 +1,5 @@
+import { isAbsolute } from "node:path";
+
 import {
   integerInRange,
   invalidValue,
@@ -8,6 +10,7 @@ import type { OptionalModuleDescriptor } from "../modules/index.js";
 
 export interface AgentDeviceModuleConfig {
   readonly command: string;
+  readonly home?: string;
   readonly iosRunnerIdleStopMs?: number;
   readonly leaseTtlCapMs?: number;
   readonly ios?: {
@@ -24,6 +27,12 @@ const MIN_AGENT_DEVICE_LEASE_TTL_MS = 5_000;
 /** why: the largest delay a Node timer takes, which is where agent-device's runner timer stops being valid. */
 const MAX_IOS_RUNNER_IDLE_STOP_MS = 2_147_483_647;
 
+/** why: a relative path would name a different folder to each process that reads the configuration. */
+function absolutePath(value: unknown, path: string): string {
+  if (typeof value !== "string" || !isAbsolute(value)) throw invalidValue(path, "an absolute path");
+  return value;
+}
+
 export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleConfig> = {
   config: {
     check(section, config) {
@@ -36,6 +45,7 @@ export const agentDeviceDescriptor: OptionalModuleDescriptor<AgentDeviceModuleCo
     gatewayKeys: ["leaseTtlCapMs"],
     validator: objectValidator({
       command: nonEmptyString,
+      home: absolutePath,
       ios: objectValidator({
         bundleId: nonEmptyString,
         provisioningProfile: nonEmptyString,

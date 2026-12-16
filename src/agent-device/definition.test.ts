@@ -96,6 +96,20 @@ describe("agent-device's definition: capabilities.agent-device config", () => {
     }
   });
 
+  it("keeps capabilities.agent-device.home when it is an absolute path, and refuses anything else naming the key (#2392)", async () => {
+    const config = await loadWith({
+      capabilities: { "agent-device": { home: "/opt/agent-device-home" } },
+    });
+    expect(section(config)?.["home"]).toBe("/opt/agent-device-home");
+    expect(section(await loadWith({}))).not.toHaveProperty("home");
+
+    for (const value of ["agent-device-home", "~/.agent-device", "", 7]) {
+      await expect(loadWith({ capabilities: { "agent-device": { home: value } } })).rejects.toThrow(
+        'Invalid config value for "capabilities.agent-device.home": expected an absolute path',
+      );
+    }
+  });
+
   it("accepts capabilities.agent-device.leaseTtlCapMs of 5000 and of lease.maxTtlMs", async () => {
     const lowest = await loadWith({ capabilities: { "agent-device": { leaseTtlCapMs: 5_000 } } });
     const highest = await loadWith({

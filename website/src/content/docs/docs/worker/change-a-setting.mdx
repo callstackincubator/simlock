@@ -90,7 +90,7 @@ simlock config get lease.maxTtlMs     # one value
 
 - These show what the **running** daemon uses: your values plus the defaults. A value you set but have not restarted for still shows the old value. To see what you wrote, open `config.json`.
 - Secrets read `[redacted]`: `gateway.token`, every `gateway.headers` value, and every alert destination's `url` and `secret`. Add `--show-secrets` to print them as written.
-- `config get` with a key that does not exist fails with `Unknown config key: <key>`.
+- `config get` with a key that has no value (unset with no default, or not a config key) fails with `No value for <key>: it is not set and has no default, or it is not a config key`.
 
 <Aside type="caution">
 Output with `--show-secrets` holds working credentials. Do not paste it anywhere public.
