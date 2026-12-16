@@ -51,7 +51,7 @@ The warm pool is off by default and deprecated: a later release removes it. Unti
 | `platform` | Required. `ios` or `android`. |
 | `model` | Required. An exact model name, as `simlock catalog` lists it. A class such as `phone` is refused. |
 | `count` | Required. How many to keep ready. |
-| `osVersion` | A version, or a range such as `">=18"`, which picks the newest installed runtime in it. |
+| `osVersion` | A version, or a range such as `">=18"`, which picks the newest installed runtime in it, on Android without an image tag, never an API level that has only automated test device images. Left out, the runtime a lease with no `--os` gets. |
 | `mode` | `slim` or `full`. |
 
 Any other key stops the daemon from starting.
