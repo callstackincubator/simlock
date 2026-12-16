@@ -153,37 +153,18 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     wasOpen = open;
     return ended;
   };
-  const run = async (): Promise<void> => {
-    const minute = options.localMinuteOfDay(clock.now());
-    const open = inWindow(config.update.window, minute);
-    if (roundEnded(minute, open) && busyTo !== null) {
-      skip(
-        busyTo,
-        "busy",
-        config.update.window === undefined
-          ? "leases were held all day"
-          : "leases were held for the whole window",
-      );
-      busyTo = null;
-    }
-    if (!open) return;
-    const picked = pick();
-    if (picked === null) return;
-    if (!picked.ok) {
-      skip(null, "resolve-failed", picked.message);
-      return;
-    }
-    if (picked.to === null) return;
-    const to = picked.to;
-    const failed = coordinator.autoState().failed;
-    if (failed?.to === to) {
-      skip(
-        to,
-        "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
-      );
-      return;
-    }
+  const endRound = (minute: number, open: boolean): void => {
+    if (!roundEnded(minute, open) || busyTo === null) return;
+    skip(
+      busyTo,
+      "busy",
+      config.update.window === undefined
+        ? "leases were held all day"
+        : "leases were held for the whole window",
+    );
+    busyTo = null;
+  };
+  const launch = async (to: string): Promise<void> => {
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
@@ -200,6 +181,30 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       await leasing.releaseUpdateHold();
       if (!skipFor(to, error)) throw error;
     }
+  };
+  const run = async (): Promise<void> => {
+    const minute = options.localMinuteOfDay(clock.now());
+    const open = inWindow(config.update.window, minute);
+    endRound(minute, open);
+    if (!open) return;
+    const picked = pick();
+    if (picked === null) return;
+    if (!picked.ok) {
+      skip(null, "resolve-failed", picked.message);
+      return;
+    }
+    const to = picked.to;
+    if (to === null) return;
+    const failed = coordinator.autoState().failed;
+    if (failed?.to === to) {
+      skip(
+        to,
+        "failed-before",
+        `${to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
+      );
+      return;
+    }
+    await launch(to);
   };
   const attempt = async (): Promise<void> => {
     if (attempting) return;

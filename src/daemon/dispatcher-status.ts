@@ -10,6 +10,7 @@ import {
 import { readCapabilities, virtualTagsOf } from "./dispatcher-capabilities.js";
 import { decorateDevice, leasesFor, waitingFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
+import type { AutoUpdateStatus } from "../contract/index.js";
 import { autoUpdateStatusOf } from "./auto-update.js";
 import type { UpdateProgress } from "./update-coordinator.js";
 
@@ -76,7 +77,7 @@ export class StatusHandlers {
       ...consoleUrlField(this.options.config.http),
       version: this.options.version,
       ...this.#updateFields(),
-      autoUpdate: this.options.autoUpdateStatus?.() ?? autoUpdateStatusOf(this.options.config),
+      autoUpdate: this.#autoUpdate(),
     };
     const host = this.options.hostFacts();
     const load = this.options.load?.();
@@ -108,6 +109,10 @@ export class StatusHandlers {
     };
     return readsEveryLease(session.role) ? answer : withoutQuarantineMessages(answer);
   };
+
+  #autoUpdate(): AutoUpdateStatus {
+    return this.options.autoUpdateStatus?.() ?? autoUpdateStatusOf(this.options.config);
+  }
 
   #updateFields(): UpdateProgress {
     return (
