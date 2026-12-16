@@ -194,7 +194,7 @@ Any other field in a target stops the daemon from starting. A target never downl
 | Key                               | Type                                | Default              | Meaning                                                                                                             | Applies to |
 | --------------------------------- | ----------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------- |
 | `downloads.policy`                | `never`, `on-request` or `always`   | `on-request`         | Who may start a download of a missing iOS runtime or Android system image (table below).                            | Worker     |
-| `downloads.acceptAndroidLicenses` | boolean                             | `false`              | Accept the Android SDK licences an image install asks for. While `false`, an Android image install fails with `LICENSE_NOT_ACCEPTED`. | Worker     |
+| `downloads.acceptAndroidLicenses` | boolean                             | `false`              | Accept the Android SDK licences an image install asks for. While `false`, an install that needs a licence not yet accepted fails with `LICENSE_NOT_ACCEPTED`; licences already accepted with `sdkmanager --licenses` need no key. | Worker     |
 | `downloads.timeoutMs`             | positive number                     | `1200000` (20 min)   | Time one request for a missing component has, counted from when it arrives, waiting behind another download included. Past it the request fails with `DOWNLOAD_TIMEOUT`. | Worker     |
 
 | `downloads.policy` | Lease without `--allow-download` | Lease with `--allow-download` | `simlock component install` |
