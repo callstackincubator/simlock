@@ -239,6 +239,10 @@ describe("CLI: catalog", () => {
         tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
       }),
       withNone: await run(["catalog", "--platform", "android"], android),
+      markedForOneModel: await run(["catalog", "--platform", "android"], {
+        ...android,
+        tagOnlyRuntimes: { "Pixel 8": ["35"] },
+      }),
       defaultTagCarriesLevel: await run(["catalog", "--platform", "android"], {
         ...android,
         defaultImageTag: "google_atd",
@@ -272,6 +276,15 @@ describe("CLI: catalog", () => {
         "  Models:",
         "    (no class):",
         "      Pixel 8: 34, 35, 36",
+        "      Pixel 9: 35",
+        "",
+      ].join("\n"),
+      markedForOneModel: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35 (needs --image-tag), 36",
         "      Pixel 9: 35",
         "",
       ].join("\n"),

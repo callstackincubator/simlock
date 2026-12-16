@@ -13,6 +13,7 @@ import {
   type Platform,
 } from "../contract/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
+import { mergeTagOnlyRuntimes } from "../shared/tag-only/index.js";
 import type { FleetLeaseIndex } from "./lease-index.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -209,8 +210,8 @@ interface CatalogBucket {
   readonly models: Map<string, string[]>;
   readonly runtimes: Map<string, string[]>;
   readonly modelRuntimes: Map<string, Set<string>>;
-  /** why: per model and level, whether every worker pairing them says only an image tag gets it (ADR 0118); one worker that pairs them without that makes it false. */
-  readonly tagOnly: Map<string, Map<string, boolean>>;
+  /** why: every connected worker's entry, for the tag-only rule, which reads them together (ADR 0118). */
+  readonly entries: PlatformCatalog[];
   readonly modelAliases: Map<string, Map<string, string>>;
   readonly modelClasses: Map<string, DeviceClass>;
   readonly modelDetails: Map<string, ModelDetail>;
@@ -258,6 +259,7 @@ function addCatalogEntry(
 ): void {
   const bucket = byPlatform.get(entry.platform) ?? emptyBucket();
   byPlatform.set(entry.platform, bucket);
+  bucket.entries.push(entry);
   addNames(bucket, entry, workerId);
   addModelClasses(bucket.modelClasses, entry);
   addModelDetails(bucket.modelDetails, entry);
@@ -278,7 +280,6 @@ function addNames(bucket: CatalogBucket, entry: PlatformCatalog, workerId: strin
   for (const runtime of entry.runtimes) annotate(bucket.runtimes, runtime, workerId);
   for (const tag of entry.virtualTags ?? []) annotate(bucket.virtualTags, tag, workerId);
   for (const model of entry.models) addPairings(bucket.modelRuntimes, entry, model);
-  for (const model of entry.models) addTagOnly(bucket.tagOnly, entry, model);
   for (const model of entry.models) addAliases(bucket.modelAliases, entry, model);
 }
 
@@ -287,6 +288,7 @@ function emptyBucket(): CatalogBucket {
     classDefaults: [],
     customModels: new Set<string>(),
     defaults: new Set<string | undefined>(),
+    entries: [],
     imageTagDefaults: new Set<string | undefined>(),
     images: undefined,
     modelAliases: new Map<string, Map<string, string>>(),
@@ -296,7 +298,6 @@ function emptyBucket(): CatalogBucket {
     modelRuntimes: new Map<string, Set<string>>(),
     models: new Map<string, string[]>(),
     runtimes: new Map<string, string[]>(),
-    tagOnly: new Map<string, Map<string, boolean>>(),
     anyServesBoth: false,
     modes: new Set<"slim" | "full">(),
     phonesOnly: true,
@@ -395,30 +396,6 @@ function addImages(
   return merged;
 }
 
-/** why: own keys only: a model a worker names `constructor` must not read Object.prototype's. */
-function ownLevels(
-  levels: Readonly<Record<string, readonly string[]>> | undefined,
-  model: string,
-): readonly string[] {
-  return levels !== undefined && Object.hasOwn(levels, model) ? (levels[model] ?? []) : [];
-}
-
-/** why: a level is tag-only through the gateway only while every worker that pairs it with the model says so, as a plain lease may land on any of them. */
-function addTagOnly(
-  index: Map<string, Map<string, boolean>>,
-  entry: PlatformCatalog,
-  model: string,
-): void {
-  const tagOnly = ownLevels(entry.tagOnlyRuntimes, model);
-  const levels = index.get(model) ?? new Map<string, boolean>();
-  for (const runtime of ownLevels(entry.modelRuntimes, model)) {
-    if (entry.runtimes.includes(runtime)) {
-      levels.set(runtime, (levels.get(runtime) ?? true) && tagOnly.includes(runtime));
-    }
-  }
-  index.set(model, levels);
-}
-
 function addPairings(index: Map<string, Set<string>>, entry: PlatformCatalog, model: string): void {
   const paired = index.get(model) ?? new Set<string>();
   // why: Own keys only: a model a worker names `constructor` must not read Object.prototype's.
@@ -503,18 +480,8 @@ function renderPlatform(platform: Platform, bucket: CatalogBucket): PlatformCata
 
 /** why: the levels no worker offers to a lease naming no image tag, so `simlock catalog` marks them through a gateway as on a worker. */
 function tagOnlyFields(bucket: CatalogBucket) {
-  const models = [...bucket.tagOnly]
-    .map(
-      ([model, levels]) =>
-        [
-          model,
-          [...levels]
-            .filter(([, only]) => only)
-            .map(([level]) => level)
-            .sort(),
-        ] as const,
-    )
-    .filter(([, levels]) => levels.length > 0)
+  const models = Object.entries(mergeTagOnlyRuntimes(bucket.entries) ?? {})
+    .map(([model, levels]) => [model, [...levels].sort()] as const)
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .slice(0, CATALOG_LIST_LIMITS.aliasedModels);
   if (models.length === 0) return {};

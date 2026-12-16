@@ -437,6 +437,26 @@ describe("aggregateCatalog", () => {
     // why: wrk_d pairs 25.4 with no mark, so a plain lease may land there
     expect(plainElsewhere.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
 
+    const unmarkedFirst = aggregateCatalog([
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+          },
+        ],
+        id: "wrk_a",
+      }),
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+    ]);
+
+    // why: wrk_a, first in id order, pairs 25.4 with no mark, and the marked wrk_c after it does not decide
+    expect(unmarkedFirst.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+
     const every = aggregateCatalog([
       view({
         catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
