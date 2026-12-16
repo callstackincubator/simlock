@@ -509,7 +509,9 @@ export class GatewayDispatcher {
     };
   };
 
-  #workerList: Handler<"worker.list"> = () => ({ workers: this.options.workers.views() });
+  #workerList: Handler<"worker.list"> = () => ({
+    workers: this.options.workers.views().map((view) => ({ ...view, held: view.held === true })),
+  });
 
   #workerDrain: Handler<"worker.drain"> = async (input) => {
     await this.#setDrainedAndTell(input.workerId, true);
