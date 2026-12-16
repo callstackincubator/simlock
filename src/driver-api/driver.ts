@@ -379,6 +379,7 @@ export interface Driver {
     readonly settled: boolean;
     readonly leases: number;
     readonly sizeBytes?: number;
+    readonly imageTag?: string;
   }>;
   /**
    * why: keeps a copy of a device as a baseline source (ADR 0061 §4). The driver writes the
