@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { Driver } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -49,6 +50,43 @@ describe("Dispatcher: android backends", () => {
       modelClasses: { "Pixel 7": "phone" },
       platform: "android",
     });
+  }
+
+  function redroidDriver(processRunner: ProcessRunner): Driver {
+    const clock = new FakeClock(0);
+    const redroid = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 60_000,
+      clock,
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner,
+      tcpProbe: new FakeTcpProbe(),
+    });
+    return createAndroidPlatformDriver({
+      backends: [{ backend: redroid, id: "redroid" }],
+      phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+    });
+  }
+
+  function dockerRunner(imageAnswer: (call: number) => ProcessResult): ProcessRunner {
+    let calls = 0;
+    return {
+      run: async (command, args): Promise<ProcessResult> => {
+        if (command !== "docker" || args[0] !== "image") return { code: 0, stderr: "", stdout: "" };
+        calls += 1;
+        return imageAnswer(calls);
+      },
+      spawn: () => {
+        throw new Error("no spawn in this test");
+      },
+      spawnStreaming: () => {
+        throw new Error("no spawn in this test");
+      },
+    };
   }
 
   it("routes a virtual lease to the backend its requires names, else the first running backend in the operator's order", async () => {
@@ -531,31 +569,11 @@ describe("Dispatcher: android backends", () => {
   });
 
   it("refuses a Redroid lease whose image is missing with RUNTIME_MISSING naming redroid-<API level>, with a model and without one", async () => {
-    const noImage: ProcessRunner = {
-      run: async (command, args): Promise<ProcessResult> =>
-        command === "docker" && args[0] === "image"
-          ? { code: 1, stderr: "Error response from daemon: No such image: x\n", stdout: "" }
-          : { code: 0, stderr: "", stdout: "" },
-      spawn: () => {
-        throw new Error("no spawn in this test");
-      },
-      spawnStreaming: () => {
-        throw new Error("no spawn in this test");
-      },
-    };
-    const clock = new FakeClock(0);
-    const redroid = createRedroidBackend({
-      adb: "/sdk/adb",
-      adbServerPort: 5038,
-      baseEnv: {},
-      bootTimeoutMs: 60_000,
-      clock,
-      docker: {},
-      idGenerator: { generate: () => "dev1" },
-      instanceId: "0123456789abcdef",
-      processRunner: noImage,
-      tcpProbe: new FakeTcpProbe(),
-    });
+    const noImage = dockerRunner(() => ({
+      code: 1,
+      stderr: "Error response from daemon: No such image: x\n",
+      stdout: "",
+    }));
     const rows = [
       { level: "34", model: "Pixel 8" },
       { level: "31", model: "Pixel 8" },
@@ -567,12 +585,7 @@ describe("Dispatcher: android backends", () => {
     for (const row of rows) {
       const { dispatcher } = await buildDispatcher({
         engine: { modelPreferences: { android: { phone: ["Pixel 8"] } } },
-        extraDrivers: [
-          createAndroidPlatformDriver({
-            backends: [{ backend: redroid, id: "redroid" }],
-            phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
-          }),
-        ],
+        extraDrivers: [redroidDriver(noImage)],
       });
       const refusal = await dispatcher
         .dispatch(
@@ -598,5 +611,80 @@ describe("Dispatcher: android backends", () => {
         message: expect.stringContaining(`redroid-${row.level}`),
       })),
     );
+  });
+
+  it("ends a class request's RUNTIME_MISSING with the install command of the component its first candidate needs, only for an exact untagged version", async () => {
+    const rows = [
+      {
+        request: { osVersion: "34" },
+        message:
+          "Runtime missing for android 34: install it with simlock component install android 34",
+      },
+      {
+        request: { osVersion: "34", imageTag: "google_apis" },
+        message: "Runtime missing for android 34",
+      },
+      { request: {}, message: "Runtime missing for android default" },
+    ] as const;
+
+    const refusals = [];
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({
+        engine: { modelPreferences: { android: { phone: ["Pixel 7"] } } },
+        extraDrivers: [android([{ id: "avd", runtimes: [] }])],
+      });
+      const refusal = await dispatcher
+        .dispatch(
+          "lease.request",
+          { class: "phone", noWait: true, platform: "android", requesterId: "a", ...row.request },
+          session(),
+        )
+        .catch((error: unknown) => error);
+      refusals.push({ code: classifyError(refusal), message: (refusal as Error).message });
+    }
+
+    expect(refusals).toEqual(
+      rows.map((row) => ({ code: "RUNTIME_MISSING", message: row.message })),
+    );
+  });
+
+  it("keeps a class request's own RUNTIME_MISSING when the Redroid engine cannot be read for the driver's answer", async () => {
+    const noImage: ProcessResult = {
+      code: 1,
+      stderr: "Error response from daemon: No such image: x\n",
+      stdout: "",
+    };
+    const request = {
+      class: "phone",
+      noWait: true,
+      osVersion: "34",
+      platform: "android",
+      requesterId: "a",
+      requires: ["redroid"],
+    } as const;
+    const refuse = async (runner: ProcessRunner): Promise<Error> => {
+      const { dispatcher } = await buildDispatcher({
+        engine: { modelPreferences: { android: { phone: ["Pixel 8"] } } },
+        extraDrivers: [redroidDriver(runner)],
+      });
+      return (await dispatcher
+        .dispatch("lease.request", request, session())
+        .catch((e: unknown) => e)) as Error;
+    };
+    let calls = 0;
+    const counting = dockerRunner(() => {
+      calls += 1;
+      return noImage;
+    });
+    expect((await refuse(counting)).message, "engine answers").toContain("redroid-34");
+
+    // why: the last image read of the same flow is the driver's own, after the listings: it is the one that fails.
+    const unreadable = await refuse(
+      dockerRunner((call) =>
+        call < calls ? noImage : { code: 125, stderr: "engine down\n", stdout: "" },
+      ),
+    );
+    expect(classifyError(unreadable)).toBe("RUNTIME_MISSING");
+    expect(unreadable.message).toBe("Runtime missing for android 34");
   });
 });
