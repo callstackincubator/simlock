@@ -144,10 +144,9 @@ function parseUpdateArgs(argv: readonly string[]) {
   };
 }
 
-async function run(
-  argv: readonly string[],
-  { environment, token }: CommandContext,
-): Promise<number> {
+async function run(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
+  if (context.path[1] !== undefined) return 0;
   const args = parseUpdateArgs(argv);
   if (args.help) {
     environment.stdout.write(USAGE);
