@@ -736,6 +736,10 @@ export interface ComponentInstallProgress {
   readonly percent: number;
 }
 
+function runtimeMissingFor(platform: Platform, osVersion: string): string {
+  return `Runtime missing for ${platform} ${osVersion}`;
+}
+
 export class RuntimeMissingError extends Error {
   readonly downloadable: boolean;
   readonly component?: string;
@@ -745,7 +749,7 @@ export class RuntimeMissingError extends Error {
     readonly osVersion: string,
     options?: { readonly downloadable?: false } | { readonly component: string },
   ) {
-    super(`Runtime missing for ${platform} ${osVersion}`);
+    super(runtimeMissingFor(platform, osVersion));
     this.name = "RuntimeMissingError";
     if (options !== undefined && "component" in options) {
       this.downloadable = true;
@@ -758,7 +762,9 @@ export class RuntimeMissingError extends Error {
   /** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing; a refusal with no component is left as it is. */
   withInstallHint(component: string | undefined = this.component): this {
     if (component !== undefined) {
-      this.message += `: install it with simlock component install ${this.platform} ${component}`;
+      const joiner =
+        this.message === runtimeMissingFor(this.platform, this.osVersion) ? ": " : ", or ";
+      this.message += `${joiner}install it with simlock component install ${this.platform} ${component}`;
     }
     return this;
   }
