@@ -88,6 +88,9 @@ function formatCatalog(response: CatalogGetOutput): string {
         ...(entry.defaultImageTag === undefined
           ? []
           : [`  Default image tag: ${esc(entry.defaultImageTag)}`]),
+        ...((entry.virtualTags ?? []).length === 0
+          ? []
+          : [`  Virtual device tags: ${esc((entry.virtualTags ?? []).join(", "))}`]),
         models.length > 0 ? "  Models:" : "  Models: (none)",
         ...models,
         ...(entry.images === undefined
