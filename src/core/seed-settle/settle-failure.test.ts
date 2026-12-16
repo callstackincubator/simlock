@@ -74,4 +74,30 @@ describe("seed settler: a failed settle", () => {
     await failed.advance(30 * minute);
     expectSettled(failed, ["broken", "broken"], "after the hour the background chooses it");
   });
+
+  it("names the image its seed was made from in the warning of a failed Android settle whose call named no image tag", async () => {
+    const rig = await settlerRig({ androidApi: "36" });
+    const kind = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
+    rig.android.sources = [{ ...quick("seed", 7, kind), imageTag: "google_apis" }];
+    rig.android.ensureSeed = async () => ({
+      imageTag: "google_apis",
+      leases: 7,
+      settled: false,
+      sourceId: "seed",
+    });
+    rig.android.settleSeed = async () => {
+      throw new Error("the emulator would not boot");
+    };
+    await rig.started();
+
+    await expect(
+      rig.settler.settle({ ...kind, physical: false }, { onProgress: () => undefined }),
+    ).rejects.toMatchObject({ name: "SeedSettleFailedError" });
+
+    expect(rig.logs().find((record) => record.level === "warn")?.fields).toMatchObject({
+      ...kind,
+      imageTag: "google_apis",
+      message: "the emulator would not boot",
+    });
+  });
 });
