@@ -180,9 +180,12 @@ class Coordinator implements UpdateCoordinator {
     return this.#auto;
   }
 
-  // why: a gateway's rollout keeps its own keys in S1 and writes through here, so this coordinator's next write carries them and never overwrites them with an older copy.
+  // why: a gateway's rollout keeps its own keys in S1 and writes through here, so this coordinator's next write carries them and never overwrites them with an older copy; before the start has loaded S1 a read takes the file, as `#auto` is still empty and a write from it would erase the halt, the failure and the pending.
   autoFile(): AutoUpdateFile {
-    return { read: async () => this.#auto, write: (record) => this.#storeAuto(record) };
+    return {
+      read: async () => (this.#autoLoaded ? this.#auto : this.#autoFile.read()),
+      write: (record) => this.#storeAuto(record),
+    };
   }
 
   // why: S1 is read once at start; before that `autoState()` is empty, so a failed release would read as never tried. A run or a restart in progress is an update already, and a second updater would replace its run.

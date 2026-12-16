@@ -8,6 +8,7 @@ import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
   createHarness,
+  deferred,
   flush,
   hello,
   leaseIdOf,
@@ -397,6 +398,40 @@ describe("a worker with update.auto on", () => {
     expect(storedAtLaunch).toEqual({
       announced: "0.10.0",
       pending: { from: "0.11.0", to: "0.12.0", at: idle.clock.now() },
+    });
+  });
+
+  it("reads auto-update.json from disk through autoFile() before the start has loaded it, so a write keeps what the file holds", async () => {
+    const halted = {
+      to: "0.12.0",
+      workerId: "w1",
+      reason: "worker-failed",
+      message: "failed",
+      at: 5,
+    };
+    const failed = { from: "0.11.0", to: "0.12.0", stage: "installing", at: 4 };
+    const resultFileGate = deferred<void>();
+    const harness = await createHarness({
+      start: false,
+      update: {
+        npm: new FakeNpmCli(),
+        launcher: new FakeUpdaterLauncher(),
+        version: "0.11.0",
+        autoUpdateFile: JSON.stringify({ halted, failed }),
+        resultFileGate: resultFileGate.promise,
+      },
+    });
+    const started = harness.daemon.start();
+    const file = harness.updateCoordinator?.autoFile();
+
+    await file?.write({ ...(await file.read()), paused: true });
+
+    resultFileGate.resolve();
+    await started;
+    expect(JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"))).toEqual({
+      halted,
+      failed,
+      paused: true,
     });
   });
 
