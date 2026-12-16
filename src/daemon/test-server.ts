@@ -216,6 +216,8 @@ export async function createHarness(
       readonly otherRoleRunning?: boolean | (() => boolean);
       readonly localMinuteOfDay?: (epochMs: number) => number;
       readonly resultFile?: string | Error;
+      // why: S1 as a previous run left it, so a test starts the daemon over a pending, finished or failed update.
+      readonly autoUpdateFile?: string;
       readonly resultFileGate?: Promise<void>;
     };
   } = {},
@@ -286,6 +288,9 @@ export async function createHarness(
   }
   if (typeof options.update?.resultFile === "string") {
     await updateFilesystem.writeFileAtomic("/data/update-result.json", options.update.resultFile);
+  }
+  if (typeof options.update?.autoUpdateFile === "string") {
+    await updateFilesystem.writeFileAtomic("/data/auto-update.json", options.update.autoUpdateFile);
   }
   const autoOn = options.update !== undefined && config.update.auto !== "off";
   const versionCheck =

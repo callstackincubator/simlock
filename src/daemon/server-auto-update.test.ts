@@ -38,6 +38,7 @@ interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
   readonly otherRoleRunning?: boolean | (() => boolean);
+  readonly autoUpdateFile?: string;
 }
 
 describe("a worker with update.auto on", () => {
@@ -62,6 +63,7 @@ describe("a worker with update.auto on", () => {
         version: "0.11.0",
         localMinuteOfDay: utcMinuteOfDay,
         ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
+        ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
         ...(extra.otherRoleRunning === undefined
           ? {}
           : { otherRoleRunning: extra.otherRoleRunning }),
@@ -87,7 +89,20 @@ describe("a worker with update.auto on", () => {
     const autoUpdate = async (): Promise<unknown> =>
       ((await client.request("status.get", {})).payload as { daemon: { autoUpdate: unknown } })
         .daemon.autoUpdate;
-    return { ...harness, autoUpdate, client, clock, launcher, lease, npm, skipped, started };
+    const stored = async (): Promise<unknown> =>
+      JSON.parse(await harness.updateFilesystem.readFile("/data/auto-update.json"));
+    return {
+      ...harness,
+      autoUpdate,
+      stored,
+      client,
+      clock,
+      launcher,
+      lease,
+      npm,
+      skipped,
+      started,
+    };
   }
 
   it("starts the update as simlock update would at an idle moment inside its window, and daemon.update-started says automatic", async () => {
@@ -218,5 +233,13 @@ describe("a worker with update.auto on", () => {
       lastSkip: { reason: "shared-install" },
     });
     await expect(between.lease("next")).resolves.toMatchObject({ ok: true });
+  });
+  it("shows what an automatic update finished when the daemon starts, and holds back a release that failed", async () => {
+    const finished = await rigFor({
+      autoUpdateFile: JSON.stringify({ pending: { from: "0.10.0", to: "0.11.0", at: 5 } }),
+    });
+    const lastUpdate = { from: "0.10.0", to: "0.11.0", at: NOW };
+    expect(await finished.autoUpdate()).toMatchObject({ lastUpdate });
+    expect(await finished.stored()).toEqual({ lastUpdate });
   });
 });

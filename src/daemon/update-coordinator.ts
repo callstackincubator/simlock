@@ -8,6 +8,7 @@ import { updateFailureSchema, type UpdateFailure, type UpdateState } from "../co
 import type { UpdateHold } from "../leasing/index.js";
 import { checkInstall } from "../updater/index.js";
 import { DispatchError } from "../dispatch/index.js";
+import type { AutoUpdateRecord } from "./auto-update-state.js";
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -42,6 +43,7 @@ export interface UpdateCoordinator {
   state(): UpdateProgress;
   restart(): Promise<void>;
   requireInstall(): Promise<void>;
+  autoState(): AutoUpdateRecord;
   startAutomatic(to: string): Promise<void>;
   readResultFile(): Promise<void>;
   announceResultFile(): void;
@@ -148,6 +150,10 @@ class Coordinator implements UpdateCoordinator {
 
   requireInstall(): Promise<void> {
     return this.#requireNpmInstall();
+  }
+
+  autoState(): AutoUpdateRecord {
+    return {};
   }
 
   // why: the caller holds the leases' admission already (`holdForUpdateIfIdle`), so the run starts at `installing` with no wait.
