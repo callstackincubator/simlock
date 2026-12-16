@@ -30,7 +30,12 @@ Leases:
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
-- `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
+
+Fleet rollout (`fleet-rollout.ts`):
+
+- Its state is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
+- A tick starts nothing after a halt or a pause; a sent worker that disconnects stays in flight until back or 30 minutes pass.
+- From the gateway's own launch, a request that would queue fails `DAEMON_UPDATING` until its updater is ready.
 
 State and reads:
 
@@ -52,12 +57,9 @@ Relay:
 
 ## Flow: a lease through a gateway
 
-1. `GatewayDispatcher` fills and caps `ttlMs` from the gateway's own `lease` config.
-2. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
-3. It walks the open requests by priority, then oldest first, on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass or refused at their current view.
-4. No pick: a `noWait` request ends `NO_CAPACITY`; any other queues in the gateway (`lease.queued`).
-5. A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
-6. Grant: the gateway lease id is the caller's `leaseId`, else `<workerId>.<workerLeaseId>`. The index entry is added, `request.granted` emitted, and the worker's view re-read before any answer.
+1. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
+2. It walks the open requests by priority, then oldest first, on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass or refused at their current view.
+3. No pick: a `noWait` request ends `NO_CAPACITY`, any other queues (`lease.queued`). A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
 
 ## Known gaps
 

@@ -93,7 +93,7 @@ const ROWS: readonly Row[] = [
     started: ["0.12.0"],
   },
   {
-    name: "two qualifying releases: the nearer one first",
+    name: "two releases and a worker on the gateway's release: the nearer one, the farther serves no such worker",
     gateway: "0.11.0",
     releases: { "0.12.0": { oldestWorker: "0.11.0" }, "0.13.0": { oldestWorker: "0.12.0" } },
     workers: [{ version: "0.11.0" }],
@@ -180,6 +180,14 @@ const ROWS: readonly Row[] = [
     later: [{ version: "0.11.0" }],
     started: [],
     skip: "fleet-window",
+  },
+  {
+    name: "the daily check ran before any worker dialled in, and a worker on the gateway's release connects after it: the nearer release that serves it",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.11.0" }, "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [],
+    later: [{ version: "0.11.0" }],
+    started: ["0.12.0"],
   },
   {
     name: "the rollout is halted and a newer release is picked",
@@ -344,6 +352,49 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 
     expect(state.state).toBe("rejected");
     await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+  });
+});
+
+describe("the gateway's own update ending after its start returned (ADR 0125 §6)", () => {
+  it("ends the refusal at the next tick when the update failed, so a request queues again, and halts gateway-failed", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    let ready = true;
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file, undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => ready,
+        requireInstall: async () => {},
+        start: async () => {
+          ready = false;
+          return true;
+        },
+      },
+    });
+    await rollout.tick();
+    await tick(64);
+    fleet.workers.refresh("wrk_a", {
+      update: { forced: false, from: "0.11.0", stage: "installing", startedAt: 1, to: "0.12.0" },
+    });
+    const refused = fleet.coordinator.request(REQUEST, requestOptions());
+    await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+
+    ready = true;
+    file.record = {
+      ...file.record,
+      failed: { from: "0.11.0", to: "0.12.0", stage: "installing" },
+    };
+    await rollout.tick();
+    const queued = promiseState(
+      fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" })),
+    );
+    await tick();
+
+    expect(queued.state).toBe("pending");
+    expect(file.record.halted).toMatchObject({ reason: "gateway-failed" });
   });
 });
 

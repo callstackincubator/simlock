@@ -6,7 +6,7 @@ import { promiseState } from "../test-support/promise-state.js";
 import type { FleetRolloutRecord } from "./fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
-import { buildFleet, tick } from "./test-fleet.js";
+import { buildFleet, connectWorker, tick } from "./test-fleet.js";
 import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
 import { ScriptedWorkerClient } from "./test-support.js";
 
@@ -53,6 +53,34 @@ describe("the fleet rollout's soak", () => {
   });
 });
 
+describe("the fleet rollout's canary health", () => {
+  it.each(["starting", "failed"] as const)(
+    "does not count a canary on the gateway's version whose daemon health is %s as back, so the next worker waits",
+    async (health) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const next = addWorker(fleet, "wrk_b", "0.11.0");
+      const rollout = rolloutOver(fleet);
+      await rollout.tick();
+
+      fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION, health });
+      await rollout.tick();
+      fleet.clock.advance(10 * 60_000);
+      await rollout.tick();
+
+      expect(next.updateInputs).toEqual([]);
+      expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+
+      fleet.workers.refresh("wrk_a", { health: "running" });
+      await rollout.tick();
+      fleet.clock.advance(10 * 60_000);
+      await rollout.tick();
+
+      expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    },
+  );
+});
+
 describe("the fleet rollout's health", () => {
   it.each([
     {
@@ -65,30 +93,40 @@ describe("the fleet rollout's health", () => {
       after: 10 * 60_000,
       halts: undefined,
     },
-  ])("halts worker-unhealthy when $name", async ({ after, halts }) => {
-    const fleet = buildFleet();
-    addWorker(fleet, "wrk_a", "0.11.0");
-    const next = addWorker(fleet, "wrk_b", "0.11.0", 1);
-    const file = memoryFile();
-    const rollout = rolloutOver(fleet, 1, file);
-    await rollout.tick();
-    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
-    await rollout.tick();
-    fleet.clock.advance(after);
-    fleet.workers.disconnected("wrk_a");
-    await rollout.tick();
+    {
+      name: "the canary's daemon health fails 5 minutes after it came back",
+      after: 5 * 60_000,
+      health: "failed" as const,
+      halts: "worker wrk_a was unhealthy within 10 minutes of updating to 0.12.0",
+    },
+  ])(
+    "a canary that leaves or fails after coming back halts worker-unhealthy only within 10 minutes: $name",
+    async ({ after, halts, ...rest }) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.11.0");
+      const next = addWorker(fleet, "wrk_b", "0.11.0", 1);
+      const file = memoryFile();
+      const rollout = rolloutOver(fleet, 1, file);
+      await rollout.tick();
+      fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+      await rollout.tick();
+      fleet.clock.advance(after);
+      if ("health" in rest) fleet.workers.refresh("wrk_a", { health: rest.health });
+      else fleet.workers.disconnected("wrk_a");
+      await rollout.tick();
 
-    expect(file.record.halted?.message).toBe(halts);
-    if (halts === undefined) return;
-    expect(file.record.halted).toMatchObject({
-      to: GATEWAY_VERSION,
-      workerId: "wrk_a",
-      reason: "worker-unhealthy",
-    });
-    expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
-    await rollout.tick();
-    expect(next.updateInputs).toEqual([]);
-  });
+      expect(file.record.halted?.message).toBe(halts);
+      if (halts === undefined) return;
+      expect(file.record.halted).toMatchObject({
+        to: GATEWAY_VERSION,
+        workerId: "wrk_a",
+        reason: "worker-unhealthy",
+      });
+      expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+      await rollout.tick();
+      expect(next.updateInputs).toEqual([]);
+    },
+  );
 
   it("halts worker-unhealthy once when the canary is not back within 30 minutes, announcing it once", async () => {
     const fleet = buildFleet();
@@ -122,6 +160,13 @@ describe("the fleet rollout's health", () => {
       },
     ]);
     expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+
+    await rollout.resume();
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(halts).toHaveLength(1);
+    expect(file.record.halted).toBeUndefined();
   });
 });
 
@@ -377,6 +422,36 @@ describe("the fleet rollout's gateway failures", () => {
   });
 });
 
+describe("the fleet rollout's own update failing", () => {
+  it("halts gateway-failed in the tick that started the update, when the launch failed before it returned", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", GATEWAY_VERSION);
+    const file = memoryFile();
+    const halts: unknown[] = [];
+    fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
+    const rollout = rolloutOver(fleet, 1, file, undefined, {
+      step: () => ({ ok: true, to: "0.13.0" }),
+      update: {
+        ready: () => true,
+        requireInstall: async () => {},
+        start: async () => {
+          file.record = {
+            ...file.record,
+            failed: { from: GATEWAY_VERSION, to: "0.13.0", stage: "installing" },
+          };
+          return true;
+        },
+      },
+    });
+
+    await rollout.tick();
+    await tick(64);
+
+    expect(file.record.halted).toMatchObject({ reason: "gateway-failed", workerId: null });
+    expect(halts).toHaveLength(1);
+  });
+});
+
 describe("the fleet rollout's operations", () => {
   it("reports its holds, skips and halt in status, and now opens a closed window until pause drops it while resume clears a halt and a pause", async () => {
     const fleet = buildFleet();
@@ -477,6 +552,20 @@ describe("the fleet rollout's refusals", () => {
     });
     expect(broken.workers.view("wrk_a")?.held).not.toBe(true);
 
+    const verbose = buildFleet();
+    addWorker(verbose, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
+      "INTERNAL",
+      "domain",
+      "x".repeat(5_000),
+      {},
+    );
+    const verboseFile = memoryFile();
+    const verboseHalts: Array<{ message: string }> = [];
+    verbose.eventBus.subscribe("fleet.update-halted", (event) => verboseHalts.push(event.payload));
+    await rolloutOver(verbose, 1, verboseFile).tick();
+    expect(verboseFile.record.halted?.message).toHaveLength(2_000);
+    expect(verboseHalts.map((halt) => halt.message.length)).toEqual([2_000]);
+
     const silent = buildFleet();
     const quiet = addWorker(silent, "wrk_a", "0.11.0");
     quiet.hangingCalls.add("daemon.update");
@@ -493,6 +582,83 @@ describe("the fleet rollout's refusals", () => {
     expect(quiet.updateInputs).toHaveLength(1);
     expect(quietFile.record.halted).toBeUndefined();
     expect(silent.workers.view("wrk_a")?.held).toBe(true);
+  });
+});
+
+describe("the fleet rollout's sends", () => {
+  it("counts a worker as sent only once its call was made: one with no client yet is never halted for it and is sent when its client is there", async () => {
+    const fleet = buildFleet();
+    connectWorker(fleet.workers, "wrk_a", {});
+    fleet.workers.refresh("wrk_a", { version: "0.11.0" });
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+
+    await rollout.tick();
+    fleet.clock.advance(31 * 60_000);
+    await rollout.tick();
+
+    expect(file.record.halted).toBeUndefined();
+    const client = new ScriptedWorkerClient();
+    fleet.directory.add("wrk_a", client);
+    await rollout.tick();
+    expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+  });
+
+  it.each(["a refused update", "pause"] as const)(
+    "starts no call and holds no worker after %s ended the rollout in the middle of a tick",
+    async (ending) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_x", GATEWAY_VERSION);
+      const first = addWorker(fleet, "wrk_a", "0.11.0");
+      const second = addWorker(fleet, "wrk_b", "0.11.0");
+      const file = memoryFile();
+      const rollout = rolloutOver(fleet, 2, file);
+      await rollout.tick();
+      fleet.clock.advance(10 * 60_000);
+      if (ending === "pause") {
+        first.updateDaemon = async () => {
+          await rollout.pause();
+          return first.updateAnswer;
+        };
+      } else {
+        first.updateFailWith = new SimlockError("INTERNAL", "domain", "boom", {});
+      }
+
+      await rollout.tick();
+
+      expect(second.updateInputs).toEqual([]);
+      for (const id of ["wrk_a", "wrk_b"]) {
+        expect(fleet.workers.view(id)?.held).not.toBe(true);
+      }
+    },
+  );
+
+  it("keeps a sent worker that disconnects in flight: its hold stays, no worker beyond maxUnavailable is held, and nothing is announced or started for the gateway", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_x", GATEWAY_VERSION);
+    addWorker(fleet, "wrk_a", "0.11.0");
+    addWorker(fleet, "wrk_b", "0.11.0");
+    const third = addWorker(fleet, "wrk_c", "0.11.0");
+    const finished: unknown[] = [];
+    fleet.eventBus.subscribe("fleet.update-finished", (event) => finished.push(event.payload));
+    const rollout = rolloutOver(fleet, 2, memoryFile({ lastUpdate: { to: GATEWAY_VERSION } }));
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+    expect(["wrk_a", "wrk_b"].every((id) => fleet.workers.view(id)?.held === true)).toBe(true);
+
+    fleet.workers.disconnected("wrk_a");
+    await rollout.tick();
+
+    expect(fleet.workers.view("wrk_a")?.held).toBe(true);
+    expect(fleet.workers.view("wrk_c")?.held).not.toBe(true);
+    expect(third.updateInputs).toEqual([]);
+
+    fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION });
+    fleet.workers.refresh("wrk_c", { version: GATEWAY_VERSION });
+    fleet.workers.disconnected("wrk_b");
+    await rollout.tick();
+    expect(finished).toEqual([]);
   });
 });
 
@@ -553,6 +719,39 @@ describe("the fleet rollout's catch-up", () => {
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
     expect(level.updateInputs).toEqual([]);
   });
+
+  it.each([
+    {
+      name: "halted",
+      record: {
+        halted: {
+          to: GATEWAY_VERSION,
+          workerId: null,
+          reason: "gateway-failed" as const,
+          message: "no",
+          at: 1,
+        },
+      },
+    },
+    { name: "paused", record: { paused: true as const } },
+  ])(
+    "updates no incompatible worker behind the gateway while the rollout is $name",
+    async ({ record }) => {
+      const fleet = buildFleet();
+      const client = new ScriptedWorkerClient();
+      fleet.directory.add("wrk_a", client);
+      fleet.workers.incompatible(
+        "wrk_a",
+        undefined,
+        { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } },
+        "0.10.0",
+      );
+
+      await rolloutOver(fleet, 1, memoryFile(record)).tick();
+
+      expect(client.updateInputs).toEqual([]);
+    },
+  );
 });
 
 describe("the fleet rollout's ticks", () => {
@@ -629,7 +828,7 @@ describe("the fleet rollout's tick runner", () => {
     };
   };
 
-  it("runs exactly one more tick for a change that arrives during a tick, and none for changes that arrive between ticks", async () => {
+  it("runs exactly one more tick after a tick during which changes arrived, however many, and no more after it", async () => {
     const fleet = buildFleet();
     const { releases, rollout, started } = gated();
     const ticks = startFleetRolloutTicks({
