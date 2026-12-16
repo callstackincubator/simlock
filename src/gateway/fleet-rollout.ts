@@ -571,6 +571,58 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       await dropNow();
     }
   };
+  type ReportedWorker = NonNullable<UpdateStatus["rollout"]>["workers"][number];
+  const reportedState = (view: WorkerView): ReportedWorker["state"] => {
+    if (view.drained) return "drained";
+    if (!isBehind(view)) return isNewerVersion(view.version ?? version, version) ? "ahead" : "done";
+    if (skipped.has(view.id)) return "skipped";
+    if (sent.has(view.id)) return "sent";
+    return held.has(view.id) ? "held" : "next";
+  };
+  const reportedWorker = (view: WorkerView): ReportedWorker => {
+    const state = reportedState(view);
+    const heldAt = held.get(view.id);
+    const sentAt = sent.get(view.id)?.at;
+    return {
+      workerId: view.id,
+      ...(view.label === undefined ? {} : { label: view.label }),
+      version: view.version ?? "",
+      state,
+      ...(state === "skipped" ? { skipReason: skipped.get(view.id) as SkipReason } : {}),
+      ...(state === "held" || state === "sent" || state === "next"
+        ? { leases: leaseCount(view) }
+        : {}),
+      ...(heldAt === undefined ? {} : { heldAt }),
+      ...(sentAt === undefined ? {} : { sentAt }),
+    };
+  };
+  // why: ADR 0125 §11: what an operator sees of the rollout; the worker on the gateway's install and a disconnected one that was never sent take no part in its steps.
+  const report = (): NonNullable<UpdateStatus["rollout"]> => {
+    const listed = workers
+      .views()
+      .filter(
+        (view) =>
+          view.version !== undefined &&
+          view.id !== joinedView()?.id &&
+          (view.connection !== "disconnected" || sent.has(view.id)),
+      )
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map(reportedWorker);
+    const unfinished = listed.some((entry) =>
+      ["held", "sent", "next", "skipped"].includes(entry.state),
+    );
+    const halted = record?.halted ?? null;
+    const picked = options.step();
+    const ownUpdate = picked?.ok === true && picked.to !== null ? picked.to : undefined;
+    const step = ((): NonNullable<UpdateStatus["rollout"]>["step"] => {
+      if (halted !== null) return "halted";
+      if (record?.paused === true) return "paused";
+      if (unfinished) return workers.views().some(isBack) ? "workers" : "canary";
+      return ownUpdate === undefined ? "done" : "gateway";
+    })();
+    const to = halted?.to ?? (step === "gateway" ? ownUpdate : undefined) ?? version;
+    return { to, step, workers: listed, halted };
+  };
   return {
     async now() {
       record = { ...(await file.read()), now: { at: clock.now() } };
@@ -582,7 +634,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       record = kept;
       await file.write(record);
     },
-    report: () => ({ to: version, step: "done", workers: [], halted: null }),
+    report,
     status: () => ({
       halted: record?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),

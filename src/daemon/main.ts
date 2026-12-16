@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type Alerts, createAlerts } from "../alerts/index.js";
 import { EventBus, type EventBusLogger } from "../bus/index.js";
-import { fitHostFacts, fitHostLoad } from "../contract/index.js";
+import { fitHostFacts, fitHostLoad, type AutoUpdateStatus } from "../contract/index.js";
 import { HostLoadSampler } from "../host-load/index.js";
 import {
   createEventHistory,
@@ -100,6 +100,7 @@ import {
   GatewayService,
   type GatewayServiceOptions,
   createFleetRollout,
+  gatewayUpdateControl,
   startFleetRolloutTicks,
   historyRelayCursor,
   isGatewayOwnEventName,
@@ -674,6 +675,15 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           workers: gatewayService.workers,
         });
   let rolloutTicks: { dispose(): void } | undefined;
+  const gatewayAutoUpdate = (): AutoUpdateStatus => {
+    const status = rollout?.status();
+    return autoUpdateStatusOf(
+      config,
+      status?.lastSkip ?? null,
+      update.autoState().lastUpdate ?? null,
+      status,
+    );
+  };
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
@@ -696,15 +706,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
-    autoUpdate: () => {
-      const status = rollout?.status();
-      return autoUpdateStatusOf(
-        config,
-        status?.lastSkip ?? null,
-        update.autoState().lastUpdate ?? null,
-        status,
-      );
-    },
+    autoUpdate: gatewayAutoUpdate,
+    updateControl: gatewayUpdateControl({ autoUpdate: gatewayAutoUpdate, rollout }),
     settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
