@@ -138,7 +138,7 @@ On `simlock/admin` only, with an admin session.
 | `usage({ from, to, includeLedger? })` | `simlock stats` | The usage figures. `from` and `to` in milliseconds, at most 90 days apart. |
 | `createToken({ role, label? })`, `listTokens()`, `revokeToken({ id })` | `simlock token` | As the command prints. |
 | `listWorkers()` | `simlock worker list` | `{ workers }`. On a worker, the worker itself. |
-| `updateStatus()`, `pauseUpdates()`, `resumeUpdates()`, `updateNow()` | `simlock update status`, `pause`, `resume`, `now` | `{ autoUpdate, rollout }`: the policy and last skip, and on a gateway the rollout's workers by state. A worker joined to a gateway refuses them. |
+| `updateStatus()`, `pauseUpdates()`, `resumeUpdates()`, `updateNow()` | `simlock update status`, `pause`, `resume`, `now` | `{ autoUpdate, rollout }`: the policy and last skip, and on a gateway the rollout's workers by state. A worker joined to a gateway answers `updateStatus()` with its own policy and no rollout, and refuses the other three with `BAD_REQUEST`. |
 | `drainWorker({ workerId })`, `undrainWorker({ workerId })`, `removeWorker({ workerId })` | `simlock worker drain`, `undrain`, `remove` | `{ workerId, drained }` or `{ workerId, removed }`. A worker refuses them with `UNSUPPORTED_IN_WORKER_MODE`. |
 | `updateWorker({ workerId, version?, force? })` | `simlock worker update` | As `updateDaemon()`, plus `workerId`. `WORKER_NOT_CONNECTED` when the worker isn't connected or doesn't answer within 90 seconds. |
 | `testAlertDestination({ destination })` | `simlock alerts test` | `{ destination, status }` |
