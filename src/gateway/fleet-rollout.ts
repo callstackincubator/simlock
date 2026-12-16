@@ -290,9 +290,21 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     workers.setHeld(view.id, true);
   };
   // why: the worker on the gateway's install is held until idle (ADR 0125 §10).
-  const joinedIdle = (view: WorkerView): boolean => {
+  const joinedIdle = (view: WorkerView, to: string): boolean => {
+    if (skipped.has(view.id)) return false;
     if (!held.has(view.id)) hold(view);
-    return leaseCount(view) === 0;
+    if (leaseCount(view) === 0) return true;
+    if (clock.now() - (held.get(view.id) ?? 0) >= IDLE_WAIT_MS) {
+      skipped.set(view.id, "busy");
+      held.delete(view.id);
+      workers.setHeld(view.id, false);
+      skip(
+        to,
+        "busy",
+        `worker ${view.id} shares the gateway's install and was leased for 30 minutes`,
+      );
+    }
+    return false;
   };
   const updateSelf = async (): Promise<boolean> => {
     const kept = options.step();
@@ -307,7 +319,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skipFor(to, error);
       return false;
     }
-    if (!live() || (joined !== undefined && !joinedIdle(joined))) return false;
+    if (!live() || (joined !== undefined && !joinedIdle(joined, to))) return false;
     return launchOwn(to, joined);
   };
   const releaseAll = (): void => {
@@ -463,6 +475,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     });
   const releaseSettled = (behind: readonly WorkerView[]): void => {
     for (const [id, heldAt] of held) {
+      if (id === joinedView()?.id) continue;
       const view = behind.find((candidate) => candidate.id === id);
       if (view !== undefined && !(leaseCount(view) > 0 && clock.now() - heldAt >= IDLE_WAIT_MS)) {
         continue;

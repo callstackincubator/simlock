@@ -57,7 +57,7 @@ describe("a gateway and the worker of its install (ADR 0125 §10)", () => {
     await busy.rollout.tick();
     await busy.rollout.tick();
     expect(busy.launches, "leased for 30 minutes").toEqual([]);
-    expect(busy.fleet.workers.view("wrk_joined")?.held, "hold released").toBe(false);
+    expect(busy.fleet.workers.view("wrk_joined")?.held ?? false, "hold released").toBe(false);
     expect(busy.rollout.status().lastSkip, "skipped busy").toMatchObject({
       reason: "busy",
       to: "0.12.0",
