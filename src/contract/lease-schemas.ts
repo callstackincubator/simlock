@@ -125,6 +125,7 @@ const gatewayWaitingReasonSchema = z.enum([
   "unhealthy",
   "drained",
   "updating",
+  "held",
   "busy",
   "no-driver",
   "mode-unavailable",
