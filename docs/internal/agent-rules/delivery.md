@@ -537,7 +537,8 @@ is open, done means closed as completed.
     undone, a recommendation, and what silence does. An issue or PR has
     one open Ask at a time. `ask.mjs answer` records the maintainer's
     choice as `## Answer`: that comment is their word, the go-ahead of
-    rule 19 and the answer rule 3 folds in. An Ask is only for what the
+    rule 19 and the answer rule 3 folds in, so it ends with its own line
+    in place of rule 12's and reads as a person's comment. An Ask is only for what the
     maintainer alone decides:
 
     - what the product does where no spec and no accepted ADR says, and a

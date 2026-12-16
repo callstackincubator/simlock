@@ -84,18 +84,25 @@ describe("manual-hook.mjs", () => {
     );
   });
 
-  it("reads the path a Grep or Glob call searches", () => {
+  it("reads the path a Grep or Glob call searches, written with `/` or with Windows' `\\`", () => {
     const state = mkdtempSync(join(tmpdir(), "manual-hook-"));
     const repo = checkout("main");
 
-    const said = call(state, {
-      session_id: "s1",
-      cwd: repo,
-      tool_name: "Grep",
-      tool_input: { pattern: "foo", path: `${repo}/src/a/b` },
-    });
+    for (const [agent, path] of [
+      ["agent-1", `${repo}/src/a/b`],
+      ["agent-2", `${repo}/src/a/b`.replaceAll("/", "\\")],
+    ] as const) {
+      const said = call(state, {
+        session_id: "s1",
+        agent_id: agent,
+        cwd: repo,
+        tool_name: "Grep",
+        tool_input: { pattern: "foo", path },
+      });
 
-    expect(said).toContain("# B of main");
+      expect(said, path).toContain("# A of main");
+      expect(said, path).toContain("# B of main");
+    }
   });
 
   it("keeps each call under Claude Code's 10,000-character cap: no table padding, a long manual in parts", () => {
