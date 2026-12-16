@@ -146,8 +146,12 @@ async function resolveStep(
     }
     if (counted.length === 0) first ??= step;
   }
+  return withoutQualifying(first, candidates[0]);
+}
+
+// why: no candidate serves the gateway's own release; with no counted worker the newest is kept anyway for a fleet that is not there yet, else none is a step and the newest is named as blocked.
+function withoutQualifying(first: StepRelease | undefined, newest: string | undefined): AutoPick {
   if (first !== undefined) return { ok: true, ...first };
-  const [newest] = candidates;
   return newest === undefined ? { ok: true, to: null } : { ok: true, to: null, blocked: newest };
 }
 
