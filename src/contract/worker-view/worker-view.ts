@@ -53,6 +53,7 @@ export type WorkerViewReport = Pick<WorkerView, "health" | "host"> &
   Partial<
     Pick<
       WorkerView,
+      | "autoUpdate"
       | "baselines"
       | "capabilities"
       | "capacity"

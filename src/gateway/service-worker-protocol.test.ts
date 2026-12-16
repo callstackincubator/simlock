@@ -456,6 +456,36 @@ describe("GatewayService", () => {
     await harness.service.stop();
   });
 
+  it("carries a worker's autoUpdate in its view, and a status without one leaves the view connected", async () => {
+    const harness = fleet();
+    await harness.service.start();
+    const worker = new ScriptedWorkerClient();
+    const autoUpdate = {
+      policy: "latest",
+      window: "02:00-05:00",
+      minAgeMs: 259_200_000,
+      managedBy: null,
+      lastUpdate: { from: "0.11.0", to: "0.12.0", at: 500 },
+      lastSkip: null,
+      paused: false,
+      halted: null,
+    } as const;
+    const base = statusFixture();
+    worker.status = { ...base, daemon: { ...base.daemon, autoUpdate } };
+    await harness.join("wrk_1", worker);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.autoUpdate).toEqual(autoUpdate),
+    );
+
+    worker.status = base;
+    harness.clock.advance(REFRESH_MS);
+    await vi.waitFor(() =>
+      expect(harness.service.workers.view("wrk_1")?.autoUpdate).toBeUndefined(),
+    );
+    expect(harness.service.workers.view("wrk_1")?.connection).toBe("connected");
+    await harness.service.stop();
+  });
+
   it("shows a worker's update, last update failure and latest version from its status, and a later status without an update clears it", async () => {
     const harness = fleet();
     await harness.service.start();
