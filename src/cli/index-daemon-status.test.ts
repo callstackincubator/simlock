@@ -306,6 +306,53 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
   });
 
+  it("simlock doctor ends a prerequisite message that has no period with one before its remedy, adds none to a message that has one, and keeps the JSON report unchanged", async () => {
+    const output = outputCapture();
+    const findings = [
+      {
+        kind: "prerequisite-missing" as const,
+        message:
+          "the Docker context is not found: open /home/dana/.docker/contexts/meta/abc/meta.json",
+        platform: "android" as const,
+        prerequisite: "redroid-context-missing",
+        remedy: "Set `android.redroid.context` to a name `docker context ls` lists.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "sdkmanager cannot run",
+        platform: "android" as const,
+        prerequisite: "android-jdk",
+        remedy: "Install a JDK and set JAVA_HOME to it.",
+      },
+      {
+        kind: "prerequisite-missing" as const,
+        message: "Xcode is not installed.",
+        platform: "ios" as const,
+        prerequisite: "xcode",
+        remedy: "Run `xcode-select`.",
+      },
+    ];
+
+    await expect(
+      runCli(
+        ["doctor"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({ runDoctor: () => Promise.resolve({ findings, sources: [] }) }),
+        }),
+      ),
+    ).resolves.toBe(0);
+
+    expect(output.stderr.split("\n").filter((line) => line.startsWith("Missing"))).toEqual([
+      "Missing [android] redroid-context-missing: the Docker context is not found: " +
+        "open /home/dana/.docker/contexts/meta/abc/meta.json. " +
+        "Set `android.redroid.context` to a name `docker context ls` lists.",
+      "Missing [android] android-jdk: sdkmanager cannot run. Install a JDK and set JAVA_HOME to it.",
+      "Missing [ios] xcode: Xcode is not installed. Run `xcode-select`.",
+    ]);
+    expect(JSON.parse(output.stdout)).toEqual({ findings, sources: [] });
+  });
+
   it("simlock doctor prints a service-broken finding to stderr, naming each missing path, and keeps the finding in the JSON report", async () => {
     const node = "/Users/me/.nvm/versions/node/v22.13.0/bin/node";
     const main = "/Users/me/simlock/dist/daemon/main.js";
