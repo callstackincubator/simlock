@@ -395,20 +395,26 @@ function addImages(
   return merged;
 }
 
+/** why: own keys only: a model a worker names `constructor` must not read Object.prototype's. */
+function ownLevels(
+  levels: Readonly<Record<string, readonly string[]>> | undefined,
+  model: string,
+): readonly string[] {
+  return levels !== undefined && Object.hasOwn(levels, model) ? (levels[model] ?? []) : [];
+}
+
 /** why: a level is tag-only through the gateway only while every worker that pairs it with the model says so, as a plain lease may land on any of them. */
 function addTagOnly(
   index: Map<string, Map<string, boolean>>,
   entry: PlatformCatalog,
   model: string,
 ): void {
-  const pairs = Object.hasOwn(entry.modelRuntimes, model) ? entry.modelRuntimes[model] : undefined;
-  const tagOnly = Object.hasOwn(entry.tagOnlyRuntimes ?? {}, model)
-    ? (entry.tagOnlyRuntimes?.[model] ?? [])
-    : [];
+  const tagOnly = ownLevels(entry.tagOnlyRuntimes, model);
   const levels = index.get(model) ?? new Map<string, boolean>();
-  for (const runtime of pairs ?? []) {
-    if (!entry.runtimes.includes(runtime)) continue;
-    levels.set(runtime, (levels.get(runtime) ?? true) && tagOnly.includes(runtime));
+  for (const runtime of ownLevels(entry.modelRuntimes, model)) {
+    if (entry.runtimes.includes(runtime)) {
+      levels.set(runtime, (levels.get(runtime) ?? true) && tagOnly.includes(runtime));
+    }
   }
   index.set(model, levels);
 }
