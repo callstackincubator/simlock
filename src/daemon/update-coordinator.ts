@@ -360,8 +360,8 @@ class Coordinator implements UpdateCoordinator {
   }
 
   async readResultFile(): Promise<void> {
-    await this.#readFailure();
-    await this.#reconcileAutoFile();
+    const failure = await this.#readFailure();
+    await this.#reconcileAutoFile(failure);
   }
 
   async #readFailure(): Promise<UpdateFailure | undefined> {
@@ -383,15 +383,16 @@ class Coordinator implements UpdateCoordinator {
   }
 
   // why: S1's `pending` was written just before the launch, so a start finds the update done (`to` runs) or lost (`from` runs).
-  async #reconcileAutoFile(): Promise<void> {
+  async #reconcileAutoFile(failure: UpdateFailure | undefined): Promise<void> {
     const { pending, ...kept } = await this.#autoFile.read();
     this.#auto = kept;
     if (pending === undefined) return;
-    if (pending.to === this.options.version) {
-      this.#auto = {
-        ...kept,
-        lastUpdate: { from: pending.from, to: pending.to, at: this.options.clock.now() },
-      };
+    const { from, to } = pending;
+    const at = this.options.clock.now();
+    if (to === this.options.version) {
+      this.#auto = { ...kept, lastUpdate: { from, to, at } };
+    } else if (from === this.options.version) {
+      this.#auto = { ...kept, failed: { from, to, stage: failure?.stage ?? "installing", at } };
     }
     await this.#autoFile.write(this.#auto);
   }

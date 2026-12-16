@@ -150,6 +150,15 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     }
     if (picked.to === null) return;
     const to = picked.to;
+    const failed = coordinator.autoState().failed;
+    if (failed?.to === to) {
+      skip(
+        to,
+        "failed-before",
+        `${to} failed before (${failed.stage}); waiting for a newer release or simlock update resume`,
+      );
+      return;
+    }
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
