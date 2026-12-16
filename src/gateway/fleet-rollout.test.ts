@@ -99,4 +99,28 @@ describe("the fleet rollout's rest", () => {
     expect(clients.wrk_e.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.wrk_d.updateInputs).toEqual([]);
   });
+
+  it("releases a worker still leased 30 minutes after its hold, skips it for the round and takes the next", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.12.0");
+    const leased = addWorker(fleet, "wrk_b", "0.11.0", 1);
+    addWorker(fleet, "wrk_c", "0.11.0", 2);
+    const rollout = rolloutOver(fleet);
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+    expect(fleet.workers.view("wrk_b")?.held).toBe(true);
+
+    fleet.clock.advance(30 * 60_000 - 1);
+    await rollout.tick();
+    expect(fleet.workers.view("wrk_b")?.held).toBe(true);
+
+    fleet.clock.advance(1);
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+    expect(fleet.workers.view("wrk_c")?.held).toBe(true);
+    expect(leased.updateInputs).toEqual([]);
+  });
 });
