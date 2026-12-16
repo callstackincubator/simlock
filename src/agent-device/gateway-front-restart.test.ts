@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  adminSession,
   commandsReceived,
   Member,
   Rig,
@@ -21,6 +22,14 @@ import {
   restartedWorker,
   sleep,
 } from "./test-gateway.js";
+
+async function devicesOf(
+  member: Member,
+): Promise<readonly { readonly id: string; readonly address?: string; readonly state: string }[]> {
+  return (await (
+    await member.daemon
+  ).dispatch("list.get", { kind: "devices" }, adminSession)) as never;
+}
 
 describe("the agent-device front, through a gateway: after a restart", { timeout: 90_000 }, () => {
   it.each([
@@ -105,6 +114,33 @@ describe(
         }
       },
     );
+
+    it("through a gateway, after a worker restart, a close sent as the session's first call, which agent-device answers `Lease is not active`, answers ok and ends the fleet lease and its device", async () => {
+      const rig = await setUp({ workers: [{ label: "w1", platform: "android" }] });
+      await grantedOnGateway(rig, 1, { platform: "android" });
+      const original = first(rig);
+      const leased = (await devicesOf(original)).find((device) => device.address !== undefined);
+      expect(leased?.state).toBe("leased");
+      const member = await restartedWorker(rig, original);
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`assertLeaseAdmission`, `Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+      member.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const closed = await envelopeOf(await command(rig, "close", 1));
+
+      expect(member.fake.rpcRequests("agent_device.lease.heartbeat")).toEqual([]);
+      expect(closed.error).toBeUndefined();
+      expect(closed.result).toMatchObject({ ok: true });
+      await expect.poll(async () => (await fleetLeases(rig)).length).toBe(0);
+      await expect
+        .poll(
+          async () => (await devicesOf(member)).find((device) => device.id === leased?.id)?.state,
+        )
+        .toBe("deleted");
+    });
   },
 );
 
