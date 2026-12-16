@@ -157,38 +157,44 @@ export async function runUpdater(given: RunUpdaterOptions): Promise<number> {
     for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
     return 0;
   }
-  if ((await probe.state()) !== undefined) {
-    await probe.stop();
-    await waitUntilStopped(options);
+  for (const role of roles) {
+    if ((await role.probe.state()) !== undefined) {
+      await role.probe.stop();
+      await waitUntilStopped(role);
+    }
   }
-  await options.filesystem.writeFileAtomic(
-    join(options.dataDirectory, RESULT_FILE),
-    JSON.stringify({
-      from: options.from,
-      to,
-      stage: "restarting",
-      message: `${to} did not start: ${reason}`,
-      at: clock.now(),
-      rolledBack: true,
-    }),
-    { mode: 0o600 },
-  );
+  const result = JSON.stringify({
+    from: options.from,
+    to,
+    stage: "restarting",
+    message: `${to} did not start: ${reason}`,
+    at: clock.now(),
+    rolledBack: true,
+  });
+  for (const role of roles) {
+    await role.filesystem.writeFileAtomic(join(role.dataDirectory, RESULT_FILE), result, {
+      mode: 0o600,
+    });
+  }
   const reinstalled = await npm.install(`simlock@${options.from}`);
-  let rollbackFailure: string | undefined;
+  const failures: string[] = [];
   if (reinstalled.ok) {
-    if (await stopAnsweringDaemon(options)) {
-      await restoreDatabases(options);
-      rollbackFailure = await startDaemon(options, options.from);
-    } else {
-      rollbackFailure = "a daemon still holds the socket, so the database copy was not restored";
+    for (const role of roles) {
+      if (await stopAnsweringDaemon(role)) {
+        await restoreDatabases(role);
+        const failure = await startDaemon(role, options.from);
+        if (failure !== undefined) failures.push(failure);
+      } else {
+        failures.push("a daemon still holds the socket, so the database copy was not restored");
+      }
     }
   } else {
-    rollbackFailure = reinstalled.message;
+    failures.push(reinstalled.message);
   }
-  if (rollbackFailure === undefined) {
-    await options.filesystem.rm(join(options.dataDirectory, BACKUP_DIRECTORY));
+  if (failures.length === 0) {
+    for (const role of roles) await role.filesystem.rm(join(role.dataDirectory, BACKUP_DIRECTORY));
   } else {
-    options.stderr.write(`rollback to ${options.from} failed: ${rollbackFailure}\n`);
+    options.stderr.write(`rollback to ${options.from} failed: ${failures.join("; ")}\n`);
   }
   return 1;
 }
