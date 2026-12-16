@@ -748,7 +748,10 @@ class SeedSettlerImpl implements SeedSettler {
     if (running.abortReason !== undefined || this.#pressureStep() !== "none") {
       throw new Requeue();
     }
-    operator.onProgress({ stage: "settling" });
+    operator.onProgress({
+      stage: "settling",
+      ...(ensured.imageTag === undefined ? {} : { imageTag: ensured.imageTag }),
+    });
     return ensured;
   }
 

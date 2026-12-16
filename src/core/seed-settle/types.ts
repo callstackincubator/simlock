@@ -42,7 +42,7 @@ export type SeedSettleProgress =
       readonly stage: "waiting";
       readonly reason: "settle-running" | "memory-pressure" | "disk-pressure" | "capacity";
     }
-  | { readonly stage: "settling" };
+  | { readonly stage: "settling"; readonly imageTag?: string };
 
 export interface SeedSettleResult {
   readonly sourceId: string;
