@@ -56,6 +56,7 @@ const COULD_TAKE_LATER: ReadonlySet<WorkerReason["reason"]> = new Set([
   "not-ready",
   "unhealthy",
   "updating",
+  "held",
 ]);
 
 // why: ADR 0042 §3: a worker that began its update after the gateway's last read refuses with `DAEMON_UPDATING`, and its view is as stale as after `NO_CAPACITY`.

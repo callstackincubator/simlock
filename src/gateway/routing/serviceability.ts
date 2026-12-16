@@ -186,11 +186,11 @@ function assessTable(request: RoutableRequest, views: readonly WorkerView[]): As
   );
 }
 
-// why: an updating worker comes back by itself (ADR 0042 §3), so a request that only it can serve waits instead of failing.
+// why: an updating or held worker comes back by itself (ADR 0042 §3, ADR 0125 §7), so a request that only it can serve waits instead of failing.
 function takersOf(request: RoutableRequest, views: readonly WorkerView[]): WorkerView[] {
   return views.filter((worker) => {
     const refusal = takesRequests.check(worker, request);
-    return refusal === undefined || refusal.reason === "updating";
+    return refusal === undefined || refusal.reason === "updating" || refusal.reason === "held";
   });
 }
 
