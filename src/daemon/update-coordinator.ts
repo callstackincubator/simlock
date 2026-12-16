@@ -362,7 +362,7 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure.
+  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A write of `auto-update.json` that fails is logged, so the hold is still released and the event still goes out.
   async #fail(run: Run, stage: UpdateFailure["stage"], message: string): Promise<void> {
     if (this.#run !== run) return;
     const { from, to } = run;
@@ -376,7 +376,13 @@ class Coordinator implements UpdateCoordinator {
     };
     if (run.automatic) {
       const { pending: _dropped, ...kept } = this.#auto;
-      await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
+      try {
+        await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
+      } catch (error: unknown) {
+        this.options.logger.warn("Could not write auto-update.json", {
+          message: describe(error),
+        });
+      }
     }
     await this.options.leasing.releaseUpdateHold();
     this.options.eventBus.emit(

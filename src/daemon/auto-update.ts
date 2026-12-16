@@ -175,6 +175,7 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       busyTo = to;
       return;
     }
+    busyTo = null;
     try {
       await coordinator.startAutomatic(to);
     } catch (error: unknown) {

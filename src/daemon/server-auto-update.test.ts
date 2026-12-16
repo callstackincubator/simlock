@@ -35,6 +35,24 @@ function npmWith(
   });
 }
 
+// why: a gate on the install check holds an attempt open, so a test can make a lease end or a stop arrive while one runs.
+class GatedNpm extends FakeNpmCli {
+  constructor(private readonly gate: Promise<void>) {
+    super({
+      view: [{ ok: true, output: "0.12.0" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [{ ok: true, value: ["0.11.0", "0.12.0"] }],
+      times: [{ ok: true, value: { "0.12.0": "2026-12-11T12:00:00.000Z" } }],
+      field: [{ ok: true, value: null }],
+    });
+  }
+
+  override async globalRoot(): Promise<NpmOutcome> {
+    await this.gate;
+    return super.globalRoot();
+  }
+}
+
 interface RigExtra {
   readonly view?: NpmOutcome;
   readonly packageRoot?: string;
@@ -43,6 +61,7 @@ interface RigExtra {
   readonly resultFile?: string;
   readonly launcher?: FakeUpdaterLauncher;
   readonly logger?: Logger;
+  readonly npm?: FakeNpmCli;
 }
 
 describe("a worker with update.auto on", () => {
@@ -53,7 +72,8 @@ describe("a worker with update.auto on", () => {
     leaseConfig: { defaultTtlMs: number; maxTtlMs?: number } | undefined = undefined,
     extra: RigExtra = {},
   ) {
-    const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
+    const npm =
+      extra.npm ?? npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
     const launcher = extra.launcher ?? new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
@@ -217,7 +237,26 @@ describe("a worker with update.auto on", () => {
       await flush();
       return worker;
     };
-    const unsupported = await skipOf({ packageRoot: "/src/simlock" });
+    const twoReleases = new FakeNpmCli({
+      view: [
+        { ok: true, output: "0.12.0" },
+        { ok: true, output: "0.13.0" },
+      ],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [
+        { ok: true, value: ["0.11.0", "0.12.0"] },
+        { ok: true, value: ["0.11.0", "0.12.0", "0.13.0"] },
+      ],
+      times: [
+        { ok: true, value: { "0.12.0": "2026-12-11T12:00:00.000Z" } },
+        {
+          ok: true,
+          value: { "0.12.0": "2026-12-11T12:00:00.000Z", "0.13.0": "2026-12-12T12:00:00.000Z" },
+        },
+      ],
+      field: [{ ok: true, value: null }],
+    });
+    const unsupported = await skipOf({ packageRoot: "/src/simlock", npm: twoReleases });
     expect(unsupported.launcher.launches).toEqual([]);
     expect(await unsupported.autoUpdate()).toMatchObject({
       lastSkip: {
@@ -228,6 +267,16 @@ describe("a worker with update.auto on", () => {
       },
     });
     expect(unsupported.skipped, "one event over two ticks").toHaveLength(1);
+    await advanceUntil(unsupported.clock, () => unsupported.skipped.length > 1, {
+      withinMs: 2 * DAY_MS,
+      stepMs: 5 * 60_000,
+    });
+    expect(unsupported.skipped, "the same reason for a newer release is a new event").toMatchObject(
+      [
+        { to: "0.12.0", reason: "unsupported-install" },
+        { to: "0.13.0", reason: "unsupported-install" },
+      ],
+    );
 
     const shared = await skipOf({ otherRoleRunning: true });
     expect(await shared.autoUpdate()).toMatchObject({
@@ -370,5 +419,97 @@ describe("a worker with update.auto on", () => {
     refused.clock.advance(60 * 60_000);
     await flush();
     expect(refused.launcher.launches, "the release that failed is not tried again").toHaveLength(1);
+  });
+
+  it("makes one launch when a tick and a lease end overlap", async () => {
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const overlapped = await rigFor({ npm: new GatedNpm(gate) });
+    overlapped.clock.advance(5 * 60_000);
+    await flush();
+    const granted = leaseIdOf(await overlapped.lease("holder"));
+    await overlapped.client.request("lease.release", { leaseId: granted });
+    await flush();
+    open();
+    await expect.poll(() => overlapped.launcher.launches.length).toBe(1);
+    await flush();
+    expect(overlapped.launcher.launches).toHaveLength(1);
+    expect(overlapped.started).toHaveLength(1);
+  });
+
+  it("stops ticking once the daemon is stopped", async () => {
+    let open = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const stopping = await rigFor({ npm: new GatedNpm(gate), otherRoleRunning: true });
+    stopping.clock.advance(5 * 60_000);
+    await flush();
+    await stopping.daemon.stop("test");
+    const timers = stopping.clock.pendingTimerCount;
+    open();
+    await flush();
+    expect(stopping.clock.pendingTimerCount, "the tick did not arm its next run").toBe(timers);
+    stopping.clock.advance(DAY_MS);
+    await flush();
+    expect(stopping.launcher.launches).toEqual([]);
+  });
+
+  it("clears a busy round once a later attempt takes the hold, so its round end says nothing", async () => {
+    let calls = 0;
+    const held = await rig(
+      { auto: "latest" },
+      undefined,
+      { defaultTtlMs: 3 * DAY_MS, maxTtlMs: 3 * DAY_MS },
+      { otherRoleRunning: () => (calls += 1) > 2 },
+    );
+    const holder = leaseIdOf(await held.lease("holder"));
+    held.clock.advance(6 * 60_000);
+    await flush();
+    expect(held.skipped, "a lease is held, and the busy skip waits for the round's end").toEqual(
+      [],
+    );
+    await held.client.request("lease.release", { leaseId: holder });
+    await expect.poll(() => held.skipped.length).toBe(1);
+    const midnight = Date.parse("2026-12-17T00:00:00.000Z");
+    await advanceUntil(held.clock, () => held.clock.now() >= midnight + 10 * 60_000, {
+      withinMs: 2 * DAY_MS,
+      stepMs: 5 * 60_000,
+    });
+    expect(held.skipped).toMatchObject([{ to: "0.12.0", reason: "shared-install" }]);
+    expect(held.launcher.launches).toEqual([]);
+  });
+
+  it("goes on when auto-update.json cannot be written after a failed update, releasing the hold and announcing the failure", async () => {
+    const sink = new MemoryLogSink();
+    const failing = await rigFor({
+      launcher: new FakeUpdaterLauncher({
+        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+        exit: 1,
+      }),
+      logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
+    });
+    const announced: unknown[] = [];
+    failing.eventBus.subscribe("daemon.update-failed", (envelope) => {
+      announced.push(envelope.payload);
+    });
+    const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+    failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+      if (contents.includes('"failed"')) throw new Error("no space left on device");
+      return write(path, contents, options);
+    };
+    await advanceUntil(failing.clock, () => announced.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(announced).toMatchObject([
+      { stage: "installing", from: "0.11.0", to: "0.12.0", message: "npm failed" },
+    ]);
+    expect(
+      sink.records.filter((record) => record.message === "Could not write auto-update.json"),
+    ).toHaveLength(1);
+    await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
   });
 });
