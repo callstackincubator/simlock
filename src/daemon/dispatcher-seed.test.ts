@@ -119,6 +119,37 @@ describe("Dispatcher: seed.make", () => {
     },
   );
 
+  it("reports the settling stage of an Android call that names no image tag with the tag of the image its seed was made from", async () => {
+    const stages: unknown[] = [];
+    const built = await buildDispatcher({
+      driverOptions: { availableOsVersions: ["36"], knownModels: ["Pixel 8"], platform: "android" },
+      seedVerbs: {
+        ensureSeed: async () => ({
+          imageTag: "google_apis",
+          leases: 0,
+          settled: false,
+          sourceId: "seed_quick",
+        }),
+        settleSeed: async (sourceId) => ({ reason: "idle", settledAfterMs: 1, sourceId }),
+      },
+    });
+    built.engine.core.seedSettler.start();
+
+    const made = built.dispatcher.dispatch(
+      "seed.make",
+      { model: "Pixel 8", osVersion: "36", platform: "android" },
+      { ...admin, onSeedProgress: (kind, progress) => stages.push({ kind, progress }) },
+    );
+    await flushPromises();
+    await made;
+
+    const kind = { model: "Pixel 8", osVersion: "36", platform: "android" };
+    expect(stages).toEqual([
+      { kind, progress: { stage: "making" } },
+      { kind: { ...kind, imageTag: "google_apis" }, progress: { stage: "settling" } },
+    ]);
+  });
+
   it("reports each stage with the seed's kind, and answers a seed that is already settled at once with no settle", async () => {
     const stages: unknown[] = [];
     const settleSeed = vi.fn(async (sourceId: string) => ({
