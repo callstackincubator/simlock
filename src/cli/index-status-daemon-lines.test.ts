@@ -99,17 +99,19 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     async (...command) => {
       const print = async (capabilities?: StatusGetOutput["capabilities"]) => {
         const output = outputCapture();
+        const client = () =>
+          fakeClient({
+            getStatus: () =>
+              Promise.resolve({
+                ...EMPTY_STATUS,
+                ...(capabilities === undefined ? {} : { capabilities }),
+              }),
+          });
         await runCli(
           command.flat(),
           output.environmentWith({
-            connectAdmin: async () =>
-              fakeClient({
-                getStatus: () =>
-                  Promise.resolve({
-                    ...EMPTY_STATUS,
-                    ...(capabilities === undefined ? {} : { capabilities }),
-                  }),
-              }),
+            connectAdmin: async () => client(),
+            connectExistingAdmin: async () => client(),
           }),
         );
         return output.stdout;
