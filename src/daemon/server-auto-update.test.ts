@@ -40,6 +40,7 @@ interface RigExtra {
   readonly otherRoleRunning?: boolean | (() => boolean);
   readonly autoUpdateFile?: string;
   readonly resultFile?: string;
+  readonly launcher?: FakeUpdaterLauncher;
 }
 
 describe("a worker with update.auto on", () => {
@@ -51,7 +52,7 @@ describe("a worker with update.auto on", () => {
     extra: RigExtra = {},
   ) {
     const npm = npmWith({ "0.12.0": "2026-12-11T12:00:00.000Z" }, "0.12.0", extra.view);
-    const launcher = new FakeUpdaterLauncher();
+    const launcher = extra.launcher ?? new FakeUpdaterLauncher();
     const clock = new FakeClock(NOW);
     const harness = await createHarness({
       clock,
@@ -279,5 +280,23 @@ describe("a worker with update.auto on", () => {
         failed: { from: "0.11.0", to: "0.12.0", stage, at: NOW },
       });
     }
+
+    const refused = await rigFor({
+      launcher: new FakeUpdaterLauncher({
+        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+        exit: 1,
+      }),
+    });
+    await advanceUntil(refused.clock, () => refused.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    await flush();
+    expect(await refused.stored(), "S1 has the failure at once, and no pending").toEqual({
+      failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: refused.clock.now() },
+    });
+    refused.clock.advance(60 * 60_000);
+    await flush();
+    expect(refused.launcher.launches, "the release that failed is not tried again").toHaveLength(1);
   });
 });
