@@ -578,6 +578,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       await dropNow();
     }
   };
+  const present = (
+    fields: Partial<Record<keyof ReportedWorker, unknown>>,
+  ): Partial<ReportedWorker> =>
+    Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
   type ReportedWorker = NonNullable<UpdateStatus["rollout"]>["workers"][number];
   const reportedState = (view: WorkerView): ReportedWorker["state"] => {
     if (view.drained) return "drained";
@@ -586,23 +590,27 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (sent.has(view.id)) return "sent";
     return held.has(view.id) ? "held" : "next";
   };
+  // why: a worker that is done, skipped, drained or ahead has no hold a lease count would explain.
+  const LEASES_SHOWN: ReadonlySet<string> = new Set(["held", "sent", "next"]);
   const reportedWorker = (view: WorkerView): ReportedWorker => {
     const state = reportedState(view);
-    const heldAt = held.get(view.id);
-    const sentAt = sent.get(view.id)?.at;
     return {
       workerId: view.id,
-      ...(view.label === undefined ? {} : { label: view.label }),
       version: view.version ?? "",
       state,
-      ...(state === "skipped" ? { skipReason: skipped.get(view.id) as SkipReason } : {}),
-      ...(state === "held" || state === "sent" || state === "next"
-        ? { leases: leaseCount(view) }
-        : {}),
-      ...(heldAt === undefined ? {} : { heldAt }),
-      ...(sentAt === undefined ? {} : { sentAt }),
+      ...present({
+        label: view.label,
+        skipReason: state === "skipped" ? skipped.get(view.id) : undefined,
+        leases: LEASES_SHOWN.has(state) ? leaseCount(view) : undefined,
+        heldAt: held.get(view.id),
+        sentAt: sent.get(view.id)?.at,
+      }),
     };
   };
+  const reported = (view: WorkerView): boolean =>
+    view.version !== undefined &&
+    view.id !== joinedView()?.id &&
+    (view.connection !== "disconnected" || sent.has(view.id));
   const reportedStep = (
     listed: readonly ReportedWorker[],
     isHalted: boolean,
@@ -619,12 +627,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const report = (): NonNullable<UpdateStatus["rollout"]> => {
     const listed = workers
       .views()
-      .filter(
-        (view) =>
-          view.version !== undefined &&
-          view.id !== joinedView()?.id &&
-          (view.connection !== "disconnected" || sent.has(view.id)),
-      )
+      .filter(reported)
       .sort((left, right) => left.id.localeCompare(right.id))
       .map(reportedWorker);
     const halted = record?.halted ?? null;
