@@ -17,13 +17,19 @@ function memoryFile(initial: FleetRolloutRecord = {}) {
   return file;
 }
 
+// why: the fake clock starts at minute 0 of a local day, so a window is written in minutes since the test began.
+const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
+
 function rolloutOver(
   fleet: ReturnType<typeof buildFleet>,
   maxUnavailable = 1,
   file: ReturnType<typeof memoryFile> = memoryFile(),
+  window: string | undefined = undefined,
 ) {
   return createFleetRollout({
     clock: fleet.clock,
+    localMinuteOfDay: minuteOf,
+    window: () => window,
     directory: fleet.directory,
     eventBus: fleet.eventBus,
     file,
@@ -212,6 +218,69 @@ describe("the fleet rollout's rest", () => {
     expect(fleet.workers.view("wrk_c")?.held).toBe(true);
     expect(leased.updateInputs).toEqual([]);
   });
+});
+
+describe("the fleet rollout's window", () => {
+  it("releases a held worker at the window's end, lets a sent one finish and holds no other", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.12.0");
+    const leased = addWorker(fleet, "wrk_b", "0.11.0", 1);
+    addWorker(fleet, "wrk_c", "0.11.0", 1);
+    const idle = addWorker(fleet, "wrk_d", "0.11.0");
+    const later = addWorker(fleet, "wrk_e", "0.11.0", 2);
+    const drained = addWorker(fleet, "wrk_f", "0.11.0");
+    await fleet.workers.setDrained("wrk_f", true);
+    const rollout = rolloutOver(fleet, 2, memoryFile(), "00:00-00:25");
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+    expect(["wrk_b", "wrk_d"].filter((id) => fleet.workers.view(id)?.held)).toEqual([
+      "wrk_b",
+      "wrk_d",
+    ]);
+
+    fleet.clock.advance(15 * 60_000);
+    await rollout.tick();
+
+    expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+    expect(fleet.workers.view("wrk_d")?.held).toBe(true);
+    fleet.workers.refresh("wrk_d", { version: GATEWAY_VERSION });
+    await rollout.tick();
+    await rollout.tick();
+    expect(fleet.workers.view("wrk_d")?.held).not.toBe(true);
+    for (const id of ["wrk_c", "wrk_e", "wrk_f"]) {
+      expect(fleet.workers.view(id)?.held).not.toBe(true);
+    }
+    expect([leased.updateInputs, later.updateInputs, drained.updateInputs]).toEqual([[], [], []]);
+    expect(idle.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+  });
+
+  it.each([
+    { name: "no window", window: undefined },
+    { name: "a window that has closed", window: "00:00-01:00" },
+  ])(
+    "holds a worker skipped for its leases again the next local day with $name",
+    async ({ window }) => {
+      const fleet = buildFleet();
+      addWorker(fleet, "wrk_a", "0.12.0");
+      addWorker(fleet, "wrk_b", "0.11.0", 1);
+      const rollout = rolloutOver(fleet, 1, memoryFile(), window);
+      await rollout.tick();
+      fleet.clock.advance(10 * 60_000);
+      await rollout.tick();
+      fleet.clock.advance(30 * 60_000);
+      await rollout.tick();
+      expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+      fleet.clock.advance(60 * 60_000);
+      await rollout.tick();
+      expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+
+      fleet.clock.advance(24 * 60 * 60_000 - 100 * 60_000);
+      await rollout.tick();
+
+      expect(fleet.workers.view("wrk_b")?.held).toBe(true);
+    },
+  );
 });
 
 describe("the fleet rollout's catch-up", () => {

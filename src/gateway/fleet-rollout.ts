@@ -23,6 +23,8 @@ export interface FleetRolloutOptions {
   readonly directory: Pick<WorkerDirectory, "target">;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly file: FleetRolloutFile;
+  readonly localMinuteOfDay: (epochMs: number) => number;
+  readonly window: () => string | undefined;
   readonly maxUnavailable: number;
   readonly version: string;
   readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
