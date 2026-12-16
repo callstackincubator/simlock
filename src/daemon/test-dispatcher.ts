@@ -237,7 +237,7 @@ export async function buildDispatcher(
     readonly claims?: { isClaimed(deviceId: string): boolean };
     readonly otherStallDrivers?: readonly FakeDriver[];
     /** why: a second platform's driver for the leasing engine, for a test that leases on both. */
-    readonly extraDrivers?: readonly FakeDriver[];
+    readonly extraDrivers?: readonly Driver[];
     readonly engine?: Pick<
       Parameters<typeof createTestEngine>[0],
       "defaultImageTags" | "defaultModes" | "logger" | "modelPreferences"

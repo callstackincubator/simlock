@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeDriver } from "../driver-api/testing.js";
+import { createAndroidPlatformDriver } from "../drivers/android/index.js";
+import { createRedroidBackend } from "../drivers/android/redroid/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
+import { FakeTcpProbe } from "../ports/tcp/index.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
@@ -524,5 +528,75 @@ describe("Dispatcher: android backends", () => {
         expect((await request).device.spec.backend, JSON.stringify(row)).toBe(row.expected);
       }
     }
+  });
+
+  it("refuses a Redroid lease whose image is missing with RUNTIME_MISSING naming redroid-<API level>, with a model and without one", async () => {
+    const noImage: ProcessRunner = {
+      run: async (command, args): Promise<ProcessResult> =>
+        command === "docker" && args[0] === "image"
+          ? { code: 1, stderr: "Error response from daemon: No such image: x\n", stdout: "" }
+          : { code: 0, stderr: "", stdout: "" },
+      spawn: () => {
+        throw new Error("no spawn in this test");
+      },
+      spawnStreaming: () => {
+        throw new Error("no spawn in this test");
+      },
+    };
+    const clock = new FakeClock(0);
+    const redroid = createRedroidBackend({
+      adb: "/sdk/adb",
+      adbServerPort: 5038,
+      baseEnv: {},
+      bootTimeoutMs: 60_000,
+      clock,
+      docker: {},
+      idGenerator: { generate: () => "dev1" },
+      instanceId: "0123456789abcdef",
+      processRunner: noImage,
+      tcpProbe: new FakeTcpProbe(),
+    });
+    const rows = [
+      { level: "34", model: "Pixel 8" },
+      { level: "31", model: "Pixel 8" },
+      { level: "34", model: undefined },
+      { level: "31", model: undefined },
+    ] as const;
+
+    const refusals = [];
+    for (const row of rows) {
+      const { dispatcher } = await buildDispatcher({
+        engine: { modelPreferences: { android: { phone: ["Pixel 8"] } } },
+        extraDrivers: [
+          createAndroidPlatformDriver({
+            backends: [{ backend: redroid, id: "redroid" }],
+            phones: new FakeDriver({ availableOsVersions: [], clock, platform: "android" }),
+          }),
+        ],
+      });
+      const refusal = await dispatcher
+        .dispatch(
+          "lease.request",
+          {
+            noWait: true,
+            osVersion: row.level,
+            platform: "android",
+            requesterId: "a",
+            requires: ["redroid"],
+            ...(row.model === undefined ? {} : { model: row.model }),
+          },
+          session(),
+        )
+        .catch((error: unknown) => error);
+      refusals.push({ ...row, code: classifyError(refusal), message: (refusal as Error).message });
+    }
+
+    expect(refusals).toEqual(
+      rows.map((row) => ({
+        ...row,
+        code: "RUNTIME_MISSING",
+        message: expect.stringContaining(`redroid-${row.level}`),
+      })),
+    );
   });
 });
