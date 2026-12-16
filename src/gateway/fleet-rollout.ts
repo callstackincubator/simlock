@@ -48,7 +48,7 @@ export type FleetStep =
 export interface GatewayOwnUpdate {
   ready(): boolean;
   requireInstall(): Promise<void>;
-  start(to: string): Promise<boolean>;
+  start(to: string, options?: { readonly withWorker?: boolean }): Promise<boolean>;
 }
 
 export interface FleetRolloutOptions {
@@ -57,6 +57,8 @@ export interface FleetRolloutOptions {
   readonly directory: Pick<WorkerDirectory, "target">;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly file: FleetRolloutFile;
+  /** why: the gateway's own install id (I7); a worker reporting the same one shares its install. */
+  readonly install?: string | undefined;
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly window: () => string | undefined;
   readonly maxUnavailable: number;

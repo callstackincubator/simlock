@@ -208,6 +208,11 @@ export const hostFactsSchema = z.object({
       }),
     )
     .max(MAX_HOST_TOOLS),
+  /** why: ADR 0125 §10: names the install a daemon runs from, so a gateway finds the worker that shares it; absent from a worker one release older. */
+  install: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
 });
 
 interface HostFactsShape {
