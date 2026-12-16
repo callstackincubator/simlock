@@ -124,3 +124,25 @@ describe("the fleet rollout's rest", () => {
     expect(leased.updateInputs).toEqual([]);
   });
 });
+
+describe("the fleet rollout's catch-up", () => {
+  it("updates an incompatible worker behind the gateway at once, once, unless it is drained", async () => {
+    const fleet = buildFleet();
+    const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+    const clients = new Map<string, ScriptedWorkerClient>();
+    for (const id of ["wrk_a", "wrk_b"]) {
+      const client = new ScriptedWorkerClient();
+      clients.set(id, client);
+      fleet.directory.add(id, client);
+      fleet.workers.incompatible(id, undefined, protocol, "0.10.0");
+    }
+    await fleet.workers.setDrained("wrk_b", true);
+    const rollout = rolloutOver(fleet);
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
+  });
+});
