@@ -676,13 +676,13 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         });
   let rolloutTicks: { dispose(): void } | undefined;
   const gatewayAutoUpdate = (): AutoUpdateStatus => {
+    const stored = update.autoState();
     const status = rollout?.status();
-    return autoUpdateStatusOf(
-      config,
-      status?.lastSkip ?? null,
-      update.autoState().lastUpdate ?? null,
-      status,
-    );
+    // why: with `update.auto` off there is no rollout, and a halt a run of it left in S1 still shows until `resume` clears it.
+    return autoUpdateStatusOf(config, status?.lastSkip ?? null, stored.lastUpdate ?? null, {
+      halted: status?.halted ?? stored.halted ?? null,
+      paused: status?.paused ?? stored.paused === true,
+    });
   };
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),

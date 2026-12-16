@@ -85,6 +85,13 @@ export interface FleetRollout {
   tick(): Promise<void>;
 }
 
+/** why: a resume also drops `failed`, or the next tick would read it as a new failure and halt again (S1); it works with no rollout, so a halt is always clearable. */
+export async function clearHalt(file: FleetRolloutFile): Promise<FleetRolloutRecord> {
+  const { halted: _halted, paused: _paused, failed: _failed, ...kept } = await file.read();
+  await file.write(kept);
+  return kept;
+}
+
 function leaseCount(view: WorkerView): number {
   return view.leases?.length ?? 0;
 }
@@ -628,11 +635,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       record = { ...(await file.read()), now: { at: clock.now() } };
       await file.write(record);
     },
-    // why: a resume also drops the gateway's own `failed`, or the next tick would read it as a new failure and halt again (S1).
     async resume() {
-      const { halted: _halted, paused: _paused, failed: _failed, ...kept } = await file.read();
-      record = kept;
-      await file.write(record);
+      record = await clearHalt(file);
     },
     report,
     status: () => ({

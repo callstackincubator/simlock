@@ -1,6 +1,6 @@
 import type { AutoUpdateStatus } from "../contract/index.js";
 import type { UpdateControl } from "../dispatch/index.js";
-import type { FleetRollout, FleetRolloutFile } from "./fleet-rollout.js";
+import { clearHalt, type FleetRollout, type FleetRolloutFile } from "./fleet-rollout.js";
 
 /** why: ADR 0125 §11: a gateway's `update.*` read its policy from the daemon's status and its rollout from the one it built, which is absent with `update.auto` off. */
 export function gatewayUpdateControl(options: {
@@ -14,7 +14,9 @@ export function gatewayUpdateControl(options: {
       rollout: options.rollout?.report() ?? null,
     }),
     pause: async () => options.rollout?.pause(),
-    resume: async () => options.rollout?.resume(),
+    resume: async () => {
+      await (options.rollout?.resume() ?? clearHalt(options.file));
+    },
     now: async () => options.rollout?.now(),
   };
 }

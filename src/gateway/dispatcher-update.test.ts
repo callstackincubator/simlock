@@ -155,6 +155,7 @@ const HALTED = {
 describe("update.pause, update.resume and update.now on a gateway that refuses or has update.auto off", () => {
   it("refuses now while halted and pause and now with update.auto off as BAD_REQUEST, and lets a halt be seen and resumed with it off", async () => {
     const halted = rolloutHarness({ file: memoryFile({ halted: HALTED }) });
+    await halted.tick();
     await expect(
       halted.fleet.dispatcher.dispatch("update.now", {}, session()),
     ).rejects.toMatchObject({
