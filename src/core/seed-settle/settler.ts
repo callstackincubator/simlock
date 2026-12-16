@@ -83,6 +83,12 @@ interface Target {
   readonly capAfterReadyMs?: number;
 }
 
+interface ChosenSeed {
+  readonly sourceId: string;
+  readonly leases: number;
+  readonly imageTag?: string;
+}
+
 interface Running {
   readonly platform: Platform;
   readonly controller: AbortController;
@@ -392,15 +398,18 @@ class SeedSettlerImpl implements SeedSettler {
   #emit<Name extends "seed.settle-started" | "seed.settle-ended">(
     name: Name,
     target: Target,
-    fields: Omit<EventMap[Name], "platform" | "model" | "osVersion" | "imageTag">,
+    seed: ChosenSeed,
+    fields: Omit<EventMap[Name], "platform" | "model" | "osVersion" | "imageTag" | "sourceId">,
   ): void {
-    const { imageTag, model, osVersion } = target.kind;
+    const { model, osVersion } = target.kind;
+    const imageTag = seed.imageTag ?? target.kind.imageTag;
     this.options.eventBus.emit(
       name,
       {
         model,
         osVersion,
         platform: target.platform,
+        sourceId: seed.sourceId,
         ...(imageTag === undefined ? {} : { imageTag }),
         ...fields,
       } as EventMap[Name],
@@ -706,10 +715,7 @@ class SeedSettlerImpl implements SeedSettler {
   }
 
   /** why: an operator's call makes the seed first; it answers at once for a seed already settled and requeues when pressure appeared during the make. */
-  async #choose(
-    target: Target,
-    running: Running,
-  ): Promise<{ readonly sourceId: string; readonly leases: number } | undefined> {
+  async #choose(target: Target, running: Running): Promise<ChosenSeed | undefined> {
     const { driver, operator } = target;
     if (operator === undefined) {
       if (target.sourceId === undefined || driver.settleSeed === undefined) return undefined;
@@ -722,7 +728,7 @@ class SeedSettlerImpl implements SeedSettler {
     target: Target,
     running: Running,
     operator: OperatorEntry,
-  ): Promise<{ readonly sourceId: string; readonly leases: number } | undefined> {
+  ): Promise<ChosenSeed | undefined> {
     if (operator.needsMake) operator.onProgress({ stage: "making" });
     const ensured = await target.driver.ensureSeed?.(operator.spec);
     if (ensured === undefined) throw new Error("the driver cannot make a seed");
@@ -740,22 +746,17 @@ class SeedSettlerImpl implements SeedSettler {
       throw new Requeue();
     }
     operator.onProgress({ stage: "settling" });
-    return { leases: ensured.leases, sourceId: ensured.sourceId };
+    return ensured;
   }
 
-  async #settle(
-    target: Target,
-    running: Running,
-    chosen: { readonly sourceId: string; readonly leases: number },
-  ): Promise<void> {
+  async #settle(target: Target, running: Running, chosen: ChosenSeed): Promise<void> {
     const { driver, operator } = target;
     const { leases, sourceId } = chosen;
     if (driver.settleSeed === undefined) return;
     const startedAt = this.options.clock.now();
     running.sourceId = sourceId;
-    this.#emit("seed.settle-started", target, {
+    this.#emit("seed.settle-started", target, chosen, {
       leases,
-      sourceId,
       trigger: operator === undefined ? "background" : "operator",
     });
     let result;
@@ -766,18 +767,16 @@ class SeedSettlerImpl implements SeedSettler {
         running.abortReason === undefined
           ? { message: errorMessage(error).slice(0, 500), outcome: "failed" as const }
           : { outcome: "aborted" as const, reason: running.abortReason };
-      this.#emit("seed.settle-ended", target, {
+      this.#emit("seed.settle-ended", target, chosen, {
         durationMs: this.options.clock.now() - startedAt,
-        sourceId,
         ...ended,
       });
       throw error;
     }
-    this.#emit("seed.settle-ended", target, {
+    this.#emit("seed.settle-ended", target, chosen, {
       durationMs: this.options.clock.now() - startedAt,
       newSourceId: result.sourceId,
       outcome: result.reason === "cap" ? "cap" : "settled",
-      sourceId,
       ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
     });
     const answer: SeedSettleResult = {
