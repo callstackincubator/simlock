@@ -1035,81 +1035,47 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     }
   });
 
-  it("logs a warning, with the registry's device id or else driverDeviceId, and how long the boot took, when a snapshot boot fell back to a cold boot", async () => {
-    const clock = new FakeClock();
-    const registry = await loadTestRegistry({
-      clock,
-      eventBus: new EventBus(clock),
-      idGenerator: { generate: () => "avd" },
-    });
-    await registry.registerDevice({
-      driverData: { fakeDeviceId: "simlock_one" },
-      driverDeviceId: "simlock_one",
-      provisionDuration: 0,
-      spec: { physical: false, model: "Pixel 8", osVersion: "35", platform: "android" },
+  it("logs a warning, with the device id and how long the boot took, when a snapshot boot fell back to a cold boot", () => {
+    const sink = new MemoryLogSink();
+
+    logAndroidDiagnostic(new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink }), {
+      deviceId: "simlock_one",
+      kind: "snapshot-cold-boot",
+      readyAfterMs: 30_000,
     });
 
-    const logged = (driverId: string) => {
-      const sink = new MemoryLogSink();
-      logAndroidDiagnostic(
-        new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink }),
-        { deviceId: driverId, kind: "snapshot-cold-boot", readyAfterMs: 30_000 },
-        registry,
-      );
-      return sink.records;
-    };
-
-    expect(logged("simlock_one")).toEqual([
+    expect(sink.records).toEqual([
       expect.objectContaining({
-        fields: { deviceId: "dev_avd", readyAfterMs: 30_000 },
-        level: "warn",
-      }),
-    ]);
-    expect(logged("simlock_two")).toEqual([
-      expect.objectContaining({
-        fields: { driverDeviceId: "simlock_two", readyAfterMs: 30_000 },
+        fields: { deviceId: "simlock_one", readyAfterMs: 30_000 },
         level: "warn",
       }),
     ]);
   });
 
-  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", async () => {
+  it("logs a host GPU check: usable at info with the adapter, not usable as a warning with the reason, and the emulator's log lines after a boot that exited or hung", () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(), level: "debug", sink });
     const emulatorVersion = "Android emulator version 36.5.11.0";
-    const registry = await emptyRegistry();
 
-    logAndroidDiagnostic(
-      logger,
-      {
-        detail: "Apple M3 Pro",
-        emulatorVersion,
-        kind: "host-gpu-checked",
-        usable: true,
-      },
-      registry,
-    );
-    logAndroidDiagnostic(
-      logger,
-      {
-        detail: "the emulator chose swangle",
-        emulatorVersion,
-        kind: "host-gpu-checked",
-        usable: false,
-      },
-      registry,
-    );
-    logAndroidDiagnostic(
-      logger,
-      {
-        detail: "the emulator exited (code 1) before it booted; its log ends: bye",
-        emulatorVersion,
-        kind: "host-gpu-checked",
-        output: ["starting", "bye"],
-        usable: false,
-      },
-      registry,
-    );
+    logAndroidDiagnostic(logger, {
+      detail: "Apple M3 Pro",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: true,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator chose swangle",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      usable: false,
+    });
+    logAndroidDiagnostic(logger, {
+      detail: "the emulator exited (code 1) before it booted; its log ends: bye",
+      emulatorVersion,
+      kind: "host-gpu-checked",
+      output: ["starting", "bye"],
+      usable: false,
+    });
 
     expect(sink.records.map(({ fields, level, message }) => ({ fields, level, message }))).toEqual([
       {

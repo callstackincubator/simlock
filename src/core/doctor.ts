@@ -256,7 +256,7 @@ export class Doctor {
         await driver.destroy(virtualDriverDevice(orphan.device));
       } catch (error: unknown) {
         this.#logger.error("Could not purge orphan device", {
-          driverDeviceId: orphan.device.deviceId,
+          deviceId: orphan.device.deviceId,
           platform: orphan.platform,
           reason: errorMessage(error),
         });
