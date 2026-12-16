@@ -20,8 +20,8 @@ concurrency:
 jobs:
   # why: `pnpm check` runs these one after another in ~5 min; split, the slowest part (one e2e
   # shard) sets the wall time. Keep the typecheck, lint and format steps in step with `pnpm
-  # check`. The checks under a minute share this one runner (ADR 0127 section 4); a failed step
-  # does not stop the ones after it, so one run reports every failure.
+  # check`. The protocol bump and docs surface checks share this runner (ADR 0127 section 4); a
+  # failed step does not stop the ones after it, so one run reports every failure.
   static:
     name: Static checks
     runs-on: ubuntu-24.04
@@ -53,9 +53,6 @@ jobs:
       - name: Format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run format:check
-      - name: Fallow analysis
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm fallow --ci --format github-annotations
       # why: checked on the PR's merge commit, so a PR whose bump main has already taken (two PRs
       # moving 34 to 35) fails here although its own branch passes.
       - name: Contract shape and protocol range change together
@@ -453,3 +450,27 @@ jobs:
               *) echo "a job Console needs ended $result" >&2; exit 1 ;;
             esac
           done
+
+  # why: the ruleset on `main` requires the check named Fallow (DELIVERY.md, "`main` and
+  # releases"), so it stays a job of its own (ADR 0127 section 4).
+  fallow:
+    name: Fallow
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Fallow analysis
+        run: pnpm fallow --ci --format github-annotations

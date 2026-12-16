@@ -92,13 +92,14 @@ keys) and `device-data.test.ts` (its device data table). The iOS
 source-data owner is tested from `src/daemon/`, which runs. The kit
 group is left out on Windows when it is on Linux.
 
-### 4. The checks under a minute share the Static checks job
+### 4. The protocol bump and docs surface checks share the Static checks job
 
-Fallow, the protocol bump check and the docs surface check are steps of
-`Static checks`, after typecheck, lint and format; the last two run on a
-pull request only. A failed step does not stop the steps after it.
-`Quality` needs the job, so each of the three now fails `Quality`, where
-before each was a check of its own that `Quality` did not need.
+They are steps of `Static checks`, after typecheck, lint and format, and
+run on a pull request only. A failed step does not stop the steps after
+it. `Quality` needs the job, so each now fails `Quality`, where before
+each was a check of its own that `Quality` did not need. Fallow stays a
+job of its own: the ruleset on `main` requires a check named `Fallow`
+(`docs/internal/DELIVERY.md`, "`main` and releases").
 
 ## Consequences
 
@@ -113,10 +114,10 @@ before each was a check of its own that `Quality` did not need.
   leaves the group in the change that makes it read it.
 - A fault in an iOS driver test that shows only on Windows no longer
   fails CI. One in iOS code a Windows host loads still does.
-- `Fallow`, `Docs surface` and `Protocol bump` are no longer check names.
-  A failure in one shows as the `Static checks` step of that name.
+- `Docs surface` and `Protocol bump` are no longer check names. A failure
+  in one shows as the `Static checks` step of that name.
 - Each pull request asks for four more runners at once (two Linux, two
-  Windows) and three fewer.
+  Windows) and two fewer.
 
 ## Alternatives rejected
 

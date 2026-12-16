@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { codeImportSpecifiers } from "./test-support/imports.js";
 import { VITEST } from "./test-support/vitest-run.js";
@@ -20,26 +21,23 @@ const groups = JSON.parse(
   readFileSync(join(REPO_ROOT, "src/test-support/unit-skip.json"), "utf8"),
 ) as Readonly<Record<string, SkipGroup>>;
 
-/** why: a helper a kit test loads is run code too; it may load only Node, vitest and its siblings. */
-function helperImportsProduct(helper: string): boolean {
-  const text = readFileSync(join(REPO_ROOT, "src/test-support", `${helper}.ts`), "utf8");
-  return codeImportSpecifiers(text).some(
-    (specifier) => specifier.startsWith(".") && !/^\.\/[\w-]+\.js$/.test(specifier),
-  );
-}
+const LOADABLE = ["src/test-support/", ".agents/scripts/"];
 
 /**
- * why: only a relative path or the package's own name can reach product code. A relative path
- * may name a script under `.agents/scripts/` or a helper that itself loads no product code.
+ * why: what a kit test loads is run code too, and so is what that loads. Every relative import,
+ * followed to any depth, must stay in `src/test-support/` or `.agents/scripts/`, and none may
+ * name the package itself. Returns each import that leaves them, as `<file> -> <specifier>`.
  */
-function productImports(file: string): string[] {
-  const text = readFileSync(join(REPO_ROOT, file), "utf8");
-  return codeImportSpecifiers(text).filter((specifier) => {
-    if (/^simlock(\/|$)/.test(specifier)) return true;
-    if (!specifier.startsWith(".")) return false;
-    if (/^\.\.\/\.agents\/scripts\/[\w-]+\.mjs$/.test(specifier)) return false;
-    const helper = /^\.\/test-support\/([\w-]+)\.js$/.exec(specifier)?.[1];
-    return helper === undefined || helperImportsProduct(helper);
+function productReach(file: string, root: string, seen = new Set<string>()): string[] {
+  if (seen.has(file)) return [];
+  seen.add(file);
+  return codeImportSpecifiers(readFileSync(join(root, file), "utf8")).flatMap((specifier) => {
+    if (/^simlock(\/|$)/.test(specifier)) return [`${file} -> ${specifier}`];
+    if (!specifier.startsWith(".")) return [];
+    const target = posix.join(posix.dirname(file), specifier);
+    if (!LOADABLE.some((folder) => target.startsWith(folder))) return [`${file} -> ${specifier}`];
+    const source = target.replace(/\.js$/, ".ts");
+    return productReach(existsSync(join(root, source)) ? source : target, root, seen);
   });
 }
 
@@ -117,8 +115,41 @@ describe("the unit test groups CI may leave out (src/test-support/unit-skip.json
       const text = readFileSync(join(REPO_ROOT, file), "utf8");
       // why: spec-lint.mjs reads src/bus/index.ts, so a product change can turn its tests.
       expect(text, `${file} runs spec-lint`).not.toMatch(/spec-lint\.mjs|test-spec-lint/);
-      expect(productImports(file), `${file} loads product code`).toEqual([]);
+      expect(productReach(file, REPO_ROOT), `${file} loads product code`).toEqual([]);
     }
+  });
+
+  it("the kit import guard follows helpers and scripts to any depth and names each import that leaves them", () => {
+    const root = mkdtempSync(join(tmpdir(), "unit-skip-guard-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const files: Record<string, string> = {
+      "src/clean.test.ts":
+        'import { a } from "./test-support/helper.js";\nimport "../.agents/scripts/tool.mjs";\nimport "vitest";\n',
+      "src/test-support/helper.ts": 'import { b } from "./sibling.js";\n',
+      "src/test-support/sibling.ts":
+        'import { c } from "node:fs";\nconst fake = `import x from "../ports/x.js"`;\n',
+      ".agents/scripts/tool.mjs": 'import { d } from "./shared.mjs";\n',
+      ".agents/scripts/shared.mjs": 'import "node:path";\n',
+      "src/deep.test.ts": 'import { a } from "./test-support/outer.js";\n',
+      "src/test-support/outer.ts": 'import { b } from "./inner.js";\n',
+      "src/test-support/inner.ts":
+        'import { c } from "../ports/host/index.js";\nimport "simlock/client";\n',
+      "src/script.test.ts": 'import "../.agents/scripts/reader.mjs";\n',
+      ".agents/scripts/reader.mjs": 'const m = await import("../../src/bus/index.js");\n',
+    };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+
+    expect(productReach("src/clean.test.ts", root)).toEqual([]);
+    expect(productReach("src/deep.test.ts", root)).toEqual([
+      "src/test-support/inner.ts -> ../ports/host/index.js",
+      "src/test-support/inner.ts -> simlock/client",
+    ]);
+    expect(productReach("src/script.test.ts", root)).toEqual([
+      ".agents/scripts/reader.mjs -> ../../src/bus/index.js",
+    ]);
   });
 
   it("ios-driver leaves out the iOS driver's own tests and keeps those of its config keys and device data table, which every host loads", () => {

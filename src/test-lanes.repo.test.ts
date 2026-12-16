@@ -495,19 +495,14 @@ describe("the Linux unit job in CI (.github/workflows/ci.yml)", () => {
 });
 
 describe("the static checks in CI (.github/workflows/ci.yml)", () => {
-  it("one job runs typecheck, lint, format, Fallow and, on a pull request, the protocol bump and docs surface checks, each still running after one before it failed, and `quality` needs it", () => {
+  it("one job runs typecheck, lint, format and, on a pull request, the protocol bump and docs surface checks, each still running after one before it failed, `quality` needs it, and Fallow, which the ruleset requires by name, stays a job named Fallow", () => {
     const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const jobs = ciJobs(ci);
     const staticJob = jobs.get("static") ?? "";
     const steps = staticJob.split(/\n {6}- /).slice(1);
     const step = (run: string) => steps.find((text) => text.includes(run)) ?? "";
 
-    for (const run of [
-      "pnpm run typecheck",
-      "pnpm run lint",
-      "pnpm run format:check",
-      "pnpm fallow --ci",
-    ]) {
+    for (const run of ["pnpm run typecheck", "pnpm run lint", "pnpm run format:check"]) {
       expect(step(run), run).toContain(
         "if: ${{ !cancelled() && steps.install.outcome == 'success' }}",
       );
@@ -520,8 +515,10 @@ describe("the static checks in CI (.github/workflows/ci.yml)", () => {
     expect(step("pnpm install"), "the install step's id").toContain("id: install");
     for (const [id, job] of jobs) {
       if (id === "static") continue;
-      expect(job, id).not.toMatch(/pnpm fallow|protocol-bump-check|docs-surface-check/);
+      expect(job, id).not.toMatch(/protocol-bump-check|docs-surface-check/);
     }
     expect(jobs.get("quality")).toMatch(/needs:\s*\[[^\]]*\bstatic\b/);
+    expect(jobs.get("fallow")).toContain("\n    name: Fallow\n");
+    expect(jobs.get("fallow")).toContain("run: pnpm fallow --ci --format github-annotations\n");
   });
 });

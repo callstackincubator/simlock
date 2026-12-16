@@ -118,8 +118,8 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   `.fallowrc.json` limits, and refactoring targets never fail. Its findings
   show as annotations on the PR. A `fallow-ignore` comment names its reason
   after ` -- `, and one that no longer hides a finding fails. The `pnpm
-  check` steps run as parallel jobs (static checks with Fallow and the
-  protocol and docs-surface checks, the unit tests in three shards, the unit
+  check` steps run as parallel jobs (static checks with the protocol and
+  docs-surface checks, the unit tests in three shards, the unit
   tests on Windows in five shards, the timing tests, the e2e lane in three
   shards, the fleet-window lane); the Quality check passes only when all of them do. The Windows
   shards run on every push to `main`, and on a pull request whose change
