@@ -288,7 +288,8 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       return;
     }
     busyTo = null;
-    if (disposed) {
+    // why: a pause that landed while the install check or the hold ran stops this attempt, as a tick that began after it would.
+    if (disposed || coordinator.autoState().paused === true) {
       await leasing.releaseUpdateHold();
       return;
     }

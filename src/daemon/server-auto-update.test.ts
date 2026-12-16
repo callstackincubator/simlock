@@ -254,6 +254,26 @@ describe("a worker with update.auto on", () => {
     await asked.client.request("update.pause", {});
     expect(await asked.stored(), "a pause drops a stored now").toEqual({ paused: true });
 
+    let openCheck = (): void => undefined;
+    const checking = await rig({ auto: "latest" }, undefined, undefined, {
+      npm: new GatedNpm(
+        new Promise<void>((resolve) => {
+          openCheck = resolve;
+        }),
+      ),
+    });
+    checking.clock.advance(5 * 60_000);
+    await flush();
+    await checking.client.request("update.pause", {});
+    openCheck();
+    await flush();
+    expect(checking.launcher.launches, "a pause during the install check stops the launch").toEqual(
+      [],
+    );
+    expect(await checking.stored(), "and leaves no pending a crash would read").toEqual({
+      paused: true,
+    });
+
     const closed = await rig({ auto: "latest", window: "02:00-05:00" });
     closed.clock.advance(30 * 60_000);
     await flush();
