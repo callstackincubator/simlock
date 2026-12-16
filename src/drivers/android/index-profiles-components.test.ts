@@ -531,4 +531,19 @@ describe("AndroidDriver installed API levels", () => {
       });
     },
   );
+
+  it("resolves a bare level to its literal image before the zero-minor one, and never to a distinct minor", async () => {
+    const both = await fitHarness([
+      ["37", "google_apis", "arm64-v8a"],
+      ["37.0", "google_apis", "arm64-v8a"],
+    ]);
+    await expect(both.resolve("Pixel 5", "37", undefined)).resolves.toMatchObject({
+      osVersion: "37",
+    });
+
+    const minorOnly = await fitHarness([["37.1", "google_apis", "arm64-v8a"]]);
+    await expect(minorOnly.resolve("Pixel 5", "37", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
+  });
 });
