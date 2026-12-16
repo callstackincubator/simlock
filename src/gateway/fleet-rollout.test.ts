@@ -2,61 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { SimlockError } from "../contract/errors/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
-import { createFleetRollout, type FleetRolloutRecord } from "./fleet-rollout.js";
-import { buildFleet, connectWorker } from "./test-fleet.js";
-import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
-
-const GATEWAY_VERSION = "0.12.0";
-
-function memoryFile(initial: FleetRolloutRecord = {}) {
-  const file = {
-    record: initial,
-    read: async (): Promise<FleetRolloutRecord> => structuredClone(file.record),
-    write: async (record: FleetRolloutRecord): Promise<void> => {
-      file.record = structuredClone(record);
-    },
-  };
-  return file;
-}
-
-// why: the fake clock starts at minute 0 of a local day, so a window is written in minutes since the test began.
-const minuteOf = (epochMs: number): number => Math.floor(epochMs / 60_000) % 1_440;
-
-function rolloutOver(
-  fleet: ReturnType<typeof buildFleet>,
-  maxUnavailable = 1,
-  file: ReturnType<typeof memoryFile> = memoryFile(),
-  window: string | undefined = undefined,
-) {
-  return createFleetRollout({
-    clock: fleet.clock,
-    localMinuteOfDay: minuteOf,
-    window: () => window,
-    directory: fleet.directory,
-    eventBus: fleet.eventBus,
-    file,
-    maxUnavailable,
-    version: GATEWAY_VERSION,
-    workers: fleet.workers,
-  });
-}
-
-function addWorker(
-  fleet: ReturnType<typeof buildFleet>,
-  workerId: string,
-  version: string,
-  leaseCount = 0,
-): ScriptedWorkerClient {
-  const client = new ScriptedWorkerClient();
-  fleet.directory.add(workerId, client);
-  connectWorker(fleet.workers, workerId, {
-    leases: Array.from({ length: leaseCount }, (_, index) =>
-      leaseFixture(`${workerId}-lease-${index}`, `dev-${index}`),
-    ),
-  });
-  fleet.workers.refresh(workerId, { version });
-  return client;
-}
+import type { FleetRolloutRecord } from "./fleet-rollout.js";
+import { buildFleet } from "./test-fleet.js";
+import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
+import { ScriptedWorkerClient } from "./test-support.js";
 
 // why: the rollout is a part of the decomposed gateway module, driven over `buildFleet`'s registry and directory as the fleet coordinator's tests are.
 describe("the fleet rollout's canary", () => {

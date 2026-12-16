@@ -28,6 +28,18 @@ export interface FleetRolloutFile {
   write(record: FleetRolloutRecord): Promise<void>;
 }
 
+/** why: the daily check's step (I12), kept with the pick; a tick never runs npm. */
+export type FleetStep =
+  | { readonly ok: true; readonly to: string | null; readonly blocked?: string }
+  | { readonly ok: false; readonly message: string };
+
+/** why: the gateway's own update runs in the daemon's coordinator; the composition hands the rollout this narrow seam. */
+export interface GatewayOwnUpdate {
+  ready(): boolean;
+  requireInstall(): Promise<void>;
+  start(to: string): Promise<boolean>;
+}
+
 export interface FleetRolloutOptions {
   readonly clock: Clock;
   readonly directory: Pick<WorkerDirectory, "target">;
@@ -36,6 +48,8 @@ export interface FleetRolloutOptions {
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly window: () => string | undefined;
   readonly maxUnavailable: number;
+  readonly step: () => FleetStep | null;
+  readonly update: GatewayOwnUpdate;
   readonly version: string;
   readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
 }

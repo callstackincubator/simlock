@@ -22,6 +22,8 @@ export interface VersionCheckOptions {
     readonly policy: AutoPolicy;
     readonly minAgeMs: number;
     readonly running: string;
+    /** why: set on a gateway, whose pick is a step over the versions of the workers it counts (I12). */
+    readonly counted?: () => readonly string[];
   };
 }
 

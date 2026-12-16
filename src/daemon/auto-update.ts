@@ -17,7 +17,7 @@ type SkipReason = NonNullable<AutoUpdateStatus["lastSkip"]>["reason"];
 export type AutoPolicy = "latest" | "patch";
 
 export type AutoPick =
-  | { readonly ok: true; readonly to: string | null }
+  | { readonly ok: true; readonly to: string | null; readonly blocked?: string }
   | { readonly ok: false; readonly message: string };
 
 const MAX_DEPRECATION_LOOKUPS = 3;
@@ -73,6 +73,16 @@ async function resolvePick(
     if (!flagged.ok) return unresolved(policy, flagged.message);
     if (flagged.value === null) return { ok: true, to: version };
   }
+  return { ok: true, to: null };
+}
+
+export async function resolveStep(
+  _candidates: readonly string[],
+  _gatewayRelease: string,
+  _counted: readonly string[],
+  _npm: NpmCli,
+  _signal?: AbortSignal,
+): Promise<AutoPick> {
   return { ok: true, to: null };
 }
 
