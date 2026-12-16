@@ -48,3 +48,30 @@ describe("the fleet rollout's canary", () => {
     expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
   });
 });
+
+describe("the fleet rollout's soak", () => {
+  it("holds the next worker only once the canary has stayed on the gateway's version for 10 minutes", async () => {
+    const fleet = buildFleet();
+    const canary = addWorker(fleet, "wrk_a", "0.11.0");
+    const next = addWorker(fleet, "wrk_b", "0.11.0");
+    const rollout = rolloutOver(fleet);
+    await rollout.tick();
+    expect(canary.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+
+    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000 - 1);
+    await rollout.tick();
+
+    expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+    expect(fleet.workers.view("wrk_b")?.held).not.toBe(true);
+    expect(next.updateInputs).toEqual([]);
+
+    fleet.clock.advance(1);
+    await rollout.tick();
+
+    expect(fleet.workers.view("wrk_b")?.held).toBe(true);
+    expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    expect(canary.updateInputs).toHaveLength(1);
+  });
+});
