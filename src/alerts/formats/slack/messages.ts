@@ -49,6 +49,16 @@ export const SLACK_MESSAGES: Record<AlertEventName | "alerts.test-sent", Message
   },
   "component.install-failed": (p, worker) =>
     `❌ Installing ${part(p.platform)} ${part(p.componentId)} on ${worker} failed: ${part(p.error)}.`,
+  "daemon.update-started": (p, worker) =>
+    `🔄 Worker ${worker} started updating from ${part(p.from)} to ${part(p.to)}${p.automatic === true ? " automatically" : ""}.`,
+  "daemon.update-failed": (p, worker) =>
+    `❌ Worker ${worker} failed to update from ${part(p.from)} to ${part(p.to)} while ${part(p.stage)}: ${part(p.message)}.`,
+  "daemon.update-skipped": (p, worker) =>
+    `⏭ Worker ${worker} skipped an update to ${part(p.to ?? "an unknown version")} (${part(p.reason)}): ${part(p.message)}.`,
+  "fleet.update-halted": (p, worker) =>
+    `🛑 The rollout to ${part(p.to)} halted on ${p.workerId === null ? "the gateway" : `worker ${worker}`} (${part(p.reason)}): ${part(p.message)}. Run simlock update resume to go on.`,
+  "fleet.update-finished": (p) =>
+    `✅ The rollout to ${part(p.to)} finished: ${part(p.workers)} workers.`,
   "alerts.test-sent": (p) =>
     `🔔 Test message from the simlock gateway to destination ${part(p.destination)}.`,
 };
