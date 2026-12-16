@@ -15,6 +15,11 @@ function more(count: unknown): string {
     : "";
 }
 
+function sentence(value: unknown): string {
+  const text = part(value);
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 function pressureCause(cause: unknown): string {
   const fields = (typeof cause === "object" && cause !== null ? cause : {}) as Payload;
   return fields.trigger === "level"
@@ -35,7 +40,7 @@ export const SLACK_MESSAGES: Record<AlertEventName | "alerts.test-sent", Message
   "device.quarantine-abandoned": (p, worker) =>
     `⚠️ Device ${part(p.deviceId)} on ${worker} was retired after ${part(p.attempts)} failed clean-ups.`,
   "device.quarantine-stranded": (p, worker) =>
-    `🛑 Device ${part(p.deviceId)} on ${worker} could not be cleaned up or deleted after ${part(p.attempts)} tries: ${part(p.error)}. It needs a person.`,
+    `🛑 Device ${part(p.deviceId)} on ${worker} could not be cleaned up or deleted after ${part(p.attempts)} tries: ${sentence(p.error)} It needs a person.`,
   "device.recovery-failed": (p, worker) =>
     `⚠️ Device ${part(p.deviceId)} on ${worker} crashed during lease ${part(p.leaseId)} and could not be brought back: ${part(p.reason)}.`,
   "device.stalled-transition-detected": (p, worker) =>
@@ -48,7 +53,7 @@ export const SLACK_MESSAGES: Record<AlertEventName | "alerts.test-sent", Message
     return `🧠 Worker ${worker} paused ${paused}: ${pressureCause(p.cause)}.`;
   },
   "component.install-failed": (p, worker) =>
-    `❌ Installing ${part(p.platform)} ${part(p.componentId)} on ${worker} failed: ${part(p.error)}.`,
+    `❌ Installing ${part(p.platform)} ${part(p.componentId)} on ${worker} failed: ${sentence(p.error)}`,
   "alerts.test-sent": (p) =>
     `🔔 Test message from the simlock gateway to destination ${part(p.destination)}.`,
 };
