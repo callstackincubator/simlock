@@ -5,6 +5,7 @@ import type {
   BaselineRemoveOutput,
   BaselineSaveOutput,
   StatusGetOutput,
+  UpdateStatusOutput,
   WorkerView,
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
@@ -278,6 +279,55 @@ function formatMinAge(minAgeMs: number): string {
       ? unit(minAgeMs / DAY_MS, "day")
       : unit(Math.ceil(minAgeMs / HOUR_MS), "hour");
   return `releases at least ${age} old`;
+}
+
+function rolloutState(
+  worker: NonNullable<UpdateStatusOutput["rollout"]>["workers"][number],
+  now: number,
+): string {
+  const minutes = (at: number | undefined): number => Math.floor((now - (at ?? now)) / 60_000);
+  const leases = worker.leases ?? 0;
+  switch (worker.state) {
+    case "held":
+      return leases > 0
+        ? `waiting for ${leases} ${leases === 1 ? "lease" : "leases"} (held ${minutes(worker.heldAt)} min)`
+        : `held ${minutes(worker.heldAt)} min`;
+    case "sent":
+      return `sent ${minutes(worker.sentAt)} min ago`;
+    case "skipped":
+      return `skipped (${worker.skipReason ?? "unknown"})`;
+    default:
+      return worker.state;
+  }
+}
+
+/** why: ADR 0125 §11: `update status` and the three commands that answer it print the policy line `status` prints, then the rollout; `resumeCommand` is how this operator reaches the gateway. */
+export function updateStatusLines(
+  output: UpdateStatusOutput,
+  now: number,
+  resumeCommand: string,
+): string[] {
+  const { autoUpdate, rollout } = output;
+  if (rollout === null) return autoUpdateLines(autoUpdate);
+  const counted = rollout.workers.filter(
+    (worker) => worker.state !== "drained" && worker.state !== "ahead",
+  );
+  const done = counted.filter((worker) => worker.state === "done").length;
+  const header =
+    rollout.halted !== null
+      ? `halted: ${esc(rollout.halted.message)}`
+      : rollout.step === "done"
+        ? "done"
+        : `${rollout.step}, ${done} of ${counted.length} done`;
+  return [
+    ...autoUpdateLines({ ...autoUpdate, halted: null }),
+    `Rollout to ${esc(rollout.to)}: ${header}`,
+    ...rollout.workers.map(
+      (worker) =>
+        `  ${esc(worker.workerId)}  ${worker.label === undefined ? "" : `${esc(worker.label)}  `}${esc(worker.version)}  ${rolloutState(worker, now)}`,
+    ),
+    ...(rollout.halted === null ? [] : [`Run ${resumeCommand} to try again.`]),
+  ];
 }
 
 function autoUpdateLines(

@@ -4,6 +4,7 @@ import { updateRequestedVersionSchema } from "../../contract/index.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
+import { updateStatusLines } from "../format.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
 
@@ -144,9 +145,27 @@ function parseUpdateArgs(argv: readonly string[]) {
   };
 }
 
+async function runRollout(argv: readonly string[], context: CommandContext): Promise<number> {
+  const { environment, token } = context;
+  const values = commandArgs(argv, { json: { type: "boolean" } });
+  const client = await connectDaemonClient(environment, token);
+  try {
+    const answer = await client.updateStatus();
+    if (values.json) writeResult((value) => environment.stdout.write(value), answer);
+    else {
+      const resume = `simlock${context.daemonFlag === "gateway" ? " --gateway" : ""} update resume`;
+      const lines = updateStatusLines(answer, environment.clock.now(), resume);
+      environment.stdout.write(`${lines.join("\n")}\n`);
+    }
+    return 0;
+  } finally {
+    await client.close();
+  }
+}
+
 async function run(argv: readonly string[], context: CommandContext): Promise<number> {
   const { environment, token } = context;
-  if (context.path[1] !== undefined) return 0;
+  if (context.path[1] !== undefined) return runRollout(argv, context);
   const args = parseUpdateArgs(argv);
   if (args.help) {
     environment.stdout.write(USAGE);

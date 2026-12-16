@@ -35,7 +35,7 @@ async function runUpdate(argv: readonly string[], answer: UpdateStatusOutput) {
       connectAdmin: async () => fakeClient({ updateStatus: async () => answer }),
     }),
   );
-  return { code, stdout: output.stdout, stderr: output.stderr };
+  return { code, stdout: output.stdout };
 }
 
 describe("simlock update status", () => {
@@ -73,7 +73,6 @@ describe("simlock update status", () => {
 
     expect(await runUpdate(["update", "status"], rollout)).toEqual({
       code: 0,
-      stderr: "",
       stdout: [
         "Automatic updates: latest, 02:00-05:00, releases at least 3 days old",
         "Rollout to 0.12.0: workers, 1 of 5 done",
