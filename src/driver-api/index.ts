@@ -37,6 +37,7 @@ export {
   LicenseNotAcceptedError,
   PassthroughRefusedError,
   removeListedComponent,
+  componentInstallHint,
   RuntimeMissingError,
   SandboxRejectedError,
   sameReceipt,

@@ -735,6 +735,11 @@ export interface ComponentInstallProgress {
   readonly percent: number;
 }
 
+/** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing. */
+export function componentInstallHint(platform: Platform, component: string): string {
+  return `install it with simlock component install ${platform} ${component}`;
+}
+
 export class RuntimeMissingError extends Error {
   readonly downloadable: boolean;
   readonly component?: string;

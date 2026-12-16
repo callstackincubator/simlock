@@ -1,6 +1,7 @@
 import {
   BadDeviceRequestError,
   DriverCrashError,
+  componentInstallHint,
   DriverTimeoutError,
   type DriverComponent,
   type InstalledComponent,
@@ -27,11 +28,13 @@ export function isRedroidComponent(component: string): boolean {
 /** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
 export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
   const known = level !== undefined && redroidImageTag(level) !== undefined;
-  return new RuntimeMissingError(
+  const error = new RuntimeMissingError(
     "android",
     level ?? "",
     known ? { component: COMPONENT_PREFIX + level } : undefined,
   );
+  if (known) error.message += `: ${componentInstallHint("android", COMPONENT_PREFIX + level)}`;
+  return error;
 }
 
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
