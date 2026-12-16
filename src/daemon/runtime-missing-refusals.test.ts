@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
 import {
@@ -132,6 +133,7 @@ function adbAnswer(args: readonly string[]): ProcessResult | undefined {
 }
 
 const admin = session({ principal: "operator", role: "admin" });
+const uplink = session({ isGatewayUplink: true, principal: "gateway", role: "admin" });
 
 /** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
 async function worker(installed: readonly Image[], engineImages: readonly string[]) {
@@ -303,16 +305,34 @@ const rows: readonly Row[] = [
     request: { allowDownload: true, class: "phone" },
     through: "gateway",
   },
+  {
+    name: "gateway, redroid, model, exact level whose image is missing",
+    installed: [],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
 ];
 
 type Worker = Awaited<ReturnType<typeof worker>>;
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`, whose answer `onInstall` gets. */
+async function gatewayOver(
+  { dispatcher }: Worker,
+  options: {
+    readonly downloads?: GatewayDownloads;
+    readonly onInstall?: (answer: Promise<unknown>) => void;
+  } = {},
+) {
+  const gateway = gatewayHarness(
+    options.downloads === undefined ? {} : { downloads: options.downloads },
+  );
   const link = new ScriptedWorkerClient();
-  link.installComponentHandler = async (input) =>
-    dispatcher.dispatch("component.install", input, admin);
+  link.installComponentHandler = async (input) => {
+    const answer = dispatcher.dispatch("component.install", input, uplink);
+    options.onInstall?.(answer);
+    return answer;
+  };
   gateway.directory.add("wrk_a", link);
   connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
   const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
@@ -475,5 +495,35 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
       })),
     );
+  });
+
+  it("a gateway whose policy lets a lease request install installs a Redroid lease's missing image, not the system image of its level", async () => {
+    const built = await worker([], []);
+    let relayed!: (install: { readonly answer: Promise<unknown> }) => void;
+    const install = new Promise<{ readonly answer: Promise<unknown> }>((resolve) => {
+      relayed = resolve;
+    });
+    const gateway = await gatewayOver(built, {
+      downloads: { policy: "workers" },
+      onInstall: (answer) => relayed({ answer }),
+    });
+
+    void gateway
+      .dispatch(
+        "lease.request",
+        {
+          ...redroid,
+          allowDownload: true,
+          model: "Pixel 8",
+          osVersion: "34",
+          platform: "android",
+          requesterId: "a",
+        },
+        gatewaySession({ role: "agent" }),
+      )
+      .catch(() => undefined);
+    await (await install).answer.catch(() => undefined);
+
+    expect(built.host.supplied).toEqual([REDROID_34]);
   });
 });
