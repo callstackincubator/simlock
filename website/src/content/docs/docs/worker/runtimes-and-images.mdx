@@ -85,6 +85,8 @@ Simlock downloads a component only when someone allows it: you, with `simlock co
 | `on-request` (default) | refused | allowed | allowed |
 | `always` | allowed | allowed | allowed |
 
+A lease without `--device` never downloads, whatever the policy: it is a class request and gets only an OS already installed.
+
 For example, on a machine where only you install components:
 
 ```sh
