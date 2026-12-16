@@ -57,6 +57,7 @@ export interface FleetRolloutOptions {
 export interface FleetRolloutStatus {
   readonly halted: FleetHalt | null;
   readonly held: ReadonlyArray<{ readonly workerId: string; readonly at: number }>;
+  readonly lastSkip: AutoUpdateStatus["lastSkip"];
   readonly paused: boolean;
   readonly skipped: ReadonlyArray<{ readonly workerId: string; readonly reason: SkipReason }>;
 }
@@ -241,6 +242,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     status: () => ({
       halted: record?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),
+      lastSkip: null,
       paused: record?.paused === true,
       skipped: [...skipped].map(([workerId, reason]) => ({ workerId, reason })),
     }),

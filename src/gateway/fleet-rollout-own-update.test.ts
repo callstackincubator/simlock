@@ -70,6 +70,7 @@ interface Row {
     readonly disconnected?: true;
   }>;
   readonly started: readonly string[];
+  readonly skip?: "fleet-window";
 }
 
 const ROWS: readonly Row[] = [
@@ -129,12 +130,28 @@ const ROWS: readonly Row[] = [
     workers: [{ version: "0.10.0" }],
     started: [],
   },
+  {
+    name: "the only release serves no worker older than itself, and the gateway's is older",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
+    skip: "fleet-window",
+  },
+  {
+    name: "the nearer release is deprecated and the farther one skips a release",
+    gateway: "0.11.0",
+    releases: { "0.12.0": { deprecated: true }, "0.13.0": { oldestWorker: "0.12.0" } },
+    workers: [{ version: "0.11.0" }],
+    started: [],
+    skip: "fleet-window",
+  },
 ];
 
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
     "updates itself first, once, to the step the daily check resolved, when the fleet allows: $name",
-    async ({ gateway, releases, workers, started: expected }) => {
+    async ({ gateway, releases, workers, started: expected, skip }) => {
       const fleet = buildFleet();
       for (const [index, { version, drained, disconnected }] of workers.entries()) {
         const id = `wrk_${index}`;
@@ -160,6 +177,7 @@ describe("the gateway's own update (ADR 0125 §6)", () => {
       await rollout.tick();
 
       expect(started).toEqual(expected);
+      expect(rollout.status().lastSkip?.reason).toBe(skip);
     },
   );
 });
