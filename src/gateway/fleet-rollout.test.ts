@@ -283,6 +283,39 @@ describe("the fleet rollout's window", () => {
   );
 });
 
+describe("the fleet rollout's pause", () => {
+  it("releases every hold on pause and holds and sends nothing more, also after a restart", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.12.0");
+    const sent = addWorker(fleet, "wrk_b", "0.11.0");
+    addWorker(fleet, "wrk_c", "0.11.0", 1);
+    const waiting = addWorker(fleet, "wrk_d", "0.11.0", 2);
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 2, file);
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+    await rollout.tick();
+    expect(["wrk_b", "wrk_c"].filter((id) => fleet.workers.view(id)?.held)).toEqual([
+      "wrk_b",
+      "wrk_c",
+    ]);
+
+    await rollout.pause();
+
+    for (const id of ["wrk_b", "wrk_c", "wrk_d"]) {
+      expect(fleet.workers.view(id)?.held).not.toBe(true);
+    }
+    fleet.clock.advance(60_000);
+    await rollout.tick();
+    await rolloutOver(fleet, 2, file).tick();
+    for (const id of ["wrk_b", "wrk_c", "wrk_d"]) {
+      expect(fleet.workers.view(id)?.held).not.toBe(true);
+    }
+    expect(sent.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    expect(waiting.updateInputs).toEqual([]);
+  });
+});
+
 describe("the fleet rollout's catch-up", () => {
   it("updates an incompatible worker behind the gateway at once, once, unless it is drained", async () => {
     const fleet = buildFleet();

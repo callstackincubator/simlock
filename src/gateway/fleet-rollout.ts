@@ -32,6 +32,7 @@ export interface FleetRolloutOptions {
 }
 
 export interface FleetRollout {
+  pause(): Promise<void>;
   tick(): Promise<void>;
 }
 
@@ -127,6 +128,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   return {
+    async pause() {},
     async tick() {
       record ??= await file.read();
       if (record.halted !== undefined) {
