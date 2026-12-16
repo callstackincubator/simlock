@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
 import { advanceUntil } from "../test-support/advance-until.js";
 import {
@@ -41,6 +42,7 @@ interface RigExtra {
   readonly autoUpdateFile?: string;
   readonly resultFile?: string;
   readonly launcher?: FakeUpdaterLauncher;
+  readonly logger?: Logger;
 }
 
 describe("a worker with update.auto on", () => {
@@ -66,6 +68,7 @@ describe("a worker with update.auto on", () => {
         localMinuteOfDay: utcMinuteOfDay,
         ...(extra.packageRoot === undefined ? {} : { packageRoot: extra.packageRoot }),
         ...(extra.autoUpdateFile === undefined ? {} : { autoUpdateFile: extra.autoUpdateFile }),
+        ...(extra.logger === undefined ? {} : { logger: extra.logger }),
         ...(extra.resultFile === undefined ? {} : { resultFile: extra.resultFile }),
         ...(extra.otherRoleRunning === undefined
           ? {}
@@ -280,6 +283,21 @@ describe("a worker with update.auto on", () => {
         failed: { from: "0.11.0", to: "0.12.0", stage, at: NOW },
       });
     }
+
+    const sink = new MemoryLogSink();
+    const damaged = await rigFor({
+      autoUpdateFile: "{ not json",
+      logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
+    });
+    expect(await damaged.autoUpdate()).toMatchObject({ lastUpdate: null });
+    await advanceUntil(damaged.clock, () => damaged.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(
+      sink.records.filter((record) => record.message === "Could not read auto-update.json"),
+      "a damaged file is one warning",
+    ).toHaveLength(1);
 
     const refused = await rigFor({
       launcher: new FakeUpdaterLauncher({

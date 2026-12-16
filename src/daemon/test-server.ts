@@ -218,6 +218,7 @@ export async function createHarness(
       readonly resultFile?: string | Error;
       // why: S1 as a previous run left it, so a test starts the daemon over a pending, finished or failed update.
       readonly autoUpdateFile?: string;
+      readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
     };
   } = {},
@@ -427,6 +428,7 @@ export async function createHarness(
             latestVersion: () => versionCheck?.latest() ?? null,
             launcher: options.update.launcher,
             settings: { fileProblem: async () => undefined },
+            logger: options.update.logger ?? new NoopLogger(),
             leasing: engine.leasing,
             registry,
             eventBus,

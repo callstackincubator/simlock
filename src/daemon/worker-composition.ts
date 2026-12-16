@@ -720,6 +720,7 @@ export async function composeWorker(
         eventBus,
         filesystem,
         ipc,
+        logger: logger.child("update"),
         npm,
         role,
         settings,

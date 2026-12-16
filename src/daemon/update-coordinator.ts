@@ -16,6 +16,7 @@ import {
 import type { Settings } from "./settings.js";
 import { isMissingPathError, type Filesystem } from "../ports/filesystem/index.js";
 import type { Clock } from "../ports/clock/index.js";
+import type { Logger } from "../ports/logging/index.js";
 import type {
   DaemonRole,
   LaunchedUpdater,
@@ -59,6 +60,7 @@ export interface UpdateCoordinatorOptions {
   readonly launcher: UpdaterLauncher;
   readonly settings: Pick<Settings, "fileProblem">;
   readonly leasing: UpdateHold;
+  readonly logger: Logger;
   readonly registry: { readonly snapshot: { readonly leases: readonly unknown[] } };
   readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly clock: Clock;

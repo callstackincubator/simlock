@@ -595,6 +595,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       eventBus,
       filesystem,
       ipc: options.ipc,
+      logger: logger.child("update"),
       npm: options.npm,
       role: "gateway",
       settings: options.settings,
