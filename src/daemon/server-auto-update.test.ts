@@ -157,6 +157,20 @@ describe("a worker with update.auto on", () => {
     await expect.poll(() => busy.launcher.launches.length).toBe(1);
     expect(busy.clock.now()).toBe(NOW + 30 * 60_000);
 
+    const expiring = await rig({ auto: "latest" }, undefined, {
+      defaultTtlMs: 62 * 60_000,
+      maxTtlMs: 62 * 60_000,
+    });
+    await expiring.lease("holder");
+    expiring.clock.advance(61 * 60_000);
+    await flush();
+    expect(expiring.launcher.launches, "the lease is still held").toEqual([]);
+    expiring.clock.advance(60_000);
+    await expect.poll(() => expiring.launcher.launches.length).toBe(1);
+    expect(expiring.clock.now(), "the expiry started it, not the next tick").toBe(
+      NOW + 62 * 60_000,
+    );
+
     const joined = await rig({ auto: "latest" }, { url: "https://gateway.test", token: "t" });
     joined.clock.advance(DAY_MS);
     await flush();
@@ -210,6 +224,7 @@ describe("a worker with update.auto on", () => {
         to: "0.12.0",
         reason: "unsupported-install",
         message: expect.stringContaining("found /src/simlock"),
+        at: NOW + 11 * 60_000,
       },
     });
     expect(unsupported.skipped, "one event over two ticks").toHaveLength(1);
@@ -299,6 +314,16 @@ describe("a worker with update.auto on", () => {
       });
     }
 
+    const remembered = await rigFor({
+      autoUpdateFile: JSON.stringify({
+        failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 },
+      }),
+    });
+    remembered.clock.advance(11 * 60_000);
+    await flush();
+    expect(remembered.launcher.launches, "a failure kept from an earlier run").toEqual([]);
+    expect(remembered.skipped).toMatchObject([{ to: "0.12.0", reason: "failed-before" }]);
+
     const sink = new MemoryLogSink();
     const damaged = await rigFor({
       autoUpdateFile: "{ not json",
@@ -312,6 +337,20 @@ describe("a worker with update.auto on", () => {
     expect(
       sink.records.filter((record) => record.message === "Could not read auto-update.json"),
       "a damaged file is one warning",
+    ).toHaveLength(1);
+
+    const older = await rigFor({
+      autoUpdateFile: JSON.stringify({
+        failed: { from: "0.10.0", to: "0.11.5", stage: "installing", at: 5 },
+      }),
+    });
+    await advanceUntil(older.clock, () => older.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(
+      older.launcher.launches,
+      "a failure of an older release holds nothing back",
     ).toHaveLength(1);
 
     const refused = await rigFor({

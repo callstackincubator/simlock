@@ -33,8 +33,12 @@ describe("update.* (ADR 0125 §1 to §3)", () => {
     { auto: "patch" },
     { window: "02:00-05:00" },
     { window: "22:00-02:00" },
+    { window: "03:00-03:30" },
+    { window: "00:00-23:59" },
     { minAgeMs: 0 },
+    { minAgeMs: 2_592_000_000 },
     { maxUnavailable: 2 },
+    { maxUnavailable: 100 },
   ];
   const refused: readonly (readonly [Record<string, unknown>, string])[] = [
     [
@@ -48,9 +52,20 @@ describe("update.* (ADR 0125 §1 to §3)", () => {
     [{ window: "25:00-02:00" }, windowExpected],
     [{ window: "2:00-5:00" }, windowExpected],
     [{ window: "03:00-03:00" }, windowExpected],
+    [{ window: "24:00-02:00" }, windowExpected],
+    [{ window: "02:60-05:00" }, windowExpected],
+    [{ window: 200 }, windowExpected],
     [
       { minAgeMs: 3_000_000_000 },
       'Invalid config value for "update.minAgeMs": expected a whole number from 0 to 2592000000',
+    ],
+    [
+      { minAgeMs: 1.5 },
+      'Invalid config value for "update.minAgeMs": expected a whole number from 0 to 2592000000',
+    ],
+    [
+      { maxUnavailable: 101 },
+      'Invalid config value for "update.maxUnavailable": expected a whole number from 1 to 100',
     ],
     [
       { maxUnavailable: 0 },

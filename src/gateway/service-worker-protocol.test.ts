@@ -82,7 +82,7 @@ describe("GatewayService", () => {
       await harness.service.stop();
     });
 
-    it("shows a worker's update after daemon.update-started and its failure after daemon.update-failed, without waiting for the periodic refresh", async () => {
+    it("shows a worker's update after daemon.update-started, its failure after daemon.update-failed and its skip after daemon.update-skipped, without waiting for the periodic refresh", async () => {
       const worker = new ScriptedWorkerClient();
       const harness = await joined(worker);
       const base = statusFixture();
@@ -112,6 +112,22 @@ describe("GatewayService", () => {
           lastUpdateFailure: failure,
           update: null,
         }),
+      );
+
+      const autoUpdate = {
+        policy: "latest",
+        window: null,
+        minAgeMs: 259_200_000,
+        managedBy: null,
+        lastUpdate: null,
+        lastSkip: { to: "0.4.0", reason: "busy", message: "leases were held all day", at: 3_000 },
+        paused: false,
+        halted: null,
+      } as const;
+      worker.status = { ...base, daemon: { ...base.daemon, autoUpdate } };
+      worker.pushEvent({ event: "daemon.update-skipped" });
+      await vi.waitFor(() =>
+        expect(harness.service.workers.view("wrk_1")?.autoUpdate).toEqual(autoUpdate),
       );
 
       await harness.service.stop();

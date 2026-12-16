@@ -138,7 +138,7 @@ describe("NodeNpmCli", () => {
     );
   });
 
-  it("answers an empty npm reply as null and a reply that is not JSON as a failure, each bounded to 30 seconds", async () => {
+  it("answers an empty npm reply as null and a reply that is not JSON as a failure, each bounded to 30 seconds and given the caller's abort signal", async () => {
     const reply = (args: readonly string[], stdout: string) => ({
       match: { command: /node(\.exe)?$/, args: [/npm-cli\.js$/, ...args] },
       result: { code: 0, stdout, stderr: "" },
@@ -149,13 +149,18 @@ describe("NodeNpmCli", () => {
     ]);
     const { npm } = await stubNpm(runner);
 
-    const outcomes = [await npm.field("simlock@0.11.0", "deprecated"), await npm.versions()];
+    const { signal } = new AbortController();
+    const outcomes = [
+      await npm.field("simlock@0.11.0", "deprecated", signal),
+      await npm.versions(signal),
+    ];
 
     expect(outcomes).toEqual([
       { ok: true, value: null },
       { ok: false, message: "npm printed an answer that is not JSON" },
     ]);
     expect(runner.calls.map((call) => call.options.timeoutMs)).toEqual([30_000, 30_000]);
+    expect(runner.calls.map((call) => call.options.signal)).toEqual([signal, signal]);
   });
 
   it("keeps the last 2000 characters of npm's stderr when it fails", async () => {

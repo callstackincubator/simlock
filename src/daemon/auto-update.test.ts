@@ -71,6 +71,30 @@ const rows: readonly Row[] = [
     picks: "0.11.2",
   },
   {
+    name: "a release exactly as old as the minimum age",
+    running: "0.11.0",
+    policy: "latest",
+    published: { "0.12.0": agoDays(3) },
+    latest: "0.12.0",
+    picks: "0.12.0",
+  },
+  {
+    name: "the newest of two old enough releases",
+    running: "0.11.0",
+    policy: "latest",
+    published: { "0.12.0": agoDays(9), "0.12.1": agoDays(8) },
+    latest: "0.12.1",
+    picks: "0.12.1",
+  },
+  {
+    name: "nothing newer than the latest tag under latest",
+    running: "0.11.0",
+    policy: "latest",
+    published: { "0.12.0": agoDays(9), "0.13.0": agoDays(8) },
+    latest: "0.12.0",
+    picks: "0.12.0",
+  },
+  {
     name: "nothing under patch from a prerelease or another minor",
     running: "0.11.0",
     policy: "patch",
@@ -128,18 +152,33 @@ describe("pickAutoUpdate (ADR 0125 §2)", () => {
     }
   });
 
-  it("answers a failed npm call as unresolved, with npm's message", async () => {
-    const npm = new FakeNpmCli({
-      view: [{ ok: false, message: "network down" }],
-      versions: [{ ok: true, value: [] }],
-      times: [{ ok: true, value: {} }],
-    });
+  it.each([
+    ["the latest tag", { view: [{ ok: false, message: "network down" }] }, "network down"],
+    ["the version list", { versions: [{ ok: false, message: "no versions" }] }, "no versions"],
+    ["the publish times", { times: [{ ok: false, message: "no times" }] }, "no times"],
+    ["a deprecation lookup", { field: [{ ok: false, message: "lookup failed" }] }, "lookup failed"],
+    [
+      "an answer that is not the expected shape",
+      { times: [{ ok: true, value: ["not", "a", "record"] }] },
+      "npm's answer was unreadable",
+    ],
+  ] as const)(
+    "answers a failed npm call, %s, as unresolved with its message",
+    async (_name, script, message) => {
+      const npm = new FakeNpmCli({
+        view: [{ ok: true, output: "0.12.0" }],
+        versions: [{ ok: true, value: ["0.11.0", "0.12.0"] }],
+        times: [{ ok: true, value: { "0.12.0": agoDays(5) } }],
+        field: [none],
+        ...script,
+      });
 
-    const pick: AutoPick = await pickAutoUpdate("latest", "0.11.0", 0, NOW, npm);
+      const pick: AutoPick = await pickAutoUpdate("latest", "0.11.0", 0, NOW, npm);
 
-    expect(pick).toEqual({
-      ok: false,
-      message: "could not resolve simlock@latest: network down",
-    });
-  });
+      expect(pick).toEqual({
+        ok: false,
+        message: `could not resolve simlock@latest: ${message}`,
+      });
+    },
+  );
 });
