@@ -6,11 +6,11 @@ import { leaseFixture, ScriptedWorkerClient } from "./test-support.js";
 
 const GATEWAY_VERSION = "0.12.0";
 
-function rolloutOver(fleet: ReturnType<typeof buildFleet>) {
+function rolloutOver(fleet: ReturnType<typeof buildFleet>, maxUnavailable = 1) {
   return createFleetRollout({
     clock: fleet.clock,
     directory: fleet.directory,
-    maxUnavailable: 1,
+    maxUnavailable,
     version: GATEWAY_VERSION,
     workers: fleet.workers,
   });
@@ -73,5 +73,30 @@ describe("the fleet rollout's soak", () => {
     expect(fleet.workers.view("wrk_b")?.held).toBe(true);
     expect(next.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(canary.updateInputs).toHaveLength(1);
+  });
+});
+
+describe("the fleet rollout's rest", () => {
+  it("holds maxUnavailable workers at a time, the ones with the fewest leases first", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.12.0");
+    const clients = {
+      wrk_b: addWorker(fleet, "wrk_b", "0.11.0", 2),
+      wrk_c: addWorker(fleet, "wrk_c", "0.11.0"),
+      wrk_d: addWorker(fleet, "wrk_d", "0.11.0", 1),
+      wrk_e: addWorker(fleet, "wrk_e", "0.11.0"),
+    };
+    const rollout = rolloutOver(fleet, 2);
+    await rollout.tick();
+    fleet.clock.advance(10 * 60_000);
+
+    await rollout.tick();
+
+    expect(
+      ["wrk_b", "wrk_c", "wrk_d", "wrk_e"].filter((id) => fleet.workers.view(id)?.held),
+    ).toEqual(["wrk_c", "wrk_e"]);
+    expect(clients.wrk_c.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    expect(clients.wrk_e.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    expect(clients.wrk_d.updateInputs).toEqual([]);
   });
 });
