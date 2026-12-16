@@ -540,7 +540,7 @@ simlock daemon uninstall [--json]
 
 | Flag | Meaning | Default |
 | --- | --- | --- |
-| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `restart` prints `{"status":"restarting"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, each plus the `service` object on macOS, Linux and Windows, or `{"status":"handshake-refused","error":{...}}` when a daemon refuses the connection, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` or `{"status":"not-installed"}` plus the same `service` object. | Off |
+| `--json` | Print one JSON line in place of the text. `start` prints `{"status":"running"}`, `stop` prints `{"status":"stopping"}` or `{"status":"not-running"}`, `restart` prints `{"status":"restarting"}` or `{"status":"not-running"}`, `status` prints the status or `{"status":"stopped"}`, plus the `service` object on macOS, Linux and Windows, or `{"status":"handshake-refused","error":{...}}` when a daemon refuses the connection, `logs` prints `{"logs":"..."}`, `install` prints `{"status":"installed","stopped":true,"service":{...}}` (`stopped` only when a daemon was running), `uninstall` prints `{"status":"removed"}` (with `"stopped":true` when a daemon was running) or `{"status":"not-installed"}`, plus a `service` object whose `state` is `not-installed`. | Off |
 | `--follow` | `logs` only: keep printing new lines, across log rotations, until Ctrl-C. Cannot be combined with `--json`. | Off |
 
 ## simlock config
