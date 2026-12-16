@@ -316,6 +316,39 @@ describe("the fleet rollout's pause", () => {
   });
 });
 
+describe("the fleet rollout's end", () => {
+  it("announces fleet.update-finished once, when the gateway updated itself and every counted worker reached its version, not again after a restart", async () => {
+    const stamp = { from: "0.11.0", to: GATEWAY_VERSION, at: 1 };
+    const run = async (file: ReturnType<typeof memoryFile>) => {
+      const fleet = buildFleet();
+      const finished: unknown[] = [];
+      fleet.eventBus.subscribe("fleet.update-finished", (event) => finished.push(event.payload));
+      addWorker(fleet, "wrk_a", "0.11.0");
+      addWorker(fleet, "wrk_b", "0.11.0");
+      const rollout = rolloutOver(fleet, 1, file);
+      await rollout.tick();
+      fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+      await rollout.tick();
+      fleet.clock.advance(10 * 60_000);
+      await rollout.tick();
+      expect(finished).toEqual([]);
+      fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION });
+      await rollout.tick();
+      await rollout.tick();
+      return { finished, fleet };
+    };
+
+    const ownUpdate = memoryFile({ lastUpdate: stamp });
+    const first = await run(ownUpdate);
+    expect(first.finished).toEqual([{ to: GATEWAY_VERSION, workers: 2 }]);
+    expect(ownUpdate.record.announced).toBe(GATEWAY_VERSION);
+    await rolloutOver(first.fleet, 1, ownUpdate).tick();
+    expect(first.finished).toHaveLength(1);
+
+    expect((await run(memoryFile())).finished).toEqual([]);
+  });
+});
+
 describe("the fleet rollout's catch-up", () => {
   it("updates an incompatible worker behind the gateway at once, once, unless it is drained", async () => {
     const fleet = buildFleet();

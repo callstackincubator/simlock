@@ -96,6 +96,7 @@ export interface EventMap {
     readonly reason: "worker-failed" | "worker-unhealthy" | "gateway-failed";
     readonly message: string;
   };
+  "fleet.update-finished": { readonly to: string; readonly workers: number };
   "request.granted": {
     readonly requestId: string;
     readonly worker: string;

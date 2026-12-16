@@ -47,6 +47,7 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     reason: "worker-failed",
     message: "test",
   },
+  "fleet.update-finished": { to: "1.0.1", workers: 0 },
   "request.granted": {
     requestId: "req_test",
     worker: "wrk_test",
