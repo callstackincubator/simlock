@@ -274,7 +274,9 @@ export async function composeWorker(
   const hostFacts = new HostFactsReader({
     clock,
     drivers,
+    hostName: "",
     logger: logger.child("host-facts"),
+    packageRoot: "",
     system: hostSystem,
   });
   void hostFacts.refresh();

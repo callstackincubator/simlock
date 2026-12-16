@@ -355,7 +355,7 @@ describe("Dispatcher: status.get console address", () => {
 });
 
 describe("Dispatcher: status.get host facts", () => {
-  it("reports operating system, version, architecture, and every driver's tool versions", async () => {
+  it("reports operating system, version, architecture, install id, and every driver's tool versions", async () => {
     const hostFacts = new HostFactsReader({
       clock: new FakeClock(0),
       drivers: [
@@ -368,6 +368,8 @@ describe("Dispatcher: status.get host facts", () => {
           toolVersions: () => Promise.resolve([{ name: "emulator", version: "35.4.9" }]),
         },
       ],
+      hostName: "mac-mini",
+      packageRoot: "/opt/homebrew/lib/node_modules/simlock",
       system: HOST_SYSTEM,
     });
     await hostFacts.refresh();
@@ -381,6 +383,7 @@ describe("Dispatcher: status.get host facts", () => {
       arch: "arm64",
       os: "macOS",
       osVersion: "15.5",
+      install: expect.stringMatching(/^[0-9a-f]{16}$/),
       tools: [
         { build: "16F6", name: "xcode", platform: "ios", version: "16.4" },
         { name: "emulator", platform: "android", version: "35.4.9" },

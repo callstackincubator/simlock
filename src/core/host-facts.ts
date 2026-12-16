@@ -29,13 +29,17 @@ export interface HostToolVersion extends DriverToolVersion {
 }
 
 export interface HostFacts extends HostSystem {
+  readonly install?: string;
   readonly tools: readonly HostToolVersion[];
 }
 
 export interface HostFactsReaderOptions {
   readonly clock: Clock;
   readonly drivers: readonly Pick<Driver, "platform" | "toolVersions">[];
+  readonly hostName: string;
   readonly logger?: Logger;
+  /** why: the package root's real path, so two daemons of one install give one id however they were started. */
+  readonly packageRoot: string;
   readonly system: HostSystem;
 }
 
