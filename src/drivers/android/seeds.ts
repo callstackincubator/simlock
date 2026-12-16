@@ -894,11 +894,13 @@ export class Seeds {
     settled: boolean;
     leases: number;
     sizeBytes?: number;
+    imageTag: string;
   }> {
     this.#assertAndroidSpec(spec);
-    const { seed } = await this.#freshSeed(spec);
+    const { image, seed } = await this.#freshSeed(spec);
     const row = this.#sources.findRow(seed.sourceId);
     return {
+      imageTag: image.tag,
       leases: row?.leaseCount ?? 0,
       settled: row?.settled ?? false,
       sourceId: seed.sourceId,

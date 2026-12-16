@@ -77,6 +77,7 @@ interface Child {
 export interface Options {
   readonly baseEnvironment?: NodeJS.ProcessEnv;
   readonly command?: string;
+  readonly agentDeviceHome?: string;
   readonly commandLines?: readonly (readonly [number, readonly (string | undefined)[]])[];
   readonly daemonJson?: (startIndex: number) => DaemonJson;
   readonly driverEnvironment?: Readonly<Record<string, string>>;
@@ -103,11 +104,13 @@ export function stemOf(role: AgentDeviceRole | undefined): string {
 }
 
 function supervisorRole(options: Options): {
+  readonly agentDeviceHome?: string;
   readonly ios?: AgentDeviceIosSigning;
   readonly iosRunnerIdleStopMs?: number;
   readonly role: AgentDeviceRole;
 } {
   return {
+    ...(options.agentDeviceHome === undefined ? {} : { agentDeviceHome: options.agentDeviceHome }),
     ...(options.ios === undefined ? {} : { ios: options.ios }),
     ...(options.iosRunnerIdleStopMs === undefined
       ? {}

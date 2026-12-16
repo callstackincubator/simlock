@@ -74,7 +74,7 @@ simlock files push fixtures --app com.acme.app --to Documents/fixtures
 ```
 
 ```json
-{"app":"com.acme.app","name":"fixtures","to":"Documents/fixtures"}
+{"lease":"lse_1","name":"fixtures","app":"com.acme.app","to":"Documents/fixtures"}
 ```
 
 - `--to` is a path inside the app's data folder; `.` is the folder itself. The contents of a stored folder go into `--to`, a stored file goes into `--to` under its name, and a file that is already there is replaced. Nothing else there is touched.
