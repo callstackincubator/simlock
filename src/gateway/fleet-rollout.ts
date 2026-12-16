@@ -413,8 +413,46 @@ export interface FleetRolloutTicksOptions {
   readonly workers: Pick<WorkerRegistry, "onViewsChanged">;
 }
 
-export function startFleetRolloutTicks(_options: FleetRolloutTicksOptions): {
+const TICK_INTERVAL_MS = 5 * 60_000;
+
+// why: a tick runs on the clock and on each view change, one at a time; a change that arrives during a tick runs one more after it, since the tick may have read the view before it.
+export function startFleetRolloutTicks(options: FleetRolloutTicksOptions): {
   dispose(): void;
 } {
-  return { dispose: () => undefined };
+  const { clock, logger, rollout, workers } = options;
+  let running = false;
+  let again = false;
+  let disposed = false;
+  const run = async (): Promise<void> => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        try {
+          await rollout.tick();
+        } catch (error: unknown) {
+          logger.warn("The fleet rollout's tick failed", { message: errorMessage(error) });
+        }
+      } while (again && !disposed);
+    } finally {
+      running = false;
+    }
+  };
+  let timer = clock.setTimer(TICK_INTERVAL_MS, () => void tickAndRearm());
+  const tickAndRearm = async (): Promise<void> => {
+    await run();
+    if (!disposed) timer = clock.setTimer(TICK_INTERVAL_MS, () => void tickAndRearm());
+  };
+  const unsubscribe = workers.onViewsChanged(() => void run());
+  return {
+    dispose: () => {
+      disposed = true;
+      unsubscribe();
+      clock.cancel(timer);
+    },
+  };
 }
