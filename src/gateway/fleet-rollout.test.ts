@@ -366,6 +366,58 @@ describe("the fleet rollout's failures", () => {
   });
 });
 
+describe("the fleet rollout's gateway failures", () => {
+  const gatewayFailure = (from: string) => ({
+    from,
+    to: "0.13.0",
+    stage: "installing" as const,
+    at: 1,
+  });
+
+  it("halts gateway-failed once, with no worker, when the gateway starts with its update pending or its updater reports a failure while it runs, and ignores a failure of another version", async () => {
+    const message = "the gateway failed to update to 0.13.0 (installing)";
+    const setups: Array<{
+      initial: FleetRolloutRecord;
+      reported?: FleetRolloutRecord;
+      halts: boolean;
+    }> = [
+      { initial: { pending: { from: GATEWAY_VERSION, to: "0.13.0", at: 1 } }, halts: true },
+      { initial: {}, reported: { failed: gatewayFailure(GATEWAY_VERSION) }, halts: true },
+      { initial: {}, reported: { failed: gatewayFailure("0.11.0") }, halts: false },
+    ];
+    for (const setup of setups) {
+      const fleet = buildFleet();
+      const behind = addWorker(fleet, "wrk_a", "0.11.0");
+      const file = memoryFile(setup.initial);
+      const halts: unknown[] = [];
+      fleet.eventBus.subscribe("fleet.update-halted", (event) => halts.push(event.payload));
+      const rollout = rolloutOver(fleet, 1, file);
+      if (setup.reported !== undefined) {
+        await rollout.tick();
+        file.record = { ...file.record, ...setup.reported };
+        behind.updateInputs.length = 0;
+      }
+      await rollout.tick();
+      await rollout.tick();
+
+      if (!setup.halts) {
+        expect(file.record.halted).toBeUndefined();
+        expect(halts).toEqual([]);
+        continue;
+      }
+      expect(file.record.halted).toMatchObject({
+        to: "0.13.0",
+        workerId: null,
+        reason: "gateway-failed",
+        message,
+      });
+      expect(halts).toEqual([{ to: "0.13.0", workerId: null, reason: "gateway-failed", message }]);
+      expect(behind.updateInputs).toEqual([]);
+      expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+    }
+  });
+});
+
 describe("the fleet rollout's refusals", () => {
   it.each([
     "UPDATE_UNSUPPORTED_INSTALL",
