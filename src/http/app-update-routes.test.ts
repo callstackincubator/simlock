@@ -43,6 +43,11 @@ describe("update routes", () => {
       200, 200, 200, 200,
     ]);
     expect(await status.json()).toEqual(ANSWER);
+    expect(await Promise.all(changed.map((response) => response.json()))).toEqual([
+      ANSWER,
+      ANSWER,
+      ANSWER,
+    ]);
     expect(calls).toEqual(["update.status", "update.pause", "update.resume", "update.now"]);
 
     dispatcher.handlers["update.now"] = () => {
