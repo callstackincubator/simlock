@@ -80,7 +80,7 @@ the status is stale.
 | [0039](0039-joined-workers-refuse-their-own-http-listener.md) | Joined workers refuse their own HTTP listener | Accepted; narrowed by 0046 |
 | [0040](0040-every-http-route-is-declared-once-and-the-openapi-document-is-built-from-the-declarations.md) | Every HTTP route is declared once, and the OpenAPI document is built from the declarations | Accepted; its stream-route example stale since 0045 |
 | [0041](0041-the-daemon-can-run-under-the-users-service-manager.md) | The daemon can run under the user's service manager | Accepted; §3 narrowed by 0112 on macOS |
-| [0042](0042-simlock-updates-itself-through-a-frozen-call-and-a-detached-updater.md) | Simlock updates itself through a frozen call and a detached updater | Accepted; narrows 0009's `takes-requests` stage |
+| [0042](0042-simlock-updates-itself-through-a-frozen-call-and-a-detached-updater.md) | Simlock updates itself through a frozen call and a detached updater | Accepted; narrows 0009's `takes-requests` stage; §12's "never an automatic update" superseded by 0125; §3 and §13 narrowed by 0125 |
 | [0043](0043-physical-devices-reach-agent-device-through-a-second-daemon.md) | Physical devices reach agent-device through a second daemon on the worker | Accepted; supersedes 0023 §3–4 in part; §4 narrowed by 0046; §1 narrowed by 0116 |
 | [0044](0044-the-console-reads-what-its-page-shows-and-events-mark-it-stale.md) | The console reads what its page shows, and events mark it stale | Accepted; supersedes 0013 §3 |
 | [0045](0045-a-devices-screen-streams-to-operators-not-a-leases.md) | A device's screen streams to operators, not a lease's | Accepted; §2 narrowed by 0049 and 0110, §5 by 0079 |
@@ -155,4 +155,5 @@ the status is stale.
 | [0120](0120-an-android-source-keeps-the-graphics-it-was-made-under-and-the-host-gpu-is-the-default-where-a-trial-boot-finds-it.md) | An Android source keeps the graphics it was made under, and the host GPU is the default where a trial boot finds it | Accepted; narrows 0061 §3 |
 | [0121](0121-a-gateway-ranks-workers-by-boots-under-way-before-free-slots.md) | A gateway ranks workers by boots under way, before free slots | Accepted; narrows 0009 §2 |
 | [0123](0123-a-lease-that-makes-a-new-seed-stops-a-running-background-settle.md) | A lease that makes a new seed stops a running background settle | Accepted; narrows 0090 §2 |
+| [0125](0125-a-daemon-may-update-itself-and-a-gateway-rolls-its-fleet.md) | A daemon may update itself, and a gateway rolls its fleet | Accepted — not yet implemented; supersedes 0042 §12's "never an automatic update", narrows 0042 §3 and §13; rests on 0126 |
 | [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted; narrows 0005 §31 and 0009 §5 |

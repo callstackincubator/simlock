@@ -1,6 +1,6 @@
 # 0042. Simlock updates itself through a frozen call and a detached updater
 
-- **Status:** Accepted
+- **Status:** Accepted; §12's "never an automatic update" superseded by [0125](0125-a-daemon-may-update-itself-and-a-gateway-rolls-its-fleet.md); §3 and §13 narrowed by 0125
 - **Date:** 2026-10-21
 - **Issue:** [#825](https://github.com/callstackincubator/simlock/issues/825)
 - **Supersedes:** nothing. Extends [ADR
