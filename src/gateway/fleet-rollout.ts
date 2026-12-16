@@ -250,19 +250,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or by the tick a failure starts, and a refused install is skipped.
-  const updateSelf = async (): Promise<boolean> => {
-    const kept = options.step();
-    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
-    const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return false;
-    const { to } = picked;
-    try {
-      await options.update.requireInstall();
-    } catch (error: unknown) {
-      skipFor(to, error);
-      return false;
-    }
-    if (!live()) return false;
+  const launchOwn = (to: string): boolean => {
     options.coordinator.refuseQueuing(true);
     refusing = true;
     if (options.coordinator.waitingRequests().length > 0) {
@@ -283,6 +271,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       })
       .catch(() => undefined);
     return true;
+  };
+  const updateSelf = async (): Promise<boolean> => {
+    const kept = options.step();
+    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
+    const picked = stepFor(kept);
+    if (ownUpdateHeld(picked) || picked.to === null) return false;
+    const { to } = picked;
+    try {
+      await options.update.requireInstall();
+    } catch (error: unknown) {
+      skipFor(to, error);
+      return false;
+    }
+    return live() && launchOwn(to);
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
