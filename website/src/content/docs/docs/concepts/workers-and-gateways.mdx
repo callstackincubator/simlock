@@ -72,7 +72,7 @@ A worker can still turn a request down, for example when a local agent took its 
 
 A request no worker can take now waits at the gateway, oldest first. Virtual and physical requests wait in separate lines, and a request one worker can serve is not held up by an older one that needs a different worker. `--timeout` and `--no-wait` work as on a single worker. An [admission command](/simlock/docs/gateway/admission) can give requests a priority, or refuse them, before they wait.
 
-`simlock --gateway status` prints `Queue depth`, and the console's **Queue** page shows why each worker did not take each waiting request.
+`simlock --gateway status` prints `Queue depth` and a line for each waiting request, and the console's **Queue** page shows why each worker did not take each waiting request.
 
 ### When no worker can serve a request
 
