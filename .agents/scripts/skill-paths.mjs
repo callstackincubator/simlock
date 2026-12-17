@@ -38,6 +38,14 @@ const SKILL_PATHS = [
       /^website\/src\/(?!content\/)/.test(p),
   ],
   [
+    "write-user-docs",
+    "user-facing documentation",
+    (p) =>
+      /^website\/src\/content\/docs\/.+\.mdx?$/.test(p) ||
+      p === "README.md" ||
+      /^packages\/[^/]+\/README\.md$/.test(p),
+  ],
+  [
     "vendor-third-party-code",
     "third-party code this repository carries",
     (p) => p === "docs/internal/VENDORED-CODE.md" || p.startsWith("vendor/"),
