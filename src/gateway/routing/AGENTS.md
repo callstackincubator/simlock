@@ -28,7 +28,7 @@ Serviceability (`assess`):
 - A request whose mode is named, or a baseline's, is rejected `MODE_UNAVAILABLE` when no known worker with the platform serves it (`servesMode`, after the `NO_DRIVER` row); `can-serve` passes a worker that does not serve it over as `mode-unavailable`. A mode-less or physical request is never affected.
 - A known worker is one that is not `incompatible`. What no known worker could serve is rejected
   with its own code; what a known worker could serve but none taking requests can is `NO_CAPACITY`.
-  An updating or held worker counts as taking requests here, so a request only it can serve waits; so does a held one that is disconnected and not drained.
+  An updating or held worker, even disconnected, takes requests here, so a request only it can serve waits.
 - While a connected, undrained worker has no catalog yet, nothing after the no-worker row rejects: the request waits for its first read.
 - `can-serve` and `assess` ask the same helpers in the same order, so the reason
   `can-serve` gives is the code the table would reject with. `has-baseline` and `assess` share
