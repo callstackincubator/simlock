@@ -48,6 +48,15 @@ describe("spec-lint.mjs on a feature", () => {
       "B 102 Behaviours: #102 has no Tests line for B3; add it",
     ],
     [
+      "an Interfaces row, after its Shown on cell, used by a task that does not depend on its task",
+      swap(
+        "| `src/core/config/config.ts` | #102 | — |",
+        "| `src/core/config/config.ts` | #102 | #100 |",
+      )(FEATURE),
+      WORLD,
+      "B 100 Depends on: #100 uses I1, which #102 provides, but does not depend on it; add #102",
+    ],
+    [
       "a row naming no sub-issue",
       feature(["#100", "#103"]),
       WORLD,

@@ -62,7 +62,11 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
       JSON.stringify({ bin, devEngines, files, name: "simlock", version: VERSION }, null, 2),
       0o644,
     );
-    write(join(dir, "dist/cli/main.js"), "#!/usr/bin/env node\n", 0o755);
+    write(
+      join(dir, "dist/cli/main.js"),
+      `#!/usr/bin/env node\nconsole.log('${VERSION}');\n`,
+      0o755,
+    );
     write(join(dir, "dist/bin/simlock-screen-capture"), "binary\n", 0o755);
     write(join(dir, "dist/bin/simlock-device-capture"), "binary\n", 0o755);
     write(join(dir, "dist/vendor/scrcpy/NOTICE.md"), "notice\n", 0o644);
@@ -75,14 +79,24 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
     write(
       join(dir, "packages/e2e/package.json"),
       JSON.stringify(
-        { files: provider["files"], name: "@simlock/e2e", type: "module", version: VERSION },
+        {
+          files: provider["files"],
+          exports: provider["exports"],
+          name: "@simlock/e2e",
+          type: "module",
+          version: VERSION,
+        },
         null,
         2,
       ),
       0o644,
     );
     write(join(dir, "packages/e2e/README.md"), "readme\n", 0o644);
-    write(join(dir, "packages/e2e/dist/index.js"), "export {};\n", 0o644);
+    write(
+      join(dir, "packages/e2e/dist/index.js"),
+      'export const simlockDevices = () => ({name:"simlock", acquire() {}, release() {}});\n',
+      0o644,
+    );
     write(join(dir, "packages/e2e/dist/index.d.ts"), "export {};\n", 0o644);
     write(join(dir, "packages/e2e/dist/index.test.js"), "export {};\n", 0o644);
     write(join(dir, "packages/e2e/dist/index.test.d.ts"), "export {};\n", 0o644);
@@ -160,6 +174,22 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
         deviceCapture: "-rwxr-xr-x",
         screenCapture: "-rwxr-xr-x",
       });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a clean offline consumer can install both packed fixtures and detects a substituted archive",
+    () => {
+      const folder = pack();
+      const smoke = () =>
+        spawnSync(BASH, [join(REPO_ROOT, "scripts/release-consumer.sh"), folder, VERSION], {
+          encoding: "utf8",
+          env: { ...process.env, npm_config_offline: "true" },
+        });
+      const result = smoke();
+      expect(result.status, result.stderr).toBe(0);
+      writeFileSync(join(folder, `simlock-${VERSION}.tgz`), "changed");
+      expect(smoke().status).not.toBe(0);
     },
   );
 

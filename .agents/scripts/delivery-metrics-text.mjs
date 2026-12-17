@@ -4,10 +4,18 @@
 export function reportText(report) {
   const lines = report.prs === undefined ? windowText(report) : prText(report.prs);
   lines.push("", `USD at list prices as of ${report.prices.asOf}.`);
-  if (report.unpricedModels.length > 0) {
+  const c = report.coverage;
+  if (c.journalPrs)
     lines.push(
-      `No price for ${report.unpricedModels.join(", ")}: their tokens count as $0. Add them to PRICES.`,
+      `Journal: ${c.journalPrs} PRs (worker attempts only); legacy: ${c.legacyPrs}. Estimates available for ${c.estimatedPrs} PRs; billed totals for ${c.billedPrs}. Unknown measurements are excluded from averages.`,
     );
+  for (const p of report.prs ?? [])
+    if (p.coverage)
+      lines.push(
+        `#${p.pr}: ${p.coverage.tokens}/${p.coverage.attempts} attempts with usage, ${p.coverage.billed} billed. Billed USD: ${money(p.billedUsd)}.`,
+      );
+  if (report.unpricedModels.length > 0) {
+    lines.push(`No price for ${report.unpricedModels.join(", ")}: affected estimates are unknown.`);
   }
   lines.push(
     report.sleepRecordedFrom === null
@@ -36,6 +44,7 @@ export function roundedRow(row) {
 }
 
 function round(x, digits) {
+  if (x == null) return null;
   return Math.round(x * 10 ** digits) / 10 ** digits;
 }
 
@@ -66,15 +75,16 @@ function windowText(report) {
   ];
 }
 
+const money = (n) => (n == null ? "unknown" : n.toFixed(2));
 function stageLine(s) {
   return tableRow([
     s.stage,
     s.prs,
     s.runsPerPr,
     `${s.agentMin.median} / ${s.agentMin.p90}`,
-    `${s.usd.median.toFixed(2)} / ${s.usd.p90.toFixed(2)}`,
+    `${money(s.usd.median)} / ${money(s.usd.p90)}`,
     s.usd.sum,
-    s.share.toFixed(2),
+    money(s.share),
   ]);
 }
 
@@ -131,7 +141,7 @@ function prLine(p) {
     p.baseCommit?.slice(0, 9),
     p.wallMin,
     `${p.agentMinTotal} (${listed(p.agentMin)})`,
-    `${p.usdTotal.toFixed(2)} (${listed(p.usd, (v) => v.toFixed(2))})`,
+    `${money(p.usdTotal)} (${listed(p.usd, money)})`,
     tokens.map(compact).join(" / "),
     `${p.runsTotal} (${listed(p.runs)})`,
     p.reviewPasses,
@@ -141,7 +151,8 @@ function prLine(p) {
   ]);
 }
 
-const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`);
+const compact = (n) =>
+  n == null ? "unknown" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e3).toFixed(1)}k`;
 
 function slowLaneCell({ starts, agentMin, ...byOutcome }) {
   if (starts === 0) return "0";

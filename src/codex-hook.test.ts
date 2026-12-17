@@ -71,6 +71,35 @@ const edit = (cwd: string, ...files: string[]) =>
   });
 
 describe("codex-hook.mjs", () => {
+  it("keeps a verifier's role across opaque Codex calls without granting it to another worker", () => {
+    const request = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(REPO, ".agents/scripts/assignment.mjs"), "hardware-verifier", "--route", "openai"],
+        { cwd: worktree, encoding: "utf8", input: "pr: 9" },
+      ),
+    );
+    const enter = request.prompt
+      .join("\n")
+      .match(/node \.agents\/scripts\/worker-role\.mjs enter [\w-]+/)?.[0];
+    expect(enter).toBeDefined();
+    const event = { cwd: worktree, session_id: "opaque", agent_type: "default", agent_id: "child" };
+    const before = (command: string, agent_id = "child") =>
+      hook({
+        ...event,
+        agent_id,
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command },
+      });
+    expect(before(enter!).status).toBe(0);
+    const lane = "scripts/slow-e2e.sh fixture";
+    expect(before(lane).status).toBe(0);
+    expect(before(lane, "other").status).toBe(2);
+    expect(
+      hook({ ...event, hook_event_name: "SubagentStop", last_assistant_message: "done" }).context,
+    ).toContain("without your report");
+  });
   it("refuses a Codex patch of a tracked file in a main checkout that worktrees share, and lets the same patch through in a worktree with the rules of the path", () => {
     const allowed = edit(worktree, "src/core/a.ts");
     expect(allowed.status).toBe(0);
@@ -99,7 +128,7 @@ describe("codex-hook.mjs", () => {
     }
   });
 
-  it("refuses a Codex call that starts a stage agent with its parent's conversation, and lets one that forks nothing, or starts any other agent, through", () => {
+  it("requires a fresh context even when Codex hides the worker assignment", () => {
     const spawn = (toolInput: Record<string, unknown>) =>
       hook({
         cwd: worktree,
@@ -114,9 +143,27 @@ describe("codex-hook.mjs", () => {
       expect(refused.status).toBe(2);
       expect(refused.stderr).toContain('start the `reviewer` agent with `fork_turns: "none"`');
     }
-    expect(spawn({ agent_type: "explorer" }).status).toBe(0);
-    expect(spawn({ agent_type: "../../package" }).status).toBe(0);
-    expect(spawn({}).status).toBe(0);
+    expect(spawn({ agent_type: "explorer" }).status).toBe(2);
+    expect(spawn({}).status).toBe(2);
+    expect(spawn({ fork_turns: "none" }).status).toBe(0);
+  });
+
+  it("checks literal GitHub bodies and worker label changes before the shell even without the GitHub shim on PATH", () => {
+    const before = (command: string) =>
+      hook({
+        cwd: worktree,
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        agent_id: "writer",
+        agent_type: "default",
+        tool_input: { command },
+      });
+    writeFileSync(join(worktree, "comment.md"), "Done.\r\n\r\n*Written by an agent.*\r\n");
+    expect(before("gh issue comment 7 --body-file comment.md").status).toBe(0);
+    writeFileSync(join(worktree, "comment.md"), "Done.");
+    expect(before("gh issue comment 7 --body-file comment.md").status).toBe(2);
+    expect(before("gh issue comment 7 --body 'Done.'").status).toBe(2);
+    expect(before("gh issue edit 7 --remove-label fast-track").status).toBe(2);
   });
 
   it("repairs nothing in a Codex sub-agent's call: its test run gets no note, and its tsc is refused as a check", () => {

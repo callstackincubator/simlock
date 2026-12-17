@@ -389,3 +389,48 @@ describe("deviceFit: the runtime a model with no OS is expected to get", () => {
     expect(fit?.({ ...specOf("android", "Pixel 9", "36"), imageTag: "google_apis" })).toBe(false);
   });
 });
+
+describe("routing a bare Android level (#2489)", () => {
+  const entry = (runtimes: string[]) => ({
+    images: runtimes.map((runtime) => ({ abi: "arm64-v8a", runtime, tag: "aosp_atd" })),
+    models: ["Pixel 9"],
+    platform: "android" as const,
+    runtimes,
+  });
+  const request = { imageTag: "aosp_atd", model: "Pixel 9", platform: "android" as const };
+  const specOf = (osVersion: string) =>
+    ({
+      imageTag: "aosp_atd",
+      model: "Pixel 9",
+      osVersion,
+      physical: false,
+      platform: "android",
+    }) as const;
+
+  it("matches a bare level to its zero-minor runtime, literal first, and never to a distinct minor", () => {
+    const zeroMinor = worker(entry(["37.0", "37.1"]));
+    expect(matchRequest(zeroMinor, { ...request, osVersion: "37" })).toBe("Pixel 9");
+    expect(matchRequest(worker(entry(["37.1"])), { ...request, osVersion: "37" })).toBeUndefined();
+    expect(matchRequest(zeroMinor, { ...request, osVersion: "38" })).toBeUndefined();
+    expect(
+      matchRequest(worker(entry(["37.1.0"])), { ...request, osVersion: "37.1" }),
+    ).toBeUndefined();
+
+    const fit = deviceFit(zeroMinor, { ...request, osVersion: "37" });
+    if (fit === undefined) throw new Error("expected the worker to serve the request");
+    expect(fit(specOf("37.0"))).toBe(true);
+    expect(fit(specOf("37.1"))).toBe(false);
+
+    const both = deviceFit(worker(entry(["37", "37.0"])), { ...request, osVersion: "37" });
+    if (both === undefined) throw new Error("expected the worker to serve the request");
+    expect(both(specOf("37"))).toBe(true);
+    expect(both(specOf("37.0"))).toBe(false);
+  });
+
+  it("leaves an iOS bare level exact", () => {
+    const view = worker({ models: ["iPhone 17"], platform: "ios", runtimes: ["26.0"] });
+    expect(
+      matchRequest(view, { model: "iPhone 17", osVersion: "26", platform: "ios" }),
+    ).toBeUndefined();
+  });
+});

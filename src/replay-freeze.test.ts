@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -61,7 +62,14 @@ function checkout(): Checkout {
   mkdirSync(join(root, "bin"));
   mkdirSync(join(root, "config"));
   writeFakeCommand(join(root, "bin"), "gh", FAKE_GH);
-  for (const name of ["replay-freeze.mjs", "review-metrics.mjs", "transcripts.mjs", "cli-args.mjs"])
+  for (const name of [
+    "replay-freeze.mjs",
+    "review-metrics.mjs",
+    "transcripts.mjs",
+    "cli-args.mjs",
+    "journal.mjs",
+    "token-prices.mjs",
+  ])
     copyFileSync(join(SCRIPTS, name), join(work, ".agents", "scripts", name));
   git(work, "init", "-q", "-b", "main");
   git(work, "remote", "add", "origin", origin);
@@ -167,6 +175,52 @@ describe("replay-freeze.mjs", () => {
     });
   });
 
+  it("freezes a routed review from the issuing clone, excluding another revision and a later round", () => {
+    const at = checkout();
+    const kit = join(at.work, ".agents");
+    const dir = join(at.work, ".git", "deliver-step", "attempts");
+    mkdirSync(dir, { recursive: true });
+    const review = {
+      id: randomUUID(),
+      issue: 3,
+      pr: 7,
+      base: at.base,
+      head: at.head,
+      round: "1",
+      stage: "review",
+      worker: "reviewer",
+      executedModel: "gpt-6.2-sol",
+      started: 1000,
+      ended: 3000,
+    };
+    const code = {
+      ...review,
+      id: randomUUID(),
+      review: review.id,
+      stage: "code",
+      worker: "code-reviewer",
+      lens: "both",
+      executedModel: "gpt-6.3-astra",
+      started: 1500,
+    };
+    for (const row of [
+      review,
+      code,
+      { ...code, id: randomUUID(), head: at.later },
+      { ...review, id: randomUUID(), round: "2" },
+    ])
+      writeFileSync(join(dir, `${row.id}.json`), JSON.stringify(row));
+    const result = freeze(at, "1", at.head, ["--routed", "--issue", "3"]);
+    expect(result.code, result.err).toBe(0);
+    const snapshot = JSON.parse(readFileSync(join(kit, "replay", "7.json"), "utf8"));
+    expect(snapshot.rounds["1"].baseline).toEqual({
+      runs: 2,
+      seconds: 3.5,
+      costUsd: null,
+      lenses: ["reviewer/-:gpt-6.2-sol", "code/both:gpt-6.3-astra"],
+    });
+  });
+
   it("refuses an escaped bug it cannot place in the reviewed diff, says why, and writes and pins nothing", () => {
     const at = checkout();
     const refused: [object, string][] = [
@@ -186,6 +240,26 @@ describe("replay-freeze.mjs", () => {
     refused.forEach(([, why], index) => expect(runs[index]?.err).toContain(why));
     expect(pinned(at)).toEqual([""]);
     expect(existsSync(join(at.work, ".agents", "replay", "7.json"))).toBe(false);
+  });
+
+  it("pins an escaped bug marked outside whose places miss the diff, with outside: true, and refuses the same entry unmarked", () => {
+    const at = checkout();
+    const entry = { bug: 31, fix: at.later, places: [place(1, 3)] };
+
+    const unmarked = freeze(at, "1", at.head, escapedFile(at, "in.json", [entry]));
+    const marked = freeze(
+      at,
+      "1",
+      at.head,
+      escapedFile(at, "out.json", [{ ...entry, outside: true }]),
+    );
+
+    expect(unmarked).toMatchObject({ code: 65 });
+    expect(unmarked.err).toContain("no place overlaps a line the diff");
+    expect(marked).toMatchObject({ code: 0 });
+    expect(truth(at).escaped).toEqual([
+      { bug: 31, fix: at.later, outside: true, places: [place(1, 3)], round: "1" },
+    ]);
   });
 
   it("refuses to change a pinned truth without --replace-truth, and with it keeps the other rounds' escaped bugs", () => {

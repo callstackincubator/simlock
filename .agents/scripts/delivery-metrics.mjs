@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// What delivery costs, per merged PR, from Claude Code's transcripts on this machine and from
-// GitHub, so a later run can be compared with an earlier one.
+// Per merged PR: journaled worker attempts, or legacy local transcripts when no attempt
+// covers that PR. --routed reads only the journal; --transcripts selects legacy only.
+// --state-dir selects an offline journal (no local sleep log or transcript discovery).
 //
 //   node .agents/scripts/delivery-metrics.mjs [--end <iso time>] [--days 14] [--json]
 //        [--prs <n,n,...>] [--repo <owner/name>] [--transcripts <glob>] [--sleep <file>]
@@ -25,7 +26,7 @@
 // (delivery-metrics-sleep.mjs). --input reads `{ prs, issues, comments, pendingDecisions }`
 // from a file instead of GitHub; without `issues` the autonomy numbers are left out.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -38,6 +39,7 @@ import { awakeClock, recordedSleep } from "./delivery-metrics-sleep.mjs";
 import { bugsAfter, byStage, headline } from "./delivery-metrics-stats.mjs";
 import { reportText, roundedRow } from "./delivery-metrics-text.mjs";
 import { projectsRoot } from "./transcripts.mjs";
+import { measuredRows } from "./journal.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const EARLIER_WORK_DAYS = 16;
@@ -50,6 +52,8 @@ const { values: options } = parseArgs({
     prs: { type: "string" },
     repo: { type: "string" },
     transcripts: { type: "string" },
+    "state-dir": { type: "string" },
+    routed: { type: "boolean" },
     sleep: { type: "string" },
     input: { type: "string" },
     json: { type: "boolean", default: false },
@@ -70,15 +74,18 @@ const day = (t) => new Date(t).toISOString().slice(0, 10);
 
 const github =
   options.input === undefined ? fetched() : JSON.parse(readFileSync(options.input, "utf8"));
+const routed = options.routed || options["state-dir"];
+if (routed && options.transcripts) throw new Error("choose journal or transcripts");
 const rows = await indexTranscripts(
-  projectFolders(),
+  routed ? [] : projectFolders(),
   Date.parse(day(window.from - EARLIER_WORK_DAYS * DAY)),
 );
-const sleep = recordedSleep(
-  options.sleep ?? join(gitDirectory(), "delivery-metrics", "sleep.json"),
-);
+const sleep = options["state-dir"]
+  ? { from: null, intervals: [] }
+  : recordedSleep(options.sleep ?? join(gitDirectory(), "delivery-metrics", "sleep.json"));
 const delivered = deliveredPrs({
   rows,
+  attempts: options.transcripts ? [] : measuredRows(),
   prs: github.prs,
   clock: awakeClock(rows, sleep),
   wanted: numbers === null ? (pr) => inWindow(pr.mergedAt) : (pr) => numbers.includes(pr.number),
@@ -108,10 +115,12 @@ function projectFolders() {
   const shape = basename(glob)
     .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
     .replaceAll("*", ".*");
+  if (!options.transcripts && !existsSync(dirname(glob))) return [];
   const folders = readdirSync(dirname(glob), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && new RegExp(`^${shape}$`).test(entry.name))
     .map((entry) => join(dirname(glob), entry.name));
-  if (folders.length === 0) throw new Error(`No folder matches ${glob}; pass --transcripts`);
+  if (options.transcripts && folders.length === 0)
+    throw new Error(`No folder matches ${glob}; pass --transcripts`);
   return folders;
 }
 
@@ -144,7 +153,7 @@ function prReport() {
   const found = new Set(delivered.list.map((p) => p.pr));
   for (const n of numbers.filter((number) => !found.has(number))) {
     console.error(
-      `#${n}: not measured. It did not merge since ${day(window.from - EARLIER_PRS_DAYS * DAY)} (move --end or raise --days), or no tagged run of it is in the transcripts (--transcripts).`,
+      `#${n}: not measured. Check merge date (since ${day(window.from - EARLIER_PRS_DAYS * DAY)}), issuing clone and run records.`,
     );
   }
   const order = (p) => numbers.indexOf(p.pr);
@@ -152,7 +161,15 @@ function prReport() {
 }
 
 function notes() {
+  const list = delivered.list;
+  const journal = list.filter((p) => p.coverage);
   return {
+    coverage: {
+      journalPrs: journal.length,
+      legacyPrs: list.length - journal.length,
+      estimatedPrs: list.filter((p) => p.usdTotal != null).length,
+      billedPrs: journal.filter((p) => p.billedUsd != null).length,
+    },
     prices: PRICES,
     unpricedModels: delivered.unpriced,
     sleepRecordedFrom: sleep.from === null ? null : new Date(sleep.from).toISOString(),

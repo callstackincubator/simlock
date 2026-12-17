@@ -146,6 +146,13 @@ export function workerIdOf(event: ConsoleEvent): string | undefined {
   return typeof workerId === "string" ? workerId : undefined;
 }
 
+// why: on a gateway an event names the worker it happened on; a single host's names none, since every
+// event is the host's own. So one that names no worker, or this one, is this worker's.
+export function isOfWorker(event: ConsoleEvent, workerId: string): boolean {
+  const named = workerIdOf(event);
+  return named === undefined || named === workerId;
+}
+
 // why: the worker an event belongs to for display, filtering and links. A relayed event names it in
 // `workerId`; a gateway's own `lease.rejected` (reason `worker-failed`) names it in `worker`, never
 // `workerId`, which marks a relayed event (ADR 0014 §6). `request.granted` stays as it was, and a

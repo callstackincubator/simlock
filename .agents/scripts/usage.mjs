@@ -15,6 +15,8 @@
 // the log of any conversation in it. agy-transcript.mjs says how the session's conversations
 // are found and what a step holds; a turn is a model step, and thinking tokens are not counted.
 //
+// OpenCode message exports (JSON array, messages envelope or JSONL) count each assistant
+// message once. A file without a recognized usage record prints unknown, never zero.
 //   tokens=<n>M turns=<n> agents=<n>
 //     <model> <n>M
 //
@@ -35,7 +37,7 @@ const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 };
 const RECENT = 6;
 const PENDING = 50;
 
-function weighted(u) {
+export function weighted(u) {
   return (
     (u.input_tokens ?? 0) * WEIGHTS.input +
     (u.cache_creation_input_tokens ?? 0) * WEIGHTS.cacheWrite +
@@ -100,6 +102,7 @@ export function emptyState() {
     offset: 0,
     lastId: null,
     total: 0,
+    counts: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, reasoning: 0 },
     turns: 0,
     model: null,
     pending: {},
@@ -112,12 +115,96 @@ export function scan(file, s) {
   for (const line of appended(file, s).split("\n")) {
     const rec = parsed(line);
     if (rec === null) continue;
-    if (rec.payload !== undefined) noteRollout(rec, s);
+    if (rec.info?.role || rec.role || rec.tokens) noteOpenCode(rec, s);
+    else if (rec.payload !== undefined) noteRollout(rec, s);
     else if (rec.step_index !== undefined) noteStep(rec, s);
     else if (rec.message?.usage || rec.type === "assistant") noteAssistant(rec, s);
     else noteResults(rec, s);
   }
   return s;
+}
+
+function count(s, u) {
+  s.total += weighted(u);
+  s.counts.input += u.input_tokens ?? 0;
+  s.counts.output += u.output_tokens ?? 0;
+  s.counts.cacheRead += u.cache_read_input_tokens ?? 0;
+  s.counts.cacheWrite += u.cache_creation_input_tokens ?? 0;
+  if (s.counts.reasoning !== null)
+    s.counts.reasoning =
+      u.reasoning_output_tokens == null ? null : s.counts.reasoning + u.reasoning_output_tokens;
+  s.turns++;
+}
+
+function noteOpenCode(rec, s) {
+  const info = rec.info ?? rec;
+  if ((info.role ?? info.type) !== "assistant" || !info.tokens) return;
+  const id = info.id;
+  if (id && s.lastId === id) return;
+  s.lastId = id;
+  const t = info.tokens;
+  if (!Number.isFinite(t.input) || !Number.isFinite(t.output)) return;
+  count(s, openCodeUsage(t));
+  s.model = info.modelID ?? info.model?.id ?? s.model;
+}
+
+export function openCodeUsage(t) {
+  return {
+    input_tokens: t.input,
+    output_tokens: (t.output ?? 0) + (t.reasoning ?? 0),
+    reasoning_output_tokens: t.reasoning,
+    cache_read_input_tokens: t.cache?.read,
+    cache_creation_input_tokens: t.cache?.write,
+  };
+}
+
+export function records(file) {
+  const text = fs.readFileSync(file, "utf8").trim();
+  const value = parsed(text);
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.messages)) return value.messages;
+  if (value) return [value];
+  return text
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+const messageId = (item) =>
+  item.message?.id ?? item.info?.id ?? item.payload?.response_id ?? item.id ?? Symbol();
+
+function responses(items) {
+  const messages = new Map();
+  for (const item of items) {
+    if (
+      item.type === "assistant" ||
+      item.type === "token_usage_record" ||
+      (item.info ?? item).role === "assistant"
+    )
+      messages.set(messageId(item), item);
+  }
+  return messages.values();
+}
+
+export function measureRecords(items) {
+  const s = emptyState();
+  for (const item of responses(items)) {
+    if (!hasUsage(item)) throw new Error("incomplete transcript usage");
+    if (item.type === "token_usage_record") noteRollout(item, s);
+    else if (item.message?.usage) noteAssistant(item, s);
+    else noteOpenCode(item, s);
+  }
+  return s;
+}
+
+function hasUsage(item) {
+  const usage = item.message?.usage ?? item.payload?.usage;
+  if (usage)
+    return Number.isSafeInteger(usage.input_tokens) && Number.isSafeInteger(usage.output_tokens);
+  const t = (item.info ?? item).tokens;
+  return [t?.input, t?.output, t?.reasoning, t?.cache?.read, t?.cache?.write].every(
+    Number.isSafeInteger,
+  );
 }
 
 function appended(file, s) {
@@ -160,8 +247,7 @@ function noteAssistant(rec, s) {
   // why: one API message is written as several lines with the same id; count it once.
   if (!u || !id || id === s.lastId) return;
   s.lastId = id;
-  s.total += weighted(u);
-  s.turns += 1;
+  count(s, u);
   if (typeof rec.message.model === "string") s.model = rec.message.model;
 }
 
@@ -211,8 +297,7 @@ function noteRollout(rec, s) {
 function noteResponse(p, s) {
   if (!p.usage || (p.response_id !== undefined && p.response_id === s.lastId)) return;
   s.lastId = p.response_id ?? null;
-  s.total += weighted(codexUsage(p.usage));
-  s.turns += 1;
+  count(s, codexUsage(p.usage));
   if (typeof p.model === "string") s.model = p.model;
 }
 
@@ -225,6 +310,7 @@ function codexUsage(u) {
     cache_read_input_tokens: cached,
     cache_creation_input_tokens: u.cache_write_input_tokens ?? 0,
     output_tokens: u.output_tokens ?? 0,
+    reasoning_output_tokens: u.reasoning_output_tokens,
   };
 }
 
@@ -297,7 +383,9 @@ function noteStep(rec, s) {
 }
 
 function usage(transcriptPath) {
-  const agents = sessionFiles(transcriptPath).files.map((file) => scan(file, emptyState()));
+  const agents = sessionFiles(transcriptPath).files.map((file) =>
+    file.endsWith(".json") ? measureRecords(records(file)) : scan(file, emptyState()),
+  );
   const byModel = {};
   for (const a of agents) {
     const model = a.model ?? "unknown";
@@ -319,6 +407,10 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
   }
   const u = usage(transcript);
   const m = (n) => `${(n / 1e6).toFixed(1)}M`;
+  if (!u.turns) {
+    console.log("tokens=unknown turns=unknown");
+    process.exit(0);
+  }
   console.log(`tokens=${m(u.tokens)} turns=${u.turns} agents=${u.agents}`);
   for (const [model, n] of Object.entries(u.byModel).sort((a, b) => b[1] - a[1])) {
     console.log(`  ${model} ${m(n)}`);

@@ -6,6 +6,11 @@ export async function readLogFile(filesystem: Filesystem, logPath: string): Prom
   if (await filesystem.exists(rotatedPath)) {
     segments.push(await filesystem.readFile(rotatedPath));
   }
-  segments.push(await filesystem.readFile(logPath));
+  try {
+    segments.push(await filesystem.readFile(logPath));
+  } catch (error: unknown) {
+    // why: this file is on the router's list that imports no component for a value, so the ports' isMissingPathError cannot be imported here
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
+  }
   return segments.join("");
 }

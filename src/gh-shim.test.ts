@@ -90,9 +90,17 @@ describe("gh-shim.mjs", () => {
     `## Handoff\n\n**Done:** two cycles, green.\n**Not done:** the rest.\n**Findings:** none.\n**Blocked on:** ${blocked}\n\n${FOOTER}\n`;
   const triage = [
     "## Reproduction",
+    "Seen on: tool output (`sdkmanager --list`)",
+    "Commit 1a9dfb868.",
     "`src/a.test.ts` fails.",
+    "## Cases",
+    "- `--os 34` — pinned: `src/a.test.ts`, row 1",
+    "- `--os 32` — not a defect: no image exists at 32",
     "## Root cause",
     "Defect: `src/a.ts:12` drops the lease.",
+    "## Same cause elsewhere",
+    "Searched: `kind: entry.spec` → 2 hits",
+    "- `src/b.ts:36` — filed: #12",
     "## Simplest fix",
     "Keep it.",
     "## Alternatives rejected",
@@ -136,6 +144,56 @@ describe("gh-shim.mjs", () => {
       "names the file and line",
     ],
     ["four alternatives", triage.replace("- a — no", "- a\n- b\n- c\n- d"), "at most three lines"],
+    [
+      "a triage report without Cases",
+      triage.replace(/## Cases\n(?:- .*\n)+/, ""),
+      "a triage report has the sections",
+    ],
+    [
+      "a Seen on that is none of the three words",
+      triage.replace("Seen on: tool output (`sdkmanager --list`)", "Seen on: Redroid on Colima."),
+      "starts `Seen on: device`",
+    ],
+    [
+      "a Seen on word that only starts like one of the three",
+      triage.replace("Seen on: tool output", "Seen on: devices we own"),
+      "starts `Seen on: device`",
+    ],
+    [
+      "a triage report that names no commit",
+      triage.replace("Commit 1a9dfb868.\n", ""),
+      "holds a line `Commit <sha>.`",
+    ],
+    [
+      "a case that ends in none of the three ways",
+      triage.replace("not a defect: no image exists at 32", "checked later"),
+      "one bullet per command, input or symptom",
+    ],
+    [
+      "a Cases section with no bullet",
+      triage.replace(/(## Cases\n)(?:- .*\n)+/, "$1None.\n"),
+      "one bullet per command, input or symptom",
+    ],
+    [
+      "no search under Same cause elsewhere",
+      triage.replace("Searched: `kind: entry.spec` → 2 hits\n", ""),
+      "holds a line `Searched:",
+    ],
+    [
+      "a site with no outcome",
+      triage.replace("filed: #12", "looks wrong too"),
+      "holds a line `Searched:",
+    ],
+    [
+      "an Escaped comment with a class of its own",
+      `## Escaped\n\nOrigin: #12 feature task\nClass: sloppy\nMissed by: spec\n\n${FOOTER}`,
+      "holds `Class:` with one of",
+    ],
+    [
+      "an Escaped comment with no origin and an unknown stage",
+      `## Escaped\n\nClass: surface\nMissed by: nobody\n\n${FOOTER}`,
+      "holds `Missed by:` with one of",
+    ],
     [
       "a triage report over 300 words",
       triage.replace("Keep it.", "word ".repeat(300)),
@@ -185,10 +243,24 @@ describe("gh-shim.mjs", () => {
     [
       "a triage report whose Fast track reasons take it past 300 words",
       triage
-        .replace("Keep it.", "word ".repeat(290))
+        .replace("Keep it.", "word ".repeat(280))
         .replace("could carry the fix", "word ".repeat(40)),
     ],
+    [
+      "a triage report whose Cases and other sites take it past 300 words",
+      triage
+        .replace("Keep it.", "word ".repeat(280))
+        .replace("no image exists at 32", "word ".repeat(40))
+        .replace(
+          "- `src/b.ts:36` — filed: #12",
+          `- ${"word ".repeat(40)}— unaffected: reads the tag`,
+        ),
+    ],
     ["a superseding triage report", `Supersedes the report above.\n\n${triage}`],
+    [
+      "an Escaped comment",
+      `## Escaped\n\nOrigin: #12 feature task\nClass: surface\nMissed by: spec\nA Shown on cell.\n\n${FOOTER}`,
+    ],
     ["a Spec updated line", `Spec updated: Scope and Tests.\n\n${FOOTER}`],
     [
       "a maintainer's answer, which ends with its own line",

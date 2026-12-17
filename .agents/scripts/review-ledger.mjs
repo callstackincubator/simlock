@@ -2,14 +2,15 @@
 // `node .agents/scripts/review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round
 // <r>:<sha> [--round <r>:<sha> ...] [--skipped <roles>] [--notes <file>] [--rejected <file>]
 // [--incomplete <why>] [--dry-run]`: posts a PR's `## Review ledger` comment
-// (docs/internal/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
+// (.agents/skills/review/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
 // (review-section.mjs) and then checks the PR body, so none of them is built or run by hand.
 // `--issue` is left out for a PR that closes no issue (delivery rule 19).
 //
 // For the section: `--skipped spec,claims` names the reviews the diff's kind left out, `--notes`
 // a file of the reports' note lines (`- <role>: ...`), `--rejected` a file of the rejected lines
 // (`- <role>: <claim> [incorrect|intentional|nonblocking] — <reason>`), `--incomplete` why
-// coverage is not complete. Tokens come from usage.mjs (`n/a` without a transcript).
+// coverage is not complete. --routed reads the T3 attempt journal; otherwise tokens come
+// from usage.mjs (`n/a` without a transcript).
 //
 // The comment: one `Round <r>: <full sha>` line per --round, in the order given (a short sha is
 // expanded). <r> is 1, 2 or `fix-check:<trigger>`, the trigger being what the checked commits
@@ -44,6 +45,7 @@ const pr = argv[0];
 const issue = option("--issue");
 const findingsFile = option("--findings");
 const dryRun = argv.includes("--dry-run");
+const routed = argv.includes("--routed");
 const rounds = argv.flatMap((a, i) => (a === "--round" ? [argv[i + 1] ?? ""] : []));
 if (
   !/^\d+$/.test(pr ?? "") ||
@@ -119,6 +121,7 @@ const metrics = spawnSync(
     "--pr",
     pr,
     ...(issue === null ? [] : ["--issue", issue]),
+    ...(routed ? ["--routed"] : []),
     "--findings",
     findingsFile,
   ],
@@ -138,7 +141,9 @@ const comment = [
   `\`\`\`json\n${JSON.stringify(findings)}\n\`\`\``,
   "*Written by an agent.*",
 ].join("\n\n");
-const usage = spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" });
+const usage = /^T3 attempts:/m.test(metrics.stdout)
+  ? metrics
+  : spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" });
 const fileText = (name) => (option(name) === null ? "" : readFileSync(option(name), "utf8"));
 let section;
 try {

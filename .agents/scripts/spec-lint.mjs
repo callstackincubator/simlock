@@ -7,7 +7,9 @@
 // about (`-` for a draft with no number yet). Then `spec-lint: <b> blocking, <k> notes`; exit 1
 // when anything blocks, 2 on a usage error.
 //
-// A task (task template, delivery rule 7, toolchain "Slow lane"):
+// ## Journey selects the worked-example format (spec-session/journey.md). Check outcomes,
+// parent, graph, hardware and command restrictions without requiring the tables below.
+// A full-design task (task template, delivery rule 7, toolchain "Slow lane"):
 //   - `Part of #N.` first, equal to the GitHub parent; then `## Scope`, `## Technical spec` with
 //     `### Rows`, `### Facts`, `### Modules touched`, `### Rules in play`, (`### Retired words`),
 //     `### Tests`, then `## Done when`, `## Out of scope`, `## Depends on`, in that order; the
@@ -15,7 +17,9 @@
 //   - no template leftovers: `#NNN`, a row of `...` cells, a `- ...` bullet, a template comment;
 //   - the Technical spec holds `Commit <sha>.`; Facts has unique F numbers (a note when out of
 //     order) and a Source in every row that is not docs, memory, "to re-check" or empty (docs
-//     alone is a note when the Fact names code); every `path:line[-line]` in Facts, Modules
+//     alone is a note when the Fact names code), nor names a path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/`, which nobody else can open; every
+//     `path:line[-line]` in Facts, Modules
 //     touched and Rules in play (a backticked `:line` takes the path before it) is a file at
 //     that commit with that many lines. A path may be a unique suffix (`state/inbox.ts`).
 //     `node_modules/...` and `v<version>:<path>` are another tool's source and are skipped; any
@@ -52,11 +56,19 @@
 //     `<pattern> → 0 hits`;
 //   - a Stored state table has the columns `Written by the old version, or under the old
 //     default` and `Absent or pruned`, with no empty cell (`—` says nothing applies);
-//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`, `docker`,
-//     `devicectl`, `xcrun`, or `emulator` in a code span, and holds no `ran:`.
+//   - when the Interfaces header has a `Shown on` column, every row's cell is `—`, or names a
+//     Behaviours row (`B7`) or holds `not shown:`, and every `B<n>` it names is a Behaviours row;
+//   - a Behaviours, Interfaces or Existing code row cites no path under `/tmp/`,
+//     `/private/tmp/`, `/var/folders/` or `~/` as evidence: inside a `ran:` clause, or right
+//     after "see", "log" or "exit <n>," (or "from", for all but `~/`); a path the row says the
+//     product uses is not evidence, and outside a `ran:` clause neither is one under `~/.simlock`;
+//   - a note: a Behaviours or Interfaces row that names `simctl`, `adb`, `avdmanager`,
+//     `sdkmanager`, `docker`, `colima`, `devicectl`, `xcrun`, or `emulator` in a code span, and
+//     holds no `ran:`.
 // These run only on a body whose Behaviours header has the `Seam (reached: n/n)` cell or whose
 // Stored state header has one of the two columns; a body from the older template gets one note
-// instead. A task is never checked for them.
+// instead, and one whose Interfaces header lacks `Shown on` one note for that column. A task is
+// never checked for them.
 //
 // A refactor (refactor template, delivery rule 18): `## Why`, `## Target shape`, `## Out of
 // bounds`, `## Done when`, in that order, each with text; no leftovers; the footer. Nothing else
@@ -87,11 +99,10 @@ import {
   readWorld,
   section,
   splitBody,
-  stripComments,
   tables,
   taskNumbers,
 } from "./spec-body.mjs";
-import { evidenceFindings } from "./spec-lint-evidence.mjs";
+import { evidenceFindings, PRIVATE_FIX, privateEvidence } from "./spec-lint-evidence.mjs";
 import {
   BECAUSE,
   BUMP,
@@ -269,6 +280,13 @@ function lintRefactor() {
 }
 
 function lintTask() {
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(["Scope", "Journey", "Depends on", "Done when"], "Done when");
+    checkPartOf();
+    checkCommands();
+    checkHardware(null);
+    return;
+  }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
     TASK_H2,
@@ -336,6 +354,8 @@ function checkSource(id, fact, source) {
     add("B", "Facts", `${id} has no Source; cite the line or command it was read from`);
   } else if (/^(docs?|memory|to re-?check|tbd|todo)\.?$/i.test(source)) {
     add("B", "Facts", `${id}'s Source is "${source}", which is no source; cite the line read`);
+  } else if (privateEvidence(source, true) !== null) {
+    add("B", "Facts", `${id} cites \`${privateEvidence(source, true)}\`: ${PRIVATE_FIX}`);
   } else if (DOC_PATH.test(source) && !CODE_PATH.test(source) && /`/.test(fact)) {
     add("N", "Facts", `${id} names code but cites only docs; cite the code line`);
   }
@@ -493,6 +513,7 @@ function checkCommands() {
   if (done === undefined) return;
   const known = toolchainCommands(
     readFileSync(join(ROOT, "docs", "internal", "agent-rules", "toolchain.md"), "utf8"),
+    readFileSync(join(ROOT, ".agents", "skills", "write-tests", "SKILL.md"), "utf8"),
   );
   const named = text(done).matchAll(/`(pnpm [^`]+)`/g);
   for (const command of [...named].flatMap((m) => m[1].split("&&")).map((c) => c.trim())) {
@@ -501,7 +522,7 @@ function checkCommands() {
       add(
         "B",
         "Done when",
-        `\`${command}\` ${fault}; name a command from toolchain.md's "Tests agents run"`,
+        `\`${command}\` ${fault}; name a command from the write-tests skill's "Tests agents run"`,
       );
     }
   }
@@ -538,10 +559,42 @@ function checkRows(design) {
   }
 }
 
+function withoutFooter(s) {
+  return text(s)
+    .split("\n")
+    .filter((line) => !IS_FOOTER.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+// why: a worked example replaces the design tables, but still needs runnable evidence and dependencies.
+function checkJourney(names, outcome) {
+  for (const name of names) {
+    const parts = parsed.sections.filter((s) => s.level === 2 && s.title === name);
+    if (parts.length !== 1 || !withoutFooter(parts[0]))
+      add("B", name, `give one nonempty ## ${name}`);
+  }
+  const lines = section(parsed, outcome, 2)?.lines ?? [];
+  if (!bullets(lines).length) add("B", outcome, "give a bullet with an observable result");
+}
+
 function lintFeature() {
   const first = parsed.preamble.map((l) => l.trim()).find((l) => l !== "") ?? "";
   if (!/^Request: (#\d+|none)\b/.test(first)) {
     add("B", "body", "the first line is not `Request: #<n>` or `Request: none`");
+  }
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(
+      ["Journey", "Out of scope", "Completion conditions", "Decisions", "Open questions"],
+      "Completion conditions",
+    );
+    checkOpenQuestions();
+    if (self) {
+      const tasks = [...issues(self.subIssues, world).values()];
+      checkGraph(tasks);
+      checkProtocolPairs(tasks);
+    }
+    return;
   }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
@@ -697,7 +750,7 @@ function planned() {
 }
 
 function checkOpenQuestions() {
-  const t = stripComments(text(section(parsed, "Open questions", 2)));
+  const t = withoutFooter(section(parsed, "Open questions", 2));
   if (planned() && t.trim() !== "" && !/^none\.?$/i.test(t.trim())) {
     add(
       "B",

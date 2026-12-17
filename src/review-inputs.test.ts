@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -11,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { fakeCommandEnv, scriptCommand, writeFakeCommand } from "./test-support/fake-command.js";
 
@@ -84,9 +85,25 @@ beforeAll(() => {
   writeFileSync(join(work, "docs", "internal", "adr", "README.md"), "# ADRs\n");
   writeFileSync(join(work, "docs", "internal", "agent-rules", "always-in-scope.md"), "# Scope\n");
   git(work, "init", "-q", "-b", "main");
+  mkdirSync(join(work, ".agents", "briefs"), { recursive: true });
+  writeFileSync(join(work, ".agents", "briefs", "review-code.md"), "legacy lens\n");
+  writeFileSync(join(work, "docs", "internal", "REVIEW.md"), "legacy protocol\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "chore: legacy instructions");
+  git(work, "rm", "-qr", ".agents/briefs", "docs/internal/REVIEW.md");
+  const review = join(work, ".agents", "skills", "review");
+  const tests = join(work, ".agents", "skills", "write-tests");
+  mkdirSync(join(review, "references"), { recursive: true });
+  mkdirSync(tests);
+  writeFileSync(join(review, "REVIEW.md"), "base protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "base lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\nbase commands\n## Never\nother\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "chore: base");
   git(work, "checkout", "-q", "-b", "bug/12");
+  writeFileSync(join(review, "REVIEW.md"), "candidate protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "candidate lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\ncandidate commands\n");
   writeFileSync(join(work, "src", "a.test.ts"), "test\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "test: red");
@@ -117,6 +134,7 @@ function inputs(
   threads: readonly object[] | null = [],
   replay: NodeJS.ProcessEnv = {},
   repos: object = {},
+  body: string | null = null,
 ) {
   const file = join(mkdtempSync(join(root, "gh-")), "github.json");
   writeFileSync(
@@ -125,7 +143,7 @@ function inputs(
       "repos/o/r/pulls/7": {
         head: { ref: head, ...("head" in repos ? { repo: repos.head } : {}) },
         base: { ref: base, ...("base" in repos ? { repo: repos.base } : {}) },
-        body: null,
+        body,
       },
       "repos/o/r/issues/12": issue,
       "repos/o/r/issues/12/comments": comments,
@@ -171,7 +189,27 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const from = (head: object | null) =>
       inputs(BUG, [], undefined, "main", "bug/12", [], {}, { head, base: ours });
 
-    expect(from(ours).read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    const snapshot = from(ours);
+    expect(snapshot.read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(snapshot.read("review-protocol.md")).toBe("base protocol\n");
+    expect(snapshot.read("briefs/review-code.md")).toBe("base lens\n");
+    expect(snapshot.read("test-commands.md")).toBe("## Tests agents run\nbase commands\n");
+    const lens = (round: number) =>
+      JSON.parse(
+        execFileSync(
+          process.execPath,
+          [join(dirname(SCRIPT), "assignment.mjs"), "code-reviewer", "--route", "claude"],
+          {
+            input: `pr: 7\nround: ${round}\ninputs: ${snapshot.out}\nworktree: ${work}\nlens: both`,
+            encoding: "utf8",
+            stdio: "pipe",
+          },
+        ),
+      );
+    const worker = lens(1);
+    expect(worker).toMatchObject({ agent: "general-purpose", model: "opus", effort: "high" });
+    expect(worker.prompt.join("\n")).toContain(`${snapshot.out}/briefs/review-code.md`);
+    expect(() => lens(2)).toThrow(/review-later-round.md/);
     expect(() => from({ full_name: "guest/r" })).toThrow(
       /PR 7 comes from guest\/r: no review runs on an outside commit/,
     );
@@ -416,14 +454,21 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     );
   });
 
-  it("reads no review thread in a replay", () => {
+  it("replays a legacy rules revision without mixing in current instructions or review threads", () => {
     const sha = (ref: string) =>
       execFileSync("git", ["rev-parse", ref], { cwd: work, encoding: "utf8" }).trim();
-    const replay = { REVIEW_HEAD: sha("bug/12"), REVIEW_BASE: sha("main") };
+    const replay = {
+      REVIEW_HEAD: sha("bug/12"),
+      REVIEW_BASE: sha("main"),
+      REVIEW_RULES: sha("main^"),
+    };
 
     const result = inputs(BUG, [], undefined, "main", "bug/12", [botThread("src/a.ts")], replay);
 
     expect(result.read("commit")).toBe(`${replay.REVIEW_HEAD}\n`);
+    expect(result.read("review-protocol.md")).toBe("legacy protocol\n");
+    expect(result.read("briefs/review-code.md")).toBe("legacy lens\n");
+    expect(result.read("test-commands.md")).toBeNull();
     expect(result.read("external-findings.md")).toBe(
       "The external review findings of PR #7 are not read in a replay.\n",
     );
@@ -457,3 +502,152 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(later.read("findings.json")).toBe('{"findings": [{"id": "R1"}]}');
   });
 });
+
+// why: hw-base moves the driver (B), then an unrelated file while deleting another (C), after the
+// commit a report was read at (A); hw-pr, on top of C, changes the driver and adds a recorded fixture.
+describe(
+  "review-inputs.sh, what a bug fix's review sees beyond the report",
+  { timeout: 30_000 },
+  () => {
+    const sha = (ref: string, short = false) =>
+      execFileSync("git", ["rev-parse", ...(short ? ["--short"] : []), ref], {
+        cwd: work,
+        encoding: "utf8",
+      }).trim();
+    const head = (ref: string) =>
+      git(work, "push", "-q", "-f", "origin", `${ref}:refs/pull/7/head`);
+    const commit = (subject: string, files: Record<string, string>) => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(work, path)), { recursive: true });
+        writeFileSync(join(work, path), text);
+      }
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "-m", subject);
+    };
+    const report = (reproduction: string) => [
+      comment(`## Reproduction\n\n${reproduction}\n\n## Simplest fix\n\nChange the driver.`),
+    ];
+    const TASK = { body: "The task.", labels: [{ name: "task:ready" }], parent_issue_url: null };
+
+    beforeAll(() => {
+      git(work, "checkout", "-q", "-b", "hw-base", "main");
+      commit("chore: report read here", {
+        "src/drivers/driver.ts": "a\n",
+        "src/gone.ts": "a\n",
+        "src/other.ts": "a\n",
+      });
+      git(work, "tag", "hw-a");
+      commit("feat: driver moves", { "src/drivers/driver.ts": "b\n" });
+      git(work, "tag", "hw-b");
+      rmSync(join(work, "src/gone.ts"));
+      commit("feat: other moves", { "src/other.ts": "c\n" });
+      git(work, "tag", "hw-c");
+      git(work, "checkout", "-q", "-b", "hw-pr");
+      commit("fix: driver", {
+        "src/drivers/driver.ts": "fixed\n",
+        "src/drivers/recordings/x.json": "{}\n",
+      });
+      git(work, "push", "-q", "origin", "hw-base");
+      git(work, "checkout", "-q", "bug/12");
+    });
+
+    afterAll(() => head("bug/12"));
+
+    it.each([
+      {
+        name: "a device bug with a No hardware test line and a recording in the diff",
+        pr: "hw-pr",
+        base: "hw-base",
+        reproduction: "Seen on: device (emulator)\n\nSeen on: fakes\nCommit 0000000.",
+        body: "Fixes the driver.\nNo hardware test: the recording replays it\nNo hardware test, said in passing.",
+        expected:
+          "Seen on: device (emulator)\nNo hardware test: the recording replays it\n" +
+          "Hardware tests in the diff:\n  src/drivers/recordings/x.json\n",
+      },
+      {
+        name: "a report with no Seen on line, a body with no line and a diff with no hardware test",
+        pr: "bug/12",
+        base: "main",
+        reproduction: "Fails.",
+        body: null,
+        expected:
+          "Seen on: not stated\nNo hardware test line: none\nHardware tests in the diff: none\n",
+      },
+    ])("writes hardware.md for $name", ({ pr, base, reproduction, body, expected }) => {
+      head(pr);
+      const result = inputs(BUG, report(reproduction), undefined, base, "bug/12", [], {}, {}, body);
+      expect(result.read("hardware.md")).toBe(expected);
+    });
+
+    it("writes neither hardware.md nor moved-since-triage.txt for a PR with no triage report", () => {
+      head("hw-pr");
+      const result = inputs(
+        TASK,
+        [],
+        undefined,
+        "hw-base",
+        "task/12",
+        [],
+        {},
+        {},
+        "No hardware test: x",
+      );
+      expect(result.read("hardware.md")).toBeNull();
+      expect(result.read("moved-since-triage.txt")).toBeNull();
+    });
+
+    it.each([
+      {
+        name: "lists each base commit since the report's that touched a file the diff touches, with the file",
+        reproduction: () => `Commit ${sha("hw-a", true)}.`,
+        expected: () => `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
+      },
+      {
+        name: "also lists a commit that touched a path:line the report names, or deleted the file, and leaves out a path outside the repository",
+        reproduction: () =>
+          `Seen in src/other.ts:1, src/gone.ts:4 and /opt/elsewhere/tool.ts:2.\nCommit ${sha("hw-a")}`,
+        expected: () =>
+          `${sha("hw-c", true)} feat: other moves\n  src/gone.ts\n  src/other.ts\n` +
+          `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
+      },
+      {
+        name: "says nothing moved when the only later commit touched an unrelated file",
+        reproduction: () => `Commit ${sha("hw-b", true)}.`,
+        expected: () =>
+          "nothing: the files the report and the diff name did not change between the report's commit and the PR's base\n",
+      },
+      {
+        name: "says unknown when the report names no commit",
+        reproduction: () => "Fails.",
+        expected: () => "unknown: the triage report names no commit\n",
+      },
+      {
+        name: "says unknown when the report's commit is not in the base's history",
+        reproduction: () => `Commit ${sha("hw-pr", true)}.`,
+        expected: () => `unknown: ${sha("hw-pr", true)} is not in the PR's base history\n`,
+      },
+      {
+        name: "says unknown when the repo does not know the report's commit",
+        reproduction: () => "Commit 1234567abc.",
+        expected: () => "unknown: 1234567abc is not in the PR's base history\n",
+      },
+    ])("moved-since-triage.txt $name", ({ reproduction, expected }) => {
+      head("hw-pr");
+      const result = inputs(BUG, report(reproduction()), undefined, "hw-base");
+      expect(result.read("moved-since-triage.txt")).toBe(expected());
+    });
+
+    it("writes both files for a later check too, computed for the whole PR", () => {
+      head("hw-pr");
+      const result = inputs(BUG, report(`Commit ${sha("hw-a")}.`), sha("hw-base"), "hw-base");
+      expect(result.read("fix.patch")).toContain("recordings/x.json");
+      expect(result.read("moved-since-triage.txt")).toBe(
+        `${sha("hw-b", true)} feat: driver moves\n  src/drivers/driver.ts\n`,
+      );
+      expect(result.read("hardware.md")).toBe(
+        "Seen on: not stated\nNo hardware test line: none\n" +
+          "Hardware tests in the diff:\n  src/drivers/recordings/x.json\n",
+      );
+    });
+  },
+);

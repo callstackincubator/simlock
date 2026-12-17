@@ -92,10 +92,7 @@ export class Docker {
     // why: B36: an engine that stopped between two checks is `engine-unreachable` on any verb, so no caller reads its failed answer as a container that is gone or an empty list.
     if (result.code !== 0 && ENGINE_DOWN.test(result.stderr)) {
       const firstLine = result.stderr.trim().split("\n")[0] ?? "";
-      throw new BackendRejectedError(
-        firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
-        firstLine,
-      );
+      throw new BackendRejectedError("engine-unreachable", firstLine);
     }
     return result;
   }
@@ -167,10 +164,7 @@ export async function verifyEngine(docker: Docker): Promise<void> {
   const info = await docker.run(["info", "--format", "{{.OSType}} {{.Architecture}}"]);
   const firstLine = info.stderr.trim().split("\n")[0] ?? "";
   if (info.code !== 0) {
-    throw new BackendRejectedError(
-      firstLine.includes("context not found") ? "context-missing" : "engine-unreachable",
-      firstLine,
-    );
+    throw new BackendRejectedError("engine-unreachable", firstLine);
   }
   const osType = info.stdout.trim().split(" ")[0] ?? "";
   if (osType !== "linux") {

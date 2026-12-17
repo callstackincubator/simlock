@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, matchesGlob } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   type RuntimeGraph,
@@ -670,6 +670,8 @@ const importConfig = async (
  * cannot import it statically (`tsconfig.json` roots at `src/`), and a copy would drift. The `unit`
  * project is a config file of its own whose groups hold the globs (#2157). */
 const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
+  // why: the groups CI leaves out of one run (ADR 0127) are still test files a change reruns.
+  vi.stubEnv("SIMLOCK_UNIT_SKIP", undefined);
   const named = await Promise.all(
     (await importConfig("vitest.config.ts")).test.projects.map(async (project) =>
       typeof project === "string"
@@ -677,6 +679,7 @@ const loadTestFilePredicate = async (): Promise<(path: string) => boolean> => {
         : project,
     ),
   );
+  vi.unstubAllEnvs();
   const groups = named
     .filter(({ test }) => ["unit", "ui-dom"].includes(test.name))
     .flatMap(({ test }) =>

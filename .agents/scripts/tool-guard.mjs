@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PreToolUse hook (Bash, Agent): refuses the tool calls the delivery rules forbid, repairs the
-// ones whose fix is known, and adds to an agent's prompt the text it would otherwise open.
+// ones whose fix is known. The assignment, not the harness type, names a worker's role.
 //
 //   check      a sub-agent runs a check from toolchain.md's "Checks agents never run" (`pnpm
 //              check`, `pnpm fallow`, ...) or a tool behind one, from any path. The commit hook,
@@ -17,14 +17,8 @@
 //              lane is exempt: `slow-e2e.sh` runs detached by design and its agents wait on
 //              `<log>.exit` (delivery rule 16).
 //
-//   prompt     a stage or lens agent (`implementer`, `reviewer`, `hardware-verifier`,
-//              `spec-reviewer`, `code-reviewer`, `claims-reviewer`) is started without the ledger
-//              tag as its prompt's first line (toolchain.md, "Review measurement") and the prompt
-//              does not say what the tag holds (see repair); the refusal prints the line for that
-//              agent and stage. An
-//              `implementer` without a `mode:` line; a stage agent with a `model`; a `code-reviewer`
-//              off Opus on a diff that touches a strict area (REVIEW.md, "Routing"), outside a
-//              replay; or a sub-agent starts a helper that is not `run_in_background: false`.
+//   prompt     a worker request drops its generated assignment or changes the model on a
+//              strict review, or a helper launches in the background on Claude Code.
 //   git        any session pushes to `origin`'s `main`: by name, as `<src>:main`, with `--all`,
 //              or from a branch that tracks `origin/main` while `push.default` is `upstream`
 //              (git then sends `git push`, and `git push origin <branch>`, to `main`). A
@@ -46,8 +40,8 @@
 //              sub-agent's labels (`gh-labels.mjs`), on gh's real arguments when the call runs.
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
-//              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
-//              for anything but `status` (delivery rule 16).
+//              a worker without a hardware verification or hardware-fix assignment runs `slow-e2e.sh`
+//              for anything but `host`, `status` or `heartbeat` (delivery rule 16).
 //   whole file the main session, a `spec-checker` or a `spec-explorer` prints more than 400
 //              lines of one code file in one go: `cat <file>`, `sed -n '<a>,<b>p' <file>` or
 //              `head -n <N> <file>` (file-reads.mjs says what counts as a read; a pipe that cuts
@@ -63,25 +57,14 @@
 //              `updatedInput` and says so in `additionalContext`. A sub-agent's test run gets
 //              `timeout: 600000` (the default 120 s moves a two-minute run to the background);
 //              its `tsc --noEmit` on a project `pnpm typecheck` compiles becomes `pnpm typecheck`.
-//              A stage or lens agent's prompt gets its ledger tag as the first line, in place
-//              of a wrong one, when the agent's type and the prompt's `mode:`, `round:`, `pr:`
-//              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value. Every
+//              Every
 //              sub-agent call starts with `export SIMLOCK_GH_AGENT=<agent type>`, for the shim.
-//
-//   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
-//              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
-//              `reviewer`'s protocol under `protocol:`, from `<inputs>/review-protocol.md` when
-//              the prompt names `inputs:` (a replay) and this checkout's
-//              `docs/internal/REVIEW.md` otherwise; a lens's brief from `<inputs>/briefs/`, after
-//              `review-later-round.md` when the round is not 1; and the rule-file sections a
-//              role opens on almost every run (`RULE_TEXT`), read from the files at run time.
-//              A prompt that already carries the text is left alone.
 //
 // A refusal exits 2 with the reason on stderr, which the agent reads.
 //
 // On Codex (codex-hook.mjs runs this with `SIMLOCK_HARNESS=codex`) a hook cannot change a call,
 // so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
-// test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
+// test run keeps the wait Codex gives it. The `prompt` checks do not run there: Codex
 // shows a hook no agent's prompt (the header of codex-hook.mjs).
 //
 // On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
@@ -90,17 +73,17 @@
 // place of naming a timeout. The other repairs are made. Of the `prompt` row, three things
 // differ: every agent there starts in the background and wakes its parent with a message, so a
 // sub-agent's helper is not refused; a stage agent's file pins no model, so any `Model` but
-// `inherit` is refused; and no model there is Opus, so a strict area routes no code review.
+// `inherit` is refused. Use a capable target for strict review when the model cannot be selected.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { promptRole, workerRole } from "./worker-role.mjs";
+import { defaultProfile, resolveRole } from "./model-policy.mjs";
 import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
+import { postRefusal } from "./gh-shim.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const SCRIPTS = new Set([
   "check",
@@ -120,10 +103,8 @@ const TOOLS = new Set(["tsc", "oxlint", "depcruise", "oxfmt", "fallow", "stryker
 const NODE_SCRIPTS = new Set(["comment-lint.mjs", "test-lint.mjs", "mutate.mjs"]);
 const WRAPPERS = new Set(["time", "nice", "env", "command", "exec"]);
 const PNPM_VALUE_FLAGS = new Set(["-C", "--dir", "-F", "--filter", "--reporter"]);
-const STAGES = new Set(["implementer", "reviewer", "hardware-verifier"]);
+const STAGES = new Set(["implementer", "reviewer", "hardware-verifier", "hardware-fix"]);
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
-const LEDGER =
-  /^ledger: (?=.*\bpr=\S+)(?=.*\bstage=(?:build|audit|fix|hardware-fix|review|hardware|replay)\b)(?=.*\brole=\S+)/;
 // why: toolchain.md "Project checks" lists these; src/contract/ holds the wire validators.
 const STRICT_AREAS = [
   /^src\/leasing\//,
@@ -132,29 +113,10 @@ const STRICT_AREAS = [
   /^src\/drivers\/device-root\//,
   /^src\/core\/(?:registry|domain\/serialized-decision|device-operation-claims|reclaim-coordinator|quarantine-coordinator|reaper|cleanup-executor|nuke|nuke-service|managed-device-lifecycle|physical-enrollment|startup-converger)\.ts$/,
 ];
-// why: the stage and role each agent type's tag carries (toolchain.md, "Review measurement"); an
-// implementer's stage is its mode, and a refactor is tagged as a build.
-const TAG_ROLES = {
-  implementer: "implementer",
-  reviewer: "reviewer",
-  "hardware-verifier": "hardware-verifier",
-  "spec-reviewer": "spec",
-  "code-reviewer": "code",
-  "claims-reviewer": "claims",
-};
-// why: a build, an audit or a hardware run belongs to no review round.
-const ROUNDLESS = new Set(["implementer", "hardware-verifier"]);
-const MODE_STAGES = {
-  build: "build",
-  audit: "audit",
-  fix: "fix",
-  "hardware-fix": "hardware-fix",
-  refactor: "build",
-};
 const WORK_LABELS = new Set(["bug:ready", "task:ready", "refactor:ready", "feature:planned"]);
-const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "implementer"]);
+const SLOW_LANE_AGENTS = new Set(["hardware-verifier", "hardware-fix"]);
 // why: the fast track checks their report and their fix, so they never run it on themselves.
-const FAST_TRACK_AUTHORS = new Set(["bug-triager", "implementer"]);
+const FAST_TRACK_AUTHORS = new Set(["bug-triager", "implementer", "hardware-fix"]);
 const SLOW_LANE_SCRIPTS = new Set([
   "test:e2e:slow",
   "test:e2e:physical",
@@ -200,7 +162,7 @@ const OWN_WAIT =
   "ends: there is nothing to poll.";
 const TYPECHECK_NOTE =
   "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
-  'check agents run (toolchain.md, "Tests agents run").';
+  'check agents run (write-tests, "Tests agents run").';
 const GH_API_VALUE_FLAGS = new Set([
   "-X",
   "--method",
@@ -252,13 +214,8 @@ const AGENT_RULES = [
       `another. Start the agent again without ${antigravity ? "`Workspace`" : "`isolation`"}.`,
   },
   {
-    when: (c) => STAGES.has(c.type) && typeof args.model === "string" && args.model !== "",
-    reason: (c) =>
-      antigravity
-        ? `Refused: pass no \`Model\` to the ${c.type}: it runs on the model of the session ` +
-          "that starts it. Start the agent again without `Model`."
-        : `Refused: pass no \`model\` to the ${c.type}: it runs on the model its frontmatter ` +
-          "pins. Start the agent again without `model`.",
+    when: (c) => antigravity && STAGES.has(c.type) && !!args.model,
+    reason: (c) => `Refused: pass no \`Model\` to the ${c.type}: Antigravity inherits it.`,
   },
   {
     when: () => subAgent && !antigravity && args.run_in_background !== false,
@@ -268,157 +225,25 @@ const AGENT_RULES = [
       "it ends.",
   },
 ];
-// why: a model that pastes a brief pays for it twice and paraphrases it; the hook adds the file's
-// own bytes to the prompt the agent receives, and the caller's context keeps the short one.
-const PROMPT_TEXT = {
-  implementer: briefText,
-  reviewer: protocolText,
-  "spec-reviewer": (prompt) => lensText(prompt, "review-spec.md"),
-  "code-reviewer": (prompt) =>
-    lensText(prompt, "review-code.md") + ruleText(prompt, "code-reviewer"),
-  "claims-reviewer": (prompt) => lensText(prompt, "review-claims.md"),
-  "hardware-verifier": (prompt) => ruleText(prompt, "hardware-verifier"),
-  "bug-triager": (prompt) => ruleText(prompt, "bug-triager"),
-};
-// why: the parts of the rule files a role opened on almost every run (transcripts 2026-11-06 to
-// 27): a `##` section by its heading, a numbered rule by its number.
-const RULE_TEXT = {
-  "code-reviewer": [["toolchain.md", "Tests agents run"]],
-  "hardware-verifier": [["toolchain.md", "Slow lane"]],
-  "bug-triager": [
-    ["toolchain.md", "Tests agents run"],
-    ["testing.md", 10],
-    ["delivery.md", 8],
-    ["delivery.md", 17],
-  ],
-};
 
 function agentRules() {
-  const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
-  refuseFirst(AGENT_RULES, ctx);
-  const tagged = taggedPrompt(ctx);
-  if (ctx.type === "code-reviewer" && !antigravity) strictAreaCheck(tagged.prompt);
-  const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
-  if (text === "" && tagged.note === undefined) return;
-  const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
-  answer({
-    updatedInput: { ...args, prompt },
-    ...(tagged.note !== undefined && { additionalContext: tagged.note }),
-  });
-}
-
-// why: a refused spawn costs the orchestrator a turn, and its second try was refused again in 19
-// of 44 cases (transcripts 2026-11-01 to 28); the prompt's own lines usually say what the tag holds.
-function taggedPrompt(ctx) {
-  const first = firstLine(ctx.prompt);
-  if (TAG_ROLES[ctx.type] === undefined || LEDGER.test(first)) return { prompt: ctx.prompt };
-  const tag = ledgerTag(ctx.type, ctx.prompt, first);
-  if (tag.missing.length > 0) {
+  const prompt = String(args.prompt ?? "");
+  const type = promptRole(prompt);
+  if (
+    !type &&
+    /^ledger: .*\brole=(?:implementer|reviewer|hardware-verifier|spec|code|claims)\b/.test(prompt)
+  )
     refuse(
-      'Refused: the prompt\'s first line is the ledger tag (toolchain.md, "Review measurement"). ' +
-        `For this ${ctx.type} it is \`${tag.line}\`, with ${tag.missing.join(" and ")} filled ` +
-        "in. Start the agent again with that line first.",
+      "Refused: generate the full worker request with assignment.mjs, including its assignment: line.",
     );
-  }
-  const body = ctx.prompt.replace(/^\s+/, "");
-  const rest = TAG_LIKE.test(first) ? body.slice(first.length).replace(/^\n/, "") : body;
-  return {
-    prompt: `${tag.line}\n${rest}`,
-    note: `The tool guard set this prompt's first line to \`${tag.line}\`, the ledger tag for this ${ctx.type}; write that line yourself next time.`,
-  };
-}
-
-// why: a first line that tried to be the tag (`[ledger #48 implement]`, `ledger: ... stage=implement`)
-// is replaced; any other first line is the prompt's own and stays under the tag.
-const TAG_LIKE = /^\[?\s*(?:ledger|deliver|delivery)\b/i;
-
-// why: each part is its text in the tag and, when the prompt does not give its value, the name
-// the refusal asks for; the text then holds the placeholder toolchain.md shows.
-function ledgerTag(type, prompt, first) {
-  const said = tagReader(prompt, first);
-  const lens = type === "code-reviewer" ? said("lens", /behaviour|tests|both/) : undefined;
-  const parts = [
-    tagNumbers(said("pr", /\d+/), said("issue", /\d+/)),
-    tagPart(
-      "stage",
-      tagStage(type, prompt, first),
-      "<build|audit|fix|hardware-fix>",
-      "the stage (the prompt's `mode:`)",
-    ),
-    tagPart(
-      "round",
-      said("round", /1|2|fix-check/) ?? (ROUNDLESS.has(type) ? "-" : undefined),
-      "<1|2|fix-check>",
-      "the round",
-    ),
-    tagPart("role", TAG_ROLES[type]),
-    tagPart("lens", lens ?? "-"),
-  ];
-  return {
-    line: `ledger: ${parts.map((part) => part.text).join(" ")}`,
-    missing: parts.flatMap((part) => part.missing),
-  };
-}
-
-// why: a wrong tag's own `key=value` comes first, then the prompt's `key: value` line.
-function tagReader(prompt, first) {
-  const tag = TAG_LIKE.test(first) ? first : "";
-  return (key, value) =>
-    new RegExp(`\\b${key}=#?(${value.source})(?=\\s|$)`).exec(tag)?.[1] ??
-    new RegExp(`^${key}:\\s*[\`#]?(${value.source})(?=[\`\\s]|$)`, "im").exec(prompt)?.[1];
-}
-
-function tagNumbers(pr, issue) {
-  if (pr === undefined && issue === undefined)
-    return { text: "pr=<M> issue=<N>", missing: ["the PR or the issue number"] };
-  return { text: `pr=${pr ?? "-"} issue=${issue ?? "-"}`, missing: [] };
-}
-
-function tagPart(key, value, placeholder, name) {
-  if (value === undefined) return { text: `${key}=${placeholder}`, missing: [name] };
-  return { text: `${key}=${value}`, missing: [] };
-}
-
-function tagStage(type, prompt, first) {
-  if (type === "implementer") return MODE_STAGES[/^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1]];
-  if (type === "hardware-verifier") return "hardware";
-  return /\bstage=replay\b/.test(first) || /^replay:\s*true\b/m.test(prompt) ? "replay" : "review";
+  refuseFirst(AGENT_RULES, { type, prompt });
+  if (type === "code-reviewer" && !antigravity) strictAreaCheck(prompt);
 }
 
 function answer(output) {
   process.stdout.write(
     JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", ...output } }),
   );
-}
-
-function firstLine(prompt) {
-  return prompt.replace(/^\s+/, "").split("\n")[0];
-}
-
-function carries(prompt, text) {
-  return squash(prompt).includes(squash(text).slice(0, 200));
-}
-
-function briefText(prompt) {
-  const mode = /^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1];
-  const file = path.join(ROOT, ".agents", "briefs", `implement-${mode}.md`);
-  if (mode === undefined || !fs.existsSync(file)) {
-    refuse(
-      "Refused: an implementer's prompt names its mode on a `mode:` line: build, audit, fix, " +
-        "hardware-fix or refactor. Start the agent again with it.",
-    );
-  }
-  const brief = fs.readFileSync(file, "utf8");
-  return carries(prompt, brief) ? "" : `brief:\n${brief}`;
-}
-
-// why: a prompt that names `inputs:` (a replay) is judged by the pinned base's protocol; a live
-// reviewer builds its inputs after this hook ran, so it gets this checkout's.
-function protocolText(prompt) {
-  const protocol =
-    inputsFile(prompt, "review-protocol.md") ??
-    fs.readFileSync(path.join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-  return carries(prompt, protocol) ? "" : `protocol:\n${protocol}`;
 }
 
 // why: null when the prompt names no `inputs:` directory, or the guard cannot read the file.
@@ -432,50 +257,6 @@ function inputsFile(prompt, ...name) {
   }
 }
 
-// why: a lens is judged by the pinned base's briefs, which the inputs directory holds; a
-// directory the guard cannot read leaves the prompt alone, and the lens reads the files itself.
-function lensText(prompt, name) {
-  const round =
-    /^round:\s*`?([\w-]+)/m.exec(prompt)?.[1] ?? /\bround=(\S+)/.exec(firstLine(prompt))?.[1];
-  const names = round === "1" ? [name] : ["review-later-round.md", name];
-  let text = "";
-  for (const n of names) {
-    const brief = inputsFile(prompt, "briefs", n);
-    if (brief === null) return "";
-    if (!carries(prompt, brief)) text += `=== briefs/${n} ===\n${brief}\n`;
-  }
-  return text;
-}
-
-// why: a lens reads the pinned base's rule files (`<inputs>/rules/`), every other role this
-// checkout's; a file or a part the guard cannot find adds nothing, and the agent opens the file.
-function ruleText(prompt, role) {
-  let text = "";
-  for (const [file, part] of RULE_TEXT[role]) {
-    const rules = LENSES.has(role)
-      ? inputsFile(prompt, "rules", file)
-      : readOrNull(path.join(ROOT, "docs", "internal", "agent-rules", file));
-    const found = rules === null ? "" : rulePart(rules, part);
-    if (found === "" || carries(prompt, found)) continue;
-    const label = typeof part === "number" ? `rule ${part}` : `"${part}"`;
-    text += `=== ${file}, ${label}, in full ===\n${found}\n`;
-  }
-  return text;
-}
-
-function rulePart(rules, part) {
-  const lines = rules.split("\n");
-  const numbered = typeof part === "number";
-  const from = lines.findIndex((l) => (numbered ? l.startsWith(`${part}. `) : l === `## ${part}`));
-  if (from === -1) return "";
-  const ends = (l) => l.startsWith("## ") || (numbered && l.startsWith(`${part + 1}. `));
-  const length = lines.slice(from + 1).findIndex(ends);
-  return lines
-    .slice(from, length === -1 ? undefined : from + 1 + length)
-    .join("\n")
-    .trim();
-}
-
 function readOrNull(file) {
   try {
     return fs.readFileSync(file, "utf8");
@@ -486,15 +267,17 @@ function readOrNull(file) {
 
 function strictAreaCheck(prompt) {
   const model = typeof args.model === "string" ? args.model : "";
-  if (model === "" || /opus/i.test(model) || /\bstage=replay\b/.test(prompt)) return;
+  if (/\bstage=replay\b/.test(prompt)) return;
+  const profile = /^Routing: (\S+)/m.exec(prompt)?.[1] ?? defaultProfile();
+  const target = resolveRole(profile, "code-reviewer");
+  if (model === target.model || model === target.localModel) return;
   const hit = [...inputsPatch(prompt).matchAll(/^diff --git a\/(\S+) b\/(\S+)/gm)]
     .flatMap((m) => [m[1], m[2]])
     .find((p) => STRICT_AREAS.some((re) => re.test(p)));
   if (hit !== undefined) {
     refuse(
       `Refused: the diff touches a strict area (\`${hit}\`, toolchain.md "Project checks"), and ` +
-        'its code review runs on Opus (REVIEW.md, "Routing"). Start the code-reviewer again ' +
-        "with no `model`, or `model: opus`.",
+        `its code review requires ${profile}'s advanced tier. Use ${target.model} at ${target.effort} effort.`,
     );
   }
 }
@@ -712,7 +495,7 @@ function changesDirectory(state, words, dynamic) {
 function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
   if (name === "git") gitRules(words, dynamic, state.dir);
-  if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
+  if (name === "gh") githubRules(state, words, dynamic);
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
     refuse(
@@ -720,6 +503,18 @@ function commandStep(state, words, dynamic) {
         "(delivery rule 17). The orchestrator runs `fast-track.mjs`; leave the label as it is.",
     );
   }
+}
+
+function githubRules(state, words, dynamic) {
+  refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
+  if (!codex || dynamic.some(Boolean)) return;
+  const read = (file) => {
+    const pathName = path.resolve(state.dir, file);
+    if (file === "-" || !fs.statSync(pathName, { throwIfNoEntry: false })?.isFile()) return null;
+    return readOrNull(pathName);
+  };
+  const reason = postRefusal(words.slice(1), read, subAgent);
+  if (reason) refuse(reason);
 }
 
 // why: the script as the program, or as node's script; `git add` or `cat` on the file is no run.
@@ -1016,8 +811,8 @@ const SLOW_LANE_RULES = [
   {
     when: (words) => startsSlowLane(words) && !SLOW_LANE_AGENTS.has(input.agent_type ?? ""),
     reason:
-      "Refused: only the hardware verifier and the implementer run the slow lane (delivery rule " +
-      "16); `scripts/slow-e2e.sh status` is open to every agent. Report what needs the lane " +
+      "Refused: only the hardware verifier and a hardware fix run the slow lane (delivery rule " +
+      "16); `status` and `heartbeat` are open to every agent. Report what needs the lane " +
       "instead.",
   },
 ];
@@ -1055,7 +850,7 @@ function startsSlowLane(words) {
   const script = words.findIndex((w) => path.basename(w) === "slow-e2e.sh");
   if (script === -1 || typeof input.agent_type !== "string") return false;
   const shell = script === 0 || ["sh", "bash", "zsh"].includes(path.basename(words[0]));
-  return shell && words[script + 1] !== "status";
+  return shell && !["host", "status", "heartbeat"].includes(words[script + 1]);
 }
 
 function addedLabels(words, group, verb) {
@@ -1122,10 +917,6 @@ function gitOutput(dir, gitArgs) {
   } catch {
     return "";
   }
-}
-
-function squash(text) {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 function refuse(reason) {
@@ -1335,7 +1126,9 @@ function unquote(word) {
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const tool = input.tool_name;
 const args = input.tool_input ?? {};
-const subAgent = typeof input.agent_id === "string";
+const role = workerRole(input);
+const subAgent = typeof input.agent_id === "string" || role !== input.agent_type;
+if (subAgent) input.agent_type = role ?? "helper";
 const codex = process.env.SIMLOCK_HARNESS === "codex";
 const antigravity = process.env.SIMLOCK_HARNESS === "antigravity";
 const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
