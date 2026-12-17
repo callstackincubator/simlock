@@ -324,6 +324,13 @@ const rows: readonly Row[] = [
     commandSupplies: REDROID_34,
   },
   {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing, a request that may wait",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", noWait: false, osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
     name: "gateway, routed to the worker, redroid, class, no level, no image",
     installed: [GOOGLE_34],
     request: { ...redroid, allowDownload: true, class: "phone" },
@@ -380,16 +387,19 @@ const COMMAND = /simlock( --gateway)? component install (\S+) (\S+)( --worker \S
 
 type CliClient = Awaited<ReturnType<CliEnvironment["connectAdmin"]>>;
 
-/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it. */
+/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it, which in a gateway row is the gateway. */
 async function runCommand(command: string, built: Worker, gateway: Gateway | undefined) {
   const printed = { stderr: "", stdout: "" };
   // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
   const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
     close: async () => undefined,
-    installComponent: async (input) => built.dispatcher.dispatch("component.install", input, admin),
+    installComponent: async (input) =>
+      gateway === undefined
+        ? built.dispatcher.dispatch("component.install", input, admin)
+        : overTheUplink(gateway.dispatch("component.install", input, gatewaySession())),
     installComponentOnWorkers: async (input) => {
       if (gateway === undefined) throw new Error("no gateway fronts this worker");
-      return gateway.dispatch("worker.install-component", input, gatewaySession());
+      return overTheUplink(gateway.dispatch("worker.install-component", input, gatewaySession()));
     },
   };
   const environment = buildCliEnvironment(
