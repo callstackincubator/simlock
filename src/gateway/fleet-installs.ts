@@ -189,7 +189,12 @@ export class FleetInstalls {
     // why: ADR 0115 §1: the worker's install carries on after its request ended, and its late answer ends or grants nothing.
     if (result === undefined || waiter.state === "granted" || waiter.state === "rejected") return;
     if (result.outcome === "installed" || result.outcome === "already-installed") {
-      record.finished = { version: result.version ?? record.version, workerId: result.workerId };
+      // why: a Redroid worker answers its component id, `redroid-<level>`; the catalog lists the level.
+      const redroid = record.component !== record.version;
+      record.finished = {
+        version: redroid ? record.version : (result.version ?? record.version),
+        workerId: result.workerId,
+      };
       this.options.onSettled();
       this.#announceWaiting(waiter);
       return;
@@ -268,9 +273,7 @@ export class FleetInstalls {
   recheck(waiter: FleetWaiter): void {
     const record = this.#records.get(waiter);
     if (record?.finished === undefined) return;
-    const { workerId } = record.finished;
-    // why: a Redroid worker answers its component id, `redroid-<level>`; the catalog lists the level.
-    const version = record.component === record.version ? record.finished.version : record.version;
+    const { version, workerId } = record.finished;
     const entry = this.options.views
       .view(workerId)
       ?.catalog?.find((listed) => listed.platform === record.platform);
