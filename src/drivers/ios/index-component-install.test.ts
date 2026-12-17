@@ -173,7 +173,7 @@ describe("IosSimctlDriver", () => {
         listed(listFixture),
         imagesListed(imagesBefore),
         xcodebuild(["-downloadPlatform", "iOS", "-buildVersion", "18.6"], {
-          result: { code: 1, stderr: "no network", stdout: "" },
+          result: { code: 1, stderr: "no network\n", stdout: "" },
         }),
       ]);
       const driver = await createDriver(runner);
@@ -181,7 +181,9 @@ describe("IosSimctlDriver", () => {
       const result = await install(driver, "18.6").catch((error: unknown) => error);
 
       expect(result).toBeInstanceOf(DriverCrashError);
-      expect((result as Error).message).toContain("no network");
+      expect((result as Error).message).toBe(
+        "xcodebuild -downloadPlatform iOS -buildVersion 18.6 failed: no network",
+      );
     });
 
     it("fails with a non-downloadable RuntimeMissingError when Apple no longer offers the version", async () => {

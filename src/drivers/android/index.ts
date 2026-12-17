@@ -885,11 +885,11 @@ export class AndroidDriver implements Driver {
     const answer = await this.#hostGpu.notUsable().catch(() => undefined);
     if (answer === undefined) return [];
     // why: the detail can end with the last line of the emulator's log, which may carry its own full stop.
-    const stop = /[.!?]\s*$/.test(answer.detail) ? "" : ".";
+    const stop = /[.!?]$/.test(answer.detail) ? "" : ".";
     return [
       {
         code: "host-gpu-not-usable",
-        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail.trimEnd()}${stop} An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
+        message: `Android emulators on this worker draw on the CPU, because the host GPU check failed with ${answer.emulatorVersion}: ${answer.detail}${stop} An emulator whose screen changes can use several CPU cores. Set android.emulator.gpu to host to use the GPU anyway, or to auto to stop this warning.`,
       },
     ];
   }
