@@ -387,29 +387,29 @@ const COMMAND = /simlock( --gateway)? component install (\S+) (\S+)( --worker \S
 
 type CliClient = Awaited<ReturnType<CliEnvironment["connectAdmin"]>>;
 
-/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon that gave it, which in a gateway row is the gateway. */
+/** why: the install command a message gives, run as a user would type it: through the CLI's own parser and command, against the daemon the command names, which is the gateway with `--gateway` and the worker without, as `resolveDaemonHome` picks it. */
 async function runCommand(command: string, built: Worker, gateway: Gateway | undefined) {
+  const argv = command.split(" ").slice(1);
+  const viaGateway = gateway !== undefined && argv.includes("--gateway");
   const printed = { stderr: "", stdout: "" };
   // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
   const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
     close: async () => undefined,
     installComponent: async (input) =>
-      gateway === undefined
+      gateway === undefined || !viaGateway
         ? built.dispatcher.dispatch("component.install", input, admin)
         : overTheUplink(gateway.dispatch("component.install", input, gatewaySession())),
     installComponentOnWorkers: async (input) => {
-      if (gateway === undefined) throw new Error("no gateway fronts this worker");
+      if (gateway === undefined || !viaGateway) throw new Error("no gateway fronts this worker");
       return overTheUplink(gateway.dispatch("worker.install-component", input, gatewaySession()));
     },
   };
   const environment = buildCliEnvironment(
     {
       clock: new FakeClock(0),
-      daemonHome: {
-        dataDirectory: "/simlock",
-        gatewayPresent: gateway !== undefined,
-        role: "worker",
-      },
+      daemonHome: viaGateway
+        ? { dataDirectory: "/simlock/gateway", gatewayPresent: true, role: "gateway" }
+        : { dataDirectory: "/simlock", gatewayPresent: gateway !== undefined, role: "worker" },
       filesystem: new MemoryFilesystem(),
       homeDirectory: "/home/operator",
       hostPlatform: "linux",
@@ -423,7 +423,7 @@ async function runCommand(command: string, built: Worker, gateway: Gateway | und
     },
     {},
   );
-  const exit = await runCli(command.split(" ").slice(1), {
+  const exit = await runCli(argv, {
     ...environment,
     connectAdmin: async () => client as CliClient,
   });

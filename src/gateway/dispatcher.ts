@@ -589,7 +589,7 @@ export class GatewayDispatcher {
         reject(
           new DispatchError(
             "WORKER_NOT_CONNECTED",
-            `worker ${workerId} did not answer within 90 s; check simlock worker list`,
+            `worker ${workerId} did not answer within 90 s; check simlock --gateway worker list`,
             { workerId },
           ),
         );
