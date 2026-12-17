@@ -290,7 +290,7 @@ async function discoverIosDriver(
  * why: #2118: a refusal over the device set (`device-set-changed`, `invalid-device-set`) can leave
  * seeds and simulators in Simlock's own set that no setting reaches while the driver is down. This
  * driver is the same one over that set alone, with the window setting off, so nuke can delete them;
- * it exists only when the set is already on disk and this instance owns it, and it serves no lease.
+ * it exists only when the set is already on disk and this instance owns it, and it serves no lease. #2527: after a switch to `simlock` the refusal is over Xcode's set and the sources set of `default` (ADR 0128), and the driver is the `default` one, which lists only simulators this instance marked.
  */
 async function iosCleanupDriver(
   options: DriverDiscoveryContext,

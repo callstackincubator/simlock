@@ -26,7 +26,7 @@ Lock, claims and commits:
 Devices:
 
 - The state machine is `transition` (`domain/`). `markDeviceMissing` writes `deleted` from any state of a device with no lease. A `deleted` record stays in `state.db` and `status.get` for `devices.deletedRetentionMs` from `deletedAt`; then `snapshot` stops listing it and the next commit drops it, with no event. A row already `deleted` at the first start after the upgrade gets that start's time.
-- Destroy only what the registry holds. Two opt-in exceptions: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes that set's simulators and seeds, after `revalidateRoot` before each destroy.
+- Destroy only what the registry holds. Two opt-in exceptions: `doctor --purge-orphans`, and `nuke --delete-devices` over the set of a driver that refused to start (`refusedDrivers`, #2118), which deletes that set's simulators and seeds, after `revalidateRoot` before each destroy; for an iOS driver refused under `simlock`, the sets of `default` (ADR 0128).
 - Nothing in core acts on a leased device except `recoverLeased`, which reboots under the lease with no commit and no event.
 - Grant paths select by exact state. `mayBeGranted` refuses every virtual device that has ended a lease, whatever its `leaseIdentity` (ADR 0061 §2).
 - A physical device is never destroyed or counted against capacity.

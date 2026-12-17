@@ -7,7 +7,7 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 The device set:
 
-- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`.
+- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`; and the cleanup driver (ADR 0128), the `default` driver over Xcode's set that discovery offers while iOS is refused with `device-set-changed` under `simlock`: it reaches only simulators whose mark names this instance, and the seeds of the sources set of `default`, and only for `nuke --delete-devices`.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, never act on a device whose durable mark does not name this instance. `listManaged` lists only those; `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
 - `ios.sandbox` sandboxes each leased simulator (ADR 0103).
