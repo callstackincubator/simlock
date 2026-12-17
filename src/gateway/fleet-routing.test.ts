@@ -937,10 +937,23 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
       },
     },
-    { name: "no allowDownload", request: exact, allowDownload: false },
+    {
+      name: "no allowDownload",
+      request: exact,
+      allowDownload: false,
+      refusal: {
+        message: `a request without --allow-download starts no install; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
     { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
-    { name: "a class", request: { class: "phone", osVersion: "16.4", platform: "ios" } },
+    {
+      name: "a class",
+      request: { class: "phone", osVersion: "16.4", platform: "ios" },
+      refusal: {
+        message: `a request for a device class never installs; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     {
       name: "an image tag",
       request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },
