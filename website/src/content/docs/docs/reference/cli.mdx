@@ -132,7 +132,7 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 - Commands that run return `simctl`'s exit code.
 - Simlock refuses `create`, `erase`, `delete`, `upgrade`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `diagnose --all-logs`, and options before the subcommand, with `USAGE` (exit 2).
 - `logverbose` requires a UDID and `diagnose` requires `--udid=<UDID>`. Omitting either selector also returns `USAGE` (exit 2).
-- Through a gateway, Simlock refuses commands that target another device. Supply the lease's UDID when a device command requires it. See [Run commands through a gateway](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
+- Through a gateway, Simlock refuses commands that target another device, including one named by a simulator name in a device position of `pbsync`, `pair` or `diagnose --udid=`. Supply the lease's UDID when a device command requires it. See [Run commands through a gateway](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
 
 ## simlock adb
 

@@ -140,6 +140,7 @@ describe("IosSimctlDriver", () => {
     const context = { hasTerminal: false, platform: "ios" } as const;
     const accepted: readonly (readonly string[])[] = [
       ["pbsync", udid, "host"],
+      ["pbsync", udid, udid],
       ["pbsync", "-v", "host", udid],
       ["clone", udid, "copy"],
       ["clone", udid, other],
@@ -164,6 +165,13 @@ describe("IosSimctlDriver", () => {
       [["clone", other, "copy"], otherDevice(`clone ${other} copy`, other)],
       [["clone", "another-simulator", udid], noDevice(`clone another-simulator ${udid}`)],
       [["pair", udid, other], otherDevice(`pair ${udid} ${other}`, other)],
+      [["pbsync", udid, "iPhone 16"], otherDevice(`pbsync ${udid} iPhone 16`, "iPhone 16")],
+      [["pbsync", "iPhone 16", udid], otherDevice(`pbsync iPhone 16 ${udid}`, "iPhone 16")],
+      [["pair", udid, "Apple Watch"], otherDevice(`pair ${udid} Apple Watch`, "Apple Watch")],
+      [
+        ["diagnose", `--udid=${udid}`, "--udid=iPhone 16"],
+        otherDevice(`diagnose --udid=${udid} --udid=iPhone 16`, "iPhone 16", `--udid=${udid}`),
+      ],
       [
         ["diagnose", `--udid=${other}`],
         otherDevice(`diagnose --udid=${other}`, other, `--udid=${udid}`),

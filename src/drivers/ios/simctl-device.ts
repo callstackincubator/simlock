@@ -48,6 +48,9 @@ function takesSeparateValue(verb: string, option: string | undefined): boolean {
 
 const BOOTED = "booted";
 
+/** why: `simctl pbsync` takes `host` for the Mac's pasteboard in place of a device. */
+const PASTEBOARD_HOST = "host";
+
 /** why: These verbs touch no device (ADR 0047 §1), so they pass with no device named. */
 const DEVICELESS_VERBS: ReadonlySet<string> = new Set(["list", "help", "runtime"]);
 
@@ -87,7 +90,15 @@ function requireOwnDevice(args: readonly string[], udid: string): readonly strin
   const words = simctlDeviceOperands(verb, operands);
   const selector = verb === "diagnose" ? `--udid=${udid}` : udid;
   const isOwn = (word: string) => word.toLowerCase() === udid.toLowerCase();
-  const named = words.find((word) => !isOwn(word) && (word === BOOTED || UUID_OPERAND.test(word)));
+  // why: `simctl` resolves a device by name too. In a slot that only holds a device (pair, diagnose's `--udid=`, pbsync but for `host`) any word that is not this lease's UDID is another device.
+  const everyWordIsDevice = verb === "pair" || verb === "pbsync" || verb === "diagnose";
+  const named = words.find(
+    (word) =>
+      !isOwn(word) &&
+      (word === BOOTED ||
+        UUID_OPERAND.test(word) ||
+        (everyWordIsDevice && !(verb === "pbsync" && word === PASTEBOARD_HOST))),
+  );
   if (named !== undefined) {
     throw otherDeviceRefusal(
       "simctl",
