@@ -17,6 +17,10 @@ Durations are in milliseconds and sizes in bytes unless noted. See [Change a set
 | `lease.maxPerRequester` | `1` | Maximum active or waiting leases per requester. Set a number for both platforms or an `{ "ios": n, "android": n }` object; gateways count across the fleet. | Both |
 | `lease.endWaitMs` | `600000` (10 min) | How long lease cleanup waits for optional modules to finish using the device. | Worker |
 | `lease.idleAfterMs` | `0` (off) | End a lease after its device has been unused for this long, regardless of renewals. | Worker |
+| `lease.requestRetentionMs` | `600000` (10 min) | How long a finished request is kept, so a retry with the same idempotency key gets the same answer. | Both |
+| `lease.maxRequestRecords` | `10000` | Maximum lease requests kept; the oldest finished ones are dropped first. | Both |
+| `lease.endedIdRetentionMs` | `86400000` (24 h) | How long a lease ID you chose is refused with `LEASE_ENDED` after its lease ends. | Both |
+| `lease.identity.ios`, `lease.identity.android` | `reusable` | No effect; accepted for older config files. | Worker |
 
 For fleet leases, the gateway sets the lease length and each worker's own maximum still applies.
 
@@ -38,6 +42,7 @@ For fleet leases, the gateway sets the lease length and each worker's own maximu
 | `capacity.config.ramBudget.iosBytesPerDevice` | `1610612736` (1.5 GiB) | RAM budget counted for each full iOS simulator. |
 | `capacity.config.ramBudget.iosSlimBytesPerDevice` | Uses `iosBytesPerDevice` | RAM budget counted for each slim iOS simulator. |
 | `capacity.config.ramBudget.androidBytesPerDevice` | `4294967296` (4 GiB) | RAM budget counted for each Android emulator. |
+| `capacity.config.ramBudget.androidSlimBytesPerDevice` | Uses `androidBytesPerDevice` | No effect; Android devices are always full. |
 
 The resource strategy reserves 4 GiB of host RAM. Set related `maxRunning` limits explicitly when you raise `maxDevices`.
 
@@ -57,6 +62,7 @@ Fixed capacity has no RAM budget.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `warmPool.enabled` | `false` | Turn the warm pool on. Deprecated: a later release removes it. |
 | `warmPool.learn` | `true` | Keep device kinds leased in the last 24 hours warm, in addition to configured targets. |
 | `warmPool.baselineLearnAfter` | `3` | Leases of a baseline needed within 24 hours before the pool keeps it warm. |
 | `warmPool.targets` | `[]` | Device kinds to keep booted, clean and unleased ahead of demand. Targets do not download runtimes. |
@@ -64,6 +70,10 @@ Fixed capacity has no RAM budget.
 | `warmPool.reserveRunning.android` | `0` | Android running slots reserved for unexpected requests. |
 | `warmPool.maxConcurrentBoots` | CPU count ÷ 4, minimum 1 | Maximum device boots and creations at once. |
 | `warmPool.refillDelayMs` | `60000` (60 s) | Delay after a lease is granted before replacing a warm device; `0` refills immediately. |
+| `warmPool.quarantine.maxRetries` | `3` | Cleanup retries for a quarantined device before Simlock deletes it, or unenrolls a phone. |
+| `warmPool.quarantine.retryBackoffMs` | `30000` (30 s) | Delay before the first retry. |
+| `warmPool.quarantine.retryBackoffMultiplier` | `2` | Factor the delay grows by after each failed retry. |
+| `warmPool.quarantine.maxRetryBackoffMs` | `300000` (5 min) | Longest delay between retries. |
 
 Each target uses `platform` (`ios` or `android`), `model`, and positive `count`; optional fields are `osVersion` and `mode` (`slim` or `full`).
 
@@ -73,6 +83,7 @@ Each target uses `platform` (`ios` or `android`), `model`, and positive `count`;
 | --- | --- | --- |
 | `idle.shutdownAfterMs` | `600000` (10 min) | Shut down an unused running device after this long; warm devices are exempt. |
 | `idle.deleteAfterMs` | `3600000` (1 h) | Delete a shut-down device after this long. |
+| `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. |
 | `devices.autoEnroll` | `false` | Automatically enroll connected USB phones. Lease cleanup removes apps that were not present at enrollment; use only with test phones. |
 | `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. Applies immediately. |
 | `memoryPressure.enabled` | `true` | Pause warming or new devices in response to host memory pressure. |
@@ -253,3 +264,9 @@ Worker configuration can define tags that describe capabilities available on all
 | `eventLog.retention` | `604800000` (7 days) | How long events remain available to `simlock events --since`. | Both |
 | `eventLog.maxBytes` | `268435456` (256 MiB) | Maximum event history size; oldest events are removed first. | Both |
 | `metrics.retention` | At least 90 days | How long usage figures for `simlock stats` are kept. | Both |
+
+## Older keys
+
+| Key | Meaning |
+| --- | --- |
+| `limits`, `ramBudget` | Old top-level spelling of `capacity.config.limits` and `capacity.config.ramBudget`; still read. Move them under `capacity.config`. |

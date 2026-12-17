@@ -322,6 +322,8 @@ export interface Driver {
   revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
+  componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
     component: string,
     options: {
@@ -748,12 +750,14 @@ export class RuntimeMissingError extends Error {
   constructor(
     readonly platform: Platform,
     readonly osVersion: string,
-    options?: { readonly downloadable?: false } | { readonly component: string },
+    options?:
+      | { readonly downloadable?: false }
+      | { readonly component: string; readonly downloadable?: false },
   ) {
     super(runtimeMissingFor(platform, osVersion));
     this.name = "RuntimeMissingError";
     if (options !== undefined && "component" in options) {
-      this.downloadable = true;
+      this.downloadable = options.downloadable !== false;
       this.component = options.component;
     } else {
       this.downloadable = false;
@@ -844,10 +848,16 @@ export class BootTimeoutError extends Error {
 export class DriverCrashError extends Error {
   /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
   readonly answered: boolean;
+  /** why: a download that broke part way: the wire answers `DOWNLOAD_FAILED`, since running the same command again may succeed. */
+  readonly downloadFailed: boolean;
 
-  constructor(message: string, options: { readonly answered?: boolean } = {}) {
+  constructor(
+    message: string,
+    options: { readonly answered?: boolean; readonly downloadFailed?: boolean } = {},
+  ) {
     super(message);
     this.answered = options.answered === true;
+    this.downloadFailed = options.downloadFailed === true;
     this.name = "DriverCrashError";
   }
 }
