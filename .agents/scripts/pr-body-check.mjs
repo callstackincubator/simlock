@@ -4,7 +4,8 @@
 // `pr-body: ...` line per defect) when:
 //
 //   - routed quality checks are missing or stale on the candidate commit. The gate passes
-//     --merge-target on its target so a feature also needs integrated proof;
+//     --merge-member on lower PRs and --merge-target on the top one. Both need
+//     current hardware proof when required, and the feature target needs integration;
 //   - the last line is not `*Written by an agent.*` (rule 12);
 //   - there is no `## Review` section, or its first line is not the counts line
 //     `Spec review: <b> blocking, <m> fixed, <k> notes. Code review: ... Claims review: ...`
@@ -131,11 +132,16 @@ if (fileAt !== -1) {
 body = body.replace(/\r/g, "");
 
 const failures = [];
-const gap = qualityFailure(body, diffHead, args.includes("--merge-target"));
-if (gap) failures.push(gap);
 const warnings = [];
 const prose = withoutCodeBlocks(body);
 const lines = prose.split("\n");
+const status = section(lines, /^### Status\s*$/);
+const target = args.includes("--merge-target");
+const gap = qualityFailure(status ?? [], diffHead, {
+  target,
+  merging: target || args.includes("--merge-member"),
+});
+if (gap) failures.push(gap);
 
 const last =
   body
@@ -186,7 +192,7 @@ if (/spec needs/i.test(prose)) {
 }
 
 if (DELIVERY_BRANCH.test(branch)) {
-  if (section(lines, /^### Status\s*$/) === null) failures.push("no `### Status` section");
+  if (status === null) failures.push("no `### Status` section");
   if (section(lines, /^## Assumptions\s*$/) === null) {
     failures.push("no `## Assumptions` section (coding rule 2)");
   }

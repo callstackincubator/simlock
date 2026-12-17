@@ -52,8 +52,12 @@ function cli() {
       data: out.status === 0 ? JSON.parse(out.stdout) : null,
     };
   }
-  const pins = (sha: string) =>
-    file("shas", `head ${sha}\nbase ${base}\nmerge-base ${base}\nbase-ref main`);
+  let candidate = head;
+  let reports = 0;
+  const pins = (sha: string) => {
+    candidate = sha;
+    return file("shas", `head ${sha}\nbase ${base}\nmerge-base ${base}\nbase-ref main`);
+  };
   const shas = pins(head);
   const step = (...args: string[]) =>
     run(
@@ -80,7 +84,7 @@ function cli() {
       revision,
       "--report",
       file(
-        mode,
+        mode + ++reports,
         `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
 Assessment: complete
 tests: 2/2  cycles: 2/2
@@ -120,7 +124,7 @@ ${extra}`,
       stage,
       issue: 7,
       pr: stage === "owner" ? null : 9,
-      head,
+      head: candidate,
       verdict,
       edits:
         verdict === "edit"
@@ -156,7 +160,8 @@ ${extra}`,
   }
   function review(revision: string, prompt: string[]) {
     const findings = file("findings.json", "[]");
-    const text = `PR: #9  Round: 1  Commit: ${head}
+    const round = prompt.find((line) => line.startsWith("round: "))?.slice(7);
+    const text = `PR: #9  Round: ${round}  Commit: ${candidate}
 Assessment: complete
 Spec review: 0 findings (0 blocking)  Code review: 0 findings (0 blocking)  Claims review: 0 findings (0 blocking)
 Fix: none
@@ -177,10 +182,28 @@ Findings file: ${findings}`;
       "--expect",
       revision,
       "--report",
-      file("native", transcript.map((item) => JSON.stringify(item)).join("\n")),
+      file("native" + ++reports, transcript.map((item) => JSON.stringify(item)).join("\n")),
+    );
+  }
+  function checked(acceptance: ReturnType<typeof step>) {
+    const discovery = step("--result", result(acceptance.data.action));
+    const docs = step("--result", result(discovery.data.action, "inventory"));
+    return step("--result", result(docs.data.action));
+  }
+  function hardware(revision: string) {
+    return step(
+      "--expect",
+      revision,
+      "--report",
+      file(
+        "device" + ++reports,
+        "PR: #9  Hardware: pass\nRan: e2e/slow-a.test.ts, 4 min\nLines: 3 pass\nEvidence: none",
+      ),
     );
   }
   return {
+    checked,
+    hardware,
     route,
     caps,
     step,
@@ -238,6 +261,9 @@ describe("T3 delivery", () => {
     expect(review.data.action.prompt).toContain("round: 1");
     expect(d.route("metrics", "7").data).toMatchObject({ attempts: 3, tokens: null });
     d.pins("2".repeat(40));
+    expect(d.review(review.data.revision, review.data.action.prompt).error).toContain(
+      "candidate head",
+    );
     expect(d.step().data.action.stage).toBe("acceptance");
   });
 
@@ -307,6 +333,50 @@ describe("T3 delivery", () => {
     expect(advice.data.action.recommendation).toContain("lease remains");
     const next = d.step("--decision", "status 2");
     expect(next.data.action.prompt).toContain("decision: status 2");
+    const rebuilt = d.native("build", next.data.revision);
+    const review = d.checked(d.native("audit", rebuilt.data.revision));
+    const finished = d.review(review.data.revision, review.data.action.prompt);
+    expect(finished.data.action.type).toBe("finish");
+    expect(d.status()).not.toContain("spec needs");
+  });
+
+  it("requires a fresh review and device pass after a push to an approved PR", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced", "--hardware", "3");
+    const build = d.native("build", first.data.revision);
+    const review = d.checked(d.native("audit", build.data.revision));
+    const device = d.review(review.data.revision, review.data.action.prompt);
+    expect(device.data.action.agent).toBe("hardware-verifier");
+    expect(d.hardware(device.data.revision).data.action.type).toBe("finish");
+    expect(d.step().data.action.type).toBe("finish");
+    expect(d.status()).toContain("Routing: balanced");
+    const moved = "2".repeat(40);
+    d.pins(moved);
+    const check = d.checked(d.step());
+    expect(check.data.action.agent).toBe("reviewer");
+    expect(check.data.action.prompt).toContain("round: fix-check");
+    expect(check.data.action.prompt).toContain("previous: " + head);
+    expect(check.data.action.prompt).toContain("head: " + moved);
+    const rerun = d.review(check.data.revision, check.data.action.prompt);
+    expect(rerun.data.action.agent).toBe("hardware-verifier");
+    expect(d.hardware(rerun.data.revision).data.action.type).toBe("finish");
+  });
+
+  it("retains a requested fix across resume and restart until the fixer reports", () => {
+    const d = cli();
+    const review = d.checked(d.start());
+    const approved = d.review(review.data.revision, review.data.action.prompt);
+    expect(approved.data.action.type).toBe("finish");
+    const fix = d.step("--fix", "test the restart", "--fix", "correct help");
+    expect(fix.data.action.agent).toBe("implementer");
+    expect(d.step().data.action.prompt).toEqual(fix.data.action.prompt);
+    const resumed = d.step("--restart");
+    expect(resumed.data.action.prompt).toEqual(fix.data.action.prompt);
+    const changed = "2".repeat(40);
+    d.pins(changed);
+    const after = d.native("fix", resumed.data.revision, changed);
+    expect(after.data.action.stage).toBe("acceptance");
+    expect(d.checked(after).data.action.agent).toBe("reviewer");
   });
 
   it("parks missing proof and never accepts a summary as a native round", () => {

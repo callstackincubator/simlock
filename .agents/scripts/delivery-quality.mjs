@@ -35,14 +35,21 @@ function initial(input) {
   return { profile: input.profile, feature, plan: input.plan };
 }
 
+// why: reviewers and device runs are assigned a fixed head. Implementers can push a new one.
+function matchesHead(input, report, issued, head) {
+  if (report.kind === "hardware") return issued === head;
+  if (report.kind === "review")
+    return issued === head && report.commit && head.startsWith(report.commit);
+  const sha = /\bhead: ([0-9a-f]{7,40})\b/.exec(input.text)?.[1];
+  return sha && head.startsWith(sha);
+}
+
 function guard(input, report, state, shas) {
   if (report.kind === "gate") return;
   if (report.kind === "review" && input.lenses === null)
     throw new Error("supply the native reviewer transcript");
-  const { head } = shas;
-  const sha = report.commit ?? /\bhead: ([0-9a-f]{7,40})\b/.exec(input.text)?.[1];
   if (report.branch && report.branch !== state.branch) throw new Error("wrong native branch");
-  if (report.kind === "hardware" ? state.quality.head !== head : !sha || !head.startsWith(sha))
+  if (!matchesHead(input, report, state.quality.head, shas.head))
     throw new Error("native report does not match the candidate head");
   runGuard(input, report);
 }
@@ -203,7 +210,13 @@ function launch(state, answer, stage, shas, input) {
   return action;
 }
 
-function resetCandidate(q, shas) {
+function resetCandidate(state, shas) {
+  const q = state.quality;
+  if (q.head !== shas.head && state.lane.ok) {
+    state.lane = { ...state.lane, ok: false };
+    delete state.lane.head;
+    state.hw = null;
+  }
   if (q.head !== shas.head || q.base !== shas.base) {
     for (const key of ["acceptance", "discovery", "docs", "integration"]) delete q[key];
     q.head = shas.head;
@@ -220,11 +233,10 @@ export function startQuality(state, input, reported, shas) {
   if (resume) return resume;
   if (input.restart) {
     delete q.block;
-    delete q.fix;
     q.repairs = 0;
   }
   if (input.integrate) q.final = true;
-  resetCandidate(q, shas);
+  resetCandidate(state, shas);
   if (reported?.mode === "fix") delete q.fix;
   if (q.block) return stop(q.block);
   if (q.repairs > 2) return stop("two quality fixes failed, inspect the remaining defect");
@@ -234,6 +246,7 @@ export function startQuality(state, input, reported, shas) {
 export function finishQuality(state, answer, shas, input) {
   const q = state.quality;
   if (!q) return answer;
+  if (answer.type !== "decide") delete q.advice;
   q.owed = owed(answer);
   const stage = required(q, answer);
   if (stage) return launch(state, answer, stage, shas, input);
@@ -247,6 +260,13 @@ export function finishQuality(state, answer, shas, input) {
   return answer;
 }
 
+function approvalsCurrent(state, head, merging) {
+  if (state.commit !== head || state.requestedFixes?.length) return false;
+  if (!state.hardware || state.hardware === "none") return true;
+  if (!state.lane?.ok) return !merging;
+  return state.lane.head === head;
+}
+
 function readyToMerge(q, head) {
   return q.owed === "gate" && q.head === head && full(head) && !q.pending && !q.fix && !q.block;
 }
@@ -258,18 +278,22 @@ function receipts(q, target) {
   return ids.every(attemptId) && new Set(ids).size === ids.length;
 }
 
-export function qualityFailure(body, head, target) {
-  const line = /^State: (\{.*\})\s*$/m.exec(body);
-  if (!line) return null;
-  let q;
+export function qualityFailure(status, head, { target, merging }) {
+  const routed = status.some((line) => line.startsWith("Routing: "));
+  const lines = status.filter((line) => line.startsWith("State:"));
+  if (!lines.length && !routed) return null;
+  if (lines.length !== 1) return "restore one delivery State in Status";
+  let state;
   try {
-    q = JSON.parse(line[1]).quality;
+    state = JSON.parse(lines[0].slice("State:".length));
   } catch {
     return "repair malformed delivery State";
   }
-  if (!q) return null;
-  const ready = readyToMerge(q, head);
-  if (!ready || !receipts(q, target))
+  const q = state?.quality;
+  if (!q) return routed ? "restore routed delivery State" : null;
+  if (!readyToMerge(q, head) || !receipts(q, target))
     return "refresh acceptance, documentation and any final integration on this head";
+  if (!approvalsCurrent(state, head, merging))
+    return "complete outstanding fixes, review and required hardware on this head";
   return null;
 }

@@ -145,9 +145,9 @@ holds() {
     node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
       fail "PR #$pr is held by the fast track (above)"
   done
-  set -- "$pr"
-  if [ "$pr" = "$target" ]; then set -- "$@" --merge-target; fi
-  node "$(dirname "$0")/pr-body-check.mjs" "$@" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+  position=--merge-member
+  if [ "$pr" = "$target" ]; then position=--merge-target; fi
+  node "$(dirname "$0")/pr-body-check.mjs" "$pr" "$position" || fail "PR #$pr body fails pr-body-check.mjs (above)"
   # why: nothing else makes anyone read what the review bot found. A read GitHub refuses (a cloud
   # session's proxy refuses GraphQL) must not leave every PR unmergeable, so it only says so.
   if unanswered=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" --count 2>&1); then

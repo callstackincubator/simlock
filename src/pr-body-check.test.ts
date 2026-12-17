@@ -198,7 +198,7 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
       check(
         valid.replace(
           "Implement: done",
-          `State: ${JSON.stringify({ quality: { ...quality, head: sha, docs } })}`,
+          `State: ${JSON.stringify({ commit: head, quality: { ...quality, head: sha, docs } })}`,
         ),
         "--head",
         head,
@@ -209,12 +209,55 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(checkAt(head, quality.acceptance).status).toBe(1);
   });
 
+  it("checks only the live status, ignores examples and detects a lost routed state", () => {
+    const head = "a".repeat(40);
+    const state = `State: ${JSON.stringify({ commit: head, quality: { ...quality, head, pending: { stage: "docs" } } })}`;
+    const example = "\n```\nState: {}\n```\n";
+    const candidate = valid.replace("Implement: done", "Routing: balanced\n" + example + state);
+    expect(check("State: {}\n" + candidate, "--head", head).status).toBe(1);
+    expect(check(candidate.replace(state, ""), "--head", head).status).toBe(1);
+    expect(
+      check("State: " + JSON.stringify({ quality: { head } }) + "\n" + valid, "--head", head)
+        .status,
+    ).toBe(0);
+  });
+
+  it("checks review and required hardware against the same candidate as the specialist results", () => {
+    const head = "a".repeat(40);
+    const stale = "b".repeat(40);
+    const gate = (commit: string, device: string) =>
+      check(
+        valid.replace(
+          "Implement: done",
+          `State: ${JSON.stringify({ commit, hardware: "3", lane: { ok: true, head: device }, quality: { ...quality, head } })}`,
+        ),
+        "--head",
+        head,
+        "--merge-target",
+      );
+    expect(gate(stale, head).status).toBe(1);
+    expect(gate(head, stale).status).toBe(1);
+    expect(gate(head, head).status).toBe(0);
+  });
+
+  it("allows a hardware hold in a PR body and blocks it on every stack member at merge", () => {
+    const head = "a".repeat(40);
+    const held = valid.replace(
+      "Implement: done",
+      `State: ${JSON.stringify({ commit: head, hardware: "3", lane: { ok: false }, quality: { ...quality, head } })}`,
+    );
+    expect(check(held, "--head", head).status).toBe(0);
+    for (const flag of ["--merge-member", "--merge-target"]) {
+      expect(check(held, "--head", head, flag).status).toBe(1);
+    }
+  });
+
   it("requires integration on a routed feature merge target even when every task passed", () => {
     const head = "a".repeat(40);
     const candidate = (integration: string | null) =>
       valid.replace(
         "Implement: done",
-        `State: ${JSON.stringify({ quality: { ...quality, head, plan: "10000000-0000-4000-8000-000000000004", feature: 15, integration } })}`,
+        `State: ${JSON.stringify({ commit: head, quality: { ...quality, head, plan: "10000000-0000-4000-8000-000000000004", feature: 15, integration } })}`,
       );
     expect(check(candidate(null), "--head", head).status).toBe(0);
     expect(check(candidate(null), "--head", head, "--merge-target").status).toBe(1);

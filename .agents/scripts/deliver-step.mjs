@@ -25,7 +25,8 @@
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
 //                      origin/<parent>` after a sync conflict); the check already owed follows,
-//                      else a fix-check. Repeat it.
+//                      else a fix-check. Repeat per line. A resume keeps these requests
+//                      until the fix report arrives.
 //   --base <branch>    the build starts from this branch, and the PR waits in its feature's
 //                      stack instead of the gate. `--stacked` says only the latter.
 //   --also <n,n>       more bugs bundled into the PR (coding rule 3).
@@ -201,6 +202,7 @@ const EMPTY = {
   findings: null,
   next: null,
   fixRuns: 0,
+  requestedFixes: [],
   lane: { runs: 0, fails: 0, fixes: 0, ok: false, known: [] },
   hw: null,
   gate: { red: 0, fixes: 0, refusal: null, merged: null },
@@ -237,6 +239,7 @@ function statusText(state, answer) {
   return [
     `Implement: ${implementWord(state)}  Review: ${reviewWord(state)}  Hardware: ${hardwareWord(state)}  Gate: ${gateWord(state, answer)}`,
     `Next: ${answer.summary}`,
+    ...optional("Routing", state.quality?.profile),
     ...block("Fix", fixes),
     ...block("Ledger", ledger),
     `State: ${JSON.stringify(Object.fromEntries(kept))}`,
@@ -256,6 +259,7 @@ function reviewWord(s) {
 function hardwareWord(s) {
   if (s.hardware === "" || s.hardware === "none") return "n/a";
   if (s.lane.ok) return "pass";
+  if (s.quality && !s.hw) return `lines ${s.hardware} not run`;
   return s.lane.runs === 0 ? `lines ${s.hardware} not run` : `${s.hw?.result}, ${s.lane.runs} runs`;
 }
 
@@ -283,7 +287,7 @@ const BY_MODE = {
     audited: true,
     hardware: state.hardware === "" ? r.hardware : state.hardware,
   }),
-  fix: (state) => ({ fixes: [], fixRuns: state.fixRuns + 1 }),
+  fix: (state) => ({ fixes: [], requestedFixes: [], fixRuns: state.fixRuns + 1 }),
   "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
 };
 
@@ -348,11 +352,12 @@ const ABSORB = {
       fixRuns: 0,
     };
     if (!r.complete) return { ...next, ...leftBy(state, r, lenses) };
+    const commit = state.quality ? shas.head : r.commit;
     const trigger = r.round === "fix-check" ? `:${state.next?.trigger ?? "review"}` : "";
     return {
       ...next,
-      rounds: [...state.rounds, `${r.round}${trigger}:${r.commit}`],
-      commit: r.commit,
+      rounds: [...state.rounds, `${r.round}${trigger}:${commit}`],
+      commit,
       checkedBase: state.reviewBase ?? shas.base,
       rerun: r.rerun,
       // why: one check that saw ownership, destruction or a trust boundary keeps the PR high risk.
@@ -371,13 +376,14 @@ const ABSORB = {
       lane: { ...state.lane, fixes: 0, ok: state.lane.ok && r.fixes.length === 0 },
     };
   },
-  hardware(state, r) {
+  hardware(state, r, lenses, shas) {
     const lane = { ...state.lane };
     const own = r.result === "fail" && laneReach(r).length > 0;
     if (r.result === "pass" || r.result === "fail") lane.runs += 1;
     // why: a run that failed only on tests triage showed are not the PR's spends none of its six.
     if (own) lane.fails += 1;
     if (r.result === "pass" || (r.result === "fail" && !own && allPass(r))) lane.ok = true;
+    if (state.quality && lane.ok) lane.head = shas.head;
     return { ...state, done: "hardware", open: [], hw: r, lane };
   },
   gate(state, r) {
@@ -699,6 +705,7 @@ const PLAN = {
   },
   hardware(state, env) {
     const hw = state.hw;
+    if (!hw) return afterReviewPass(state, env);
     if (hw.result === "busy" || hw.result === "unavailable")
       return finish(state, env, `needs-hardware: the lane is ${hw.result} ${hw.detail}`.trim());
     if (hw.result === "fail" && laneReach(hw).length > 0) return afterLaneFail(state, env);
@@ -853,6 +860,19 @@ function keptFile(store, name) {
   return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
 }
 
+// why: a push or stack sync can move an already approved PR without a fix report.
+// Keep the previous commit as the starting point for the outstanding review.
+function nextAction(state, env, restart) {
+  const requested = state.quality?.fix ? qualityFix(state.quality.fix) : [];
+  requested.push(...state.requestedFixes);
+  if (requested.length) return askedFixRun(state, env, requested);
+  const answer = planned(state, env, restart);
+  if (!state.quality || state.commit === env.shas.head) return answer;
+  const beforeLane = answer.agent === "hardware-verifier" && state.done !== "hardware-fix";
+  if (!beforeLane && !["finish", "gate"].includes(answer.type)) return answer;
+  return reviewer(state, env, state.commit ? "fix-check" : "1", "merge");
+}
+
 // why: a report is the same one again only when it comes from the same file (an agent's output
 // file, a gate run's output file): two runs that print the same text are two reports.
 export function step(before, input) {
@@ -868,9 +888,8 @@ export function step(before, input) {
         decisions,
       }
     : { ...start, decisions: [...start.decisions, ...decisions] };
-  const requested = state.quality?.fix ? qualityFix(state.quality.fix) : fixes;
-  const answer =
-    requested.length > 0 ? askedFixRun(state, env, requested) : planned(state, env, restart);
+  state.requestedFixes = [...new Set([...state.requestedFixes, ...fixes])];
+  const answer = nextAction(state, env, restart);
   const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
   const { state: patch = {}, ...rest } = withDecisions(answer, state.decisions);
   return {

@@ -60,14 +60,23 @@ behaviour and the approved promise. For stale instructions the writer
 supplies replacement copy. For broken behaviour it returns a reproducer.
 The guarded implementer owns the commit in either case.
 
-The planner keeps the review already owed, rechecks a changed candidate,
-and parks after two unsuccessful quality repairs. Missing proof parks.
+A push or stack sync invalidates approval of the old head. After the
+specialists check the new commit, a reviewer checks the delta from the
+last reviewed commit and any required device checks run again. The
+planner preserves an outstanding review round and parks after two
+unsuccessful quality repairs. Missing proof parks.
 The owner advises on consequential choices. The parent verifies and
-records the decision under [rule 3](agent-rules/delivery.md).
+records the decision under [rule 3](agent-rules/delivery.md). The planner
+clears the recommendation when it resumes work after a decision.
 Real-device obligations remain with the slow lane. The merge gate
 checks the recorded proof against each routed PR head and requires
 integration on the feature merge target. Receipts in the PR are workflow
-state. Semantic judgements still require a human or model.
+state. The gate reads them from the Status section, where the routing
+profile identifies a routed run even if an edit drops its state line.
+
+The scripts check which work finished and which commit it covered.
+Agents judge whether the probes exercise the promise and the observations
+support their conclusions. Use escaped defects to improve those probes.
 
 ## 4. Transport and recovery
 
@@ -75,7 +84,9 @@ state. Semantic judgements still require a human or model.
 interface. A routed native report requires the expected prior revision,
 role and candidate, the report guard and a transcript for review. A
 repeated latest file can resume. An older consumed path cannot rewind
-the issue. An exclusive issue lock serializes writers in one clone.
+the issue. A requested `--fix` stays in the status across resumes and
+restarts until the fixer reports. An exclusive issue lock serializes
+writers in one clone.
 
 The parent passes a generated request to T3. Each specialist gets a
 separate worktree and a read-only brief. The task names the exact git
