@@ -356,8 +356,8 @@ export class FakeDriver implements Driver {
     return this.#defaultModels ?? {};
   }
 
-  async revalidateRoot(device?: DriverDevice): Promise<void> {
-    await this.#beforeCall("revalidateRoot", ...(device === undefined ? [] : [device]));
+  async revalidateRoot(): Promise<void> {
+    await this.#beforeCall("revalidateRoot");
   }
 
   async findLegacy(driverDeviceId: string): Promise<LegacyDevice | undefined> {

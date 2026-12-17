@@ -58,7 +58,7 @@ export interface NukeServiceOptions {
   readonly registry: NukeRegistryView;
   /** why: nuke --delete-devices also deletes the seeds the drivers keep; it names no other source (ADR 0061 §1). */
   readonly drivers: readonly Pick<Driver, "platform" | "listSources" | "destroySource">[];
-  /** why: a platform whose driver refused to start (`device-set-changed`, `invalid-device-set`) still has seeds and simulators in Simlock's own set, and nuke --delete-devices deletes them so the operator need not switch the setting back first; the second exception to safety rule 1, with `revalidateRoot` before each simulator destroy, which under the default set re-reads that simulator's mark (ADR 0001 §6, ADR 0128). */
+  /** why: a platform whose driver refused to start (`device-set-changed`, `invalid-device-set`) still has seeds and simulators in Simlock's own set, and nuke --delete-devices deletes them so the operator need not switch the setting back first; the second exception to safety rule 1, with `revalidateRoot` before each destroy (ADR 0001 §6). */
   readonly refusedDrivers?: readonly Pick<
     Driver,
     "platform" | "listSources" | "destroySource" | "listManaged" | "destroy" | "revalidateRoot"
@@ -73,7 +73,7 @@ export interface NukeServiceOptions {
 /**
  * why: Coordinates the operator reset workflow without addressing driver devices directly, except
  * the set of a refused driver (`refusedDrivers`): it forwards current registry records to lifecycle operations, which perform their own final
- * ownership and claim checks. It asks a driver for its seeds (`listSources`, `destroySource`), never an orphan source, which only `doctor --purge-orphans` deletes, and for a refused driver also its simulators (`listManaged`, `destroy`), each after `revalidateRoot` of it.
+ * ownership and claim checks. It asks a driver for its seeds (`listSources`, `destroySource`), never an orphan source, which only `doctor --purge-orphans` deletes, and for a refused driver also its simulators (`listManaged`, `destroy`), each after `revalidateRoot`.
  */
 export class NukeService implements NukeExecutor {
   #tail: Promise<void> = Promise.resolve();
@@ -167,16 +167,15 @@ export class NukeService implements NukeExecutor {
     return names;
   }
 
-  /** why: a refused driver's simulators are not in the registry the loop above walks, so they are listed from the set itself; the root (under the default set, the simulator's mark) is proven ours again right before each destroy (safety 1) and a simulator that fails that proof or will not delete is skipped and logged, never stopping the rest. */
+  /** why: a refused driver's simulators are not in the registry the loop above walks, so they are listed from the set itself; the root is proven ours again right before each destroy (safety 1) and a root that fails that proof ends the set, while one simulator that will not delete must not stop the rest. */
   async #destroyRefusedDevices(platform?: Platform): Promise<void> {
     for (const driver of this.options.refusedDrivers ?? []) {
       if (platform !== undefined && driver.platform !== platform) continue;
       try {
         for (const device of (await driver.listManaged()).devices) {
+          await driver.revalidateRoot();
           try {
-            const target = virtualDriverDevice(device);
-            await driver.revalidateRoot(target);
-            await driver.destroy(target);
+            await driver.destroy(virtualDriverDevice(device));
           } catch (error: unknown) {
             this.#logger.error("nuke could not delete a simulator of a refused driver", {
               platform: driver.platform,

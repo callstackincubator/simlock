@@ -72,11 +72,8 @@ never enforce them only inside an individual rule or driver.
    destruction path. The second, `nuke --delete-devices` over the set of an iOS
    driver that refused to start (`device-set-changed`, `invalid-device-set`),
    destroys what that driver's own Simlock set lists, after `revalidateRoot` has
-   proved the root ours again before each destroy (ADR 0001 §6, #2118). After a
-   switch to `simlock`, the refused driver is the `default` one over Xcode's set and
-   the sources set: it destroys a simulator of Xcode's set only when its durable mark
-   names this instance, read again immediately before that destroy (ADR 0128, #2527),
-   and never an unmarked one.
+   proved the root ours again before each destroy; it never touches Xcode's set
+   (ADR 0001 §6, #2118).
    Under iOS `drivers.ios.deviceSet: "default"` there is no Simlock root: the
    second proof is a device's durable mark naming this instance, and only such
    a device is an orphan ([ADR 0048](../adr/0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)

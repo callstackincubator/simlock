@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
@@ -23,11 +21,10 @@ import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";
-import type { SqliteDatabase } from "../ports/storage/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import { memorySourceDatabase, plantReadySeed } from "../drivers/ios/testing.js";
+import { memorySourceDatabase } from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";
 import {
@@ -476,121 +473,6 @@ describe("discoverDrivers", () => {
       if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
     }
   });
-
-  it.each([
-    ["no other setting", {}, undefined],
-    ["a drivers.ios.deviceRoot", { deviceRoot: "/Volumes/sims" }, undefined],
-    ["ios.sandbox enabled", {}, { enabled: true }],
-  ] as const)(
-    "offers a cleanup driver over the sets of default when the driver refuses under deviceSet simlock for what a switch left in Xcode's set or in the sources set, and what nuke asks of it deletes the marked simulators and the seeds only, with %s",
-    async (_name, iosSettings, sandbox) => {
-      const xcodeDevices = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
-      const marked = "00000000-0000-0000-0000-000000000002";
-      const unmarked = "00000000-0000-0000-0000-000000000003";
-      const foreign = "00000000-0000-0000-0000-000000000004";
-      const filesystem = new MemoryFilesystem();
-      const plantMark = async (udid: string, owner: string) => {
-        await filesystem.mkdirp(join(xcodeDevices, udid));
-        await filesystem.writeFileAtomic(
-          join(xcodeDevices, udid, "simlock-mark.json"),
-          JSON.stringify({ instanceId: owner, token: "t", udid }),
-        );
-      };
-      await plantMark(marked, INSTANCE_ID);
-      await plantMark(foreign, "someone-else");
-      await filesystem.mkdirp(join(xcodeDevices, unmarked));
-      const seed = "00000000-0000-0000-0000-0000000000aa";
-      const sourcesSet = join(SIMLOCK_HOME, "devices", "ios-sources");
-      await filesystem.mkdirp(join(sourcesSet, seed));
-      const database = plantReadySeed(await memorySourceDatabase(), {
-        deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
-        runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
-        udid: seed,
-      });
-      const listing = JSON.stringify({
-        devices: {
-          "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [marked, unmarked, foreign].map(
-            (udid) => ({
-              name: `sim-${udid}`,
-              state: "Shutdown",
-              udid,
-            }),
-          ),
-        },
-      });
-      const sandboxChecks = await passedSandboxChecks(filesystem, sandbox !== undefined);
-      const processRunner = new ScriptedProcessRunner([
-        ...sandboxChecks,
-        {
-          match: { command: "xcrun", args: ["simctl", "list", "-j", "devices"] },
-          result: { code: 0, stderr: "", stdout: listing },
-        },
-        {
-          match: { command: "xcrun", args: ["simctl", "shutdown", marked] },
-          result: { code: 0, stderr: "", stdout: "" },
-        },
-        {
-          match: { command: "xcrun", args: ["simctl", "delete", marked] },
-          result: { code: 0, stderr: "", stdout: "" },
-        },
-        {
-          match: { command: "defaults", args: ["export", "com.apple.dt.Devices", /\.plist$/] },
-          result: { code: 1, stderr: "", stdout: "" },
-        },
-        {
-          match: { command: "xcrun", args: ["simctl", "list", "-j", "devicetypes", "runtimes"] },
-          result: {
-            code: 0,
-            stderr: "",
-            stdout: readFileSync(
-              new URL("../drivers/ios/fixtures/simctl-list.json", import.meta.url),
-              "utf8",
-            ),
-          },
-        },
-        {
-          match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, "shutdown", seed] },
-          result: { code: 0, stderr: "", stdout: "" },
-        },
-        {
-          match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, "delete", seed] },
-          result: { code: 0, stderr: "", stdout: "" },
-        },
-      ]);
-
-      const { cleanupDrivers, rejections } = await discoverIos({
-        database,
-        driversConfig: { ios: { deviceSet: "simlock", ...iosSettings } },
-        filesystem,
-        processRunner,
-        iosConfig: {
-          ...iosDriverConfig.defaults,
-          sandbox: { ...iosDriverConfig.defaults.sandbox, ...sandbox },
-        },
-      });
-
-      expect(rejections.find((rejection) => rejection.platform === "ios")?.reason).toBe(
-        "device-set-changed",
-      );
-      const [cleanup] = cleanupDrivers;
-      expect(cleanupDrivers).toHaveLength(1);
-      // why: nuke --delete-devices asks a refused driver for `listManaged` and destroys what it lists (`NukeService`, tested in core); this proves what that driver lists and so reaches.
-      const listed = (await cleanup?.listManaged())?.devices ?? [];
-      expect(listed.map((device) => device.deviceId)).toEqual([marked]);
-      for (const device of listed) {
-        await cleanup?.destroy({ ...device, physical: false });
-      }
-      const seeds =
-        (await cleanup?.listSources())?.filter((source) => source.kind === "seed") ?? [];
-      for (const source of seeds) await cleanup?.destroySource(source.id);
-      expect(
-        processRunner.calls.filter((call) => call.args.includes("delete")).map((call) => call.args),
-      ).toEqual([
-        ["simctl", "delete", marked],
-        ["simctl", "--set", sourcesSet, "delete", seed],
-      ]);
-    },
-  );
 
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
     // why: Anything that is not an `OwnedRootError` is a bug rather than a fail-closed
@@ -1576,32 +1458,9 @@ async function refusedRoot(filesystem: MemoryFilesystem): Promise<OwnedRootError
   throw new Error("expected the iOS device root to be refused");
 }
 
-function databaseOf(overrides: { readonly database?: SqliteDatabase }) {
-  return overrides.database ?? memorySourceDatabase();
-}
-
-/** why: with the sandbox on, the refusal a cleanup test starts from is reached only on a Mac the sandbox was checked on, with its files built. */
-async function passedSandboxChecks(filesystem: MemoryFilesystem, enabled: boolean) {
-  if (!enabled) return [];
-  const jailDirectory = fileURLToPath(new URL("../jail", import.meta.url));
-  await filesystem.mkdirp(jailDirectory);
-  for (const file of ["simlock-jail", "libsimlock-jail.dylib", "profile.sb"]) {
-    await filesystem.writeFileAtomic(join(jailDirectory, file), "");
-  }
-  return [
-    { command: "sysctl", args: ["-n", "hw.optional.arm64"], stdout: "1\n" },
-    { command: "sw_vers", args: ["-productVersion"], stdout: "27.0\n" },
-    { command: "xcodebuild", args: ["-version"], stdout: "Xcode 27.0\n" },
-  ].map(({ command, args, stdout }) => ({
-    match: { command, args },
-    result: { code: 0, stderr: "", stdout },
-  }));
-}
-
 async function discoverIos(
   overrides: {
     readonly clock?: FakeClock;
-    readonly database?: SqliteDatabase;
     readonly filesystem?: MemoryFilesystem;
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
@@ -1612,7 +1471,7 @@ async function discoverIos(
   } = {},
 ) {
   return discoverDrivers({
-    database: await databaseOf(overrides),
+    database: await memorySourceDatabase(),
     clock: overrides.clock ?? new FakeClock(),
     ...(overrides.iosConfig === undefined ? {} : { iosConfig: overrides.iosConfig }),
     driversConfig: overrides.driversConfig ?? {},
