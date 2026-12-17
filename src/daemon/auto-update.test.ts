@@ -248,7 +248,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
         automaticReady: () => true,
         startAutomatic: async (to) => {
           started.push(to);
-          return true;
+          return "started";
         },
       },
     });

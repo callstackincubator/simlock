@@ -183,6 +183,9 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     );
     busyTo = null;
   };
+  const minuteNow = (): number => options.localMinuteOfDay(clock.now());
+  const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
+  const canStart = (): boolean => !disposed && windowOpen(minuteNow());
   const launch = async (to: string): Promise<void> => {
     try {
       await coordinator.requireInstall();
@@ -190,27 +193,25 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
       if (skipFor(to, error)) return;
       throw error;
     }
+    if (!canStart()) return;
     if (!(await leasing.holdForUpdateIfIdle())) {
       busyTo = to;
       return;
     }
     busyTo = null;
-    if (disposed) {
-      await leasing.releaseUpdateHold();
-      return;
-    }
+    let cancelled: boolean;
     try {
-      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
-      await coordinator.startAutomatic(to, () => !disposed);
+      cancelled = (await coordinator.startAutomatic(to, canStart)) === "cancelled";
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed) return;
-      if (!skipFor(to, error)) throw error;
+      if (disposed || skipFor(to, error)) return;
+      throw error;
     }
+    if (cancelled) await leasing.releaseUpdateHold();
   };
   const run = async (): Promise<void> => {
-    const minute = options.localMinuteOfDay(clock.now());
-    const open = inWindow(config.update.window, minute);
+    const minute = minuteNow();
+    const open = windowOpen(minute);
     endRound(minute, open);
     if (!open || disposed || !coordinator.automaticReady()) return;
     const picked = pick();

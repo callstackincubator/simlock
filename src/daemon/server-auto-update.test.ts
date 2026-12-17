@@ -8,6 +8,7 @@ import { eventPayload } from "../test-support/events.js";
 import {
   createClient,
   createHarness,
+  deferred,
   flush,
   hello,
   leaseIdOf,
@@ -39,6 +40,7 @@ function npmWith(
 
 // why: a gate on the install check holds an attempt open, so a test can make a lease end or a stop arrive while one runs.
 class GatedNpm extends FakeNpmCli {
+  readonly entered = deferred<void>();
   #calls = 0;
 
   constructor(
@@ -56,7 +58,10 @@ class GatedNpm extends FakeNpmCli {
 
   override async globalRoot(): Promise<NpmOutcome> {
     this.#calls += 1;
-    if (this.#calls === this.gatedCall) await this.gate;
+    if (this.#calls === this.gatedCall) {
+      this.entered.resolve();
+      await this.gate;
+    }
     return super.globalRoot();
   }
 }
@@ -485,6 +490,60 @@ describe("a worker with update.auto on", () => {
     expect(overlapped.launcher.launches).toHaveLength(1);
     expect(overlapped.started).toHaveLength(1);
   });
+
+  it.each(["the final install check", "the pending write"] as const)(
+    "abandons the automatic update and admits a renewable lease when the window closes during %s",
+    async (stage) => {
+      const gate = deferred<void>();
+      const pendingWritten = deferred<void>();
+      const npm = new GatedNpm(gate.promise, 2);
+      const worker = await rig(
+        { auto: "latest", window: "12:00-12:05" },
+        undefined,
+        { defaultTtlMs: 600_000 },
+        stage === "the final install check" ? { npm } : {},
+      );
+      if (stage === "the pending write") {
+        const write = worker.updateFilesystem.writeFileAtomic.bind(worker.updateFilesystem);
+        worker.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+          await write(path, contents, options);
+          if (path === "/data/auto-update.json" && String(contents).includes('"pending"')) {
+            pendingWritten.resolve();
+            await gate.promise;
+          }
+        };
+      }
+      const holder = leaseIdOf(await worker.lease("holder"));
+      worker.clock.advance(5 * 60_000 - 1_000);
+      try {
+        await expect(
+          worker.client.request("lease.release", { leaseId: holder }),
+        ).resolves.toMatchObject({
+          ok: true,
+        });
+        await (stage === "the final install check" ? npm.entered.promise : pendingWritten.promise);
+        expect(worker.clock.now()).toBe(Date.parse("2026-12-16T12:04:59.000Z"));
+        expect(worker.launcher.launches).toEqual([]);
+        expect(worker.started).toEqual([]);
+        worker.clock.advance(2_000);
+        expect(worker.clock.now()).toBe(Date.parse("2026-12-16T12:05:01.000Z"));
+      } finally {
+        gate.resolve();
+      }
+      await flush();
+
+      expect(worker.launcher.launches, "no launch after the window closed").toEqual([]);
+      expect(worker.started, "no start event after the window closed").toEqual([]);
+      expect(await worker.stored()).toEqual({});
+      const next = await worker.lease("next");
+      expect(next).toMatchObject({ ok: true });
+      const leaseId = leaseIdOf(next);
+      await expect(worker.client.request("lease.renew", { leaseId })).resolves.toMatchObject({
+        ok: true,
+        payload: { id: leaseId },
+      });
+    },
+  );
 
   it("stops ticking and launches nothing once the daemon is stopping or stopped", async () => {
     for (const [mode, gatedCall] of [
