@@ -194,6 +194,18 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(snapshot.read("review-protocol.md")).toBe("base protocol\n");
     expect(snapshot.read("briefs/review-code.md")).toBe("base lens\n");
     expect(snapshot.read("test-commands.md")).toBe("## Tests agents run\nbase commands\n");
+    const lens = (round: number) =>
+      JSON.parse(
+        execFileSync(process.execPath, [join(dirname(SCRIPT), "assignment.mjs"), "code-reviewer"], {
+          input: `pr: 7\nround: ${round}\ninputs: ${snapshot.out}\nworktree: ${work}\nlens: both`,
+          encoding: "utf8",
+          stdio: "pipe",
+        }),
+      );
+    const worker = lens(1);
+    expect(worker).toMatchObject({ agent: "general-purpose", model: "opus", effort: "high" });
+    expect(worker.prompt.join("\n")).toContain(`${snapshot.out}/briefs/review-code.md`);
+    expect(() => lens(2)).toThrow(/review-later-round.md/);
     expect(() => from({ full_name: "guest/r" })).toThrow(
       /PR 7 comes from guest\/r: no review runs on an outside commit/,
     );

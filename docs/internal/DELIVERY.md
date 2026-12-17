@@ -3,8 +3,8 @@
 The maintainer's guide to how work moves from a request or an issue to
 `main`: what you do, what agents do, and where each step is defined. The binding rules are
 in [agent-rules/delivery.md](agent-rules/delivery.md). Skills own the steps,
-including each worker's procedure. Agent definitions select a role, model,
-tools and the reference to open. Scripts check assignments and reports.
+including each worker's procedure. The [assignment builder](../../.agents/scripts/assignment.mjs)
+selects scope, model and references at launch. Scripts check assignments and reports.
 
 ## Which lane
 
@@ -184,8 +184,8 @@ what the routine landed.
 
 ## What `deliver` does, and when it stops
 
-`deliver` writes no code. It hands each stage to a background agent in
-`.claude/agents/` (`implementer`, `reviewer`, `hardware-verifier`) and
+`deliver` writes no code. It hands each stage to a fresh general worker with a
+[generated assignment](../../.claude/skills/deliver/references/launch.md) and
 reasons only over the report each returns. The implementer works one user journey at a time.
 A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
@@ -302,8 +302,7 @@ one conversation, starts work as threads of its own and keeps nothing.
 
 [T3 model routing](T3-MODEL-ROUTING.md) describes the delivery profiles,
 milestone owner, acceptance and documentation checks. Include
-`node .agents/scripts/model-router.mjs metrics <issue>` for T3 specialists
-alongside the native counters. An unknown cost stays unknown.
+`node .agents/scripts/model-router.mjs metrics <issue>` for journaled T3 workers. Do not count the same transcript twice. An unknown cost stays unknown.
 
 `node .agents/scripts/delivery-stats.mjs` prints one row per week for the
 last five: blocking findings per review raised and fixed, notes, PRs
@@ -388,7 +387,7 @@ See [adr/README.md](adr/README.md).
 
 ## Moving the agent kit to another project
 
-Copy skills with their references, agents, scripts, rules, templates,
+Copy skills with their references, routing policy, scripts, rules, templates,
 issue-state workflow and labels. Adapt the `write-tests` commands,
 `toolchain.md`, `always-in-scope.md`, domain rules and skills, rewrite
 `worktree.sh` and `ensure-pnpm.sh` for its package manager, and change
@@ -401,7 +400,7 @@ issue-state workflow and labels. Adapt the `write-tests` commands,
 | Rules                     | [agent-rules/](agent-rules/)                                             |
 | Spec templates            | [templates/](templates/)                                                 |
 | Skills (what you run)     | `.claude/skills/`                                                        |
-| Agents (stages, reviewers) | `.claude/agents/`                                                        |
+| Worker assignments | `.agents/scripts/assignment.mjs` and `.agents/model-routing.json`                                                        |
 | Stage procedures and briefs | `references/` in the owning skill                                                        |
 | Scripts and hooks         | `.agents/scripts/` (hooks wired in `.claude/settings.json`), `scripts/` |
 | Labels and reporter forms | `.github/labels.json`, `.github/ISSUE_TEMPLATE/`                         |

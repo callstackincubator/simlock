@@ -54,7 +54,7 @@ const SKILL_PATHS = [
     "change-agent-kit",
     "part of the agent kit",
     (p) =>
-      /^(?:\.claude\/(?:skills|agents)\/|\.agents\/(?:skills|scripts)\/|docs\/internal\/agent-rules\/)/.test(
+      /^(?:\.claude\/skills\/|\.agents\/(?:skills|scripts)\/|docs\/internal\/agent-rules\/)/.test(
         p,
       ) ||
       [".agents/model-routing.json", ".claude/settings.json", ".github/labels.json"].includes(p),

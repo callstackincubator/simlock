@@ -30,6 +30,7 @@ import path from "node:path";
 import { isTracked, refusal, sharedMainCheckout } from "./main-checkout.mjs";
 import { notesFor } from "./notes.mjs";
 import { skillsFor } from "./skill-paths.mjs";
+import { workerRole } from "./worker-role.mjs";
 
 const LIMIT = 9_500;
 const RULES = "docs/internal/agent-rules/always-in-scope.md";
@@ -53,7 +54,7 @@ if (shared !== null && isTracked(shared.root, file)) {
   process.stderr.write(`${refusal("this edit is of a tracked file", shared)}\n`);
   process.exit(2);
 }
-if (!input.session_id || NO_SEND_AGENTS.has(input.agent_type)) process.exit(0);
+if (!input.session_id || NO_SEND_AGENTS.has(workerRole(input))) process.exit(0);
 
 let root = path.dirname(file);
 while (!fs.existsSync(path.join(root, RULES))) {

@@ -274,8 +274,7 @@ that machine's main checkout itself. Threads T3 Code archived leave their worktr
 ## Codex
 
 A Codex session works in this repository. [T3 delivery](../T3-MODEL-ROUTING.md)
-can assign read-only specialist work to Codex. Its guarded native stages
-run under the Claude delivery parent selected by dispatch.
+can assign read-only specialist work to Codex. Dispatch selects a Claude delivery parent.
 
 - **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
   through `.agents/skills`, a link to `.claude/skills`. It reads a skill's
@@ -283,13 +282,8 @@ run under the Claude delivery parent selected by dispatch.
 - **Tool names.** The skills name Claude Code's tools. On Codex,
   `AskUserQuestion` is a question in the chat with the recommendation
   first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
-  `spawn_agent` with the agent's name in `agent_type` and
-  `fork_turns: "none"`, and `wait_agent` waits for the agent.
-- **Stage agents.** `.codex/agents/<name>.toml` is the Codex form of
-  `.claude/agents/<name>.md`. `node .agents/scripts/codex-agents.mjs`
-  writes them, and its header says what a Codex agent does not get; run
-  it after a change to an agent file. A Codex agent runs on the model of
-  the session that starts it.
+  `spawn_agent` with the default worker and `fork_turns: "none"`. Pass the
+  generated assignment in `message` and wait with `wait_agent`.
 - **Guards.** `.codex/hooks.json` runs `.agents/scripts/codex-hook.mjs`,
   whose header says which script runs on which event: the refusal of an
   edit in a shared main checkout, the rules and skills of a path with its
@@ -333,12 +327,8 @@ in this repository. Nothing routes work to one yet.
   `SKILL.md`. A command has no timeout: one that outlasts its wait, 10 s
   at most, goes on in the background, and Antigravity tells the agent
   when it ends.
-- **Stage agents.** `.agents/agents/<name>.md` is the Antigravity form
-  of `.claude/agents/<name>.md`. `node .agents/scripts/agy-agents.mjs`
-  writes them, and its header says which tools an Antigravity agent
-  gets; run it after a change to an agent file. An Antigravity agent
-  runs on the model of the session that starts it, and reports by
-  `send_message` to the agent that started it.
+- **Workers.** Use the built-in general worker. The assignment goes in
+  `Prompt`. It inherits the session model and reports with `send_message`.
 - **Guards.** `.agents/hooks.json` runs `.agents/scripts/agy-hook.mjs`,
   whose header says which script runs on which event and how each answer
   is put in Antigravity's form: the refusal of an edit in a shared main
@@ -363,8 +353,7 @@ in this repository. Nothing routes work to one yet.
   session used, from the log of any of its conversations and without
   thinking tokens, which no log holds. The budget guard's hard limit
   blocks and kills nothing. No model there is Opus, so a strict area
-  routes no code review (the tool guard's header). The `spec-reviewer`
-  has no search tool. A main session that runs `deliver` gets the module
+  requires another harness for code review. A main session that runs `deliver` gets the module
   manuals it would not get on Claude Code.
 - **Not tried.** A whole delivery on Antigravity. Each piece above was
   measured alone, on Antigravity CLI 1.5.31.
@@ -411,7 +400,7 @@ in this repository. Nothing routes work to one yet.
 
 ## Review measurement
 
-Every prompt a delivery stage or review lens is started with begins with
+Every delivery stage and review lens assignment begins with
 this line, `-` for a key that does not apply yet:
 
 ```

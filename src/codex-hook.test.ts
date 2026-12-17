@@ -99,7 +99,7 @@ describe("codex-hook.mjs", () => {
     }
   });
 
-  it("refuses a Codex call that starts a stage agent with its parent's conversation, and lets one that forks nothing, or starts any other agent, through", () => {
+  it("requires a fresh context even when Codex hides the worker assignment", () => {
     const spawn = (toolInput: Record<string, unknown>) =>
       hook({
         cwd: worktree,
@@ -114,9 +114,9 @@ describe("codex-hook.mjs", () => {
       expect(refused.status).toBe(2);
       expect(refused.stderr).toContain('start the `reviewer` agent with `fork_turns: "none"`');
     }
-    expect(spawn({ agent_type: "explorer" }).status).toBe(0);
-    expect(spawn({ agent_type: "../../package" }).status).toBe(0);
-    expect(spawn({}).status).toBe(0);
+    expect(spawn({ agent_type: "explorer" }).status).toBe(2);
+    expect(spawn({}).status).toBe(2);
+    expect(spawn({ fork_turns: "none" }).status).toBe(0);
   });
 
   it("repairs nothing in a Codex sub-agent's call: its test run gets no note, and its tsc is refused as a check", () => {

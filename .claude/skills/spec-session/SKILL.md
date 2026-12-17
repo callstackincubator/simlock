@@ -119,6 +119,10 @@ its tasks.
 
 ## 2. Explore
 
+For every explorer or checker in this skill, use the general worker
+procedure in `.claude/skills/deliver/references/launch.md`. Give a checker
+`issue: <N>` and its `scope:` (e.g. `design consistency`, `tasks`).
+
 Before the first question, map the code, the docs and ADRs, and the open
 work the request touches. Search directly for a known symbol; start
 `spec-explorer` helpers together for broader independent areas, each with

@@ -5,6 +5,8 @@
     "sonnet": ["claudeAgent", "claude-sonnet-5-5", "medium"],
     "journey": ["claudeAgent", "claude-sonnet-5-5", "high"],
     "haiku": ["claudeAgent", "claude-haiku-5-5", "low"],
+    "explore": ["claudeAgent", "claude-haiku-5-5", "medium"],
+    "hardware": ["claudeAgent", "claude-sonnet-5-5", "low"],
     "luna": ["codex", "gpt-6-luna", "low"],
     "sol": ["codex", "gpt-6.2-sol", "medium"],
     "probe": ["codex", "gpt-6.2-sol", "high"]
@@ -14,10 +16,12 @@
     "claude": { "acceptance": "journey", "discovery": "haiku", "docs": "sonnet" },
     "codex": { "acceptance": "probe", "discovery": "luna", "docs": "sol" }
   },
-  "native": {
+  "workers": {
     "implementer": "sonnet",
     "bug-triager": "owner",
-    "hardware-verifier": "parent",
+    "hardware-verifier": "hardware",
+    "spec-explorer": "explore",
+    "spec-checker": "owner",
     "reviewer": "sonnet",
     "spec-reviewer": "sonnet",
     "claims-reviewer": "sonnet",

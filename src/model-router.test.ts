@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -59,8 +59,15 @@ function cli() {
     return file("shas", `head ${sha}\nbase ${base}\nmerge-base ${base}\nbase-ref main`);
   };
   const shas = pins(head);
-  const step = (...args: string[]) =>
-    run(
+  let assigned: {
+    id: string;
+    request: {
+      target: { model: string; providerInstanceId: string; options: Record<string, string> };
+    };
+    stage: string;
+  };
+  const step = (...args: string[]) => {
+    const reply = run(
       "deliver-step",
       "7",
       "--branch",
@@ -77,28 +84,34 @@ function cli() {
       ...(existsSync(status) ? ["--pr", "9"] : []),
       ...args,
     );
+    if (reply.data?.action?.request?.isolation === "shared") assigned = reply.data.action;
+    return reply;
+  };
   const route = (...args: string[]) => run("model-router", ...args);
-  const native = (mode: string, revision: string, sha = head, extra = "", journey = false) =>
+  const submit = (revision: string, text: string) =>
     step(
+      ...(existsSync(status) ? [] : ["--pr", "9"]),
       "--expect",
       revision,
-      "--report",
-      file(
-        mode + ++reports,
-        `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
+      "--result",
+      result(assigned, "pass", { summary: `attempt: ${assigned.id}\n${text}` }),
+    );
+  const worker = (mode: string, revision: string, sha = head, extra = "", journey = false) =>
+    submit(
+      revision,
+      `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
 Assessment: complete
 ${journey ? "observed: queued, released and reacquired" : "tests: 2/2  cycles: 2/2"}
 audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ${extra}`,
-      ),
     );
   const start = (profile = "balanced") => {
     const first = step("--route", profile);
     expect(first.error).toBe("");
-    const build = native("build", first.data.revision);
-    return native("audit", build.data.revision);
+    const build = worker("build", first.data.revision);
+    return worker("audit", build.data.revision);
   };
   function result(
     action: {
@@ -158,9 +171,44 @@ ${extra}`,
       }),
     );
   }
+  function lens(name: string, round: string) {
+    mkdirSync(join(dir, "briefs"), { recursive: true });
+    file("commit", candidate);
+    file("base", base);
+    file("kind", "full");
+    file("briefs/review-" + name + ".md", "pinned lens");
+    file("briefs/review-later-round.md", "delta only");
+    file("test-commands.md", "pinned commands");
+    const launched = spawnSync(
+      process.execPath,
+      [
+        ".agents/scripts/assignment.mjs",
+        `${name}-reviewer`,
+        "--caps",
+        caps,
+        "--review",
+        assigned.id,
+        "--state-dir",
+        dir,
+      ],
+      {
+        encoding: "utf8",
+        input: `pr: 9\nissue: 7\nround: ${round}\ninputs: ${dir}\nworktree: ${dir}`,
+      },
+    );
+    expect(launched.stderr).toBe("");
+    const action = JSON.parse(launched.stdout);
+    const checked = route(
+      "finish-lens",
+      action.id,
+      result(action, "pass", { summary: `attempt: ${action.id}\nF0\nAssessment: complete` }),
+    );
+    expect(checked.error).toBe("");
+    return checked.data.receipt;
+  }
   function review(revision: string, prompt: string[]) {
     const findings = file("findings.json", "[]");
-    const round = prompt.find((line) => line.startsWith("round: "))?.slice(7);
+    const round = prompt.find((line) => line.startsWith("round: "))?.slice(7) ?? "";
     const text = `PR: #9  Round: ${round}  Commit: ${candidate}
 Assessment: complete
 Spec review: 0 findings (0 blocking)  Code review: 0 findings (0 blocking)  Claims review: 0 findings (0 blocking)
@@ -169,21 +217,8 @@ Ledger: none
 Spec needs: none
 Rerun: none
 Findings file: ${findings}`;
-    const calls = ["code", "spec", "claims"].map((role) => ({
-      type: "tool_use",
-      name: "Agent",
-      input: { subagent_type: role + "-reviewer" },
-    }));
-    const transcript = [
-      { type: "user", message: { content: prompt.join("\n") } },
-      { type: "assistant", message: { content: [...calls, { type: "text", text }] } },
-    ];
-    return step(
-      "--expect",
-      revision,
-      "--report",
-      file("native" + ++reports, transcript.map((item) => JSON.stringify(item)).join("\n")),
-    );
+    const receipts = ["code", "spec", "claims"].map((name) => lens(name, round));
+    return submit(revision, `Workers: ${receipts.join(" ")}\n${text}`);
   }
   function checked(acceptance: ReturnType<typeof step>) {
     const discovery = step("--result", result(acceptance.data.action));
@@ -208,7 +243,8 @@ Findings file: ${findings}`;
     caps,
     step,
     start,
-    native,
+    worker,
+    submit,
     result,
     review,
     file,
@@ -221,14 +257,26 @@ describe("T3 delivery", () => {
   it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
     const d = cli();
     const first = d.step("--route", "balanced", "--flow", "journey").data;
-    const built = d.native("build", first.revision, head, "", true).data;
+    expect(first.action).toMatchObject({
+      type: "delegate",
+      stage: "build",
+      request: {
+        role: "general",
+        isolation: "shared",
+        target: { model: "claude-sonnet-5-5", options: { effort: "medium" } },
+      },
+    });
+    expect(first.action.request.task).toContain(".claude/skills/implement/references/build.md");
+    expect(first.action.request.task).not.toContain("/audit.md");
+    expect(d.step().data.action).toMatchObject({ type: "resume", id: first.action.id });
+    const built = d.worker("build", first.revision, head, "", true).data;
     expect(built.action.stage).toBe("verify");
     expect(d.step("--flow", "shadow").error).toContain("original flow");
     const repair = d.step("--result", d.result(built.action, "defect")).data;
-    expect(repair.action.prompt).toContain("mode: fix");
+    expect(repair.action.request.task.split("\n")).toContain("mode: fix");
     const fixed = "2".repeat(40);
     d.pins(fixed);
-    const again = d.native("fix", repair.revision, fixed, "", true).data;
+    const again = d.worker("fix", repair.revision, fixed, "", true).data;
     expect(again.action.stage).toBe("verify");
     const end = d.step("--result", d.result(again.action)).data;
     expect(end.action.type).toBe("finish");
@@ -266,13 +314,13 @@ describe("T3 delivery", () => {
   it("requests replacement copy only for observed drift, then verifies the repair independently", () => {
     const d = cli();
     const first = d.step("--route", "balanced", "--flow", "journey").data;
-    const built = d.native("build", first.revision, head, "", true).data;
+    const built = d.worker("build", first.revision, head, "", true).data;
     const writer = d.step("--result", d.result(built.action, "copy")).data;
     expect(writer.action.stage).toBe("docs");
     const fix = d.step("--result", d.result(writer.action, "edit")).data;
-    expect(fix.action.prompt.join(" ")).toContain("Closing releases the lease.");
+    expect(fix.action.request.task).toContain("Closing releases the lease.");
     d.pins(base);
-    const again = d.native("fix", fix.revision, base, "", true).data;
+    const again = d.worker("fix", fix.revision, base, "", true).data;
     expect(again.action.stage).toBe("verify");
     expect(d.step("--result", d.result(again.action)).data.action.type).toBe("finish");
   });
@@ -282,17 +330,19 @@ describe("T3 delivery", () => {
     (flow) => {
       const d = cli();
       const first = d.step("--route", "balanced", "--flow", flow).data;
-      const built = d.native("build", first.revision, head, "", true).data;
+      const built = d.worker("build", first.revision, head, "", true).data;
       expect(built.action.stage).toBe("verify");
       const audit = d.step(
         "--result",
         d.result(built.action, flow === "shadow" ? "pass" : "escalate"),
       ).data;
-      expect(audit.action.prompt).toContain("mode: audit");
-      const acceptance = d.native("audit", audit.revision);
+      expect(audit.action.request.task.split("\n")).toContain("mode: audit");
+      const acceptance = d.worker("audit", audit.revision);
       const reviewer = d.checked(acceptance).data;
-      expect(reviewer.action.agent).toBe("reviewer");
-      expect(d.review(reviewer.revision, reviewer.action.prompt).data.action.type).toBe("finish");
+      expect(reviewer.action.stage).toBe("review");
+      expect(
+        d.review(reviewer.revision, reviewer.action.request.task.split("\n")).data.action.type,
+      ).toBe("finish");
     },
   );
   it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
@@ -334,14 +384,19 @@ describe("T3 delivery", () => {
     expect(docs.stage).toBe("docs");
     expect(docs.request.task).toContain("cli.mdx");
     const review = d.step("--result", d.result(docs));
-    expect(review.data.action).toMatchObject({ type: "spawn", agent: "reviewer" });
-    expect(review.data.action.prompt).toContain("round: 1");
-    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 3, tokens: null });
+    expect(review.data.action).toMatchObject({ type: "delegate", stage: "review" });
+    expect(review.data.action.request.task.split("\n")).toContain("round: 1");
+    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 6, tokens: null });
     d.pins("2".repeat(40));
-    expect(d.review(review.data.revision, review.data.action.prompt).error).toContain(
+    expect(d.submit(review.data.revision, `PR: #9  Round: 1  Commit: ${head}`).error).toContain(
       "candidate head",
     );
-    expect(d.step().data.action.stage).toBe("acceptance");
+    expect(d.step().data.action.type).toBe("resume");
+    expect(
+      d.step("--retire", review.data.action.id, "--reason", "stale result reconciled").data.action
+        .type,
+    ).toBe("park");
+    expect(d.step("--restart").data.action.stage).toBe("acceptance");
   });
 
   it("keeps the same task through pending work and a mismatched reply until it completes", () => {
@@ -411,8 +466,8 @@ describe("T3 delivery", () => {
     });
     const build = d.step("--result", d.file("plan", JSON.stringify(planned)));
     expect(build.error).toBe("");
-    expect(build.data.action.prompt.join(" ")).toContain("across two commands");
-    const decision = d.native(
+    expect(build.data.action.request.task).toContain("across two commands");
+    const decision = d.worker(
       "build",
       build.data.revision,
       head,
@@ -423,10 +478,10 @@ describe("T3 delivery", () => {
     expect(advice.data.action.type).toBe("decide");
     expect(advice.data.action.recommendation).toContain("lease remains");
     const next = d.step("--decision", "status 2");
-    expect(next.data.action.prompt).toContain("decision: status 2");
-    const rebuilt = d.native("build", next.data.revision);
-    const review = d.checked(d.native("audit", rebuilt.data.revision));
-    const finished = d.review(review.data.revision, review.data.action.prompt);
+    expect(next.data.action.request.task.split("\n")).toContain("decision: status 2");
+    const rebuilt = d.worker("build", next.data.revision);
+    const review = d.checked(d.worker("audit", rebuilt.data.revision));
+    const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
     expect(finished.data.action.type).toBe("finish");
     expect(d.status()).not.toContain("spec needs");
   });
@@ -434,10 +489,10 @@ describe("T3 delivery", () => {
   it("requires a fresh review and device pass after a push to an approved PR", () => {
     const d = cli();
     const first = d.step("--route", "balanced", "--flow", "journey", "--hardware", "3");
-    const build = d.native("build", first.data.revision, head, "", true);
-    const review = d.checked(d.native("audit", build.data.revision));
-    const device = d.review(review.data.revision, review.data.action.prompt);
-    expect(device.data.action.agent).toBe("hardware-verifier");
+    const build = d.worker("build", first.data.revision, head, "", true);
+    const review = d.checked(d.worker("audit", build.data.revision));
+    const device = d.review(review.data.revision, review.data.action.request.task.split("\n"));
+    expect(device.data.action.role).toBe("hardware-verifier");
     expect(d.hardware(device.data.revision, base).error).toContain("candidate head");
     expect(d.hardware(device.data.revision).data.action.type).toBe("finish");
     expect(d.step().data.action.type).toBe("finish");
@@ -445,33 +500,33 @@ describe("T3 delivery", () => {
     const moved = "2".repeat(40);
     d.pins(moved);
     const check = d.checked(d.step());
-    expect(check.data.action.agent).toBe("reviewer");
-    expect(check.data.action.prompt).toContain("round: fix-check");
-    expect(check.data.action.prompt).toContain("previous: " + head);
-    expect(check.data.action.prompt).toContain("head: " + moved);
-    const rerun = d.review(check.data.revision, check.data.action.prompt);
-    expect(rerun.data.action.agent).toBe("hardware-verifier");
+    expect(check.data.action.stage).toBe("review");
+    expect(check.data.action.request.task.split("\n")).toContain("round: fix-check");
+    expect(check.data.action.request.task.split("\n")).toContain("previous: " + head);
+    expect(check.data.action.request.task.split("\n")).toContain("head: " + moved);
+    const rerun = d.review(check.data.revision, check.data.action.request.task.split("\n"));
+    expect(rerun.data.action.role).toBe("hardware-verifier");
     expect(d.hardware(rerun.data.revision).data.action.type).toBe("finish");
   });
 
   it("retains a requested fix across resume and restart until the fixer reports", () => {
     const d = cli();
     const review = d.checked(d.start());
-    const approved = d.review(review.data.revision, review.data.action.prompt);
+    const approved = d.review(review.data.revision, review.data.action.request.task.split("\n"));
     expect(approved.data.action.type).toBe("finish");
     const fix = d.step("--fix", "test the restart", "--fix", "correct help");
-    expect(fix.data.action.agent).toBe("implementer");
-    expect(d.step().data.action.prompt).toEqual(fix.data.action.prompt);
-    const resumed = d.step("--restart");
-    expect(resumed.data.action.prompt).toEqual(fix.data.action.prompt);
+    expect(fix.data.action.stage).toBe("fix");
+    expect(fix.data.action.request.task).toContain("test the restart");
+    expect(d.step().data.action).toMatchObject({ type: "resume", id: fix.data.action.id });
+    expect(d.step("--restart").error).toContain("pending attempt");
     const changed = "2".repeat(40);
     d.pins(changed);
-    const after = d.native("fix", resumed.data.revision, changed);
+    const after = d.worker("fix", fix.data.revision, changed);
     expect(after.data.action.stage).toBe("acceptance");
-    expect(d.checked(after).data.action.agent).toBe("reviewer");
+    expect(d.checked(after).data.action.stage).toBe("review");
   });
 
-  it("parks missing proof and never accepts a summary as a native round", () => {
+  it("parks missing proof and never accepts a summary as a bound review", () => {
     const d = cli();
     const action = d.start().data.action;
     const block = d.step("--result", d.result(action, "blocked"));
@@ -482,33 +537,40 @@ describe("T3 delivery", () => {
     const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
     const review = d.step("--result", d.result(docs));
     const fake = d.file("review", `PR: #9  Round: 1  Commit: ${head}\nAssessment: complete`);
-    expect(d.step("--expect", review.data.revision, "--report", fake).error).toContain(
-      "transcript",
-    );
+    expect(d.step("--expect", review.data.revision, "--report", fake).error).toContain("pending");
+    expect(
+      d.submit(
+        review.data.revision,
+        `PR: #9  Round: 1  Commit: ${head}\nAssessment: complete\nWorkers: code=${action.id}`,
+      ).error,
+    ).toContain("independent lens receipt");
+    expect(d.step().data.action.id).toBe(review.data.action.id);
   });
 
-  it("rejects a wrong native head or a missing audit before preparing a delegate", () => {
+  it("rejects a wrong worker head or a missing audit before preparing a delegate", () => {
     const d = cli();
     const first = d.step("--route", "balanced");
-    expect(d.native("build", first.data.revision, "3".repeat(40)).error).toContain("head");
-    const build = d.native("build", first.data.revision);
+    expect(d.worker("build", first.data.revision, "3".repeat(40)).error).toContain("head");
+    expect(d.step().data.action.type).toBe("resume");
+    d.step("--retire", first.data.action.id, "--reason", "rejected build reconciled");
+    const build = d.worker("build", d.step("--restart").data.revision);
     const bad = d.file(
       "bad",
       "issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111\nAssessment: complete",
     );
-    expect(d.step("--expect", build.data.revision, "--report", bad).error).toContain("audit");
+    expect(d.submit(build.data.revision, readFileSync(bad, "utf8")).error).toContain("audit");
   });
 
-  it("keeps the approved milestone through native review and requires a separate integration run on the stack", () => {
+  it("keeps the approved milestone through independent review and requires a separate integration run on the stack", () => {
     const d = cli();
     const owner = d.step("--route", "balanced", "--feature", "55", "--stacked").data.action;
     const planned = d.step("--result", d.result(owner, "plan"));
-    const build = d.native("build", planned.data.revision);
-    const audit = d.native("audit", build.data.revision);
+    const build = d.worker("build", planned.data.revision);
+    const audit = d.worker("audit", build.data.revision);
     const discovery = d.step("--result", d.result(audit.data.action)).data.action;
     const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
     const review = d.step("--result", d.result(docs));
-    const finished = d.review(review.data.revision, review.data.action.prompt);
+    const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
     expect(finished.error).toBe("");
     expect(finished.data.action.type).toBe("finish");
     const top = d.step("--integrate").data.action;
@@ -537,9 +599,9 @@ describe("T3 delivery", () => {
     expect(d.route("usage", action.id, log).error).toBe("");
     expect(d.route("usage", action.id, log).error).toBe("");
     expect(d.route("metrics", "7").data).toMatchObject({
-      attempts: 1,
-      tokens: 33,
-      rows: [{ outcome: "rejected" }],
+      attempts: 3,
+      tokens: null,
+      rows: expect.arrayContaining([expect.objectContaining({ outcome: "rejected", tokens: 33 })]),
     });
     expect(d.step("--retire", "old", "--reason", "cancelled earlier").error).toContain(
       "pending attempt",
@@ -548,7 +610,7 @@ describe("T3 delivery", () => {
       d.step("--retire", action.id, "--reason", "failed with no child left").data.action.type,
     ).toBe("park");
     expect(d.step("--restart").data.action.id).not.toBe(action.id);
-    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 2, tokens: null });
+    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 4, tokens: null });
   });
 
   it("rejects a docs edit without replacement copy", () => {
@@ -568,10 +630,10 @@ describe("T3 delivery", () => {
     const discovery = d.step("--result", d.result(acceptance)).data.action;
     const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
     const fix = d.step("--result", d.result(docs, "edit"));
-    expect(fix.data.action.agent).toBe("implementer");
-    expect(fix.data.action.prompt.join("\n")).toContain("cli.mdx");
-    expect(fix.data.action.prompt.join("\n")).toContain("Closing releases the lease.");
+    expect(fix.data.action.stage).toBe("fix");
+    expect(fix.data.action.request.task).toContain("cli.mdx");
+    expect(fix.data.action.request.task).toContain("Closing releases the lease.");
     d.pins("2".repeat(40));
-    expect(d.native("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
+    expect(d.worker("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
   });
 });

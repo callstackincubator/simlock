@@ -1,11 +1,12 @@
-// Native transcript and report formats accepted by deliver-step.mjs. A T3 result goes through
-// the attempt journal and cannot count as a native reviewer transcript.
+// Stage reports accepted by deliver-step.mjs after transport checks. Older transcripts
+// list lens starts rather than the completed assignments in the Workers line.
 import { parsed } from "./transcripts.mjs";
 
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const REVIEW_KEYS = [
   "Assessment",
   "Risk",
+  "Workers",
   "Spec review",
   "Fix",
   "Ledger",
@@ -38,17 +39,28 @@ const FIXED = /\bfixed in [0-9a-f]{7,40}\b/i;
 
 // why: an agent's output file is its transcript; the report is its last text, and a reviewer's
 // lens runs are its Agent calls. Any other file is the report's text, lens runs unknown.
+export function reviewWorkers(text) {
+  const line = /^Workers: (.*)$/m.exec(text)?.[1];
+  if (line === undefined) return null;
+  return [...line.matchAll(/(?:^|\s)(spec|code|claims)=([^\s,]+)/g)].map(([, lens, id]) => ({
+    lens,
+    id,
+  }));
+}
+
 export function readReport(raw) {
   const records = raw.split("\n").map(parsed);
-  if (records.find(Boolean)?.type === undefined) return { text: clean(raw), lenses: null };
+  if (records.find(Boolean)?.type === undefined)
+    return { text: clean(raw), lenses: reviewWorkers(raw)?.length ?? null };
   const blocks = records
     .filter((r) => r?.type === "assistant")
     .flatMap((r) => (Array.isArray(r.message?.content) ? r.message.content : []));
   const texts = blocks.filter((b) => b.type === "text" && b.text?.trim());
   return {
     text: clean(texts.at(-1)?.text ?? ""),
-    lenses: blocks.filter((b) => b.type === "tool_use" && LENSES.has(b.input?.subagent_type))
-      .length,
+    lenses:
+      reviewWorkers(texts.at(-1)?.text ?? "")?.length ??
+      blocks.filter((b) => b.type === "tool_use" && LENSES.has(b.input?.subagent_type)).length,
   };
 }
 

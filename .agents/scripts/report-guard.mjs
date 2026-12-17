@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// SubagentStop hook: a delivery stage agent may not stop before its last message is its report
+// SubagentStop hook and result validator: a worker's assignment selects the expected report.
+// A bound T3 reviewer lists independent task IDs; old transcripts record the calls. A local
+// stage agent may not stop before its last message is its report
 // block. The block's first key names the agent:
 //
 //   implementer         issue: <N> ...
@@ -38,6 +40,8 @@ import path from "node:path";
 
 import { reportedPaths } from "./local-paths.mjs";
 import { semanticLines } from "./semantic-lines.mjs";
+import { reviewWorkers } from "./delivery-reports.mjs";
+import { workerRole } from "./worker-role.mjs";
 
 const OWED = "spawn the lenses this round owes";
 const DELEGATION_BAN =
@@ -58,6 +62,8 @@ const IMPLEMENTER_CHECKS = [
 const REVIEWER_CHECKS = [rerunDefect, lensCountsDefect, findingsFileDefect];
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+const role = workerRole(input);
+input.agent_type = role === "hardware-fix" ? "implementer" : role;
 const shape = REPORT[input.agent_type];
 const message = input.last_assistant_message ?? "";
 if (shape === undefined) process.exit(0);
@@ -157,6 +163,7 @@ function auditCount(name, what) {
 // why: a round 1 or 2 nobody but the coordinator read is not the blind review, yet such reports
 // came back as complete (PR #1862 round 1) and as incomplete, which parks the delivery.
 function lensDefect() {
+  if (input.assignment) return assignmentDefect();
   const run = reviewerRun();
   const owed = run === null ? null : owedBy(run);
   if (owed === null) return null;
@@ -168,6 +175,29 @@ function lensDefect() {
     "foreground, then report again. A round the coordinator alone read is not a review, " +
     "whatever its Assessment says."
   );
+}
+
+// why: a delegated result carries completed task IDs, including across providers that
+// expose no readable transcript. Missing evidence can never turn into a successful check.
+function assignmentDefect() {
+  if (/^Assessment: incomplete\b/m.test(message)) return null;
+  const workers = reviewWorkers(message) ?? [];
+  const ids = workers.map((w) => w.id);
+  if (new Set(ids).size !== ids.length || ids.some((id) => /^(none|skipped|unknown|-)$/i.test(id)))
+    return "Give each independent lens its own completed worker ID";
+  const lenses = workers.map((w) => w.lens);
+  for (const name of ["Spec", "Code", "Claims"]) {
+    if (
+      /^\d/.test(lensCount(name)) &&
+      !lenses.includes(name.toLowerCase()) &&
+      !input.assignment.closeOut
+    )
+      return `Missing ${name} worker ID`;
+  }
+  const prompt = input.assignment.closeOut
+    ? "close-out: true"
+    : `previous: ${input.assignment.previous}`;
+  return owedBy({ lenses, prompt, round: roundOf(""), dirs: [] });
 }
 
 function owedBy(run) {
@@ -192,6 +222,10 @@ function owedBy(run) {
 // prompt also names an earlier check's, which comes first. A run that built none is judged by
 // what its prompt and its report name.
 function fixRange({ dirs, prompt }) {
+  if (input.assignment?.previous) {
+    const { previous, head, base } = input.assignment;
+    return { cwd: input.cwd, previous, head, base };
+  }
   const reported = /^PR: #\d+.*\bCommit:\s*`?([0-9a-f]{7,40})/m.exec(message)?.[1];
   if (reported === undefined) return null;
   const pinned = dirs.map(pinnedRange).findLast((range) => range?.head.startsWith(reported));

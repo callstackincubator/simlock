@@ -290,6 +290,14 @@ describe("report-guard.mjs", () => {
     },
   );
 
+  it("requires a distinct completed assignment for each reported review when no transcript is available", () => {
+    const review = (ids: string) =>
+      stop("reviewer", `${REVIEWER}\nWorkers: ${ids}`, { assignment: { role: "reviewer" } });
+    expect(review("spec=a code=b")).toBe("");
+    expect(review("spec=a")).toContain("Missing Code worker ID");
+    expect(review("spec=a code=a")).toContain("own completed worker ID");
+  });
+
   it("lets a round 1 or 2 stop once its run started a lens, by agent type or by the tag's role", () => {
     const [round, report] = NO_LENS["PR #1862, round 1, complete"];
     const [round2Number, round2] = NO_LENS["after-1 #103, round 2, incomplete"];

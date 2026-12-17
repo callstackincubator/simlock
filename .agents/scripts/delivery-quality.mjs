@@ -1,4 +1,4 @@
-// Route read-only T3 work before review or merge. Shadow results cannot approve a PR.
+// Route T3 assignments before review or merge. Shadow results cannot approve a PR.
 // A bounded journey may replace audit and review until the verifier escalates. Keep the native planner's
 // outstanding check and budgets intact. A new head invalidates every candidate observation.
 // The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
@@ -15,6 +15,7 @@ import {
   revision,
 } from "./model-router.mjs";
 import { withoutLocalPaths } from "./local-paths.mjs";
+import { assignment } from "./assignment.mjs";
 
 const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
@@ -36,6 +37,7 @@ function initial(input) {
     throw new Error("invalid feature");
   if (input.plan) featurePlan(input.plan, feature);
   return {
+    workers: true,
     profile: input.profile,
     feature,
     plan: input.plan,
@@ -61,11 +63,18 @@ function matchesDeviceRun(input, report, head) {
 
 function guard(input, report, state, shas) {
   if (report.kind === "gate") return;
-  if (report.kind === "review" && input.lenses === null)
-    throw new Error("supply the native reviewer transcript");
-  if (report.branch && report.branch !== state.branch) throw new Error("wrong native branch");
+  if (
+    state.quality.workers &&
+    !input.worker &&
+    report.kind !== "hardware" &&
+    report.mode !== "hardware-fix"
+  )
+    throw new Error("use a bound worker result for this stage");
+  if (report.kind === "review" && !input.worker && input.lenses === null)
+    throw new Error("supply the original reviewer transcript");
+  if (report.branch && report.branch !== state.branch) throw new Error("wrong worker branch");
   if (!matchesHead(input, report, state.quality.head, shas.head))
-    throw new Error("native report does not match the candidate head");
+    throw new Error("worker report does not match the candidate head");
   runGuard(input, report);
 }
 
@@ -82,6 +91,7 @@ function runGuard(input, report) {
       encoding: "utf8",
       input: JSON.stringify({
         agent_type,
+        assignment: input.worker,
         agent_transcript_path: input.source,
         last_assistant_message: input.text,
       }),
@@ -103,10 +113,11 @@ function sameDelivery(q, input) {
 function checkTransition(state, input, reported) {
   const q = state.quality;
   sameDelivery(q, input);
-  if (reported && (q.pending || input.expect !== input.current))
-    throw new Error("pass --expect with the current native stage revision");
+  if (reported && q.pending) throw new Error("use the bound result for the pending attempt");
+  if (reported && input.expect !== input.current)
+    throw new Error("pass --expect with the current stage revision");
   if (reported && q.owed !== reportKey(reported))
-    throw new Error("unexpected native report for this stage");
+    throw new Error("unexpected report for this stage");
   if ((input.result || input.retire) && !q.pending) throw new Error("no pending attempt");
   if (input.integrate && !q.feature) throw new Error("integration needs a feature plan");
 }
@@ -201,6 +212,30 @@ function checkAttempt(row, state, q) {
     row.prior !== fingerprint(state)
   )
     throw new Error("attempt does not match the pending delivery");
+}
+
+// why: a writer can open a PR and advance its branch. Validate its returned head against
+// GitHub, whereas a reviewer's base and head must both still be the ones it was issued.
+export function workerReply(state, routing, shas) {
+  const q = state?.quality;
+  if (!q?.pending?.worker || !routing.result) return null;
+  if (routing.changed || routing.retire || routing.integrate)
+    throw new Error("submit only the pending worker result");
+  const row = attempt(q.pending.id);
+  checkAttempt(row, state, q);
+  if (row.worker !== q.pending.worker) throw new Error("wrong assignment");
+  if (row.worker === "reviewer" && (row.head !== shas.head || row.base !== shas.base))
+    throw new Error("review no longer matches candidate head and base; reconcile and retire");
+  const report = complete(row, JSON.parse(readFileSync(routing.result, "utf8")));
+  return {
+    text: report.text,
+    id: row.id,
+    role: row.worker,
+    previous: row.previous,
+    base: row.base,
+    head: row.head,
+    closeOut: row.closeOut,
+  };
 }
 
 function consume(state, input, shas) {
@@ -312,9 +347,16 @@ function resetCandidate(state, shas) {
 
 export function startQuality(state, input, reported, shas) {
   if (!state.quality) state.quality = initial(input);
+  if (input.worker) delete state.quality.pending;
   checkTransition(state, input, reported);
   checkJourney(state, input, reported);
-  if (reported) guard({ ...input, pinnedDevice: !!state.quality.flow }, reported, state, shas);
+  if (reported)
+    guard(
+      { ...input, pinnedDevice: !!state.quality.flow || state.quality.workers },
+      reported,
+      state,
+      shas,
+    );
   const q = state.quality;
   const resume = consume(state, input, shas);
   if (resume) return resume;
@@ -349,7 +391,7 @@ function checkJourney(state, input, report) {
   if (report.hardware || deviceRequired(state)) expand(state);
 }
 
-export function finishQuality(state, answer, shas, input) {
+function nextCheck(state, answer, shas, input) {
   const q = state.quality;
   if (!q) return answer;
   if (answer.type !== "decide") delete q.advice;
@@ -369,6 +411,36 @@ export function finishQuality(state, answer, shas, input) {
     return { ...answer, prompt: [...answer.prompt, note] };
   }
   return answer;
+}
+
+export function finishQuality(state, answer, shas, input) {
+  const next = nextCheck(state, answer, shas, input);
+  if (next.type !== "spawn") return next;
+  const worker = assignment(next.agent, next.prompt);
+  const q = state.quality;
+  // why: device assignments may cross to the spare; only the owner has the attempt journal.
+  if (!q?.workers || next.agent === "hardware-verifier" || q.owed === "hardware-fix")
+    return { ...next, ...worker };
+  const stage = next.agent === "reviewer" ? "review" : q.owed;
+  const row = {
+    stage,
+    worker: worker.role,
+    flow: q.flow ?? "full",
+    profile: q.profile,
+    issue: state.issue,
+    pr: state.pr,
+    branch: state.branch,
+    head: shas.head,
+    base: shas.base,
+    prior: fingerprint(state),
+    previous: state.commit,
+    round: q.owed.split(":")[1],
+    partial: next.prompt.some((line) => line.startsWith("missing: ")),
+    closeOut: next.prompt.includes("close-out: true"),
+  };
+  const action = prepare(row, null, input.caps, worker);
+  q.pending = { id: action.id, stage, worker: worker.role };
+  return action;
 }
 
 function approvalsCurrent(state, head, merging) {

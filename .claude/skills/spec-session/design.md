@@ -87,10 +87,9 @@ Push every ADR draft to its PR branch.
 
 ## Check
 
-First one `spec-checker` with `#<N> design consistency` and `model:
-"sonnet"`: it reads only the body and its ADRs. Fix what it reports, so
+First one `spec-checker` with `#<N> design consistency`: it reads only the body and its ADRs. Fix what it reports, so
 the readers of code below get a body that agrees with itself. Then start
-`spec-checker` agents with the Agent tool, no model, all in one message:
+`spec-checker` assignments in parallel:
 
 - distinct consequential questions for each lens: three checkers, `#<N> design build`,
   `#<N> design handoffs`, `#<N> design break`;

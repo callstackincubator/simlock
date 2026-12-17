@@ -13,8 +13,8 @@
 // briefs or the router (the 2026-10-21 process review, #794, items 16 to 18).
 //
 // Then one table of skills per role, for the skills under `.claude/skills/` of this checkout: the
-// runs that loaded each (the Skill tool, a typed `/name`, or the agent definition's `skills:`
-// list), the runs that edited a path the skill holds the steps for (`skillsFor` in
+// runs that loaded each (the Skill tool, a typed `/name`, or reading the assigned SKILL.md),
+// the runs that edited a path the skill holds the steps for (`skillsFor` in
 // skill-paths.mjs), and how many of those never loaded it. That last number is the miss rate a
 // change to a description or to edit-hook.mjs is judged by. An edited path is read relative to
 // the run's working directory, or from its first `src/`, `ui/`, `e2e/`, `docs/`, `website/` or
@@ -85,6 +85,10 @@ for (const file of transcripts(projectsRoot())) {
   entry.runs += 1;
   for (const f of opened) entry.files.set(f, (entry.files.get(f) ?? 0) + 1);
   const loaded = new Set(run.skills.map((s) => s.replace(/^.*:/, "")).filter((s) => SKILLS.has(s)));
+  for (const path of opened) {
+    const skill = /^\.claude\/skills\/([\w-]+)\/SKILL\.md$/.exec(path)?.[1];
+    if (SKILLS.has(skill)) loaded.add(skill);
+  }
   const needed = new Set(
     run.edited.flatMap((path) => skillsFor(inCheckout(path, run.cwd)).map((hit) => hit.skill)),
   );

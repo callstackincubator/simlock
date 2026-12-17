@@ -15,7 +15,7 @@ runs detached so no tool time limit kills it halfway, and cleans up what a
 run leaves behind (delivery rule 16).
 
 Who runs it: the main session, the `hardware-verifier` and the
-`implementer`. The tool guard refuses any other sub-agent everything but
+worker assigned `hardware-fix`. The tool guard refuses any other sub-agent everything but
 `status` and `heartbeat`. Such an agent reports what needs the lane
 instead.
 

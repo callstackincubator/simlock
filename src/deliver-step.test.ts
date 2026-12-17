@@ -112,7 +112,8 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
   const next = (given: Given = {}) => {
     const lines = answer(given).split("\n");
     const tag = /stage=(\S+) round=(\S+)/.exec(lines.find((l) => l.startsWith("ledger:")) ?? "");
-    return tag === null ? lines[0] : `${lines[0]} ${tag[1]} ${tag[2]}`;
+    const role = lines.find((l) => l.startsWith("role: "))?.slice(6);
+    return tag === null ? lines[0] : `spawn: ${role} ${tag[1]} ${tag[2]}`;
   };
   return { answer, next, status: () => status };
 }
@@ -217,16 +218,20 @@ function clone() {
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
 describe("deliver-step.mjs", { timeout: 120_000 }, () => {
-  it("keeps the native prompt in JSON and refuses a late build after the audit", () => {
+  it("keeps the general assignment in JSON and refuses a late build after the audit", () => {
     const d = command();
     const build = d.file("build", BUILD);
     const audit = d.file("audit", AUDIT);
     const json = JSON.parse(d.run("7", "--report", build, "--json").stdout);
-    expect(json.action.agent).toBe("implementer");
+    expect(json.action).toMatchObject({
+      agent: "general-purpose",
+      role: "implementer",
+      model: "sonnet",
+    });
     expect(json.action.prompt.join("\n")).toBe(
       d.run("7", "--report", build).stdout.split("prompt:\n")[1],
     );
-    expect(d.run("7", "--report", audit).stdout).toContain("spawn: reviewer");
+    expect(d.run("7", "--report", audit).stdout).toContain("role: reviewer");
     const status = d.status();
     expect(d.run("7", "--report", build).stderr).toContain("already consumed");
     expect(d.status()).toBe(status);
@@ -239,6 +244,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       const input = {
         subagent_type: lines[0]?.replace("spawn: ", ""),
         description: lines[1]?.replace("description: ", ""),
+        model: lines.find((l) => l.startsWith("model: "))?.slice(7),
         prompt: lines.slice(at + 1).join("\n"),
         run_in_background: true,
       };
@@ -294,12 +300,8 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       d.answer({
         report: review("1", sha(1), { fix: R1_FIX, rerun: "round 2" }),
       }),
-    ).toBe(
+    ).toContain(
       [
-        "spawn: implementer",
-        "description: #7 implement fix",
-        "prompt:",
-        "ledger: pr=9 issue=7 stage=fix round=1 role=implementer lens=-",
         "issue: 7",
         "branch: task/7",
         "pr: 9",
@@ -315,12 +317,8 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
         "  R1 code, probe fails, open",
       ].join("\n"),
     );
-    expect(d.answer({ report: FIX, head: sha(2) })).toBe(
+    expect(d.answer({ report: FIX, head: sha(2) })).toContain(
       [
-        "spawn: reviewer",
-        "description: #7 review r2",
-        "prompt:",
-        "ledger: pr=9 issue=7 stage=review round=2 role=reviewer lens=-",
         "issue: 7",
         "branch: task/7",
         "pr: 9",
@@ -474,11 +472,14 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("starts an ADR PR at review round 1 and finishes it with code and claims skipped, in its stack", () => {
     const d = delivery("feature/5-adr", { n: "8", pr: 8 });
 
-    expect(d.answer().split("\n").slice(3, 6)).toEqual([
-      "ledger: pr=8 issue=5 stage=review round=1 role=reviewer lens=-",
-      "issue: 5",
-      "branch: feature/5-adr",
-    ]);
+    expect(d.answer().split("\n")).toEqual(
+      expect.arrayContaining([
+        "ledger: pr=8 issue=5 stage=review round=1 role=reviewer lens=-",
+        "assignment: reviewer",
+        "issue: 5",
+        "branch: feature/5-adr",
+      ]),
+    );
     expect(
       d
         .answer({ report: review("1", sha(1)).replace("PR: #9", "PR: #8") })
@@ -1092,7 +1093,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     "as a command, a lane run that failed on %s starts a hardware-fix with only those lines and spends a lane run",
     (_name, evidence, sent) => {
       const c = command();
-      expect(toLane(c)).toMatch(/^spawn: hardware-verifier/);
+      expect(toLane(c)).toContain("role: hardware-verifier");
 
       const out = c.run("7", "--report", c.file("hw.txt", laneRun("3 fail", evidence))).stdout;
 
@@ -1135,7 +1136,7 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       c.file("hw2.txt", laneRun("3 pass, 4 fail", OTHERS)),
     ).stdout;
 
-    expect(again).toMatch(/^spawn: hardware-verifier/);
+    expect(again).toContain("role: hardware-verifier");
     expect(again).toContain("lines: 3\nattempt: 2");
     expect(lane1).toMatchObject({ runs: 1, fails: 0, ok: false });
     expect(parked.split("\n").at(-1)).toBe(
@@ -1283,13 +1284,16 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
   it("as a command, reads the Status, the report and the scripts' output from files, and writes the Status back", () => {
     const c = command();
 
-    expect(c.run("7", "--base", "task/6").stdout.split("\n").slice(3)).toEqual([
-      "ledger: pr=- issue=7 stage=build round=- role=implementer lens=-",
-      "issue: 7",
-      "branch: task/7",
-      "mode: build",
-      "base: task/6",
-    ]);
+    expect(c.run("7", "--base", "task/6").stdout.split("\n")).toEqual(
+      expect.arrayContaining([
+        "ledger: pr=- issue=7 stage=build round=- role=implementer lens=-",
+        "assignment: implementer",
+        "issue: 7",
+        "branch: task/7",
+        "mode: build",
+        "base: task/6",
+      ]),
+    );
     expect(c.run("7", "--report", c.file("build.txt", BUILD))).toMatchObject({
       status: 0,
       stdout: expect.stringContaining(`mode: audit\nbase-sha: ${BASE}`),

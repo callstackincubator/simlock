@@ -143,7 +143,7 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/adr/README.md", ["write-adr"]],
     [".agents/memory/a-fact.md", ["remember"]],
     [".claude/skills/add-event/SKILL.md", ["change-agent-kit"]],
-    [".claude/agents/reviewer.md", ["change-agent-kit"]],
+    [".claude/skills/review/references/reviewer.md", ["change-agent-kit"]],
     [".claude/settings.json", ["change-agent-kit"]],
     [".claude/skills/review/references/review-code.md", ["change-agent-kit"]],
     [".agents/scripts/claim.mjs", ["change-agent-kit"]],

@@ -3,7 +3,7 @@
 **Implemented for new T3 deliveries, 17 December 2026.** The
 [operator instructions](../../.claude/skills/deliver/t3.md) cover launch,
 handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](../../.claude/skills/review/REVIEW.md)
-still govern native work. No comparison on real features has established
+govern local work. No comparison on real features has established
 a quality or cost improvement yet.
 
 ## 1. Architecture
@@ -11,13 +11,13 @@ a quality or cost improvement yet.
 [Dispatch](../../.claude/skills/dispatch/SKILL.md) picks a machine and
 launches one Sonnet parent. The parent invokes the tools. The
 [planner](../../.agents/scripts/deliver-step.mjs) owns progression, retries
-and the native prompts. The [quality checks](../../.agents/scripts/delivery-quality.mjs)
+and the [assignments](../../.agents/scripts/assignment.mjs). The [quality checks](../../.agents/scripts/delivery-quality.mjs)
 select extra work. The [router](../../.agents/scripts/model-router.mjs)
 chooses the model and checks the result.
 
 For a feature, an Opus owner maps the approved tasks to milestones,
 dependencies and integrated journeys. The parent checks this against
-the runnable graph and sends the plan to the native Sonnet builders.
+the runnable graph and sends the plan to the Sonnet builders.
 They use existing issue branches and the [stack procedure](../../.claude/skills/deliver/feature.md).
 The final Opus run receives the same plan and checks the combined head
 after sync. Continuity comes from the saved plan. T3 children receive
@@ -42,13 +42,13 @@ A refusal stops that route. No automatic substitution.
 | Claim inventory | Luna low | Haiku low | Luna low |
 | Docs and replacement copy | Sonnet medium | Sonnet medium | Sol medium |
 
-Profiles apply to specialists. Native implementation and audit stay on
-Sonnet medium, triage on Opus high and hardware on the existing verifier.
-The router checks the native Claude defaults against policy. Review
-retains [risk routing](../../.claude/skills/review/REVIEW.md#routing), its separate checkouts and
-base-commit inputs. A Codex session inherits its model for native agents.
-Use the dispatched Claude parent for routed delivery. Keep pre-existing
-runs on their original path and select profiles between runs.
+Profiles apply to specialists. General workers get a role, scope, references
+and return contract at launch. Implementation and audit use Sonnet medium,
+triage Opus high and hardware Sonnet low. Review uses
+[risk routing](../../.claude/skills/review/REVIEW.md#routing), separate
+checkouts and pinned inputs. Standalone skills use the same assignment
+builder. Local harnesses can inherit a model; only T3 results attest to
+the actual provider, model and effort.
 
 ## 3. Evidence before review
 
@@ -91,19 +91,22 @@ support their conclusions. Use escaped defects to improve those probes.
 ## 4. Transport and recovery
 
 `deliver-step.mjs --json` exposes the same action and notes as the text
-interface. A routed native report requires the expected prior revision,
-role and candidate, the report guard and a transcript for review. A
-repeated latest file can resume. An older consumed path cannot rewind
-the issue. A requested `--fix` stays in the status across resumes and
-restarts until the fixer reports. An exclusive issue lock serializes
-writers in one clone.
+interface. New routed runs journal builders, audits, fixes and coordinators
+as well as specialists. A general worker gets no parent conversation. The
+role is assignment data. The parent forwards each request once. Writers
+use the issue branch's existing worktree; review uses detached checkouts.
+Specialists get isolated worktrees. Scope in a prompt is an instruction,
+not a sandbox. Device work remains on the spare. Only the parent can
+authorize publication or merge.
 
-The parent passes a generated request to T3. Each specialist gets a
-separate worktree and a read-only brief. The task names the exact git
-object to inspect because the checkout starts at the parent's commit.
-Worktree isolation protects the parent checkout. It cannot revoke tool
-permissions or isolate external services. Never delegate publication,
-device use or branch writes through this channel.
+The worker echoes the attempt ID before its report. Each review lens has
+its own bound task. The coordinator lists completed receipts for the checks
+it claims. The router checks the parent attempt, pinned commits, distinct
+tasks and required coverage. The guard checks the findings file. Old sessions
+retain their original report transport.
+Local assignments and gates use revision-bound reports on routed runs.
+One issue lock serializes updates. Pending work resumes by ID. A requested
+repair survives interruption until the matching report arrives.
 
 The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,

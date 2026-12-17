@@ -239,28 +239,22 @@ describe("agy-hook.mjs", () => {
     expect(run("echo high")).toEqual({});
   });
 
-  it("denies a stage workspace or model, repairs only the implementer's ledger tag and lets a helper run without foreground on Antigravity", () => {
-    const prompt = "issue: 966\nmode: build";
+  it("denies a stage workspace or model, preserves a general worker assignment and lets a helper run without foreground on Antigravity", () => {
+    const prompt =
+      "ledger: pr=- issue=966 stage=build round=- role=implementer lens=-\nassignment: implementer\nissue: 966\nmode: build";
     const start = (args: Record<string, unknown>, ids: Record<string, string> = {}) =>
       tool("PreToolUse", "invoke_subagent", { Role: "Builder", Prompt: prompt, ...args }, ids);
 
-    const own = start({ TypeName: "implementer", Workspace: "branch" });
+    const own = start({ TypeName: "general-purpose", Workspace: "branch" });
     expect(own.decision).toBe("deny");
     expect(own.reason).toContain('pass no `Workspace: "branch"` to the implementer');
-    const model = start({ TypeName: "implementer", Model: "pro" });
+    const model = start({ TypeName: "general-purpose", Model: "pro" });
     expect(model.decision).toBe("deny");
     expect(model.reason).toContain("pass no `Model` to the implementer");
 
-    const conversationId = conversation();
-    const tag = "ledger: pr=- issue=966 stage=build round=- role=implementer lens=-";
-    expect(
-      start(
-        { TypeName: "implementer", Model: "inherit", Workspace: "inherit" },
-        { conversationId },
-      ),
-    ).toEqual({ overwrite: { Prompt: `${tag}\n${prompt}` } });
-    expect(told(conversationId)).toContain("The tool guard set this prompt's first line");
-
+    expect(start({ TypeName: "general-purpose", Model: "inherit", Workspace: "inherit" })).toEqual(
+      {},
+    );
     expect(start({ TypeName: "research" }, subAgent("implementer"))).toEqual({});
     expect(tool("PreToolUse", "invoke_subagent", { TypeName: "implementer" })).toEqual({});
   });

@@ -99,8 +99,8 @@ grounds for rejecting a change even if the prose reads well.
 11. **The steps of a task are a skill.** What an agent does for a task it
     can name before it starts (add an event, write a test, run the slow
     lane) lives in `.claude/skills/<name>/`. Put entry steps in `SKILL.md`
-    and role or mode procedures in `references/`. A role definition holds
-    identity, permissions, model and a direct reference to its instructions.
+    and role or mode procedures in `references/`. A generated assignment supplies
+    role, scope, model and direct references to the worker.
     Keep shared policy in numbered rules, not copies in prompts. The
     skill's `description` says what the skill does and when to load
     it, because the description is all an agent sees before it loads the

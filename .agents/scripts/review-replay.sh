@@ -13,7 +13,7 @@
 # own variance. The lens writes its report; score it by hand or from its report block.
 #
 # Fetches the pinned refs, builds the blind inputs for that exact head and base through
-# review-inputs.sh, and prints the prompt to start the `reviewer` agent with. The ledger tag
+# review-inputs.sh, and prints the general worker's assignment as JSON. The ledger tag
 # says stage=replay, so review-metrics.mjs leaves the run out of the PR's real numbers (and
 # reports it with --replay). The reviewer writes its findings file where `findings:` says and
 # posts nothing; score it with review-score.mjs --since <the started: line>, which keeps this
@@ -52,24 +52,25 @@ if [ -n "$lens" ]; then
   wt="${TMPDIR:-/tmp}/replay-$pr-$round-$lens${REPLAY_LABEL:+-$REPLAY_LABEL}"
   rm -rf "$wt"
   git -C "$root" worktree add -q --detach "$wt" "$head"
+  scope=-
   if [ "$lens" = code ]; then
     "$here/worktree.sh" --prepare "$wt" >/dev/null
     scope=${REPLAY_LENS_SCOPE:-both}
-    echo "ledger: pr=$pr issue=$issue stage=replay round=$round role=code lens=$scope"
-    echo "Inputs dir: $dir"
-    echo "Worktree (prepared, commit $head): $wt"
-    echo "Round: $round. Lens: $scope."
-  else
-    echo "ledger: pr=$pr issue=$issue stage=replay round=$round role=$lens lens=-"
-    echo "Inputs dir: $dir"
-    echo "Read-only worktree (commit $head): $wt"
-    echo "Round: $round. Lens: $lens."
   fi
-  echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  node "$here/assignment.mjs" "$lens-reviewer" <<PROMPT
+pr: $pr
+issue: $issue
+inputs: $dir
+worktree: $wt
+round: $round
+lens: $scope
+replay: true
+commit: $head
+started: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+PROMPT
   exit 0
 fi
-cat <<PROMPT
-ledger: pr=$pr issue=$issue stage=replay round=$round role=reviewer lens=-
+node "$here/assignment.mjs" reviewer <<PROMPT
 pr: $pr
 issue: $issue
 round: $round

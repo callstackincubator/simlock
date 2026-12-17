@@ -140,7 +140,7 @@
     ],
     "SubagentStop": [
       {
-        "matcher": "implementer|reviewer|hardware-verifier",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",

@@ -54,9 +54,8 @@ the round cap; it cannot be dismissed merely for being late.
 Choose risk from semantics before choosing models; record the reason.
 Ownership, destruction, persistence/recovery, concurrency, trust boundaries
 and uncertain blast radius require Opus/high code review, regardless of LOC.
-Code review otherwise remains Opus/high by default. Explicit `pilot: sonnet`
-permits Sonnet/medium only for routine changes under the evaluation in
-`REVIEW-EVALUATION.md`.
+Code review otherwise remains Opus/high. Compare cheaper models on frozen
+replays before changing the assignment policy.
 Haiku is not a semantic reviewer or a prerequisite exploration stage.
 
 Spec review uses Sonnet/medium for ordinary acceptance checks; use Opus/high

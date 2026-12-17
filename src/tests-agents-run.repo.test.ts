@@ -10,12 +10,6 @@ function read(file: string): string {
   return readFileSync(join(ROOT, file), "utf8");
 }
 
-function preloaded(agent: string): string[] {
-  const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(read(`.claude/agents/${agent}.md`))?.[1] ?? "";
-  const list = /^skills:\n((?: {2}- .+\n?)+)/m.exec(frontmatter)?.[1] ?? "";
-  return [...list.matchAll(/^ {2}- (.+)$/gm)].map((item) => item[1] ?? "");
-}
-
 describe("the tests agents run", () => {
   it("are the commands the root guide names, and it names no other", () => {
     const rules =
@@ -37,12 +31,4 @@ describe("the tests agents run", () => {
       named.filter((command) => !rules.includes(`\`${command.replace("<files>", "<file>")}\``)),
     ).toEqual([]);
   });
-
-  it.each(["implementer", "bug-triager"])(
-    "reach the %s through the write-tests skill its definition loads at start",
-    (agent) => {
-      expect(preloaded(agent)).toContain("write-tests");
-      expect(preloaded("reviewer")).toEqual([]);
-    },
-  );
 });

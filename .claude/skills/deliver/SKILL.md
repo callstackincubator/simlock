@@ -14,8 +14,8 @@ rules 1, 2, 3, 9, 14, 15, 16, 17 and 18.
 
 **On T3 Code**, read [T3 delivery](t3.md) before the first stage. It
 adds the routed steps to every command below and in the feature walk.
-The native path below also serves deliveries already in flight and
-sessions outside T3.
+For any local launch, triage or standalone assignment follow
+`references/launch.md`. A role is data, never a custom agent type.
 
 **Delegating.** `node .agents/scripts/deliver-step.mjs` decides every
 stage; its header lists its answers and flags. Run it once to start an
@@ -23,10 +23,9 @@ issue, then after every stage report with `--report <the notification's
 output-file>`, and after the gate with `--report <the gate's output
 file>`. Act on what it prints, and on nothing else:
 
-- `spawn:`: the Agent tool, in the background, `subagent_type` and
-  `description` as printed, the lines under `prompt:` as the prompt,
-  unchanged. Add no line, pass no model or `isolation`, never paste a
-  brief: the role opens its own skill reference.
+- `spawn:`: launch a general worker as in `references/launch.md` with
+  the printed description, model, effort and exact prompt. Device work
+  uses the hardware handoff on the eligible spare.
 - `decide:`: check the recommendation when routed, then decide and tell (below); run it again with `--decision
   <the option taken>`.
 - `finish:`: do its numbered lines in order (step 2, item 2); a `gate:`
@@ -42,7 +41,7 @@ Done when line nothing proves, a maintainer's answer, a sync conflict.
 Never invoke the stage skills from here: a skill waits for an earlier run
 of itself.
 
-Outside the T3 builder repair path every stage is a new agent; never send a finished agent its next stage
+Every stage is a fresh assignment; never send a finished agent its next stage
 with SendMessage. SendMessage is only for a question to a running agent,
 or for a report block that is missing.
 
@@ -168,8 +167,8 @@ text and never read it to see a state
 - `feature:planned`: walk its open sub-issues (step 3).
 - `bug:new`, unassigned: triage, then the fast track (delivery rules 8
   and 17). With no triage report on the thread, or a person's reply newer
-  than the last one, start one `bug-triager` in the background with the
-  issue number and wait for its report. Then, unless the run was started
+  than the last one, generate one `bug-triager` assignment with `issue: <N>`
+  and wait for its report. Then, unless the run was started
   with `no-fast-track`:
 
   ```bash

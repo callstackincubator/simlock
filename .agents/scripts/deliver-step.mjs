@@ -7,7 +7,7 @@
 // verifier for bounded changes, escalating consequential work. Omit for the full path.
 //   --json             emit one object with the action, original lines, identity and commit pins.
 //   --route <profile>  start T3 delivery (balanced, claude or codex). Keep --json and
-//                      --caps <capabilities.json> on every call. Native reports require
+//                      --caps <capabilities.json> on every call. Local reports require
 //                      --expect <revision>. A delegate action goes to T3 once, resume
 //                      reconciles a previous launch. Bind via model-router.mjs, then use
 //                      --result <task_status.json> or --retire <id> --reason <text> after cancellation.
@@ -43,7 +43,7 @@
 // `### Status` (two lines for a reader, the open Fix and Ledger lines, one `State:` line), and
 // prints one answer:
 //
-//   spawn: <agent type>      then `description:` and, under `prompt:`, the whole prompt: start
+//   spawn: general-purpose   then description, role, model, effort and the prompt: start
 //                            that agent in the background with exactly these
 //   park: <reason>           park the issue
 //   decide: <question>       decide it, then run the same command again with --decision
@@ -116,7 +116,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
-import { compact, finishQuality, qualityFix, startQuality } from "./delivery-quality.mjs";
+import {
+  compact,
+  finishQuality,
+  qualityFix,
+  startQuality,
+  workerReply,
+} from "./delivery-quality.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
@@ -928,6 +934,9 @@ export function render(answer) {
     return [
       `spawn: ${answer.agent}`,
       `description: ${answer.description}`,
+      `role: ${answer.role}`,
+      `model: ${answer.model}`,
+      `effort: ${answer.effort}`,
       "prompt:",
       ...answer.prompt,
     ];
@@ -1316,6 +1325,20 @@ function routingFor(inputs, asked, raw) {
   };
 }
 
+function incoming(inputs, asked, raw, source) {
+  const routing = routingFor(inputs, asked, raw);
+  const worker = workerReply(readState(inputs.status), routing, parseShas(inputs.shas));
+  if (!worker) return { routing, raw, source };
+  const reported = parseReport(readReport(worker.text).text);
+  if (reported?.pr && reported.pr !== inputs.pr)
+    throw new Error("worker report names a different PR than the issue branch");
+  return {
+    raw: worker.text,
+    source: worker.id,
+    routing: { ...routing, worker, result: null, expect: routing.current },
+  };
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
@@ -1335,8 +1358,13 @@ function main() {
   try {
     inputs = read(argv[0], raw);
     const store = dirname(pendingFile(argv[0]));
-    const routing = routingFor(inputs, asked, raw);
-    out = answerTo({ n: argv[0], raw, source, store, routing, ...inputs, ...asked });
+    out = answerTo({
+      n: argv[0],
+      ...incoming(inputs, asked, raw, source),
+      store,
+      ...inputs,
+      ...asked,
+    });
   } catch (error) {
     fail(
       `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${option("--result") ? "delivery status unchanged" : "nothing was written"}`,

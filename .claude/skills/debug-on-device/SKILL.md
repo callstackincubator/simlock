@@ -18,7 +18,7 @@ this skill is what to look for.
   boundary is a fast e2e flow on the fake driver (`e2e/README.md`). A
   device is for what only the real tool can answer: a boot, a snapshot, a
   stream, a reply's exact shape, a time.
-- The tool guard lets only the main session, the `implementer` and the
+- The tool guard lets only the main session, a `hardware-fix` worker and the
   `hardware-verifier` start a slow-lane run (`SLOW_LANE_AGENTS` in
   `.agents/scripts/tool-guard.mjs`; delivery rule 16). A bug triager never
   does: it hands off, blocked on a slow-lane run of the test.

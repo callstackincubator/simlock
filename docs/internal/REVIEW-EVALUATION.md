@@ -25,7 +25,7 @@ a weekly increase in weighted misses/false positives versus the baseline.
 No pilot has been completed by adding this protocol. The replay harness
 runs it: `replay-freeze.mjs` pins a round's head and base and the ledger
 as `refs/replay/<PR>/...` on origin, `review-replay.sh` builds the blind
-inputs for that snapshot and prints the reviewer's prompt (tagged
+inputs for that snapshot and prints the general worker's JSON assignment (tagged
 `stage=replay`, or one lens with `--lens`), and `review-score.mjs` scores
 the findings against the ledger and appends to `.agents/replay/results.jsonl`.
 

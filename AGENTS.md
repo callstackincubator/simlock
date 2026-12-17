@@ -4,10 +4,10 @@ Simlock leases iOS simulators and Android emulators to parallel coding agents.
 
 ## Start here
 
-- Start with the requested skill or assigned role. For work without a
+- Start with the requested skill or assignment. For work without a
   named skill or ready issue, use `route-work` before editing or filing.
-- Skills own procedures. Workers follow the reference in their role
-  definition, not the parent skill that launches them. If a required
+- Skills own procedures. [General workers](.claude/skills/deliver/references/launch.md)
+  follow their assignment, not the parent skill that launches them. If a required
   reference is missing, report the gap. Don't guess or use a different
   checkout's instructions. Codex and Antigravity mappings are in
   [toolchain.md](docs/internal/agent-rules/toolchain.md#codex).

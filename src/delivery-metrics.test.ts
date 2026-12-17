@@ -64,7 +64,11 @@ const ORCHESTRATOR = [
   reply("10:00:30", "o1", OPUS, { output_tokens: 10_000 }),
   reply("10:01:00", "o2", OPUS, { output_tokens: 5_000 }, [
     { type: "tool_use", id: "c1", name: "Bash", input: { command: "node claim.mjs 3" } },
-    spawn("t1", "implementer", `${tag("build", "implementer", "-")}\nbuild it`),
+    spawn(
+      "t1",
+      "general-purpose",
+      `${tag("build", "implementer", "-")}\nassignment: implementer\nbuild it`,
+    ),
   ]),
   reply("10:01:30", "o2b", OPUS, { output_tokens: 1_000 }, [
     spawn("t9", "implementer", "ledger: pr=- issue=5 stage=build round=- role=implementer lens=-"),
@@ -91,7 +95,7 @@ const ORCHESTRATOR = [
 ];
 const RUNS: Record<string, { type: string; id: string; lines: string[] }> = {
   build: {
-    type: "implementer",
+    type: "general-purpose",
     id: "t1",
     lines: [
       prompt("10:02:00", `${tag("build", "implementer", "-")}\nbuild it`),

@@ -116,20 +116,6 @@ function bodyFile(body: string): string {
 
 const OK = { status: 0, stderr: "" };
 
-// why: the prompt the agent receives when the hook changed it, else the hook's status.
-function sent(type: string, prompt: string, agentId?: string) {
-  const result = spawnSync("node", [SCRIPT], {
-    input: JSON.stringify({
-      tool_name: "Agent",
-      tool_input: { subagent_type: type, prompt, run_in_background: false },
-      ...(agentId !== undefined && { agent_id: agentId }),
-    }),
-    encoding: "utf8",
-  });
-  if (result.stdout === "") return { status: result.status, stderr: result.stderr };
-  return JSON.parse(result.stdout).hookSpecificOutput.updatedInput.prompt as string;
-}
-
 describe("tool-guard.mjs", () => {
   it.each([
     "pnpm check",
@@ -245,9 +231,9 @@ describe("tool-guard.mjs", () => {
       const result = call({
         tool_name: "Agent",
         tool_input: {
-          subagent_type: agent,
+          subagent_type: "general-purpose",
           isolation: "worktree",
-          prompt: "issue: 1",
+          prompt: `ledger: pr=1 role=${agent}\nassignment: ${agent}\nissue: 1`,
         },
       });
 
@@ -259,8 +245,8 @@ describe("tool-guard.mjs", () => {
   it("starts a stage agent without isolation, and another agent with it", () => {
     expect(
       agent({
-        subagent_type: "hardware-verifier",
-        prompt: `${LEDGER}\npr: 975`,
+        subagent_type: "general-purpose",
+        prompt: `${LEDGER}\nassignment: implementer\nissue: 966\nmode: build`,
       }),
     ).toEqual(OK);
     expect(
@@ -957,7 +943,7 @@ describe("tool-guard.mjs", () => {
     expect(script).toContain("runs only through `scripts/slow-e2e.sh");
     expect(script).toContain("(the `run-slow-lane` skill holds the steps)");
     expect(bash("scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "bug-triager").stderr).toContain(
-      "only the hardware verifier and the implementer run the slow lane",
+      "only the hardware verifier and a hardware fix run the slow lane",
     );
     expect(bash("sh scripts/slow-e2e.sh clean", "a1", "code-reviewer").status).toBe(2);
   });
@@ -971,7 +957,7 @@ describe("tool-guard.mjs", () => {
     ["scripts/slow-e2e.sh status", "a1", "bug-triager"],
     ["scripts/slow-e2e.sh heartbeat abc", "a1", "general-purpose"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "hardware-verifier"],
-    ["scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts", "a1", "implementer"],
+    ["scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts", "a1", "hardware-fix"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", null, "reviewer"],
     ["ls e2e/slow-ios.test.ts vitest.config.ts", "a1", "reviewer"],
   ])("lets %s run (agent %s, %s)", (command, agentId, agentType) => {
@@ -997,156 +983,37 @@ describe("tool-guard.mjs", () => {
     expect(agent({ subagent_type: "Explore", prompt: "x" })).toEqual(OK);
   });
 
-  it.each(["implementer", "reviewer", "hardware-verifier"])(
-    "refuses a model on the %s from any session",
-    (type) => {
-      const result = agent({
-        subagent_type: type,
-        model: "opus",
-        prompt: LEDGER,
-      });
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(`pass no \`model\` to the ${type}`);
-    },
-  );
-
-  it.each([
-    [
-      "implementer",
-      "issue: 966",
-      "ledger: pr=- issue=966 stage=<build|audit|fix|hardware-fix> round=- role=implementer lens=-`, with the stage (the prompt's `mode:`) filled in",
-    ],
-    [
-      "implementer",
-      "mode: build",
-      "ledger: pr=<M> issue=<N> stage=build round=- role=implementer lens=-`, with the PR or the issue number filled in",
-    ],
-    [
-      "reviewer",
-      "pr: 975",
-      "ledger: pr=975 issue=- stage=review round=<1|2|fix-check> role=reviewer lens=-`, with the round filled in",
-    ],
-    [
-      "hardware-verifier",
-      "Check the release.",
-      "ledger: pr=<M> issue=<N> stage=hardware round=- role=hardware-verifier lens=-`, with the PR or the issue number filled in",
-    ],
-    [
-      "spec-reviewer",
-      "inputs: /tmp/x",
-      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=spec lens=-`, with the PR or the issue number and the round filled in",
-    ],
-    [
-      "code-reviewer",
-      "Your full prompt is in the file /tmp/p.md\nlens: both",
-      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=code lens=both`",
-    ],
-    [
-      "claims-reviewer",
-      "pr: 975\nreplay: true",
-      "ledger: pr=975 issue=- stage=replay round=<1|2|fix-check> role=claims lens=-`, with the round filled in",
-    ],
-  ])(
-    "refuses a %s whose prompt neither begins with the ledger tag nor says what it holds, and prints the line for that agent",
-    (type, prompt, line) => {
-      const result = agent(
-        { subagent_type: type, prompt, run_in_background: false },
-        type.endsWith("-reviewer") ? "a1" : null,
+  it("keeps the same general helper off devices unless its own assignment is for hardware", () => {
+    const dir = mkdtempSync(join(tmpdir(), "assignment-"));
+    const transcript = join(dir, "worker.jsonl");
+    function assigned(stage: string, role: string) {
+      writeFileSync(
+        transcript,
+        JSON.stringify({
+          type: "user",
+          message: {
+            content: `ledger: pr=1 issue=2 stage=${stage} round=- role=${role} lens=-\nassignment: ${role}`,
+          },
+        }),
       );
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(`For this ${type} it is \`${line}`);
-    },
-  );
-
-  // why: the first lines the orchestrator wrote in the replay passes of 2026-11-28 (before-1 #48,
-  // before-2 #77, after-1 #103) and in real deliveries; each was refused, most of them twice.
-  it.each([
-    [
-      "[ledger #48 implement]",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "[ledger #48 implement build]",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: deliver #48 implement build",
-      "task/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "[delivery #1 #48 implement build]",
-      "task/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=975 issue=48 stage=implement-fix round=- role=implementer lens=-",
-      "bug/48",
-      "fix",
-      "ledger: pr=975 issue=48 stage=fix round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
-      "refactor/48",
-      "refactor",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-  ])("puts the ledger tag in place of an implementer's `%s`", (first, branch, mode, tag) => {
-    const rest = `issue: 48\nbranch: ${branch}\nmode: ${mode}`;
-    const result = answered({
-      tool_name: "Agent",
-      tool_input: {
-        subagent_type: "implementer",
-        prompt: `${first}\n${rest}`,
-      },
-    });
-
-    expect(result.status).toBe(0);
-    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}`);
-    expect(result.additionalContext).toContain(`first line to \`${tag}\``);
-  });
-
-  it("puts the ledger tag above a prompt that has none, from its type and its own lines", () => {
-    expect(sent("reviewer", "pr: #975\nissue: 966\nround: fix-check")).toBe(
-      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check`,
-    );
-    expect(sent("hardware-verifier", "pr: 975")).toMatch(
-      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975$/,
-    );
-    expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
-      "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
-    );
-  });
-
-  it("checks mode even on a tagged assignment and leaves valid assignments free of checkout policy", () => {
-    for (const mode of ["", "mode: unknown", "mode: build/extra"]) {
-      expect(sent("implementer", `${LEDGER}\nissue: 966\n${mode}`)).toMatchObject({
-        status: 2,
-        stderr: expect.stringContaining("`mode:` line"),
+      return call({
+        tool_name: "Bash",
+        agent_id: "a1",
+        agent_type: "general-purpose",
+        agent_transcript_path: transcript,
+        tool_input: { command: "scripts/slow-e2e.sh check" },
       });
     }
-    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build`)).toEqual(OK);
-    expect(
-      sent(
-        "reviewer",
-        "ledger: pr=975 issue=966 stage=review round=1 role=reviewer lens=-\npr: 975",
-      ),
-    ).toEqual(OK);
-    expect(sent("bug-triager", "issue: 966")).toEqual(OK);
+    expect(assigned("build", "implementer").status).toBe(2);
+    expect(assigned("hardware-fix", "implementer").status).toBe(0);
+    expect(assigned("hardware", "hardware-verifier").status).toBe(0);
+    expect(assigned("review", "reviewer").status).toBe(2);
+    const root = (command: string) =>
+      call({ tool_name: "Bash", transcript_path: transcript, tool_input: { command } });
+    expect(root("gh pr ready 1").status).toBe(2);
+    expect(root("git switch main").status).toBe(2);
+    expect(root("scripts/slow-e2e.sh check").status).toBe(2);
+    expect(agent({ subagent_type: "general-purpose", prompt: LEDGER }).status).toBe(2);
   });
 
   it("refuses a code review off Opus on a diff that touches a strict area, outside a replay", () => {
@@ -1165,10 +1032,10 @@ describe("tool-guard.mjs", () => {
     const lens = (dir: string, model?: string, stage = "review") =>
       agent(
         {
-          subagent_type: "code-reviewer",
+          subagent_type: "general-purpose",
           ...(model !== undefined && { model }),
           run_in_background: false,
-          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\ninputs: ${dir}`,
+          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\nassignment: code-reviewer\ninputs: ${dir}`,
         },
         "a1",
       );
@@ -1176,7 +1043,7 @@ describe("tool-guard.mjs", () => {
     expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(strict, "opus")).toEqual(OK);
-    expect(lens(strict)).toEqual(OK);
+    expect(lens(strict).status).toBe(2);
     expect(lens(strict, "sonnet", "replay")).toEqual(OK);
     expect(lens(plain, "sonnet")).toEqual(OK);
   });
