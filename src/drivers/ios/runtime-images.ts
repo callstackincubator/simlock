@@ -197,8 +197,10 @@ export function installedComponent(
 export function withBareMajorHint(component: string, error: unknown): unknown {
   if (component === LATEST_COMPONENT || component.includes(".")) return error;
   if (!(error instanceof DriverCrashError)) return error;
+  // why: xcodebuild's own text may end with a full stop, which a second one would double.
+  const stop = /[.!?]\s*$/.test(error.message) ? "" : ".";
   return new DriverCrashError(
-    `Could not download a default iOS runtime (tried ${component}): ${error.message}; ` +
-      `pass --os <version> to request an exact release`,
+    `Could not download a default iOS runtime (tried ${component}): ${error.message.trimEnd()}${stop} ` +
+      `Pass --os <version> to request an exact release.`,
   );
 }
