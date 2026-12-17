@@ -46,6 +46,15 @@ export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
   }
 }
 
+/** why: `sdkmanager` has no package for the level: an input the SDK does not offer, not a crash. */
+class AndroidPackageNotOfferedError extends RuntimeMissingError {
+  constructor(level: string, packageName: string) {
+    super("android", level, { downloadable: false });
+    this.message = `Android ${level} has no system image to install: the Android SDK offers no package ${packageName}`;
+    this.name = "AndroidPackageNotOfferedError";
+  }
+}
+
 export interface SystemImagesOptions {
   readonly acceptAndroidLicenses: boolean;
   readonly clock: Clock;
@@ -150,7 +159,7 @@ export class SystemImages {
     const before = await Promise.all(
       (await this.installedImages()).map(async (image) => this.#imageReceipt(image)),
     );
-    await this.#installSystemImageOrThrow(packageName, options);
+    await this.#installSystemImageOrThrow(component, packageName, options);
 
     const image = (await this.installedImages()).find(
       (candidate) =>
@@ -291,6 +300,7 @@ export class SystemImages {
    * consent is independent of, and never implied by, download permission.
    */
   async #installSystemImageOrThrow(
+    level: string,
     packageName: string,
     options: {
       readonly onProgress: (progress: ComponentInstallProgress) => void;
@@ -302,9 +312,7 @@ export class SystemImages {
       return;
     }
     if (!hasUnacceptedLicense(result)) {
-      throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} failed: ${(result.stderr || result.stdout).trimEnd()}`,
-      );
+      throw this.#installFailure(level, packageName, result);
     }
     if (!this.#acceptAndroidLicenses) {
       throw new AndroidLicenseNotAcceptedError(packageName);
@@ -314,11 +322,37 @@ export class SystemImages {
 
     const retry = await this.#sdkmanager(["--install", packageName], options);
     if (retry.code !== 0 || hasUnacceptedLicense(retry)) {
-      throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} still failed after accepting licenses: ` +
-          `${retry.stderr || retry.stdout}`,
+      throw this.#installFailure(
+        level,
+        packageName,
+        retry,
+        "still failed after accepting licenses",
       );
     }
+  }
+
+  #installFailure(
+    level: string,
+    packageName: string,
+    result: ProcessResult,
+    failed = "failed",
+  ): Error {
+    if (`${result.stdout}\n${result.stderr}`.includes(`Failed to find package '${packageName}'`)) {
+      return new AndroidPackageNotOfferedError(level, packageName);
+    }
+    if (
+      /An error occurred while preparing SDK package.*Error on ZipFile unknown archive/.test(
+        result.stderr,
+      )
+    ) {
+      return new DriverCrashError(
+        `Downloading ${packageName} failed: ${result.stderr.trim().replace(/\.$/, "")}. Run the command again.`,
+        { downloadFailed: true },
+      );
+    }
+    return new DriverCrashError(
+      `${this.#sdk.sdkmanager} --install ${packageName} ${failed}: ${(result.stderr || result.stdout).trimEnd()}`,
+    );
   }
 
   async #acceptLicenses(options: {

@@ -51,13 +51,6 @@ export class VirtualDeviceTagsError extends Error {
   }
 }
 
-export class PhysicalInspectionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PhysicalInspectionError";
-  }
-}
-
 export class NoDriverError extends Error {
   constructor(readonly platform: Platform) {
     super(`No driver registered for platform: ${platform}`);

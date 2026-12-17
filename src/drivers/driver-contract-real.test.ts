@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { arch, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe } from "vitest";
+import { beforeAll, describe } from "vitest";
 
 import type { Driver, Platform } from "../driver-api/index.js";
 import { driverContract, type DriverContractSubject } from "../driver-api/testing.js";
@@ -13,14 +13,15 @@ import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { NodeSqliteOpener, type SqliteDatabase } from "../ports/storage/index.js";
 import { NodeTcpProbe } from "../ports/tcp/index.js";
 import { SystemClock } from "../ports/clock/index.js";
+import { requireNightlyReservation } from "../test-support/nightly-reservation.js";
 import { AndroidDriver, androidSourceDataOwner, hostAbiFor } from "./android/index.js";
 import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 
 /**
  * why: the driver contract on the real drivers: real simulators and emulators, minutes a case. It
- * runs only when `SIMLOCK_DRIVER_CONTRACT` names the platforms (`ios`, `android`, `all`); run it
- * where no daemon or slow-lane run uses the devices. `SIMLOCK_RECORD_TOOLS` names the folder that
+ * runs in the reserved nightly step when `SIMLOCK_DRIVER_CONTRACT` names the platforms (`ios`,
+ * `android`, `all`). `SIMLOCK_RECORD_TOOLS` names the folder that
  * gets what each tool printed, as for `record-tools.test.ts`.
  */
 const wanted = (process.env.SIMLOCK_DRIVER_CONTRACT ?? "").split(",");
@@ -128,6 +129,7 @@ for (const [platform, model, passthrough] of [
   describe.runIf(process.env.SIMLOCK_DRIVER_CONTRACT !== undefined && runs(platform))(
     platform,
     () => {
+      beforeAll(requireNightlyReservation);
       driverContract(`the real ${platform} driver`, {
         make: () => subject(platform, modelOverride ?? model),
         ...(missingOsVersion === undefined ? {} : { missingOsVersion }),

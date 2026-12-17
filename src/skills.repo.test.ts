@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SKILLS = ".claude/skills/";
+const SKILLS = ".agents/skills/";
 const NAME_CHARACTERS = 64;
 const DESCRIPTION_CHARACTERS = 1024;
 const BODY_LINES = 500;
@@ -19,7 +19,7 @@ const skillFiles = execFileSync(
   .split("\0")
   .filter((name) => name.endsWith(".md") && existsSync(join(REPO_ROOT, name)));
 
-const skills = skillFiles.filter((name) => /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(name));
+const skills = skillFiles.filter((name) => /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(name));
 
 const PATH_TOKEN = /^[\w@.-]+(?:\/[\w@.-]+)+(?:\.(?:ts|tsx|mjs|js|md|mdx|json|sh)|\/)$/;
 
@@ -100,15 +100,15 @@ function missingPaths(file: string, text: string): string[] {
  * description are all an agent sees before it loads the skill, so both are held to the limits a
  * skill loader enforces.
  */
-describe("the skills under .claude/skills/", () => {
+describe("the skills under .agents/skills/", () => {
   it("are found, a pipeline skill and a task skill among them", () => {
     expect(skills).toEqual(
       expect.arrayContaining([
-        ".claude/skills/deliver/SKILL.md",
-        ".claude/skills/write-tests/SKILL.md",
+        ".agents/skills/deliver/SKILL.md",
+        ".agents/skills/write-tests/SKILL.md",
       ]),
     );
-    expect(skillFiles).toContain(".claude/skills/spec-session/design.md");
+    expect(skillFiles).toContain(".agents/skills/spec-session/design.md");
   });
 
   it(`each is named for its directory, says when to use it in at most ${DESCRIPTION_CHARACTERS} characters that YAML and the skill list keep whole, and fits in ${BODY_LINES} lines`, () => {
@@ -121,7 +121,7 @@ describe("the skills under .claude/skills/", () => {
       "# Add an event",
       "",
     ].join("\n");
-    const at = ".claude/skills/add-event/SKILL.md";
+    const at = ".agents/skills/add-event/SKILL.md";
     const changed = (from: string, to: string) => shapeBreaches(at, good.replace(from, to));
     expect(shapeBreaches(at, good)).toEqual([]);
     expect(shapeBreaches(at, "# Add an event\n")).toEqual([`${at}: no frontmatter`]);
@@ -129,9 +129,9 @@ describe("the skills under .claude/skills/", () => {
       `${at}: name \`add-events\` is not its directory's`,
     ]);
     expect(
-      shapeBreaches(".claude/skills/Add_Event/SKILL.md", good.replace("add-event", "Add_Event")),
+      shapeBreaches(".agents/skills/Add_Event/SKILL.md", good.replace("add-event", "Add_Event")),
     ).toEqual([
-      ".claude/skills/Add_Event/SKILL.md: name `Add_Event` is not lowercase words joined by hyphens",
+      ".agents/skills/Add_Event/SKILL.md: name `Add_Event` is not lowercase words joined by hyphens",
     ]);
     expect(
       changed("description: Add an event. Use when a change emits one.", "model: opus"),
@@ -167,22 +167,22 @@ describe("the skills under .claude/skills/", () => {
     expect(skills.flatMap((file) => shapeBreaches(file, read(file)))).toEqual([]);
   });
 
-  it("are the files a harness that reads `.agents/skills` finds, through one link", () => {
-    const link = join(REPO_ROOT, ".agents", "skills");
+  it("are the files a harness that reads `.claude/skills` finds, through one link", () => {
+    const link = join(REPO_ROOT, ".claude", "skills");
 
     // why: a Windows checkout without symlinks holds the link as a file with the target in it.
     const target = lstatSync(link).isSymbolicLink()
       ? readlinkSync(link)
       : readFileSync(link, "utf8");
 
-    expect(target.replaceAll("\\", "/")).toBe("../.claude/skills");
+    expect(target.replaceAll("\\", "/")).toBe("../.agents/skills");
   });
 
-  it("name, in every file of a skill, only paths that exist", () => {
+  it("name only existing paths in skills and their references", () => {
     const sample =
       "Read `src/bus/index.ts`, `src/bus/gone.ts`, `feature.md` and `e2e/slow-*.test.ts`.";
-    expect(missingPaths(".claude/skills/deliver/SKILL.md", sample)).toEqual([
-      ".claude/skills/deliver/SKILL.md:1: src/bus/gone.ts",
+    expect(missingPaths(".agents/skills/deliver/SKILL.md", sample)).toEqual([
+      ".agents/skills/deliver/SKILL.md:1: src/bus/gone.ts",
     ]);
 
     expect(skillFiles.flatMap((file) => missingPaths(file, read(file)))).toEqual([]);

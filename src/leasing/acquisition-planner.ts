@@ -47,6 +47,8 @@ export interface AcquisitionPlannerInput {
   readonly confirmReady?: boolean | undefined;
   /** why: a labelled lease on a driver that names its device by the label has a ready device named under a `boot` claim before the grant, with no restart. */
   readonly nameReady?: boolean | undefined;
+  /** why: a copy of a baseline version a save replaced, or of a source a remove deleted, is never served, whatever its state or claim, so a failed delete of it cannot hand it to a request (#2607). */
+  readonly isSuperseded?: ((device: VirtualDevice) => boolean) | undefined;
   readonly classOf?: ((model: string) => DeviceClass | undefined) | undefined;
 }
 
@@ -140,7 +142,8 @@ export class AcquisitionPlanner {
     const serves = (device: DeviceRecord): boolean =>
       mayBeGranted(device) &&
       specMode(device.spec) === specMode(spec) &&
-      fits(requirement, device.spec, classOf);
+      fits(requirement, device.spec, classOf) &&
+      (device.physical || input.isSuperseded?.(device) !== true);
     const servesRequest = (device: DeviceRecord): boolean =>
       !this.claims.isClaimed(device.id) && serves(device);
     const ready = snapshot.devices.find(

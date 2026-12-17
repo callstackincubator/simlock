@@ -864,7 +864,7 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
   });
 });
 
-describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime, by the gateway's policy (ADR 0115 §2, §5)", () => {
+describe("FleetLeaseCoordinator refuses a lease whose runtime is missing with why the gateway installs nothing, by its policy or by the request (ADR 0115 §2, §5)", () => {
   const exact = { ...REQUEST, osVersion: "16.4" };
   const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
   const never = "this gateway does not let lease requests start installs";
@@ -937,10 +937,41 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
         message: `${never}; ${install("ios", "16.4", "wrk_a")}`,
       },
     },
-    { name: "no allowDownload", request: exact, allowDownload: false },
+    {
+      name: "no allowDownload",
+      request: exact,
+      allowDownload: false,
+      refusal: {
+        message: `a request without --allow-download starts no install; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
-    { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
-    { name: "a class", request: { class: "phone", osVersion: "16.4", platform: "ios" } },
+    {
+      name: "an iOS major only",
+      request: { ...exact, osVersion: "16" },
+      refusal: {
+        message:
+          "a request for an iOS version without its minor never installs; name it with its minor",
+      },
+    },
+    {
+      name: "an iOS version below 16.0, a class",
+      request: { class: "phone", osVersion: "15.5", platform: "ios" },
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, no allowDownload",
+      allowDownload: false,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
+    {
+      name: "a class",
+      request: { class: "phone", osVersion: "16.4", platform: "ios" },
+      refusal: {
+        message: `a request for a device class never installs; ${install("ios", "16.4", "wrk_a")}`,
+      },
+    },
     {
       name: "an image tag",
       request: { imageTag: "google_apis", model: "Pixel 8", osVersion: "34", platform: "android" },

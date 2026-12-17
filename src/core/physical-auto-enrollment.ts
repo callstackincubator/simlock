@@ -5,11 +5,7 @@ import type { Platform, Driver } from "../driver-api/index.js";
 import { type DriverCatalog } from "./driver-catalog.js";
 import { NoDriverError } from "./errors/index.js";
 import { type PhysicalEnrollment } from "./physical-enrollment.js";
-import {
-  DeviceBusyError,
-  DeviceNotEnrollableError,
-  PhysicalInspectionError,
-} from "./errors/index.js";
+import { DeviceBusyError, DeviceNotEnrollableError } from "./errors/index.js";
 import type { RegistrySnapshot } from "./registry.js";
 import { stableError } from "../shared/stable-error/index.js";
 import { errorMessage } from "../shared/error-message/index.js";
@@ -168,16 +164,11 @@ export class PhysicalAutoEnrollment {
   /** why: a refusal is logged once per reason, so a locked phone does not fill the log every interval. */
   #refused(platform: Platform, id: string, error: unknown): void {
     if (error instanceof DeviceBusyError) return;
-    const reason =
-      error instanceof DeviceNotEnrollableError
-        ? error.reason
-        : error instanceof PhysicalInspectionError
-          ? "unreadable"
-          : undefined;
-    if (reason === undefined) throw error;
+    if (!(error instanceof DeviceNotEnrollableError)) throw error;
+    const reason = error.reason;
     const key = `${platform}:${id}`;
     if (this.#reasons.get(key) === reason) return;
     this.#reasons.set(key, reason);
-    this.#logger.warn(`auto-enroll: ${platform} ${id} not enrolled: ${(error as Error).message}`);
+    this.#logger.warn(`auto-enroll: ${platform} ${id} not enrolled: ${error.message}`);
   }
 }
