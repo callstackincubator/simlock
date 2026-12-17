@@ -508,7 +508,7 @@ describe("discoverDrivers", () => {
           "a simulator left in Simlock's own set under deviceSet default (ends with a period)",
           await withFolder(join(IOS_ROOT, udid)),
           { driversConfig: { ios: { deviceSet: "default" } } },
-          `\`xcrun simctl --set ${join(IOS_ROOT, "sources")} delete <udid>\`. Driver discovery runs once, at daemon startup`,
+          `\`xcrun simctl --set ${join(SIMLOCK_HOME, "devices", "ios", "sources")} delete <udid>\`. Driver discovery runs once, at daemon startup`,
         ],
         [
           "a seed left in the sources set of default under deviceSet simlock (ends with a period)",
