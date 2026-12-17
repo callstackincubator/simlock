@@ -223,11 +223,11 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     const to = picked.to;
     if (to === null) return;
     const failed = coordinator.autoState().failed;
-    if (failed?.to === to) {
+    if (failed !== undefined && !isNewerVersion(to, failed.to)) {
       skip(
         to,
         "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release`,
+        `${failed.to} failed before (${failed.stage}); waiting for a newer release`,
       );
       return;
     }

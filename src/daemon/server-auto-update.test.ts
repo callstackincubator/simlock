@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink, type Logger } from "../ports/logging/index.js";
 import { FakeNpmCli, FakeUpdaterLauncher, type NpmOutcome } from "../ports/service/index.js";
@@ -85,6 +85,7 @@ interface RigExtra {
   readonly launcher?: FakeUpdaterLauncher;
   readonly logger?: Logger;
   readonly npm?: FakeNpmCli;
+  readonly version?: string;
   readonly settle?: () => Promise<void>;
 }
 
@@ -122,7 +123,7 @@ describe("a worker with update.auto on", () => {
       update: {
         npm,
         launcher,
-        version: "0.11.0",
+        version: extra.version ?? "0.11.0",
         localMinuteOfDay: utcMinuteOfDay,
         ...optionalUpdate(extra),
       },
@@ -648,6 +649,53 @@ describe("a worker with update.auto on", () => {
         name === "a manual update" ? [false] : [],
       );
     }
+  });
+
+  it("preserves a stored failure and admits a lease when npm falls back to an older patch, then allows a newer patch", async () => {
+    const failed = { from: "0.12.0", to: "0.12.2", stage: "installing", at: 5 };
+    const published = {
+      "0.12.1": "2026-12-10T12:00:00.000Z",
+      "0.12.2": "2026-12-11T12:00:00.000Z",
+    };
+    const start = (npm: FakeNpmCli) =>
+      rig({ auto: "patch" }, undefined, undefined, {
+        version: "0.12.0",
+        autoUpdateFile: JSON.stringify({ failed }),
+        npm,
+      });
+    const fallback = await start(
+      new FakeNpmCli({
+        view: [{ ok: true, output: "0.12.2" }],
+        versions: [{ ok: true, value: Object.keys(published) }],
+        times: [{ ok: true, value: published }],
+        field: [
+          { ok: true, value: "withdrawn" },
+          { ok: true, value: null },
+        ],
+        globalRoot: [{ ok: true, output: "/opt" }],
+      }),
+    );
+    const writes = vi.spyOn(fallback.updateFilesystem, "writeFileAtomic");
+    fallback.clock.advance(5 * 60_000);
+    await flush();
+    expect(fallback.launcher.launches, "no launch of an older patch").toEqual([]);
+    expect(writes.mock.calls.filter(([path]) => path === "/data/auto-update.json")).toEqual([]);
+    expect(await fallback.stored()).toEqual({ failed });
+    expect(fallback.skipped).toEqual([
+      {
+        to: "0.12.1",
+        reason: "failed-before",
+        message: "0.12.2 failed before (installing); waiting for a newer release",
+      },
+    ]);
+    await expect(fallback.lease("next")).resolves.toMatchObject({ ok: true });
+
+    const newer = await start(
+      npmWith({ ...published, "0.12.3": "2026-12-12T12:00:00.000Z" }, "0.12.3"),
+    );
+    newer.clock.advance(5 * 60_000);
+    await flush();
+    expect(newer.launcher.launches).toMatchObject([{ from: "0.12.0", to: "0.12.3" }]);
   });
 
   it("reads auto-update.json before it acts, even when the update result file cannot be read", async () => {

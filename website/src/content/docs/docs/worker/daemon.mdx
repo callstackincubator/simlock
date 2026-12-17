@@ -329,7 +329,7 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 Set `update.auto` to `latest` or `patch` and a worker that runs alone on its machine updates itself, as `simlock update` would. It starts only when it holds no lease and no request waits, inside `update.window` when you set one, and it never refuses a lease while it waits for that moment. A worker that joined a gateway never updates itself. By default it takes only a release at least three days old (`update.minAgeMs`) and never one that npm marks deprecated. The keys are in [Configuration](/simlock/docs/reference/configuration).
 
-`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. A release that failed to install or to start is not tried again until a newer one is out, or until the daemon starts on another version than the one that failed.
+`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. A release that failed to install or to start is not tried again, and no older one is taken in its place, until a newer one is out, or until the daemon starts on another version than the one that failed.
 
 ## Upgrade by hand
 
