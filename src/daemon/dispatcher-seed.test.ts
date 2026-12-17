@@ -528,6 +528,31 @@ describe("Dispatcher: seed.make", () => {
     },
     {
       code: "RUNTIME_MISSING",
+      input: { model: "iPhone 14", osVersion: "<16", platform: "ios" },
+      label:
+        "an iOS range whose every version is below 16.0, sending the user to Xcode and naming no component install, which refuses every such version",
+      message:
+        "Runtime missing for ios <16: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
+      options: { driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] } },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 14", osVersion: ">=15.0 <15.6", platform: "ios" },
+      label: "an iOS range wholly inside 15.x, sending the user to Xcode",
+      message:
+        "Runtime missing for ios >=15.0 <15.6: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
+      options: { driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] } },
+    },
+    {
+      code: "RUNTIME_MISSING",
+      input: { model: "iPhone 14", osVersion: "<16.1", platform: "ios" },
+      label: "an iOS range that admits 16.0, with the range's install advice",
+      message:
+        "no installed iOS runtime fits <16.1; install one with simlock component install ios and a version",
+      options: { driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] } },
+    },
+    {
+      code: "RUNTIME_MISSING",
       failure: new RuntimeMissingError("android", "default", { downloadable: false }),
       input: { model: "Pixel 9", platform: "android" },
       label: "an Android default with no system image installed, as the Android driver refuses it",
