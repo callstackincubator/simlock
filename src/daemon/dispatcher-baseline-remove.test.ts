@@ -360,3 +360,83 @@ describe("Dispatcher: baseline.save while the warm pool copies the baseline", ()
     ).toEqual([2]);
   });
 });
+
+type Copier = "the warm pool" | "a lease request";
+
+/** why: a copy of a baseline is being made when the operator removes the baseline and saves one of the same name again; the states of every copy of the name afterwards, which the remove must neither refuse nor leave to be granted as the new version 1. */
+async function removeAndSaveAgainWhileACopyIsMade(copier: Copier) {
+  const clock = new FakeClock(1_000);
+  const { dispatcher, engine, registry } = await buildDispatcher({
+    clock,
+    driverOptions: {
+      knownModels: ["iPhone 17"],
+      latencyMs: { destroySource: 10_000, makeReady: 40_000, provision: 5_000 },
+    },
+    warmPool: {
+      baselineLearnAfter: 1,
+      enabled: copier === "the warm pool",
+      refillDelayMs: 0,
+    },
+  });
+  await engine.convergeRunningCapacity();
+  const admin = session({ role: "admin" });
+  const settled = async <Result>(pending: Promise<Result>): Promise<Result> => {
+    await advanceUntil(clock, pending, { stepMs: 1_000, withinMs: 900_000 });
+    return pending;
+  };
+  const plain = (principal: string) =>
+    settled(
+      dispatcher.dispatch(
+        "lease.request",
+        { model: "iPhone 17", osVersion: "26.5", platform: "ios", ttlMs: 3_600_000 },
+        session({ principal }),
+      ),
+    );
+  const save = async (held: Awaited<ReturnType<typeof plain>>): Promise<void> => {
+    await settled(
+      dispatcher.dispatch("baseline.save", { leaseId: held.lease.id, name: "bl1" }, admin),
+    );
+  };
+  const copies = () =>
+    registry.snapshot.virtualDevices.filter((device) => device.spec.baseline?.name === "bl1");
+
+  await save(await plain("tok_first"));
+  const held = await plain("tok_held");
+  let granted: Promise<unknown> | undefined;
+  if (copier === "the warm pool") {
+    const copy = await settled(
+      dispatcher.dispatch("lease.request", { baseline: "bl1", platform: "ios" }, session()),
+    );
+    await settled(dispatcher.dispatch("lease.release", { leaseId: copy.lease.id }, session()));
+  } else {
+    granted = dispatcher.dispatch("lease.request", { baseline: "bl1", platform: "ios" }, session());
+  }
+  await advanceUntil(clock, () => copies().some((device) => device.state !== "deleted"), {
+    stepMs: 1_000,
+    withinMs: 600_000,
+  });
+
+  const removed = await settled(dispatcher.dispatch("baseline.remove", { name: "bl1" }, admin));
+  await save(held);
+  if (granted !== undefined) await settled(granted);
+  await settled(engine.settle());
+  return {
+    copies: copies()
+      .map((device) => device.state)
+      .sort(),
+    removed: removed.versions,
+  };
+}
+
+describe("Dispatcher: baseline.remove then baseline.save while a copy of the baseline is made", () => {
+  it("answers the remove, and deletes the copy of the removed source instead of keeping it for the new version 1, whether the warm pool or a lease request made it", async () => {
+    expect({
+      "a lease request": await removeAndSaveAgainWhileACopyIsMade("a lease request"),
+      "the warm pool": await removeAndSaveAgainWhileACopyIsMade("the warm pool"),
+    }).toEqual({
+      "a lease request": { copies: ["deleted", "leased"], removed: [1] },
+      // why: the first copy, leased and released to teach the pool the kind, is the other deleted one.
+      "the warm pool": { copies: ["deleted", "deleted"], removed: [1] },
+    });
+  });
+});

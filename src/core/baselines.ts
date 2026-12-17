@@ -89,7 +89,7 @@ export interface BaselineServiceOptions {
       save: (released: ReleasedLease) => Promise<Result>,
     ): Promise<Result>;
   };
-  readonly claims: Pick<DeviceOperationClaims, "tryClaim">;
+  readonly claims: Pick<DeviceOperationClaims, "operationFor" | "tryClaim">;
   readonly decisions: SerializedDecision;
   readonly eventBus: Pick<EventBus, "emit">;
   readonly lifecycle: Pick<ManagedDeviceLifecycle, "dispose">;
@@ -111,6 +111,8 @@ export class BaselineService {
   readonly #holds = new Map<string, number>();
   /** why: a name whose remove is running counts as gone, so no pass or lease starts a copy of it before its rows go. */
   readonly #removing = new Set<string>();
+  /** why: a copy of a source a remove deleted, which a save of the same name must not make current: the new version 1 is another source's, and the version alone cannot tell them apart. */
+  readonly #doomed = new Set<string>();
 
   constructor(private readonly options: BaselineServiceOptions) {}
 
@@ -217,6 +219,18 @@ export class BaselineService {
         claim.release();
       }
     }
+  }
+
+  /** why: a copy of a baseline version a save replaced, or of a source a remove deleted, is never granted and nothing else deletes it soon: its maker checks this when the copy is ready (#2607, #2611). */
+  isSuperseded(device: VirtualDevice): boolean {
+    const made = device.spec.baseline;
+    if (made === undefined) return false;
+    return this.#doomed.has(device.id) || this.current(made.name)?.version !== made.version;
+  }
+
+  /** why: the provisioner read a source that a remove deleted before the copy had a record, so the copy is of no baseline that exists now, whatever version a new save of the name has. */
+  doom(deviceId: string): void {
+    this.#doomed.add(deviceId);
   }
 
   /** why: the newest version of a name, with the source a copy is made from; the coordinator and the provisioner read it, each in their own step, so a save between them is seen. */
@@ -379,7 +393,9 @@ export class BaselineService {
     request: { readonly name: string; readonly requesterId: string },
     rows: readonly Record<string, unknown>[],
   ): Promise<BaselineRemoveResult> {
-    const claimed = await this.options.decisions.run(() => this.#claimIdleDevices(request.name));
+    const { booting, claimed } = await this.options.decisions.run(() =>
+      this.#claimIdleDevices(request.name),
+    );
     const deletedDevices: string[] = [];
     let failure: unknown;
     for (const { claim, device } of claimed) {
@@ -400,6 +416,7 @@ export class BaselineService {
     }
     if (failure !== undefined) throw failure;
     for (const row of rows) await this.#deleteVersion(row, "operator", request.requesterId);
+    for (const deviceId of booting) this.#doomed.add(deviceId);
     return {
       deletedDevices,
       name: request.name,
@@ -448,7 +465,10 @@ export class BaselineService {
   }
 
   /** why: the in-use check and the claim on each idle device run in one decision-gate section, so a lease cannot be granted on a device in between. */
-  #claimIdleDevices(name: string): { claim: DeviceOperationClaim; device: VirtualDevice }[] {
+  #claimIdleDevices(name: string): {
+    booting: string[];
+    claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[];
+  } {
     const { leases, virtualDevices } = this.options.registry.snapshot;
     const made = virtualDevices.filter(
       (device) => device.spec.baseline?.name === name && device.state !== "deleted",
@@ -458,7 +478,13 @@ export class BaselineService {
       if (lease !== undefined) throw new BaselineInUseError(name, lease.id);
     }
     const claimed: { claim: DeviceOperationClaim; device: VirtualDevice }[] = [];
+    const booting: string[] = [];
     for (const device of made) {
+      // why: a copy being made or booted holds no lease, and whoever boots it deletes it when it is ready and `isSuperseded` says so (#2607).
+      if (this.options.claims.operationFor(device.id) === "boot") {
+        booting.push(device.id);
+        continue;
+      }
       const claim = this.options.claims.tryClaim(device.id, "cleanup");
       if (claim === undefined) {
         for (const held of claimed) held.claim.release();
@@ -466,7 +492,7 @@ export class BaselineService {
       }
       claimed.push({ claim, device });
     }
-    return claimed;
+    return { booting, claimed };
   }
 
   async #dropReplaced(requesterId?: string): Promise<void> {
@@ -477,6 +503,10 @@ export class BaselineService {
       )
       .all();
     const { virtualDevices } = this.options.registry.snapshot;
+    for (const deviceId of this.#doomed) {
+      if (!virtualDevices.some((device) => device.id === deviceId && device.state !== "deleted"))
+        this.#doomed.delete(deviceId);
+    }
     for (const row of rows) {
       const name = String(row.name);
       const version = Number(row.version);

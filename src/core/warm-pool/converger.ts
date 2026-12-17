@@ -9,7 +9,7 @@ import {
   plannedCapacityDevice,
 } from "../capacity/index.js";
 import type { MemoryPressureReader } from "../core-ports.js";
-import type { DeviceOperationClaims } from "../device-operation-claims.js";
+import type { DeviceOperationClaim, DeviceOperationClaims } from "../device-operation-claims.js";
 import type { DeviceProvisioner } from "../device-provisioner.js";
 import {
   AVD_BACKEND,
@@ -52,6 +52,7 @@ export interface WarmPoolOptions {
   readonly servedModes?: readonly DeviceMode[] | undefined;
   /** why: a learned baseline kind is warmed from the baseline's newest version, and goes when the baseline is removed or stale. */
   readonly baselines: {
+    isSuperseded(device: VirtualDevice): boolean;
     current(
       name: string,
     ):
@@ -136,6 +137,8 @@ export class WarmPool {
   readonly #retryAfter = new Map<string, number>();
   readonly #schedule = new RetrySchedule();
   readonly #flights = new Set<Flight>();
+  /** why: the copies of a gone baseline version whose delete failed, each under the claim that keeps it out of grants. */
+  readonly #undeleted = new Map<string, { claim: DeviceOperationClaim; device: VirtualDevice }>();
   readonly #learned: LearnedKinds;
   readonly #catalogCheck: CatalogCheck;
   /** why: whether the rows left open by a daemon that stopped have been closed against the registry. */
@@ -532,6 +535,7 @@ export class WarmPool {
         await this.#act(proposal);
       }
       this.#announceMissed(reports);
+      if (this.#undeleted.size > 0) await this.#retryDiscards();
       this.#armRetry();
     } catch (error: unknown) {
       this.#logger.error("a warm pool pass failed", { step: "pass", error: stableError(error) });
@@ -870,10 +874,12 @@ export class WarmPool {
       return { claim, device, reservation: reservation.reservation };
     });
     if (held === undefined) return false;
+    let superseded = false;
     try {
       const done = await this.options.lifecycle.bootWarm(held.device, held.claim);
       if (done === undefined) return false;
       this.#schedule.succeeded(target);
+      superseded = this.options.baselines.isSuperseded(held.device);
     } catch (error: unknown) {
       this.#logFailure(held.device, "boot", error);
       this.#failed(target);
@@ -883,6 +889,7 @@ export class WarmPool {
         held.reservation.release();
       });
     }
+    if (superseded) await this.#discardSuperseded(held.device);
     this.options.acquisition.kick();
     return true;
   }
@@ -914,7 +921,8 @@ export class WarmPool {
       });
       await this.options.decisions.run(() => handoff.claim.release());
       this.#schedule.succeeded(target);
-      if (this.#superseded(handoff.device)) await this.#discardSuperseded(handoff.device);
+      if (this.options.baselines.isSuperseded(handoff.device))
+        await this.#discardSuperseded(handoff.device);
     } catch (error: unknown) {
       if (error === this.#cancelCreations.signal.reason) {
         this.#logger.info("warm pool creation of a device was cancelled by the stop", {
@@ -934,23 +942,34 @@ export class WarmPool {
     return true;
   }
 
-  #superseded(device: VirtualDevice): boolean {
-    const made = device.spec.baseline;
-    return (
-      made !== undefined && this.options.baselines.current(made.name)?.version !== made.version
-    );
-  }
-
   /** why: a copy of a baseline version a save replaced or a remove deleted while it was being made is never granted, and nothing else deletes it soon (#2607, #2611). */
-  async #discardSuperseded(device: VirtualDevice): Promise<void> {
+  async #discardSuperseded(device: VirtualDevice, held?: DeviceOperationClaim): Promise<void> {
     try {
-      await this.options.lifecycle.dispose(device, "baseline-replaced", "cleanup");
+      await this.options.lifecycle.dispose(device, "baseline-replaced", "cleanup", held);
+      held?.release();
     } catch (error: unknown) {
       this.#logger.warn("deleting a warm pool copy of a gone baseline version failed", {
         deviceId: device.id,
         step: "delete",
         error: stableError(error),
       });
+      const claim = await this.options.decisions.run(() =>
+        this.options.claims.tryClaim(device.id, "cleanup"),
+      );
+      if (claim !== undefined) this.#undeleted.set(device.id, { claim, device });
+    }
+  }
+
+  /** why: a superseded copy whose delete failed stays claimed, so no lease is granted on it, until a pass deletes it. */
+  async #retryDiscards(): Promise<void> {
+    const pending = Array.from(this.#undeleted);
+    this.#undeleted.clear();
+    for (const [deviceId, { claim }] of pending) {
+      const device = this.options.registry.snapshot.virtualDevices.find(
+        (candidate) => candidate.id === deviceId && candidate.state !== "deleted",
+      );
+      if (device === undefined) claim.release();
+      else await this.#discardSuperseded(device, claim);
     }
   }
 
