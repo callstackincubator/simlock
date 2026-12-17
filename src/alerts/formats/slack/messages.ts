@@ -15,6 +15,7 @@ function more(count: unknown): string {
     : "";
 }
 
+// why: the stop rule of src/shared/error-message/with-stop.ts, which src/alerts may not import (dependency rule alerts-imports-bus-ports-core-only); alerts.test.ts holds it to the same cases.
 function sentence(value: unknown): string {
   const text = part(value).trimEnd();
   return /[.!?]$/.test(text) ? text : `${text}.`;
