@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// SubagentStop hook: a delivery stage agent may not stop before its last message is its report
+// SubagentStop hook and result validator: a worker's assignment selects the expected report.
+// A bound T3 reviewer lists independent task IDs; old transcripts record the calls. A local
+// stage agent may not stop before its last message is its report
 // block. The block's first key names the agent:
 //
 //   implementer         issue: <N> ...
@@ -38,6 +40,8 @@ import path from "node:path";
 
 import { reportedPaths } from "./local-paths.mjs";
 import { semanticLines } from "./semantic-lines.mjs";
+import { reviewWorkers } from "./delivery-reports.mjs";
+import { workerRole } from "./worker-role.mjs";
 
 const OWED = "spawn the lenses this round owes";
 const DELEGATION_BAN =
@@ -58,6 +62,8 @@ const IMPLEMENTER_CHECKS = [
 const REVIEWER_CHECKS = [rerunDefect, lensCountsDefect, findingsFileDefect];
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+const role = workerRole(input);
+input.agent_type = role === "hardware-fix" ? "implementer" : role;
 const shape = REPORT[input.agent_type];
 const message = input.last_assistant_message ?? "";
 if (shape === undefined) process.exit(0);
@@ -86,16 +92,16 @@ if (!shape.test(message)) {
   if (audit === null) {
     block(
       "Your report is an audit's but has no `audit:` line, so the audit did not run. Do the " +
-        "audit in implement-audit.md on the whole diff, then report again with its `audit:` line.",
+        "audit in .agents/skills/implement/references/audit.md for the assigned range, then report again with its `audit:` line.",
     );
   } else if (probed === null) {
     block(
       "Your `audit:` line has no `probed` count. Probe every test you added or changed as " +
-        "implement-audit.md says, then report again with `probed <probed>/<tests>`.",
+        ".agents/skills/implement/references/audit.md says, then report again with `probed <probed>/<tests>`.",
     );
   } else if (Number(probed[1]) < Number(probed[2])) {
     block(
-      `You probed ${probed[1]} of ${probed[2]} tests. Probe the rest as implement-audit.md ` +
+      `You probed ${probed[1]} of ${probed[2]} tests. Probe the rest as .agents/skills/implement/references/audit.md ` +
         "says: break the code each covers, run its file, see it fail on its assertion, restore.",
     );
   }
@@ -123,8 +129,9 @@ function firstDefect(checks) {
 }
 
 function cyclesDefect() {
+  if (/^observed: \S/m.test(message) && !/\bcycles:/.test(message)) return null;
   const cycles = /\bcycles: (\d+)\/(\d+)/.exec(message);
-  // why: without the count nothing tells a build that stands still from one that moves on.
+  // why: legacy builders without an outcome line still use cumulative cycle counts.
   if (cycles === null && /\bmode: build\b/.test(message) && items("remaining").length > 0) {
     return (
       "Your build report lists `remaining` lines but no `cycles: <built>/<Tests lines>`, two " +
@@ -156,6 +163,7 @@ function auditCount(name, what) {
 // why: a round 1 or 2 nobody but the coordinator read is not the blind review, yet such reports
 // came back as complete (PR #1862 round 1) and as incomplete, which parks the delivery.
 function lensDefect() {
+  if (input.assignment) return assignmentDefect();
   const run = reviewerRun();
   const owed = run === null ? null : owedBy(run);
   if (owed === null) return null;
@@ -167,6 +175,35 @@ function lensDefect() {
     "foreground, then report again. A round the coordinator alone read is not a review, " +
     "whatever its Assessment says."
   );
+}
+
+// why: a delegated result carries completed task IDs, including across providers that
+// expose no readable transcript. Missing evidence can never turn into a successful check.
+function assignmentDefect() {
+  if (/^Assessment: incomplete\b/m.test(message)) return null;
+  const workers = reviewWorkers(message) ?? [];
+  const ids = workers.map((w) => w.id);
+  if (new Set(ids).size !== ids.length || ids.some((id) => /^(none|skipped|unknown|-)$/i.test(id)))
+    return "Give each independent lens its own completed worker ID";
+  const lenses = workers.map((w) => w.lens);
+  for (const name of ["Spec", "Code", "Claims"]) {
+    if (
+      /^\d/.test(lensCount(name)) &&
+      !lenses.includes(name.toLowerCase()) &&
+      !input.assignment.closeOut
+    )
+      return `Missing ${name} worker ID`;
+  }
+  return assignmentScope(lenses);
+}
+
+function assignmentScope(lenses) {
+  if (input.assignment.refresh)
+    return lenses.length ? null : "changed base requires independent review";
+  const prompt = input.assignment.closeOut
+    ? "close-out: true"
+    : `previous: ${input.assignment.previous}`;
+  return owedBy({ lenses, prompt, round: roundOf(""), dirs: [] });
 }
 
 function owedBy(run) {
@@ -191,6 +228,10 @@ function owedBy(run) {
 // prompt also names an earlier check's, which comes first. A run that built none is judged by
 // what its prompt and its report name.
 function fixRange({ dirs, prompt }) {
+  if (input.assignment?.previous) {
+    const { previous, head, base } = input.assignment;
+    return { cwd: input.cwd, previous, head, base };
+  }
   const reported = /^PR: #\d+.*\bCommit:\s*`?([0-9a-f]{7,40})/m.exec(message)?.[1];
   if (reported === undefined) return null;
   const pinned = dirs.map(pinnedRange).findLast((range) => range?.head.startsWith(reported));

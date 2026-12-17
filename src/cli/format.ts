@@ -10,6 +10,7 @@ import type {
 import type { BaselineEntry } from "../contract/index.js";
 import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
+import { formatWaitingRequests } from "./waiting-requests.js";
 
 export function formatWorkers(
   workers: WorkerView[],
@@ -333,6 +334,16 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     (lease) =>
       `Lease ${esc(lease.id)}: ${esc(lease.requesterId)}${lease.workerId === undefined ? "" : ` on ${esc(lease.workerId)}`}${lease.runId === undefined ? "" : `, run ${esc(lease.runId)}`}${lease.label === undefined ? "" : `, label ${esc(lease.label)}`} since ${lease.grantedAt}, last renewed ${lease.lastRenewedAt}${lease.lastUsedAt === undefined ? "" : `, last used ${lease.lastUsedAt}`}${lease.inUse === true ? ", in use" : ""}${lease.idleDeadline === undefined ? "" : `, idle end ${lease.idleDeadline}`}`,
   );
+  const waitingLines =
+    status.waiting === undefined || status.waiting.length === 0
+      ? []
+      : [
+          formatWaitingRequests(
+            status.waiting,
+            now,
+            new Map((workers ?? []).map((worker) => [worker.id, worker.label])),
+          ),
+        ];
   return [
     ...daemonLines(daemon, cliVersion),
     `Host: ${formatHost(host)}`,
@@ -349,6 +360,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     ...leaseLines,
     ...(installs ?? []).map((install) => formatInstall(install, now)),
     `Queue depth: ${queueDepth}`,
+    ...waitingLines,
   ].join("\n");
 }
 

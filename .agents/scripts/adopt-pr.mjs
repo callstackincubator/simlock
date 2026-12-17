@@ -55,10 +55,6 @@ function body(pull, commit) {
   return [
     `Adopts #${pull.number} by @${pull.user.login} at ${commit}, which the maintainer called safe to run agents on (delivery rule 22). The commits are the author's, unchanged; fixes from the review come on top.`,
     "",
-    "## Request",
-    "",
-    `> ${pull.title.replaceAll(/[\r\n]/g, " ")}`,
-    "",
     FOOTER,
   ].join("\n");
 }

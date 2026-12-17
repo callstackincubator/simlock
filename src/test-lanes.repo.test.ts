@@ -313,7 +313,11 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
       ["docs/internal/adr/0092-device-tags.md", "docs/internal/adr/README.md"],
       ["website/src/content/docs/docs/reference/cli.mdx", "README.md"],
       ["e2e/console/leases.spec.ts", "e2e/helpers/setup.ts", "playwright.config.ts"],
-      [".claude/agents/reviewer.md", ".agents/briefs/build.md", "AGENTS.md"],
+      [
+        ".agents/skills/review/references/reviewer.md",
+        ".agents/skills/implement/references/build.md",
+        "AGENTS.md",
+      ],
       ["vendor/screen-capture/Package.swift", ".github/workflows/website.yml"],
       [".github/labels.json", "CHANGELOG.md"],
     ]) {
@@ -385,7 +389,7 @@ describe("the Swift and timing jobs in CI (.github/workflows/ci.yml)", () => {
       skips: [
         ["docs/internal/DELIVERY.md", "README.md", "AGENTS.md"],
         ["website/src/content/docs/docs/reference/cli.mdx", "website/package.json"],
-        [".claude/agents/reviewer.md", ".agents/scripts/merge-pr.sh"],
+        [".agents/skills/review/references/reviewer.md", ".agents/scripts/merge-pr.sh"],
       ],
     },
   ])(
@@ -473,15 +477,15 @@ describe("the Linux unit job in CI (.github/workflows/ci.yml)", () => {
     }
     for (const run of [
       ".agents/scripts/merge-pr.sh",
-      ".claude/skills/deliver/SKILL.md",
-      ".codex/agents/reviewer.toml",
+      ".agents/skills/deliver/SKILL.md",
+      ".agents/model-routing.json",
       "scripts/slow-e2e.sh",
       "src/merge-pr.test.ts",
       "src/test-support/fake-command.ts",
       "src/test-support/unit-skip.json",
       "docs/internal/agent-rules/testing.md",
       "docs/internal/templates/task.md",
-      "docs/internal/REVIEW.md",
+      ".agents/skills/review/REVIEW.md",
       "docs/internal/DELIVERY.md",
       "AGENTS.md",
       "package.json",

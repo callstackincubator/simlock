@@ -1,0 +1,45 @@
+---
+name: desk
+description: Be the maintainer's desk for one conversation — say what waits on them, start the work they name as threads of its own, and relay parks and decisions, without doing, watching or remembering any of it. Use when the user says "desk", "be my chief of staff", "what needs me" or "queue this". The hourly run and the replies in its thread are the `dispatch` skill.
+---
+
+# Desk
+
+A standing coordinator pays for its whole conversation at every turn: one
+ran 1,655 turns at 22k tokens each. So the desk keeps nothing. GitHub
+holds the state (labels, a PR's `### Status`, `## Handoff`, `## Decision
+taken`), `.agents/scripts/inbox.mjs` reads it, and every piece of work is
+a session of its own.
+
+1. **Answer from the inbox.** Run `node .agents/scripts/inbox.mjs
+   --digest` and answer from what it prints; its header explains each
+   section. `stalled` lists claimed work whose run died, `run` what may
+   start, the ones labelled `queued` first. Read no issue the answer does
+   not need.
+2. **Start work as a thread, never here.** One thread per issue, on the
+   machine and the worktree the `dispatch` skill's "Starting a thread"
+   picks, with the message its table gives. A `stalled` line restarts the
+   same way: `deliver` resumes from the PR's Status and its last handoff.
+3. **Queue instead of waiting.** Work that must wait for a free machine
+   gets the label `queued`:
+   `gh issue edit <n> --add-label queued`. The next dispatch run starts
+   it; the session that claims it removes the label.
+4. **Relay, never decide.** What only the maintainer decides (delivery
+   rule 21 in `docs/internal/agent-rules/delivery.md` lists it) reaches
+   them as an Ask: `node .agents/scripts/ask.mjs list` prints the open
+   ones, each complete in itself, and `ask.mjs answer <ref> <letter>`
+   records their choice and prints what it starts. An item that waits
+   with no Ask: the `ask-owner` skill, in a thread.
+
+   No answer: decide nothing for them. That item waits; the rest goes on.
+
+Never:
+
+- read source code, investigate or review here: a question that needs
+  code is a thread;
+- watch a thread: no loop, no wait, no polling of threads or pending
+  requests. Read one thread once, when the maintainer asks about it;
+- keep notes for a later run: what must survive goes on the issue;
+- ask for the session budget to be lifted (delivery rule 20). At about
+  80k tokens of context say so and stop: a new desk session loses
+  nothing.

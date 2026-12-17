@@ -15,9 +15,7 @@
 //
 // A file in no checkout (a scratchpad, a temporary directory) sends nothing: the checkout is the
 // nearest folder above the file that holds the always-in-scope rule file. The agents that change
-// no file of the product get nothing either (`NO_SEND_AGENTS`). An agent whose definition holds
-// the short form of the rules gets the skill lines and not the rules (`RULES_IN_DEFINITION`): no
-// implementer run opened the file in the five weeks before this hook, by design. The line names
+// no file of the product get nothing either (`NO_SEND_AGENTS`). The line names
 // the skill's file too, for an agent that has no Skill tool.
 //
 // Claude Code moves a hook's text over 10,000 characters to a file and shows only a preview, so
@@ -32,6 +30,7 @@ import path from "node:path";
 import { isTracked, refusal, sharedMainCheckout } from "./main-checkout.mjs";
 import { notesFor } from "./notes.mjs";
 import { skillsFor } from "./skill-paths.mjs";
+import { workerRole } from "./worker-role.mjs";
 
 const LIMIT = 9_500;
 const RULES = "docs/internal/agent-rules/always-in-scope.md";
@@ -45,8 +44,6 @@ const NO_SEND_AGENTS = new Set([
   "hardware-verifier",
 ]);
 
-const RULES_IN_DEFINITION = new Set(["implementer", "bug-triager"]);
-
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const named = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
 if (typeof named !== "string" || named === "") process.exit(0);
@@ -57,7 +54,7 @@ if (shared !== null && isTracked(shared.root, file)) {
   process.stderr.write(`${refusal("this edit is of a tracked file", shared)}\n`);
   process.exit(2);
 }
-if (!input.session_id || NO_SEND_AGENTS.has(input.agent_type)) process.exit(0);
+if (!input.session_id || NO_SEND_AGENTS.has(workerRole(input))) process.exit(0);
 
 let root = path.dirname(file);
 while (!fs.existsSync(path.join(root, RULES))) {
@@ -83,10 +80,10 @@ for (const { skill, what } of skillsFor(relative)) {
   state.skills.push(skill);
   pieces.push(
     `${relative} is ${what}. The steps for it are the \`${skill}\` skill. If it is not in your ` +
-      `context, load it with the Skill tool or read .claude/skills/${skill}/SKILL.md.`,
+      `context, load it with the Skill tool or read .agents/skills/${skill}/SKILL.md.`,
   );
 }
-if (!state.rules && !RULES_IN_DEFINITION.has(input.agent_type)) {
+if (!state.rules) {
   state.rules = true;
   pieces.push(
     `${RULES}, what any change includes without being asked:\n\n` +

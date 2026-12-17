@@ -44,7 +44,8 @@
 //             the tool guard has read the command as the agent wrote it.
 //
 // A sub-agent is a conversation whose `rootConversationId` is another's. It gets Claude Code's
-// `agent_id` (its conversation) and `agent_type`: the `typeName` in the record Antigravity keeps
+// `agent_id` (its conversation) and `agent_type`: the assignment in its first prompt, or
+// the `typeName` in the record Antigravity keeps
 // of it, `<conversations>/<parent>/.system_generated/subagents/<conversation>.json`, where
 // `<conversations>` is the folder above `artifactDirectoryPath`; `agent` when no record names it.
 //
@@ -72,6 +73,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentRecord, claudeRecords, sent, steps } from "./agy-transcript.mjs";
+import { promptRole } from "./worker-role.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = {
@@ -130,9 +132,11 @@ const name = input.toolCall?.name ?? "";
 const args = input.toolCall?.args ?? {};
 const pending = path.join(os.tmpdir(), `simlock-agy-context-${id}`);
 
-// why: a sub-agent's type is in no hook input; Antigravity writes it where it starts the agent.
+// why: Antigravity records a generic type for every assignment. Older runs have only a type.
 // A sub-agent of a sub-agent may be recorded under either, so every conversation is looked in.
 function agentType() {
+  const role = promptRole(claudeRecords(steps(input.transcriptPath))[0]?.message?.content);
+  if (role) return role;
   const conversations = path.dirname(String(input.artifactDirectoryPath ?? ""));
   const type = agentRecord(conversations, id, root)?.record.subagentDescriptor?.typeName;
   return typeof type === "string" && type !== "" ? type : "agent";
