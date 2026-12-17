@@ -314,6 +314,14 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "gateway, model, exact level not installed, without --allow-download",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: "36" },
+    through: "gateway",
+    says: "a request without --allow-download starts no install",
+    commandSupplies: ANDROID_36,
+  },
+  {
     name: "gateway, class, exact level not installed, may download",
     installed: [GOOGLE_34],
     request: { allowDownload: true, class: "phone", osVersion: "36" },
@@ -355,6 +363,14 @@ const rows: readonly Row[] = [
     installed: [],
     request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
     through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, redroid, model, exact level whose image is missing, without --allow-download",
+    installed: [],
+    request: { ...redroid, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    says: "a request without --allow-download starts no install",
     commandSupplies: REDROID_34,
   },
   {
