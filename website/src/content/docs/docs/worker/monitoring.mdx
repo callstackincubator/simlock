@@ -63,7 +63,7 @@ Queue depth: 0
 | `Lease` | One line per lease: id, the requester, its label if it has one, and when it was granted and last renewed, in milliseconds since 1970. |
 | `Install` | A runtime or system image being downloaded, for how long, and how many requests wait on it. |
 | `Queue depth` | How many lease requests wait. |
-| `Request` | One line per waiting request, after `Queue depth`: the same line as `simlock list --requests`. |
+| `Request` | One line per request in the daemon's own queue, after `Queue depth`: the same line as in `simlock list --requests`. |
 
 A running simulator or emulator also shows its CPU in the brackets: `CPU` is the cores it uses now (read every 15 seconds, from the two newest readings), and `first minute` is the CPU time it used in its first minute after it got ready. A device that was not watched for that whole minute shows no first-minute figure. A figure is a lower bound: it adds up the device's own processes and what they started, which includes the app your agent runs on it, and it leaves out the work of processes outside that tree. Emulators share one helper process, which belongs to none of them, so no figure includes it. A phone and a Windows worker show no CPU. The first minute is also sent as the `device.cpu-measured` event.
 
