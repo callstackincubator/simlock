@@ -202,7 +202,7 @@ async function routeCall(
   if (context.idleEnded?.has(simlockIdOf(context, leaseId)) === true) {
     return frontReply(leaseEndedIdle(), read);
   }
-  return runCommand(context, request, identity, read, leaseId);
+  return runCommand(context, request, identity, read, { leaseId, leaseMaxTtlMs });
 }
 
 async function runCommand(
@@ -210,7 +210,10 @@ async function runCommand(
   request: Request,
   identity: Identity,
   read: RpcRequest,
-  leaseId: string,
+  {
+    leaseId,
+    leaseMaxTtlMs,
+  }: { readonly leaseId: string; readonly leaseMaxTtlMs: number | undefined },
 ): Promise<Response> {
   const endRenewals = context.renewals.begin(
     context,
@@ -236,7 +239,14 @@ async function runCommand(
     return response;
   }
   const lost = isPlainClose(read)
-    ? await closeOfLostLease(context, identity, { call: read, leaseId, response })
+    ? await closeOfLostLease(context, identity, {
+        call: read,
+        leaseId,
+        leaseMaxTtlMs,
+        request,
+        resend: () => forwardCommand(context, carry(request, read.text), identity, read, leaseId),
+        response,
+      })
     : undefined;
   if (lost !== undefined) return untilBodyEnds(lost, end);
   releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);

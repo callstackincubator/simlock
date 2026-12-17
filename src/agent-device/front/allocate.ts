@@ -393,7 +393,9 @@ async function keepOrRelease(
       model: grant.device.spec.model,
       physical: grant.device.spec.physical === true,
       platform: plan.platform,
-      ...(call.params["retainOnClose"] === true ? { retainOnClose: true } : {}),
+      ...(call.params["retainOnClose"] === true
+        ? { retainOnClose: true, scope: scopeOf(call.params, ALLOCATE_SCOPE_KEYS) }
+        : {}),
       ttlMs: grant.lease.ttlMs,
       ...replyFacts(reading.result),
     });
