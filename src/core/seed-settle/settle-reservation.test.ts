@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { AVD_BACKEND } from "../../driver-api/index.js";
 
 import {
   deferred,
@@ -108,4 +110,58 @@ describe("seed settler: reservation and claim", () => {
     await flush();
     await expect(dryRemoveAndroid()).resolves.toMatchObject({ outcome: "would-remove" });
   });
+
+  it.each([
+    { call: "an Android call that names no image tag", imageTag: undefined, platform: "android" },
+    { call: "an Android call naming the seed's tag", imageTag: "google_apis", platform: "android" },
+    { call: "an iOS call", imageTag: undefined, platform: "ios" },
+  ] as const)(
+    "answers $call for a seed already settled at once: no making stage, no make and no creation reservation",
+    async ({ imageTag, platform }) => {
+      const rig = await settlerRig({ androidApi: "36" });
+      const android = platform === "android";
+      const kind = android
+        ? ({ model: "Pixel 8", osVersion: "36", platform: "android" } as const)
+        : ({ model: "iPhone 17", osVersion: "26.5", platform: "ios" } as const);
+      const seedTag = android ? { imageTag: "google_apis" } : {};
+      const driver = android ? rig.android : rig.ios;
+      driver.sources = [
+        quick("seed", 4, { ...kind, ...seedTag, settled: true, sizeBytes: 4_773_131_025 }),
+      ];
+      // why: the driver's own answer for the seed it would choose, as the Android driver picks google_apis for a call naming no tag.
+      driver.ensureSeed = async () => ({
+        ...seedTag,
+        leases: 4,
+        settled: true,
+        sizeBytes: 4_773_131_025,
+        sourceId: "seed",
+      });
+      const reserve = vi.spyOn(rig.capacity, "tryReserveProvisioning");
+      await rig.started();
+      const stages: unknown[] = [];
+
+      const answer = rig.settler.settle(
+        {
+          ...kind,
+          physical: false,
+          ...(android ? { backend: AVD_BACKEND } : {}),
+          ...(imageTag === undefined ? {} : { imageTag }),
+        },
+        { onProgress: (progress) => stages.push(progress) },
+      );
+      await flush();
+
+      await expect(answer).resolves.toMatchObject({
+        outcome: "already-settled",
+        sizeBytes: 4_773_131_025,
+        sourceId: "seed",
+      });
+      expect(stages, "no stage: the seed is neither made nor waited for").toEqual([]);
+      expect(driver.ensures, "no make").toEqual([]);
+      expect(
+        reserve,
+        "an already settled seed takes no creation reservation",
+      ).not.toHaveBeenCalled();
+    },
+  );
 });
