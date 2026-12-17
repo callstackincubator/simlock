@@ -677,6 +677,7 @@ describe("RUNTIME_MISSING refusals through a gateway of workers whose downloads.
         row: row.name,
         code: classifyError(refusal),
         message,
+        reason: (refusal as { details?: { reason?: unknown } }).details?.reason,
         ...(ran === undefined ? {} : { commandExits: ran.exit }),
         supplied: Object.fromEntries(
           Object.entries(workers).map(([id, built]) => [id, built.host.supplied]),
@@ -689,6 +690,7 @@ describe("RUNTIME_MISSING refusals through a gateway of workers whose downloads.
         row: row.name,
         code: "RUNTIME_MISSING",
         message: row.message,
+        reason: "gateway-policy",
         ...(row.suppliedOn === undefined ? {} : { commandExits: 0 }),
         supplied: Object.fromEntries(
           [...row.never, ...row.others].map((id) => [

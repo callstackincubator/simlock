@@ -32,19 +32,18 @@ export function refuseDownload(
   const missing = `Runtime missing for ${platform} ${osVersion}`;
   // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help.
   const noDownloads = `${missing}: downloads are disabled on every worker that could run it`;
+  // why: the refusal says downloads are disabled, so its reason is the policy's, never `no-wait`, which a retry without `--no-wait` could not clear.
+  if (workerId === null) {
+    return new DispatchError(verdict.code, noDownloads, details("gateway-policy"));
+  }
   if (allowed) {
     // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
     if (waiter.options.noWait !== true) return undefined;
     return new DispatchError(
       verdict.code,
-      workerId === null
-        ? noDownloads
-        : `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
+      `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
       details("no-wait"),
     );
-  }
-  if (workerId === null) {
-    return new DispatchError(verdict.code, noDownloads, details("gateway-policy"));
   }
   const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
   const policy =
