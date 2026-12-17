@@ -908,7 +908,7 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         },
         {
           driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
-          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          message: `No installed android runtime fits a phone: ${tagOnlyMessage}`,
           request: { class: "phone", platform: "android" },
         },
       ] as const;
