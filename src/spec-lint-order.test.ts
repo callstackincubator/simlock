@@ -93,13 +93,13 @@ describe("spec-lint.mjs on a task's Done when commands", () => {
     [
       "a command toolchain.md does not name",
       "`pnpm test:unit` passes",
-      "`pnpm test:unit` is no command of toolchain.md",
+      "`pnpm test:unit` is not listed in write-tests or toolchain.md",
     ],
   ])("blocks %s", (_n, line, fault) => {
     const result = lintTask(swap("- `pnpm test:changed` passes.", `- ${line}.`)(TASK));
 
     expect(result.lines).toContain(
-      `B 100 Done when: ${fault}; name a command from toolchain.md's "Tests agents run"`,
+      `B 100 Done when: ${fault}; name a command from the write-tests skill's "Tests agents run"`,
     );
   });
 

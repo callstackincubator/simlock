@@ -64,7 +64,11 @@ const ORCHESTRATOR = [
   reply("10:00:30", "o1", OPUS, { output_tokens: 10_000 }),
   reply("10:01:00", "o2", OPUS, { output_tokens: 5_000 }, [
     { type: "tool_use", id: "c1", name: "Bash", input: { command: "node claim.mjs 3" } },
-    spawn("t1", "implementer", `${tag("build", "implementer", "-")}\nbuild it`),
+    spawn(
+      "t1",
+      "general-purpose",
+      `${tag("build", "implementer", "-")}\nassignment: implementer\nbuild it`,
+    ),
   ]),
   reply("10:01:30", "o2b", OPUS, { output_tokens: 1_000 }, [
     spawn("t9", "implementer", "ledger: pr=- issue=5 stage=build round=- role=implementer lens=-"),
@@ -91,7 +95,7 @@ const ORCHESTRATOR = [
 ];
 const RUNS: Record<string, { type: string; id: string; lines: string[] }> = {
   build: {
-    type: "implementer",
+    type: "general-purpose",
     id: "t1",
     lines: [
       prompt("10:02:00", `${tag("build", "implementer", "-")}\nbuild it`),
@@ -528,6 +532,21 @@ function issueListsUpTo(now: number): string[] {
 }
 
 describe("delivery-metrics.mjs", () => {
+  it("keeps an unpriced worker's tokens but excludes its PR from cost averages", () => {
+    const files = runFiles("unknown", {
+      type: "implementer",
+      id: "a",
+      lines: [
+        prompt("10:00:00", tag("build", "implementer")),
+        reply("10:01:00", "m", "github-copilot/gpt-6.2-sol", { input_tokens: 1000000 }),
+      ],
+    });
+    const { out } = metrics([...WINDOW, "--json", "--prs", "7"], { files });
+    expect(JSON.parse(out).prs[0]).toMatchObject({ tokens: { input: 1000000 }, usdTotal: null });
+    const summary = JSON.parse(metrics([...WINDOW, "--json"], { files }).out);
+    expect(summary.headline[0].values.mean).toBeNull();
+    expect(summary.byStage[0].usd.sum).toBeNull();
+  });
   it("adds up a PR's delivery from the runs its ledger tags name and the orchestrator's turns and tokens while that PR was its latest spawn or report, a later `deliver` by command or by Skill ending that: awake wall from the claim to the merge, minutes and USD by stage, each message once at its last usage, and what the fix and slow-lane runs report", () => {
     const { out } = metrics(["--prs", "7", "--json"]);
 

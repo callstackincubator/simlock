@@ -12,7 +12,7 @@
 //   changed: src/daemon/dispatcher-seed.ts:40-44, website/src/content/docs/x.mdx:12-12, +3 more
 //   origin: 9f8e7d6c5 #2401 feat(daemon): seed leases (5 lines)
 //
-// `found by` is the first of: the body matches /release e2e/i, /found while triaging #(\d+)/i,
+// `found by` is the first of: the body names a release e2e run or scenario, /found while triaging #(\d+)/i,
 // /slow.lane|nightly/i, else a person. `seen on` is the value of a `Seen on: ` line in the
 // body, else in the last comment with a `## Root cause` heading (the triage report), else `not
 // stated`. `fix` is the merged PR that closed the issue, and its squash commit: the PR whose
@@ -172,7 +172,7 @@ function fixOf(issue, merged) {
 function facts(issue, comments, fix) {
   const body = issue.body ?? "";
   const triaged = /found while triaging #(\d+)/i.exec(body);
-  const foundBy = /release e2e/i.test(body)
+  const foundBy = /release (?:e2e|scenario\b)|scenario:\s*e2e\/release\//i.test(body)
     ? "release e2e"
     : triaged !== null
       ? `triage of #${triaged[1]}`

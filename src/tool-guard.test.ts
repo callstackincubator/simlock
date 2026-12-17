@@ -116,26 +116,6 @@ function bodyFile(body: string): string {
 
 const OK = { status: 0, stderr: "" };
 
-// why: the prompt the agent receives when the hook changed it, else the hook's status.
-function sent(type: string, prompt: string, agentId?: string) {
-  const result = spawnSync("node", [SCRIPT], {
-    input: JSON.stringify({
-      tool_name: "Agent",
-      tool_input: { subagent_type: type, prompt, run_in_background: false },
-      ...(agentId !== undefined && { agent_id: agentId }),
-    }),
-    encoding: "utf8",
-  });
-  if (result.stdout === "") return { status: result.status, stderr: result.stderr };
-  return JSON.parse(result.stdout).hookSpecificOutput.updatedInput.prompt as string;
-}
-
-// why: a `##` section of a rule file as it stands in this checkout, cut by its headings.
-function section(file: string, heading: string, next: string): string {
-  const text = readFileSync(join(ROOT, "docs", "internal", "agent-rules", file), "utf8");
-  return text.slice(text.indexOf(heading), text.indexOf(next)).trim();
-}
-
 describe("tool-guard.mjs", () => {
   it.each([
     "pnpm check",
@@ -251,9 +231,9 @@ describe("tool-guard.mjs", () => {
       const result = call({
         tool_name: "Agent",
         tool_input: {
-          subagent_type: agent,
+          subagent_type: "general-purpose",
           isolation: "worktree",
-          prompt: "issue: 1",
+          prompt: `ledger: pr=1 role=${agent}\nassignment: ${agent}\nissue: 1`,
         },
       });
 
@@ -265,8 +245,8 @@ describe("tool-guard.mjs", () => {
   it("starts a stage agent without isolation, and another agent with it", () => {
     expect(
       agent({
-        subagent_type: "hardware-verifier",
-        prompt: `${LEDGER}\npr: 975`,
+        subagent_type: "general-purpose",
+        prompt: `${LEDGER}\nassignment: implementer\nissue: 966\nmode: build`,
       }),
     ).toEqual(OK);
     expect(
@@ -963,7 +943,7 @@ describe("tool-guard.mjs", () => {
     expect(script).toContain("runs only through `scripts/slow-e2e.sh");
     expect(script).toContain("(the `run-slow-lane` skill holds the steps)");
     expect(bash("scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "bug-triager").stderr).toContain(
-      "only the hardware verifier and the implementer run the slow lane",
+      "only the hardware verifier and a hardware fix run the slow lane",
     );
     expect(bash("sh scripts/slow-e2e.sh clean", "a1", "code-reviewer").status).toBe(2);
   });
@@ -975,8 +955,9 @@ describe("tool-guard.mjs", () => {
       "reviewer",
     ],
     ["scripts/slow-e2e.sh status", "a1", "bug-triager"],
+    ["scripts/slow-e2e.sh heartbeat abc", "a1", "general-purpose"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "hardware-verifier"],
-    ["scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts", "a1", "implementer"],
+    ["scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts", "a1", "hardware-fix"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", null, "reviewer"],
     ["ls e2e/slow-ios.test.ts vitest.config.ts", "a1", "reviewer"],
   ])("lets %s run (agent %s, %s)", (command, agentId, agentType) => {
@@ -1002,240 +983,40 @@ describe("tool-guard.mjs", () => {
     expect(agent({ subagent_type: "Explore", prompt: "x" })).toEqual(OK);
   });
 
-  it.each(["implementer", "reviewer", "hardware-verifier"])(
-    "refuses a model on the %s from any session",
-    (type) => {
-      const result = agent({
-        subagent_type: type,
-        model: "opus",
-        prompt: LEDGER,
-      });
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(`pass no \`model\` to the ${type}`);
-    },
-  );
-
-  it.each([
-    [
-      "implementer",
-      "issue: 966",
-      "ledger: pr=- issue=966 stage=<build|audit|fix|hardware-fix> round=- role=implementer lens=-`, with the stage (the prompt's `mode:`) filled in",
-    ],
-    [
-      "implementer",
-      "mode: build",
-      "ledger: pr=<M> issue=<N> stage=build round=- role=implementer lens=-`, with the PR or the issue number filled in",
-    ],
-    [
-      "reviewer",
-      "pr: 975",
-      "ledger: pr=975 issue=- stage=review round=<1|2|fix-check> role=reviewer lens=-`, with the round filled in",
-    ],
-    [
-      "hardware-verifier",
-      "Check the release.",
-      "ledger: pr=<M> issue=<N> stage=hardware round=- role=hardware-verifier lens=-`, with the PR or the issue number filled in",
-    ],
-    [
-      "spec-reviewer",
-      "inputs: /tmp/x",
-      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=spec lens=-`, with the PR or the issue number and the round filled in",
-    ],
-    [
-      "code-reviewer",
-      "Your full prompt is in the file /tmp/p.md\nlens: both",
-      "ledger: pr=<M> issue=<N> stage=review round=<1|2|fix-check> role=code lens=both`",
-    ],
-    [
-      "claims-reviewer",
-      "pr: 975\nreplay: true",
-      "ledger: pr=975 issue=- stage=replay round=<1|2|fix-check> role=claims lens=-`, with the round filled in",
-    ],
-  ])(
-    "refuses a %s whose prompt neither begins with the ledger tag nor says what it holds, and prints the line for that agent",
-    (type, prompt, line) => {
-      const result = agent(
-        { subagent_type: type, prompt, run_in_background: false },
-        type.endsWith("-reviewer") ? "a1" : null,
+  it("keeps the same general helper off devices unless its own assignment is for hardware", () => {
+    const dir = mkdtempSync(join(tmpdir(), "assignment-"));
+    const transcript = join(dir, "worker.jsonl");
+    function assigned(stage: string, role: string) {
+      writeFileSync(
+        transcript,
+        JSON.stringify({
+          type: "user",
+          message: {
+            content: `ledger: pr=1 issue=2 stage=${stage} round=- role=${role} lens=-\nassignment: ${role}`,
+          },
+        }),
       );
-
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(`For this ${type} it is \`${line}`);
-    },
-  );
-
-  // why: the first lines the orchestrator wrote in the replay passes of 2026-11-28 (before-1 #48,
-  // before-2 #77, after-1 #103) and in real deliveries; each was refused, most of them twice.
-  it.each([
-    [
-      "[ledger #48 implement]",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "[ledger #48 implement build]",
-      "bug/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: deliver #48 implement build",
-      "task/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "[delivery #1 #48 implement build]",
-      "task/48",
-      "build",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=975 issue=48 stage=implement-fix round=- role=implementer lens=-",
-      "bug/48",
-      "fix",
-      "ledger: pr=975 issue=48 stage=fix round=- role=implementer lens=-",
-    ],
-    [
-      "ledger: pr=- issue=48 stage=implement round=- role=implementer lens=-",
-      "refactor/48",
-      "refactor",
-      "ledger: pr=- issue=48 stage=build round=- role=implementer lens=-",
-    ],
-  ])("puts the ledger tag in place of an implementer's `%s`", (first, branch, mode, tag) => {
-    const rest = `issue: 48\nbranch: ${branch}\nmode: ${mode}`;
-    const brief = readFileSync(join(ROOT, ".agents", "briefs", `implement-${mode}.md`), "utf8");
-
-    const result = answered({
-      tool_name: "Agent",
-      tool_input: {
-        subagent_type: "implementer",
-        prompt: `${first}\n${rest}`,
-      },
-    });
-
-    expect(result.status).toBe(0);
-    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}\nbrief:\n${brief}`);
-    expect(result.additionalContext).toContain(`first line to \`${tag}\``);
+      return call({
+        tool_name: "Bash",
+        agent_id: "a1",
+        agent_type: "general-purpose",
+        agent_transcript_path: transcript,
+        tool_input: { command: "scripts/slow-e2e.sh check" },
+      });
+    }
+    expect(assigned("build", "implementer").status).toBe(2);
+    expect(assigned("hardware-fix", "implementer").status).toBe(0);
+    expect(assigned("hardware", "hardware-verifier").status).toBe(0);
+    expect(assigned("review", "reviewer").status).toBe(2);
+    const root = (command: string) =>
+      call({ tool_name: "Bash", transcript_path: transcript, tool_input: { command } });
+    expect(root("gh pr ready 1").status).toBe(2);
+    expect(root("git switch main").status).toBe(2);
+    expect(root("scripts/slow-e2e.sh check").status).toBe(2);
+    expect(agent({ subagent_type: "general-purpose", prompt: LEDGER }).status).toBe(2);
   });
 
-  it("puts the ledger tag above a prompt that has none, from its type and its own lines", () => {
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-
-    expect(sent("reviewer", "pr: #975\nissue: 966\nround: fix-check")).toBe(
-      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check\nprotocol:\n${protocol}`,
-    );
-    expect(sent("hardware-verifier", "pr: 975")).toMatch(
-      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975\n/,
-    );
-    expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
-      "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
-    );
-  });
-
-  it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {
-    const build = readFileSync(join(ROOT, ".agents", "briefs", "implement-build.md"), "utf8");
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-    const inputs = mkdtempSync(join(tmpdir(), "tool-guard-briefs-"));
-    mkdirSync(join(inputs, "briefs"));
-    writeFileSync(join(inputs, "briefs", "review-later-round.md"), "LATER pinned\n");
-    writeFileSync(join(inputs, "briefs", "review-claims.md"), "CLAIMS pinned\n");
-    const lensTag = "ledger: pr=975 issue=966 stage=review round=2 role=claims lens=-";
-
-    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build`)).toBe(
-      `${LEDGER}\nissue: 966\nmode: build\nbrief:\n${build}`,
-    );
-    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build\nbrief:\n${build}`)).toEqual(OK);
-    expect(sent("implementer", `${LEDGER}\nissue: 966`)).toMatchObject({
-      status: 2,
-      stderr: expect.stringContaining("`mode:` line"),
-    });
-    expect(sent("reviewer", `${LEDGER}\npr: 975`)).toBe(
-      `${LEDGER}\npr: 975\nprotocol:\n${protocol}`,
-    );
-    expect(sent("reviewer", `${LEDGER}\npr: 975\nprotocol:\n${protocol}`)).toEqual(OK);
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}\nround: 2`, "a1")).toBe(
-      `${lensTag}\ninputs: ${inputs}\nround: 2\n=== briefs/review-later-round.md ===\nLATER pinned\n\n=== briefs/review-claims.md ===\nCLAIMS pinned\n\n`,
-    );
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}\nround: 1`, "a1")).toBe(
-      `${lensTag}\ninputs: ${inputs}\nround: 1\n=== briefs/review-claims.md ===\nCLAIMS pinned\n\n`,
-    );
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}/gone\nround: 1`, "a1")).toEqual(
-      OK,
-    );
-  });
-
-  it("gives a reviewer whose prompt names inputs the protocol pinned there, and this checkout's when there is none", () => {
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-    const inputs = slashed(mkdtempSync(join(tmpdir(), "tool-guard-protocol-")));
-    writeFileSync(join(inputs, "review-protocol.md"), "PROTOCOL pinned\n");
-    const replay = `${LEDGER}\npr: 975\nreplay: true\ninputs: `;
-
-    expect(sent("reviewer", `${replay}${inputs}`)).toBe(
-      `${replay}${inputs}\nprotocol:\nPROTOCOL pinned\n`,
-    );
-    expect(sent("reviewer", `${replay}${inputs}/gone`)).toBe(
-      `${replay}${inputs}/gone\nprotocol:\n${protocol}`,
-    );
-  });
-
-  it("adds the pinned Tests agents run table to a code lens's prompt, after its brief", () => {
-    const inputs = slashed(mkdtempSync(join(tmpdir(), "tool-guard-rules-")));
-    mkdirSync(join(inputs, "briefs"));
-    mkdirSync(join(inputs, "rules"));
-    writeFileSync(join(inputs, "briefs", "review-code.md"), "CODE pinned\n");
-    writeFileSync(
-      join(inputs, "rules", "toolchain.md"),
-      "# Toolchain\n\n## Tests agents run\n\nTABLE pinned\n\n## Code search\n\nSEARCH\n",
-    );
-    const prompt = `ledger: pr=975 issue=966 stage=review round=1 role=code lens=behaviour\ninputs: ${inputs}\nround: 1`;
-
-    expect(sent("code-reviewer", prompt, "a1")).toBe(
-      `${prompt}\n=== briefs/review-code.md ===\nCODE pinned\n\n` +
-        '=== toolchain.md, "Tests agents run", in full ===\n## Tests agents run\n\nTABLE pinned\n',
-    );
-  });
-
-  it("adds this checkout's Slow lane section to a hardware verifier's prompt, once", () => {
-    const slowLane = section("toolchain.md", "## Slow lane", "## Other tools' source");
-    const prompt = "ledger: pr=975 issue=966 stage=hardware round=- role=hardware lens=-\npr: 975";
-    const added = `${prompt}\n=== toolchain.md, "Slow lane", in full ===\n${slowLane}\n`;
-
-    expect(sent("hardware-verifier", prompt)).toBe(added);
-    expect(sent("hardware-verifier", added)).toEqual(OK);
-  });
-
-  it("adds the test commands, testing rule 10 and delivery rules 8 and 17 to a bug triager's prompt", () => {
-    const tests = section("toolchain.md", "## Tests agents run", "## Code search");
-    const delivery = readFileSync(
-      join(ROOT, "docs", "internal", "agent-rules", "delivery.md"),
-      "utf8",
-    );
-    const testing = readFileSync(
-      join(ROOT, "docs", "internal", "agent-rules", "testing.md"),
-      "utf8",
-    );
-    const rule10 = testing.slice(testing.indexOf("\n10. **") + 1).trim();
-    const rule = (from: string, to: string) =>
-      delivery.slice(delivery.indexOf(`\n${from}. **`) + 1, delivery.indexOf(`\n${to}. **`)).trim();
-
-    const prompt = sent("bug-triager", "issue: 1790") as string;
-
-    expect(prompt).toContain(`=== toolchain.md, "Tests agents run", in full ===\n${tests}\n`);
-    expect(prompt).toContain(`=== testing.md, rule 10, in full ===\n${rule10}\n`);
-    expect(prompt).toContain(`=== delivery.md, rule 8, in full ===\n${rule("8", "9")}\n`);
-    expect(prompt).toContain(`=== delivery.md, rule 17, in full ===\n${rule("17", "18")}\n`);
-  });
-
-  it("refuses a code review off Opus on a diff that touches a strict area, outside a replay", () => {
+  it("requires the selected profile's advanced model on a strict diff outside replay", () => {
     const inputs = mkdtempSync(join(tmpdir(), "tool-guard-inputs-"));
     const plain = join(inputs, "plain");
     const strict = join(inputs, "strict");
@@ -1248,13 +1029,13 @@ describe("tool-guard.mjs", () => {
       mkdirSync(dir);
       writeFileSync(join(dir, patch), `diff --git a/${path} b/${path}\n+x\n`);
     }
-    const lens = (dir: string, model?: string, stage = "review") =>
+    const lens = (dir: string, model?: string, stage = "review", profile = "balanced") =>
       agent(
         {
-          subagent_type: "code-reviewer",
+          subagent_type: "general-purpose",
           ...(model !== undefined && { model }),
           run_in_background: false,
-          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\ninputs: ${dir}`,
+          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\nassignment: code-reviewer\nRouting: ${profile} (advanced)\ninputs: ${dir}`,
         },
         "a1",
       );
@@ -1262,7 +1043,9 @@ describe("tool-guard.mjs", () => {
     expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(strict, "opus")).toEqual(OK);
-    expect(lens(strict)).toEqual(OK);
+    expect(lens(strict, "gpt-6.3-astra", "review", "openai")).toEqual(OK);
+    expect(lens(strict, "opus", "review", "openai").status).toBe(2);
+    expect(lens(strict).status).toBe(2);
     expect(lens(strict, "sonnet", "replay")).toEqual(OK);
     expect(lens(plain, "sonnet")).toEqual(OK);
   });
