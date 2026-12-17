@@ -174,6 +174,32 @@ describe("IosSimctlDriver", () => {
     }
   });
 
+  it("refuses simctl logverbose and diagnose on a worker unless they name a device", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const refusal = (command: string) =>
+      `Refusing \`simlock simctl ${command}\`: with no device it acts on every booted simulator, other agents' included. Name the device by its UDID.`;
+    const refused: readonly (readonly string[])[] = [
+      ["logverbose", "enable"],
+      ["logverbose", "booted", "disable"],
+      ["diagnose", "--data-containers"],
+    ];
+
+    for (const args of refused) {
+      await expect(simctlPassthrough(driver, args)).rejects.toMatchObject({
+        message: refusal(args.join(" ")),
+        tool: "simctl",
+      });
+    }
+    for (const args of [
+      ["logverbose", udid, "enable"],
+      ["diagnose", `--udid=${udid}`],
+      ["pbsync", "booted", "host"],
+    ]) {
+      expect((await simctlPassthrough(driver, args)).args.slice(3)).toEqual(args);
+    }
+  });
+
   it.each([["create"], ["erase"], ["delete"]])(
     "refuses to proxy %s, naming the command that reclaims a device properly",
     async (verb) => {
