@@ -217,7 +217,7 @@ simlock setup [--user | --project] [--tool <claude-code|codex>] [--mcp | --no-mc
 
 Show daemon mode, versions, console URL, capacity, devices, leases, and queue depth, then one line per request in the daemon's own queue.
 
-With automatic updates enabled, the status shows the policy, window, and minimum release age. It also shows the last automatic update and the last skip when present. JSON output carries these fields under `daemon.autoUpdate`.
+On a worker, the status shows whether automatic updates are `off` or `managed by the gateway`, or else the policy, window, and minimum release age. It also shows the last automatic update and the last skip when present. JSON output carries these fields under `daemon.autoUpdate`.
 
 ```text
 simlock status [--json]

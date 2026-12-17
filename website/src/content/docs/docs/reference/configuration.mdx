@@ -108,10 +108,10 @@ Update settings apply after a daemon restart. A worker joined to a gateway never
 | Key | Default | Meaning | Applies to |
 | --- | --- | --- | --- |
 | `update.check` | `true` | Check npm for a Simlock version at startup and every 24 hours. | Both |
-| `update.auto` | `"off"` | Set to `"latest"` for the newest release or `"patch"` for releases with the running version's major and minor. A standalone worker updates when it holds no lease and no request waits. Requires `update.check`. Fleet updates will use the gateway setting. | Both |
+| `update.auto` | `"off"` | Set to `"latest"` for the newest release or `"patch"` for releases with the running version's major and minor. A standalone worker updates when it holds no lease and no request waits. Requires `update.check`. A gateway accepts this key but does not update itself or its workers yet. | Both |
 | `update.window` | any time | Daily local-time window in which an automatic update may start, as `HH:MM-HH:MM` in 24-hour time. A window like `22:00-02:00` crosses midnight. | Worker |
 | `update.minAgeMs` | `259200000` (3 days) | Minimum release age in milliseconds, from `0` to `2592000000`. | Worker |
-| `update.maxUnavailable` | `1` | Maximum number of workers a gateway may take out of service at once during fleet updates, from `1` to `100`. | Gateway |
+| `update.maxUnavailable` | `1` | No effect yet. Will limit how many workers a gateway takes out of service at once during fleet updates, from `1` to `100`. | Gateway |
 
 ## Downloads
 
