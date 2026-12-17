@@ -313,3 +313,50 @@ describe("Dispatcher: baseline.remove while the warm pool copies the baseline", 
     });
   });
 });
+
+describe("Dispatcher: baseline.save while the warm pool copies the baseline", () => {
+  it("deletes the pool's copy of the replaced version once it is made, and keeps only copies of the newest", async () => {
+    const clock = new FakeClock(1_000);
+    const { dispatcher, engine, registry } = await buildDispatcher({
+      clock,
+      driverOptions: { knownModels: ["iPhone 17"], latencyMs: { provision: 5_000 } },
+      warmPool: { baselineLearnAfter: 1, enabled: true, refillDelayMs: 0 },
+    });
+    await engine.convergeRunningCapacity();
+    const admin = session({ role: "admin" });
+    const settled = async <Result>(pending: Promise<Result>): Promise<Result> => {
+      await advanceUntil(clock, pending, { stepMs: 1_000, withinMs: 120_000 });
+      return pending;
+    };
+    const save = async (): Promise<void> => {
+      const held = await settled(
+        dispatcher.dispatch(
+          "lease.request",
+          { model: "iPhone 17", osVersion: "26.5", platform: "ios" },
+          session(),
+        ),
+      );
+      await settled(
+        dispatcher.dispatch("baseline.save", { leaseId: held.lease.id, name: "bl1" }, admin),
+      );
+    };
+    await save();
+    const copy = await settled(
+      dispatcher.dispatch("lease.request", { baseline: "bl1", platform: "ios" }, session()),
+    );
+    await settled(dispatcher.dispatch("lease.release", { leaseId: copy.lease.id }, session()));
+    await save();
+    await settled(engine.settle());
+
+    expect(
+      registry.snapshot.virtualDevices
+        .filter((device) => device.spec.baseline !== undefined && device.state !== "deleted")
+        .map((device) => device.spec.baseline?.version),
+    ).not.toContain(1);
+    expect(
+      (await dispatcher.dispatch("baseline.list", {}, admin)).baselines.map(
+        ({ version }) => version,
+      ),
+    ).toEqual([2]);
+  });
+});
