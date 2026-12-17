@@ -7,7 +7,7 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 The device set:
 
-- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`; and the cleanup driver (ADR 0128), the `default` driver over Xcode's set that discovery offers while iOS is refused with `device-set-changed` under `simlock`: it reaches only simulators whose mark names this instance, and the seeds of the sources set of `default`, and only for `nuke --delete-devices`.
+- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`; and ADR 0128's cleanup driver, the `default` driver, for nuke only.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, never act on a device whose durable mark does not name this instance. `listManaged` lists only those; `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
 - `ios.sandbox` sandboxes each leased simulator (ADR 0103).
@@ -58,7 +58,6 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator: `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
-- **The overrides file is undocumented:** if Apple ignores it, the readback gives `full`.
 - **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
 - **A recovered slim device runs full but is recorded `slim` (#174)** until its `makeReady`.
 - **A screen stream can freeze after a reboot:** reopen the Screen tab.
