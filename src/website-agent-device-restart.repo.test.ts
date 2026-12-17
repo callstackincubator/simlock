@@ -19,7 +19,7 @@ function aside(text: string): string {
 }
 
 describe("the agent-device page's restart aside on retainOnClose (#2614)", () => {
-  it("says a retainOnClose lease keeps its flag when agent-device restarts alone and not after any restart", () => {
+  it("says a retainOnClose lease keeps its flag when agent-device restarts alone, and no longer says it loses the flag across a restart", () => {
     const text = aside(readFileSync(PAGE, "utf8")).replace(/\s+/g, " ");
 
     expect({
