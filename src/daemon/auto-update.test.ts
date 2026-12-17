@@ -5,6 +5,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { FakeNpmCli, type NpmJsonOutcome, type NpmOutcome } from "../ports/service/index.js";
 import { eventPayload } from "../test-support/events.js";
+import { DispatchError } from "../dispatch/index.js";
 import { pickAutoUpdate, startAutoUpdate, type AutoPick, type AutoPolicy } from "./auto-update.js";
 
 const NOW = Date.parse("2026-12-16T12:00:00.000Z");
@@ -254,6 +255,84 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
     });
     return { eventBus, started, update };
   }
+
+  it.each([
+    "nothing else",
+    "a shared install",
+    "an unsupported install",
+    "an unresolved install check",
+    "a failed pick",
+    "no release to take",
+    "a release that failed before",
+    "a shared install found after the hold",
+    "an install check that throws",
+  ] as const)(
+    "says busy at the end of a round only when held leases alone stopped it: %s",
+    async (other) => {
+      let minute = 10;
+      let stopping = false;
+      const skipped: string[] = [];
+      const eventBus = new EventBus(new FakeClock(NOW));
+      eventBus.subscribe("daemon.update-skipped", (envelope) => {
+        skipped.push((envelope.payload as { reason: string }).reason);
+      });
+      const refusal = (
+        code: "UPDATE_SHARED_INSTALL" | "UPDATE_UNSUPPORTED_INSTALL" | "UPDATE_RESOLVE_FAILED",
+      ) => new DispatchError(code, "refused");
+      const now = () => (stopping ? other : "nothing else");
+      const update = startAutoUpdate({
+        clock: new FakeClock(NOW),
+        config: testConfig({ update: { auto: "latest", minAgeMs: 0 } }),
+        eventBus,
+        localMinuteOfDay: () => minute,
+        logger: new NoopLogger(),
+        pick: () => {
+          if (now() === "a failed pick") return { ok: false, message: "network down" };
+          return { ok: true, to: now() === "no release to take" ? null : "0.12.0" };
+        },
+        leasing: {
+          holdForUpdateIfIdle: async () => now() === "a shared install found after the hold",
+          releaseUpdateHold: async () => undefined,
+        },
+        coordinator: {
+          requireInstall: async () => {
+            if (now() === "a shared install") throw refusal("UPDATE_SHARED_INSTALL");
+            if (now() === "an unsupported install") throw refusal("UPDATE_UNSUPPORTED_INSTALL");
+            if (now() === "an unresolved install check") throw refusal("UPDATE_RESOLVE_FAILED");
+            if (now() === "an install check that throws") throw new Error("EIO");
+          },
+          autoState: () =>
+            now() === "a release that failed before"
+              ? { failed: { from: "0.11.0", to: "0.12.0", stage: "installing", at: 5 } }
+              : {},
+          automaticReady: () => true,
+          startAutomatic: async () => {
+            throw refusal("UPDATE_SHARED_INSTALL");
+          },
+        },
+      });
+      const attempt = async (at: number, otherwise = false) => {
+        minute = at;
+        stopping = otherwise;
+        eventBus.emit("lease.released", eventPayload("lease.released"), "test");
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      const busy = () => skipped.filter((reason) => reason === "busy").length;
+
+      // why: the other stop comes before held leases in one round and after them in the next.
+      await attempt(10, true);
+      await attempt(20);
+      await attempt(1);
+      expect(busy(), "the other stop came first").toBe(other === "nothing else" ? 1 : 0);
+      await attempt(20, true);
+      await attempt(2);
+      expect(busy(), "the other stop came last").toBe(other === "nothing else" ? 1 : 0);
+      await attempt(20);
+      await attempt(3);
+      expect(busy(), "a later round held by leases alone says so").toBe(1);
+      update.dispose();
+    },
+  );
 
   it.each([
     ["lease.released", ["0.12.0"]],
