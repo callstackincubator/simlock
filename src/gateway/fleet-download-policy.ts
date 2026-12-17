@@ -7,8 +7,10 @@ import type { Rejection } from "./routing/index.js";
 
 /**
  * why: ADR 0115 §2: the gateway's policy only narrows what a worker's own `downloads.policy` allows.
- * This refuses a `RUNTIME_MISSING` verdict with a reason and the install command an operator would
- * run; it answers `undefined` for a request the verdict should reach the caller for as it is.
+ * This refuses a `RUNTIME_MISSING` verdict with why the gateway started no install and, where one
+ * would supply a runtime the request matches, the install command an operator would run (a reason
+ * only where the gateway could have installed); it answers `undefined` for a request the verdict
+ * should reach the caller for as it is.
  */
 export function refuseDownload(
   waiter: FleetWaiter,

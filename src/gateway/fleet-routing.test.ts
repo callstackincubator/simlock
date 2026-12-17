@@ -864,7 +864,7 @@ describe("FleetLeaseCoordinator retries a worker's cannot-serve refusal on anoth
   });
 });
 
-describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime, by the gateway's policy (ADR 0115 §2, §5)", () => {
+describe("FleetLeaseCoordinator refuses a lease whose runtime is missing with why the gateway installs nothing, by its policy or by the request (ADR 0115 §2, §5)", () => {
   const exact = { ...REQUEST, osVersion: "16.4" };
   const pixel = { model: "Pixel 8", osVersion: "33", platform: "android" } as const;
   const never = "this gateway does not let lease requests start installs";
