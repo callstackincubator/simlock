@@ -38,6 +38,7 @@ import {
   PhysicalCapabilityMissingError,
   ProvisionFailedError,
   QueueTimeoutError,
+  RequestCancelledError,
   RequesterAlreadyLeasedError,
   ReplayedLeaseRequestError,
 } from "../leasing/errors/index.js";
@@ -116,6 +117,11 @@ export function classifyError(error: unknown): SimlockErrorCode | undefined {
   }
   if (error instanceof QueueTimeoutError) {
     return "QUEUE_TIMEOUT";
+  }
+  // why: someone else's `lease.cancel`, `lease.release-run` or `nuke` ended a waiting request; the
+  // message is unchanged, and it is no fault of the daemon's, so it is not logged as one.
+  if (error instanceof RequestCancelledError) {
+    return "CANCELLED";
   }
   if (error instanceof RequesterAlreadyLeasedError) {
     return "REQUESTER_ALREADY_LEASED";
