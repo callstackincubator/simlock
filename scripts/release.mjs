@@ -20,7 +20,9 @@
 //   changelog <version> <previous-tag> <notes-file>
 //                                    Inserts the release's section into CHANGELOG.md, above the first
 //                                    released section, from the notes file (GitHub's generated
-//                                    notes); an empty previous tag means the first release.
+//                                    notes), and moves the text of a `## Unreleased` section into it
+//                                    and to the top of the notes file;
+//                                    an empty previous tag means the first release.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/u;
@@ -70,6 +72,22 @@ function changelogWithRelease(changelog, { version, previousTag, notes, reposito
   return lines.join("\n");
 }
 
+// why: text written by hand under `## Unreleased` ships with the next release, so it moves into that
+// release's section; left above it, it stayed on top long after it shipped.
+function withoutUnreleased(changelog) {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => /^## Unreleased\s*$/iu.test(line));
+  if (start === -1) return { rest: changelog, unreleased: "" };
+  const after = lines.findIndex((line, index) => index > start && line.startsWith("## "));
+  const end = after === -1 ? lines.length : after;
+  const unreleased = lines
+    .slice(start + 1, end)
+    .join("\n")
+    .trim();
+  const rest = [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+  return { rest, unreleased };
+}
+
 function readPackage() {
   return JSON.parse(readFileSync("package.json", "utf8"));
 }
@@ -115,14 +133,19 @@ function changelog([version, previousTag = "", notesFile]) {
   parseVersion(version, "the released version");
   if (notesFile === undefined) throw new Error("changelog needs a notes file");
   const repository = readPackage().repository.url.replace(/\.git$/u, "");
-  const updated = changelogWithRelease(readFileSync("CHANGELOG.md", "utf8"), {
+  const { rest, unreleased } = withoutUnreleased(readFileSync("CHANGELOG.md", "utf8"));
+  const generated = readFileSync(notesFile, "utf8");
+  // why: the release job publishes the notes file as the GitHub release's notes, so the moved text goes there too.
+  const notes = unreleased === "" ? generated : `${unreleased}\n\n${generated}`;
+  const updated = changelogWithRelease(rest, {
     version,
     previousTag,
-    notes: readFileSync(notesFile, "utf8"),
+    notes,
     repository,
     date: new Date().toISOString().slice(0, 10),
   });
   writeFileSync("CHANGELOG.md", updated);
+  if (unreleased !== "") writeFileSync(notesFile, notes);
 }
 
 const RECORD_PATH = "src/contract/protocol/last-release.ts";

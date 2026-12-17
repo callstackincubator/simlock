@@ -635,7 +635,7 @@ describe("Dispatcher: android backends", () => {
     );
   });
 
-  it("ends a class request's RUNTIME_MISSING with the install command of the component its first candidate needs, only for an exact untagged version", async () => {
+  it("ends a class request's RUNTIME_MISSING with the install command of the component the first candidate that names one needs, only for an exact untagged version", async () => {
     const rows = [
       {
         request: { osVersion: "34" },

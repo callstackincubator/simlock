@@ -41,7 +41,15 @@ export class SeedHandlers {
     };
     try {
       const result = await seeds.settler.settle(spec, {
-        onProgress: (progress) => session.onSeedProgress?.(kind, progress),
+        onProgress: (progress) => {
+          if (progress.stage !== "settling") {
+            session.onSeedProgress?.(kind, progress);
+            return;
+          }
+          const named =
+            progress.imageTag === undefined ? kind : { ...kind, imageTag: progress.imageTag };
+          session.onSeedProgress?.(named, { stage: "settling" });
+        },
       });
       return { ...kind, ...result };
     } catch (error: unknown) {
