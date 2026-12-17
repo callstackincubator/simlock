@@ -229,10 +229,11 @@ export interface ErrorDetailsMap {
    * version of the contract can produce -- purely a client-side wrapping target. */
   UNKNOWN_DAEMON_ERROR: { readonly code: string; readonly message: string };
 
-  /** why: ADR §10: the outcome `requestLease`'s `AbortSignal` surfaces for all four abort paths.
-   * Never sent by the daemon over the wire -- purely a client-side construction, the same way
-   * `UNKNOWN_DAEMON_ERROR` is. Kept in the closed set (rather than a separate ad hoc class) so
-   * callers can `isSimlockError(e) && e.code === "CANCELLED"` exactly like any other outcome. */
+  /** why: ADR §10: the outcome `requestLease`'s `AbortSignal` surfaces for all four abort paths,
+   * built client side. The daemon also sends it for a waiting request that someone else ends
+   * (`lease.cancel`, `lease.release-run`, `nuke`). Kept in the closed set (rather than a separate
+   * ad hoc class) so callers can `isSimlockError(e) && e.code === "CANCELLED"` exactly like any
+   * other outcome. */
   CANCELLED: Record<string, never>;
 }
 
@@ -704,9 +705,8 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
     cliExitCode: 1,
     httpStatus: 500,
   },
-  // why: Never sent over the wire (see the field comment on `ErrorDetailsMap.CANCELLED`); the
-  // `httpStatus` follows the conventional "client closed request" code even though HTTP never
-  // actually produces this error today.
+  // why: the `httpStatus` follows the conventional "client closed request" code; HTTP answers it
+  // for a waiting request someone else cancelled (see the field comment on `ErrorDetailsMap.CANCELLED`).
   CANCELLED: { code: "CANCELLED", kind: "domain", cliExitCode: 1, httpStatus: 499 },
 };
 

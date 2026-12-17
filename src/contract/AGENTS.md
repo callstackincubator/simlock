@@ -46,7 +46,7 @@ Protocol version:
 
 Errors and views:
 
-- `UNKNOWN_DAEMON_ERROR` and `CANCELLED` are built client side only.
+- `UNKNOWN_DAEMON_ERROR` is built client side only. `CANCELLED` is built client side for a caller's own abort, and the daemon sends it for a waiting request someone else cancelled or `nuke` ended.
 - `workerViewFields` is the one builder of a worker view: a gateway's `WorkerLink` and a worker answering about itself both call it.
 - In a worker view, `update`, `lastUpdateFailure` and `latestVersion` are `null` when there is nothing to show, and absent until the first status read. A status without an update clears `update`.
 

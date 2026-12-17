@@ -186,7 +186,7 @@ Every failure the daemon reports rejects with a `SimlockError`, with `code` and 
 | `FORBIDDEN` | The token's role may not do this, such as a worker join token, or the lease is another requester's. |
 | `ADMIN_AUTHENTICATION_FAILED` | `connectSimlockAdmin`: the `credential` is wrong. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | The daemon runs a Simlock version this client can't talk to. |
-| `CANCELLED` | You aborted a `requestLease`. Never sent by the daemon. |
+| `CANCELLED` | The request was cancelled: you aborted it, or someone ended it. |
 | `UNKNOWN_DAEMON_ERROR` | The daemon answered with a code this client doesn't know, usually because the daemon is newer. |
 
 The message of `REQUESTER_ALREADY_LEASED` names the lease you already hold.
