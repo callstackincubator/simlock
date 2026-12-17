@@ -308,7 +308,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .views()
       .some((view) => view.connection === "connected" && !view.drained && isBehind(view));
   // why: "waiting" is a skip a later tick may lift (a queued request, a busy updater, a stop, a closed window, a worker that fell behind meanwhile), so S1's `now` stays; "skipped" is the step's own refusal for this round.
-  const updateSelf = async (): Promise<OwnUpdate> => {
+  const ownStep = (): { readonly to: string } | OwnUpdate => {
     const kept = options.step();
     if (launching !== undefined || !options.update.ready()) return "waiting";
     if (kept?.ok === false) {
@@ -317,17 +317,20 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
     if (kept === null) return "skipped";
     const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return "skipped";
-    const { to } = picked;
+    return ownUpdateHeld(picked) || picked.to === null ? "skipped" : { to: picked.to };
+  };
+  const updateSelf = async (): Promise<OwnUpdate> => {
+    const step = ownStep();
+    if (typeof step === "string") return step;
     try {
       await options.update.requireInstall();
     } catch (error: unknown) {
-      skipFor(to, error);
+      skipFor(step.to, error);
       return "skipped";
     }
     // why: the install check awaited a worker-side call, so the window, the fleet and the updater are read again before the launch.
-    if (!live() || !isOpen() || anyBehind() || !options.update.ready()) return "waiting";
-    return launchOwn(to);
+    const unchanged = live() && isOpen() && !anyBehind() && options.update.ready();
+    return unchanged ? launchOwn(step.to) : "waiting";
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
@@ -539,6 +542,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const soaking = back.length > 0 && clock.now() - (firstBackAt ?? 0) < SOAK_MS;
     return Math.max(0, soaking ? 0 : (back.length === 0 ? 1 : maxUnavailable) - inFlight);
   };
+  const holdNext = async (candidates: readonly WorkerView[], room: number): Promise<void> => {
+    for (const view of [...candidates].sort(byLeasesThenId).slice(0, room)) {
+      if (!live()) return;
+      if (startable(view.id) === undefined) continue;
+      hold(view);
+      await send(view);
+    }
+  };
   const roll = async (
     behind: readonly WorkerView[],
     back: readonly WorkerView[],
@@ -547,16 +558,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     if (back.length > 0) firstBackAt ??= clock.now();
     const inFlight = behind.filter((view) => held.has(view.id));
     for (const view of inFlight) await send(view);
-    const room = roomFor(back, inFlight.length);
-    for (const view of behind
-      .filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id))
-      .sort(byLeasesThenId)
-      .slice(0, room)) {
-      if (!live()) return;
-      if (startable(view.id) === undefined) continue;
-      hold(view);
-      await send(view);
-    }
+    await holdNext(
+      behind.filter((candidate) => !held.has(candidate.id) && !skipped.has(candidate.id)),
+      roomFor(back, inFlight.length),
+    );
     if (live() && !startedThisTick && behind.every((view) => skipped.has(view.id))) {
       await dropNow();
     }
