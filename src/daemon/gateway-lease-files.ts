@@ -32,18 +32,33 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
         throw tooLarge(name, action);
       }
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
-      const relayed = await options.relay(lease.workerId ?? "", {
-        leaseId: workerLeaseId,
-        request: workerRequest(request, workerLeaseId, name, action),
-        target: "files",
-        tenant: `${options.requesterPrefix}${identity.principal}`,
-        ...(request.method === "PUT" && name !== undefined
-          ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
-          : {}),
+      return answerCallerGone(request, async () => {
+        const relayed = await options.relay(lease.workerId ?? "", {
+          leaseId: workerLeaseId,
+          request: workerRequest(request, workerLeaseId, name, action),
+          target: "files",
+          tenant: `${options.requesterPrefix}${identity.principal}`,
+          ...(request.method === "PUT" && name !== undefined
+            ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
+            : {}),
+        });
+        return withContentLength(await withCallersLeaseId(relayed, workerLeaseId, lease.id));
       });
-      return withContentLength(await withCallersLeaseId(relayed, workerLeaseId, lease.id));
     },
   };
+}
+
+// why: the relay rejects, and a refusal's body read fails after the head, with the caller's abort reason, which may be a bare string; a caller that left is answered 499 as a worker answers it.
+async function answerCallerGone(
+  request: Request,
+  answer: () => Promise<Response>,
+): Promise<Response> {
+  try {
+    return await answer();
+  } catch (error: unknown) {
+    if (request.signal.aborted) return new Response(null, { status: 499 });
+    throw error;
+  }
 }
 
 // why: thrown, not answered, so the HTTP layer writes the 413 through `errorResponse` and its `request` line names the code.

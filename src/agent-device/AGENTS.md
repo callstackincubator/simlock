@@ -23,7 +23,7 @@ The two daemons:
 - A daemon that survives its stop keeps its pid record for the next start.
 - The supervisor never downloads agent-device.
 - `RunnerPrebuild` runs in a third, short-lived agent-device daemon that no supervisor starts, watches or reaps, and no lease reaches (ADR 0116 §5).
-- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. Config gives both `AGENT_DEVICE_HOME` (`home`), and the simulator daemon its runner idle stop. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
+- A daemon's environment takes no `AGENT_DEVICE_*` key from the operator's shell. Config gives both `AGENT_DEVICE_HOME`, and the simulator daemon its runner idle stop. The phone daemon's takes no simulator set or driver lease key, and names the host's default adb server.
 - A platform that is off is hidden from both daemons by a sentinel.
 - `AGENT_DEVICE_POLICY` keeps agent-device from booting or shutting down a device.
 - `RoutedHostLink` sends a physical allocate, and later calls for that lease, to the phone daemon, and all else to the simulator daemon. It forgets a lease when it ends.
@@ -36,14 +36,14 @@ Front:
 - A `devices` answer is cut to the token's leases.
 - A `GET /health` reply loses `lease-admission` from both `capabilities` lists, so clients keep sending the heartbeat (ADR 0071).
 - An `open` reply loses its four worker-path keys.
-- The host overwrites the client's tenant. A call that names a lease gets a tenant made from the principal and the lease id, so each lease's sessions, uploads and artifacts are its own; a call naming none keeps the principal's. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call naming a lease the token does not hold is refused 403.
+- The host overwrites the client's tenant. A call that names a lease gets a tenant made from the principal and the lease id; one naming none keeps the principal's. A relayed call keeps the gateway's tenant. On a worker, a non-RPC call naming a lease the token does not hold is refused 403.
 - A heartbeat is forwarded with `ttlMs` raised to `agentDeviceLeaseMaxTtlMs`, then renews the simlock lease (`lease.renew` only when it moves the deadline). On `LEASE_NOT_FOUND` for a lease simlock still holds, the front allocates it again on the same device, one at a time; a failed re-allocate is retryable and keeps the lease. `LEASE_EXPIRED`, `LEASE_REVOKED`, a lease agent-device ended itself, and one simlock no longer holds release the simlock lease: "ended by simlock".
 - On a gateway, a lease `lease.list` omits ends only when the index lost it (`HostLink.stillHeld`); a worker's list is final.
 - A release goes to agent-device first, then `lease.release`.
-- After a standalone worker restarts, the token's front-made leases are rebuilt into its map (`adoptable`).
+- After a standalone worker restarts, the token's front-made leases are rebuilt into its map.
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, within `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
 - A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release for a lease it ended.
-- A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
+- A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. After a restart agent-device refuses a `close` or `session` the CLI sends with no heartbeat; the front answers it (ADR 0071 §5).
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses it.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed; else it forwards.
 

@@ -1025,12 +1025,13 @@ describe("the time outside src/ports/", () => {
 });
 
 describe("src/shared", () => {
-  it("has no index above its five families, and each family has an index of its own", () => {
+  it("has no index above its six families, and each family has an index of its own", () => {
     const families = [
       "error-message",
       "failure-message",
       "loopback-host",
       "stable-error",
+      "tag-only",
       "validation",
     ];
     const directories = readdirSync(join(repoRoot, "src", "shared"), { withFileTypes: true })

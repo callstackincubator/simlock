@@ -51,7 +51,7 @@ describe("Dispatcher: baseline.remove while a copy is reclaiming", () => {
 });
 
 describe("Dispatcher: baseline.remove while a copy is being made", () => {
-  it("refuses the remove with DEVICE_BUSY and reason busy, naming the device, until the copy is leased", async () => {
+  it("removes the baseline without waiting for the copy, deletes the copy once it is made, and ends the request that wanted it as UNKNOWN_BASELINE", async () => {
     const { clock, dispatcher, registry } = await buildDispatcher({
       driverOptions: { latencyMs: { makeReady: 1_000 } },
     });
@@ -96,16 +96,22 @@ describe("Dispatcher: baseline.remove while a copy is being made", () => {
       (device) => device.spec.baseline?.name === "checkout" && device.state !== "deleted",
     );
 
-    const refusal = await dispatcher.dispatch("baseline.remove", { name: "checkout" }, admin).then(
-      () => undefined,
-      (rejected: unknown) => rejected,
+    const removed = await dispatcher.dispatch("baseline.remove", { name: "checkout" }, admin);
+    const ended = await finish(
+      copyRequest.then(
+        () => undefined,
+        (rejected: unknown) => rejected,
+      ),
     );
 
-    expect(refusal).toMatchObject({
-      code: "DEVICE_BUSY",
-      details: { id: making?.id, reason: "busy" },
+    expect(removed).toEqual({ deletedDevices: [], name: "checkout", versions: [1] });
+    expect(ended).toMatchObject({ code: "UNKNOWN_BASELINE" });
+    await vi.waitFor(() => {
+      clock.advance(1_000);
+      expect(registry.snapshot.devices.find((device) => device.id === making?.id)?.state).toBe(
+        "deleted",
+      );
     });
-    await finish(copyRequest);
   });
 });
 
