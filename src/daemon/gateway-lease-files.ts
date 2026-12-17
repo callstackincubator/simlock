@@ -32,15 +32,22 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
         throw tooLarge(name, action);
       }
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
-      const relayed = await options.relay(lease.workerId ?? "", {
-        leaseId: workerLeaseId,
-        request: workerRequest(request, workerLeaseId, name, action),
-        target: "files",
-        tenant: `${options.requesterPrefix}${identity.principal}`,
-        ...(request.method === "PUT" && name !== undefined
-          ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
-          : {}),
-      });
+      let relayed: Response;
+      try {
+        relayed = await options.relay(lease.workerId ?? "", {
+          leaseId: workerLeaseId,
+          request: workerRequest(request, workerLeaseId, name, action),
+          target: "files",
+          tenant: `${options.requesterPrefix}${identity.principal}`,
+          ...(request.method === "PUT" && name !== undefined
+            ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
+            : {}),
+        });
+      } catch (error: unknown) {
+        // why: the relay rejects with the caller's abort reason, which may be a bare string; a caller that left is answered 499 as a worker answers it.
+        if (request.signal.aborted) return new Response(null, { status: 499 });
+        throw error;
+      }
       return withContentLength(await withCallersLeaseId(relayed, workerLeaseId, lease.id));
     },
   };
