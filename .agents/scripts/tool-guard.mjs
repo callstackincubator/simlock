@@ -82,6 +82,7 @@ import { promptRole, workerRole } from "./worker-role.mjs";
 import { defaultProfile, resolveRole } from "./model-policy.mjs";
 import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
+import { postRefusal } from "./gh-shim.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
 
 const SCRIPTS = new Set([
@@ -494,7 +495,7 @@ function changesDirectory(state, words, dynamic) {
 function commandStep(state, words, dynamic) {
   const name = path.basename(words[0]);
   if (name === "git") gitRules(words, dynamic, state.dir);
-  if (name === "gh") refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
+  if (name === "gh") githubRules(state, words, dynamic);
   slowLaneRules(words);
   if (FAST_TRACK_AUTHORS.has(input.agent_type ?? "") && runsScript(words, "fast-track.mjs")) {
     refuse(
@@ -502,6 +503,18 @@ function commandStep(state, words, dynamic) {
         "(delivery rule 17). The orchestrator runs `fast-track.mjs`; leave the label as it is.",
     );
   }
+}
+
+function githubRules(state, words, dynamic) {
+  refuseFirst(GH_RULES, { words, ...state, group: words[1], verb: words[2] });
+  if (!codex || dynamic.some(Boolean)) return;
+  const read = (file) => {
+    const pathName = path.resolve(state.dir, file);
+    if (file === "-" || !fs.statSync(pathName, { throwIfNoEntry: false })?.isFile()) return null;
+    return readOrNull(pathName);
+  };
+  const reason = postRefusal(words.slice(1), read, subAgent);
+  if (reason) refuse(reason);
 }
 
 // why: the script as the program, or as node's script; `git add` or `cat` on the file is no run.

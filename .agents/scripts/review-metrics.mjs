@@ -125,7 +125,9 @@ if (findings !== null) {
   console.log(`Finding outcomes: ${count("outcome")}. Classes: ${count("class")}.`);
 }
 
-const stageOf = (row) => (row.replay ? "replay" : row.review ? "review" : row.stage);
+function stageOf(row) {
+  return row.replay ? "replay" : row.review ? "review" : row.stage;
+}
 
 function taskRun(row) {
   const { units, source, counts } = row.usage ?? {};

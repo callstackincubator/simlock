@@ -311,9 +311,10 @@ The `openai` profile can use Codex for the parent and every child.
   no stage agent's prompt there. The assignment's first `worker-role.mjs enter`
   command identifies that worker to its hooks. The stop hook meters a bound
   rollout on the issuing clone; `node .agents/scripts/usage.mjs
-  <rollout>` does print what a Codex session used. The `gh` shim and
-  `ensure-pnpm.sh` are not started, because `session-env.sh` reaches the
-  shell through Claude Code's environment file.
+  <rollout>` prints what a Codex session used. Codex checks literal `gh`
+  arguments and ordinary body files before execution. It cannot install
+  the shim on PATH, inspect shell expansion or read a future pipe. Use
+  ordinary files for posted bodies.
 - **Not tried.** A whole delivery on Codex. Each piece above was measured
   alone, on Codex 0.177.1.
 

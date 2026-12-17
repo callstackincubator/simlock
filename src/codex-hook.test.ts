@@ -148,6 +148,24 @@ describe("codex-hook.mjs", () => {
     expect(spawn({ fork_turns: "none" }).status).toBe(0);
   });
 
+  it("checks literal GitHub bodies and worker label changes before the shell even without the GitHub shim on PATH", () => {
+    const before = (command: string) =>
+      hook({
+        cwd: worktree,
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        agent_id: "writer",
+        agent_type: "default",
+        tool_input: { command },
+      });
+    writeFileSync(join(worktree, "comment.md"), "Done.\r\n\r\n*Written by an agent.*\r\n");
+    expect(before("gh issue comment 7 --body-file comment.md").status).toBe(0);
+    writeFileSync(join(worktree, "comment.md"), "Done.");
+    expect(before("gh issue comment 7 --body-file comment.md").status).toBe(2);
+    expect(before("gh issue comment 7 --body 'Done.'").status).toBe(2);
+    expect(before("gh issue edit 7 --remove-label fast-track").status).toBe(2);
+  });
+
   it("repairs nothing in a Codex sub-agent's call: its test run gets no note, and its tsc is refused as a check", () => {
     const bash = (command: string) =>
       hook({
