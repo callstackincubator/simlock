@@ -54,6 +54,8 @@ type Image = readonly [level: string, tag: string];
 /** why: the SDK and the Docker engine of one worker, answering by what is installed and what is offered, however often and in whatever order they are asked: an install supplies only a package that is offered, as `sdkmanager` and `docker pull` do. */
 class FakedHost implements ProcessRunner {
   readonly supplied: string[] = [];
+  /** why: packages whose download breaks part way, as `sdkmanager` answers when it cannot unpack one. */
+  readonly brokenDownloads = new Set<string>();
   readonly #engine: Set<string>;
 
   constructor(
@@ -95,6 +97,7 @@ class FakedHost implements ProcessRunner {
     if (command === binaries.avdmanager && verb === "list") return ok("Available devices:\n");
     if (command !== binaries.sdkmanager || verb !== "--install") return undefined;
     if (!SDK_OFFERS.includes(name)) return notFound(command, name);
+    if (this.brokenDownloads.has(name)) return brokenDownload(command, name);
     const [, level = "", tag = "", abi = ""] = name.split(";");
     void installedImage(
       this.filesystem,
@@ -139,6 +142,17 @@ function notFound(sdkmanager: string, name: string): ProcessResult {
     ...answer,
     stderr: answer.stderr.replaceAll(RECORDED_ABSENT, name),
     stdout: answer.stdout.replaceAll(RECORDED_ABSENT, name),
+  };
+}
+
+function brokenDownload(sdkmanager: string, name: string): ProcessResult {
+  const answer = recorded(sdkmanager, [
+    "--install",
+    "system-images;android-35;google_apis;arm64-v8a",
+  ]);
+  return {
+    ...answer,
+    stderr: answer.stderr.replaceAll("system-images;android-35;google_apis;arm64-v8a", name),
   };
 }
 
@@ -589,6 +603,63 @@ describe("component install of an Android level the SDK has no package of", () =
         },
       })),
       supplied: [ANDROID_36],
+    });
+  });
+});
+
+describe("lease with --allow-download whose install cannot supply the level", () => {
+  it("answers RUNTIME_MISSING naming the level and the package for 36.5 and 99, DOWNLOAD_FAILED for a download that breaks part way, and installs nothing", async () => {
+    const built = await worker([GOOGLE_34], []);
+    built.host.brokenDownloads.add(ANDROID_36);
+    const answers = [];
+    for (const osVersion of ["36.5", "99", "36"]) {
+      const refusal: unknown = await built.dispatcher
+        .dispatch(
+          "lease.request",
+          {
+            allowDownload: true,
+            model: "Pixel 9",
+            noWait: true,
+            osVersion,
+            platform: "android",
+            requesterId: "a",
+          },
+          session(),
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      answers.push({
+        osVersion,
+        code: refusal instanceof Error ? classifyError(refusal) : "granted",
+        message: refusal instanceof Error ? refusal.message : "",
+      });
+    }
+
+    expect({ answers, supplied: built.host.supplied }).toEqual({
+      answers: [
+        {
+          osVersion: "36.5",
+          code: "RUNTIME_MISSING",
+          message: expect.stringMatching(
+            /^Android 36\.5 has no system image to install: the Android SDK offers no package system-images;android-36\.5(\.0)?;google_apis;arm64-v8a$/,
+          ),
+        },
+        {
+          osVersion: "99",
+          code: "RUNTIME_MISSING",
+          message: expect.stringMatching(
+            /^Android 99 has no system image to install: the Android SDK offers no package system-images;android-99(\.0)?;google_apis;arm64-v8a$/,
+          ),
+        },
+        {
+          osVersion: "36",
+          code: "DOWNLOAD_FAILED",
+          message: expect.stringMatching(/Run the command again\.$/),
+        },
+      ],
+      supplied: [],
     });
   });
 });
