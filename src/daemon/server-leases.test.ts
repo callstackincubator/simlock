@@ -304,7 +304,7 @@ describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => 
     ],
     ["nuke.run (#2552)", "nuke.run", {}, /^Request cancelled by nuke$/],
   ] as const)(
-    "answers a waiting lease.request cancelled by %s with CANCELLED, and logs no error for it",
+    "answers a waiting lease.request cancelled by %s with CANCELLED, logs no error for it, and replays CANCELLED under its idempotency key",
     async (_label, operation, input, message) => {
       const sink = new MemoryLogSink();
       const harness = await createHarness({
@@ -324,6 +324,7 @@ describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => 
 
       const waiting = waiter.request("lease.request", {
         ...ask,
+        idempotencyKey: "key-2521",
         requesterId: "rc-b",
         runId: "rc-run-05",
       });
@@ -356,7 +357,20 @@ describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => 
         fields: { code: "CANCELLED", requesterId: "rc-b" },
         level: "info",
       });
-      await Promise.all([holder.close(), waiter.close(), canceller.close()]);
+      const replayer = await createClient(harness.socketPath);
+      await hello(replayer);
+      const replay = await replayer.request("lease.request", {
+        ...ask,
+        idempotencyKey: "key-2521",
+        requesterId: "rc-b",
+        runId: "rc-run-05",
+      });
+      expect(replay.ok).toBe(false);
+      expect(replay.error).toMatchObject({
+        code: "CANCELLED",
+        message: expect.stringMatching(message) as string,
+      });
+      await Promise.all([holder.close(), waiter.close(), canceller.close(), replayer.close()]);
     },
   );
 });
