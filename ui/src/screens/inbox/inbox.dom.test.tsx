@@ -69,6 +69,21 @@ function ending(id: string, leftMs: number): InboxItem {
   };
 }
 
+// why: the daemon keys a device's item `<worker>/<device>/<condition>` (`deviceItems`,
+// src/contract/inbox/inbox.ts).
+function quarantinedDevice(workerId: string, id: string, physical: boolean): InboxItem {
+  return {
+    condition: "quarantined",
+    device: inboxDevice({ id, physical, state: "quarantined", workerId }),
+    group: "Broken",
+    key: `${workerId}/${id}/quarantined`,
+  };
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function rows(): HTMLElement[] {
   return within(screen.getByRole("main")).queryAllByRole("link");
 }
@@ -357,6 +372,112 @@ describe("the Inbox view", () => {
 
       expect(await within(drawer).findByText("This is no longer in the Inbox.")).toBeVisible();
       expect(await within(drawer).findByText(says)).toBeVisible();
+    },
+  );
+
+  // why: a gap (#2586): the cause before "This is no longer in the Inbox." is the triage's
+  // proposal, in the words #2550 gives the worker page and the device drawer. Each row pushes a
+  // decoy after the real end, one about another worker or device, so the newest event of the kind
+  // is not the one to read.
+  it.each<{
+    readonly mode: "gateway" | "worker";
+    readonly open: InboxItem;
+    readonly name: string;
+    readonly cause: string;
+    readonly payload: Record<string, unknown>;
+    readonly decoy: Record<string, unknown>;
+    readonly says: string;
+  }>([
+    {
+      cause: "operator",
+      decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
+      mode: "gateway",
+      name: "worker.removed",
+      open: disconnected("wrk_a", "mac-a"),
+      payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
+      says: "An operator removed this worker.",
+    },
+    {
+      cause: "retention",
+      decoy: { label: "mac-b", reason: "operator", workerId: "wrk_b" },
+      mode: "gateway",
+      name: "worker.removed",
+      open: disconnected("wrk_a", "mac-a"),
+      payload: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
+      says: "The gateway forgot this worker after it was disconnected for too long.",
+    },
+    {
+      cause: "operator",
+      decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
+      mode: "gateway",
+      name: "worker.removed",
+      open: quarantinedDevice("wrk_a", "dev_1", false),
+      payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
+      says: "An operator removed this worker.",
+    },
+    {
+      cause: "quarantine-coordinator",
+      decoy: { deviceId: "dev_1", initiator: "operator", physical: false, workerId: "wrk_b" },
+      mode: "gateway",
+      name: "device.deleted",
+      open: quarantinedDevice("wrk_a", "dev_1", false),
+      payload: {
+        deviceId: "dev_1",
+        initiator: "quarantine-coordinator",
+        physical: false,
+        workerId: "wrk_a",
+      },
+      says: "The device was deleted after its quarantine retries ran out.",
+    },
+    {
+      cause: "quarantine",
+      decoy: { deviceId: "dev_other", initiator: "operator", physical: true },
+      mode: "worker",
+      name: "device.deleted",
+      open: quarantinedDevice("wrk_1", "dev_p", true),
+      payload: { deviceId: "dev_p", initiator: "quarantine", physical: true },
+      says: "The device was unenrolled after its quarantine retries ran out.",
+    },
+    {
+      cause: "operator",
+      decoy: { deviceId: "dev_other", initiator: "quarantine", physical: true },
+      mode: "worker",
+      name: "device.deleted",
+      open: {
+        condition: "absent",
+        device: inboxDevice({ id: "dev_p", physical: true, state: "absent", workerId: "wrk_1" }),
+        group: "Needs a look",
+        key: "wrk_1/dev_p/absent",
+      },
+      payload: { deviceId: "dev_p", initiator: "operator", physical: true },
+      says: "An operator removed the device.",
+    },
+  ])(
+    "says why an open $open.condition item left the Inbox ($name, $cause, $mode console) before This is no longer in the Inbox.",
+    async ({ decoy, mode, name, open, payload, says }) => {
+      let items: InboxItem[] = [open];
+      const { events } = renderConsole({
+        mode,
+        path: `/inbox/${encodeURIComponent(open.key)}`,
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      const drawer = await screen.findByRole("dialog");
+      expect(
+        await within(drawer).findByRole("region", { name: "What happened" }),
+      ).toHaveTextContent(open.condition);
+
+      items = [];
+      events.push(name, event(name, payload));
+      events.push(name, event(name, decoy));
+
+      await waitFor(() =>
+        expect(within(drawer).queryByRole("region", { name: "What happened" })).toBeNull(),
+      );
+      await waitFor(() =>
+        expect(drawer).toHaveTextContent(
+          new RegExp(`${escapeRegExp(says)}\\s*This is no longer in the Inbox\\.`),
+        ),
+      );
     },
   );
 
