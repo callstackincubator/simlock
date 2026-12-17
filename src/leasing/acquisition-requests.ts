@@ -100,10 +100,8 @@ export function runtimeMissing(
 ): RuntimeMissingError {
   const error = new RuntimeMissingError(request.platform, os);
   if (request.osVersion === undefined && range === undefined) {
-    const deviceClass = requestedClass(request);
-    error.message = `No installed ${request.platform} runtime fits ${
-      deviceClass === undefined ? (request.model ?? "the request") : `a ${deviceClass}`
-    }`;
+    // why: only a class request reaches here with no version (a model's refusal carries its range), so the class names what was asked.
+    error.message = `No installed ${request.platform} runtime fits a ${requestedClass({ class: request.class })}`;
   }
   const tagOnly =
     request.imageTag === undefined &&

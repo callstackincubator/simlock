@@ -97,16 +97,35 @@ describe("assess", () => {
     });
   });
 
-  it("row 4: names osVersion default in the details when the request named no runtime, and no version in the message", () => {
-    const unpaired = view("wrk_a", { ...IOS, modelRuntimes: { "iPhone 17": [] } });
-    const { osVersion: _named, ...unnamed } = REQUEST;
+  it.each([
+    [
+      "a model",
+      { model: "iPhone 17" },
+      "No worker has an installed ios runtime that fits iPhone 17",
+    ],
+    [
+      "a class",
+      { class: "phone" as const },
+      "No worker has an installed ios runtime that fits a phone",
+    ],
+  ])(
+    "row 4: names osVersion default in the details when the request named no runtime, and no version in the message, for %s",
+    (_label, named, message) => {
+      const unpaired = view("wrk_a", {
+        ...IOS,
+        modelClasses: { "iPhone 17": "phone" },
+        modelRuntimes: { "iPhone 17": [] },
+      });
 
-    expect(rejectionOf([unpaired], unnamed)).toMatchObject({
-      code: "RUNTIME_MISSING",
-      details: { downloadable: false, osVersion: "default", platform: "ios" },
-      message: "No worker has an installed ios runtime that fits iPhone 17",
-    });
-  });
+      expect(rejectionOf([unpaired], { physical: false, platform: "ios", ...named })).toMatchObject(
+        {
+          code: "RUNTIME_MISSING",
+          details: { downloadable: false, osVersion: "default", platform: "ios" },
+          message,
+        },
+      );
+    },
+  );
 
   it("row 4: says RUNTIME_MISSING when one worker has the model and another the runtime, and neither pairs them", () => {
     const withModel = view("wrk_a", { ...IOS, modelRuntimes: { "iPhone 17": ["18.0"] } });
