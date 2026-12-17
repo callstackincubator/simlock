@@ -5,6 +5,7 @@ import {
   satisfies,
   zeroMinorSpelling,
 } from "../contract/grammar/index.js";
+import { requestedClass } from "../contract/index.js";
 import { type ComponentInstallerProgress } from "../core/index.js";
 import {
   type LeaseProgress,
@@ -98,6 +99,10 @@ export function runtimeMissing(
   os: string,
 ): RuntimeMissingError {
   const error = new RuntimeMissingError(request.platform, os);
+  if (request.osVersion === undefined && range === undefined) {
+    // why: only a class request reaches here with no version (a model's refusal carries its range), so the class names what was asked.
+    error.message = `No installed ${request.platform} runtime fits class ${requestedClass({ class: request.class })}`;
+  }
   const tagOnly =
     request.imageTag === undefined &&
     models.some(
