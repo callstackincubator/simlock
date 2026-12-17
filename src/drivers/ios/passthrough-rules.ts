@@ -140,8 +140,8 @@ function assertProxyable(args: readonly string[]): void {
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
     );
   }
-  if (verb === "shutdown" && operands.includes(BOOTED_TARGET)) {
-    refuse(`shutdown ${BOOTED_TARGET}`, BOOTED_REFUSAL);
+  if ((verb === "shutdown" || verb === "reboot") && operands.includes(BOOTED_TARGET)) {
+    refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }
   // why: A bare `simctl` reaches this too, so refusing it takes no capability away. The
   // wrapper is advertised as the safe path, and being the convenient route to a
