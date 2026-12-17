@@ -54,7 +54,6 @@ What others read:
 - `targeted()` lists what the reaper's `idle-shutdown` spares: each target's and learned kind's ready, unleased, unclaimed devices up to its count, and every such device a waiter not in flight could be granted. Demand is read on every call. With no pass yet it resolves the targets first; pool off, none.
 - `figures()`: before the first pass or with the pool off, they are the configured targets. A merged kind is listed once, with the larger count.
 - `warm-pool.target-missed` covers configured targets only, by the configured count: once per report short now that has not missed since it was last met.
-- A copy of a baseline version a save replaced, or of a source a remove deleted, is deleted when its creation or boot ends; a delete that fails leaves it under a `cleanup` claim and the next pass tries again.
 - A target key outside the known ones, a class included, fails the config load.
 
 ## Known gaps
