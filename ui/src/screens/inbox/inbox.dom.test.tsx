@@ -185,6 +185,86 @@ describe("the Inbox view", () => {
     expect(window.location.pathname).toBe(address);
   });
 
+  // why: a gap (#2583): the words before "This is no longer in the Inbox." are the proposal, the
+  // lease-end words the streaming page's last frame already uses, reason first (#2526's Decision).
+  // Each row ends its lease, then a newer end of another lease arrives that the drawer must not read.
+  it.each<{
+    end: string;
+    mode: "gateway" | "worker";
+    name: "lease.expired" | "lease.released";
+    payload: Record<string, unknown>;
+    says: string;
+    decoy: Record<string, unknown>;
+  }>([
+    {
+      decoy: { leaseId: "lse_1", reason: "killed", workerId: "wrk_b" },
+      end: "expired",
+      mode: "gateway",
+      name: "lease.expired",
+      payload: { leaseId: "lse_1", workerId: "wrk_a" },
+      says: "The lease expired.",
+    },
+    {
+      decoy: { leaseId: "lse_2", reason: "killed" },
+      end: "released, explicit",
+      mode: "worker",
+      name: "lease.released",
+      payload: { leaseId: "lse_1", reason: "explicit" },
+      says: "The lease was released.",
+    },
+    {
+      decoy: { leaseId: "lse_2", reason: "explicit", workerId: "wrk_a" },
+      end: "released, killed",
+      mode: "gateway",
+      name: "lease.released",
+      payload: { leaseId: "lse_1", reason: "killed", workerId: "wrk_a" },
+      says: "The lease was ended by an operator.",
+    },
+    {
+      decoy: { leaseId: "lse_2", reason: "explicit" },
+      end: "released, device-lost",
+      mode: "worker",
+      name: "lease.released",
+      payload: { leaseId: "lse_1", reason: "device-lost" },
+      says: "The device was lost.",
+    },
+    {
+      decoy: { leaseId: "lse_1", reason: "explicit", workerId: "wrk_b" },
+      end: "released, idle",
+      mode: "gateway",
+      name: "lease.released",
+      payload: { leaseId: "lse_1", reason: "idle", workerId: "wrk_a" },
+      says: "The lease ended: its device was not used for the worker's idle limit.",
+    },
+  ])(
+    "says how the lease of an open ending item ended ($end, $mode console) before This is no longer in the Inbox.",
+    async ({ decoy, mode, name, payload, says }) => {
+      const id = mode === "gateway" ? "wrk_a.lse_1" : "lse_1";
+      let items: InboxItem[] = [ending(id, 4 * 60_000)];
+      const { events, user } = renderConsole({
+        mode,
+        path: "/inbox",
+        routes: { "/v1/inbox": () => ({ body: { items } }) },
+      });
+      await user.click(
+        within(await screen.findByRole("region", { name: "Heads-up" })).getByRole("link"),
+      );
+      const drawer = screen.getByRole("dialog");
+      expect(within(drawer).getByRole("region", { name: "What happened" })).toBeVisible();
+
+      items = [];
+      const common = { deviceId: "dev_stub", grantedAt: NOW - 60_000, ownerId: "tok_stub" };
+      events.push(name, event(name, { ...common, ...payload }));
+      events.push("lease.released", event("lease.released", { ...common, ...decoy }));
+
+      expect(await within(drawer).findByText(/This is no longer in the Inbox\./)).toBeVisible();
+      const reasonFirst = new RegExp(
+        `${says.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*This is no longer in the Inbox\\.`,
+      );
+      await waitFor(() => expect(drawer).toHaveTextContent(reasonFirst));
+    },
+  );
+
   it("opens /inbox/<key> from a row with the what-happened box and the item's details, and says This is no longer in the Inbox. once the item is cleared", async () => {
     let items: InboxItem[] = [drained("wrk_a", "worker-a")];
     const { events, user } = renderConsole({
