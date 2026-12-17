@@ -16,28 +16,31 @@ export function refuseDownload(
   downloads: GatewayDownloads,
   workerId: string | undefined,
 ): DispatchError | undefined {
-  const platform = waiter.request.platform;
-  const classVersion = classRequestVersion(waiter);
-  if (classVersion !== undefined) {
-    return new DispatchError(
-      verdict.code,
-      `Runtime missing for ${platform} ${classVersion}: a request for a device class never installs; an operator can install it with: ${installCommand(waiter, classVersion, workerId)}`,
-      verdict.details,
-    );
-  }
-  const osVersion = installableVersion(waiter);
-  if (osVersion === undefined) return withoutAllowDownload(waiter, verdict, workerId);
+  const { request } = waiter;
+  const platform = request.platform;
+  if (request.imageTag !== undefined || request.baseline !== undefined) return undefined;
+  const osVersion = exactVersion(platform, request.osVersion);
+  if (osVersion === undefined) return withoutMinor(waiter, verdict);
+  const missing = `Runtime missing for ${platform} ${osVersion}`;
   if (belowIosDownloadFloor(platform, osVersion)) {
     return new DispatchError(
       verdict.code,
-      `Runtime missing for ${platform} ${osVersion}: iOS ${osVersion} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+      `${missing}: iOS ${osVersion} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+      verdict.details,
+    );
+  }
+  const command = installCommand(waiter, osVersion, workerId);
+  const never = neverInstallsBecause(waiter);
+  if (never !== undefined) {
+    return new DispatchError(
+      verdict.code,
+      `${missing}: ${never}; an operator can install it with: ${command}`,
       verdict.details,
     );
   }
   const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
   const allowed = policyAllows(downloads, platform, osVersion);
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
-  const missing = `Runtime missing for ${platform} ${osVersion}`;
   if (allowed) {
     // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
     return waiter.options.noWait === true
@@ -48,7 +51,6 @@ export function refuseDownload(
         )
       : undefined;
   }
-  const command = installCommand(waiter, osVersion, workerId);
   const policy =
     downloads.policy === "never"
       ? "this gateway does not let lease requests start installs"
@@ -60,22 +62,31 @@ export function refuseDownload(
   );
 }
 
-/** why: a model request at an exact version that asked for no download is refused as the worker's driver does, and the operator's command is the one thing the gateway can add. */
-function withoutAllowDownload(
-  waiter: FleetWaiter,
-  verdict: Rejection,
-  workerId: string | undefined,
-): DispatchError | undefined {
-  const { request } = waiter;
-  const osVersion = exactVersion(request.platform, request.osVersion);
-  if (osVersion === undefined || neverInstalls(request) || waiter.options.allowDownload === true) {
+/** why: the iOS version a request names with no minor installs nothing: `16` matches only a runtime named exactly `16` (ADR 0115 §2). */
+function withoutMinor(waiter: FleetWaiter, verdict: Rejection): DispatchError | undefined {
+  const { platform, osVersion } = waiter.request;
+  const parsed = parseOsConstraint(osVersion ?? "");
+  if (
+    platform !== "ios" ||
+    osVersion === undefined ||
+    !parsed.ok ||
+    parsed.constraint.kind !== "exact"
+  ) {
     return undefined;
   }
   return new DispatchError(
     verdict.code,
-    `Runtime missing for ${request.platform} ${osVersion}: a request without --allow-download starts no install; an operator can install it with: ${installCommand(waiter, osVersion, workerId)}`,
+    `Runtime missing for ${platform} ${osVersion}: a request for an iOS version without its minor never installs; name it with its minor`,
     verdict.details,
   );
+}
+
+/** why: ADR 0115 §2: what a request that no policy could make install says, for the refusal that gives an operator's command: a class never installs, and a request that asked for no download starts none. */
+function neverInstallsBecause(waiter: FleetWaiter): string | undefined {
+  if (waiter.request.model === undefined) return "a request for a device class never installs";
+  return waiter.options.allowDownload === true
+    ? undefined
+    : "a request without --allow-download starts no install";
 }
 
 function installCommand(waiter: FleetWaiter, osVersion: string, workerId: string | undefined) {
@@ -87,16 +98,6 @@ function componentOf(waiter: FleetWaiter, osVersion: string): string {
   const redroid =
     waiter.request.platform === "android" && waiter.options.requires?.includes("redroid");
   return redroid === true ? `redroid-${osVersion}` : osVersion;
-}
-
-/** why: ADR 0115 §2: the exact version of a request for a device class, which never installs: its refusal says so, and gives the command an operator runs. */
-function classRequestVersion(waiter: FleetWaiter): string | undefined {
-  const { request } = waiter;
-  return request.model === undefined &&
-    request.imageTag === undefined &&
-    request.baseline === undefined
-    ? exactVersion(request.platform, request.osVersion)
-    : undefined;
 }
 
 /**
