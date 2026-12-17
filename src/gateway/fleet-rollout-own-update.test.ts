@@ -208,6 +208,7 @@ const ROWS: readonly Row[] = [
   },
 ];
 
+// why: the rollout is a part of the decomposed gateway module, and its own update turns on many cases of releases and workers.
 describe("the gateway's own update (ADR 0125 §6)", () => {
   it.each(ROWS)(
     "updates itself first, once, to the step the daily check resolved, when the fleet allows, and says each skip once: $name",

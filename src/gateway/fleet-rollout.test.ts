@@ -144,12 +144,20 @@ describe("the fleet rollout just after a restart", () => {
       const clients = new Map<string, ScriptedWorkerClient>();
       const held = () => order.filter((id) => fleet.workers.view(id)?.held === true);
       const sends = () => [...clients.values()].flatMap((client) => client.updateInputs);
-      for (const id of order as (keyof typeof workers)[]) {
+      const reconnect = async (id: keyof typeof workers) => {
         clients.set(id, addWorker(fleet, id, workers[id].version, workers[id].leases));
         await rollout.tick();
-      }
+      };
+      const [first, second, last] = order as [
+        keyof typeof workers,
+        keyof typeof workers,
+        keyof typeof workers,
+      ];
+      await reconnect(first);
+      await reconnect(second);
       fleet.clock.advance(10 * 60_000 - 1);
       await rollout.tick();
+      await reconnect(last);
 
       expect({ held: held(), sends: sends(), finished, own }).toEqual({
         held: [],
