@@ -234,6 +234,19 @@ async function endsWithoutALease(): Promise<void> {
   expect(refused.attempts, "the refused lease is not released over a new connection").toHaveLength(
     triedRefused,
   );
+
+  const outdated = await serveRemoteMcp(ENV, {
+    "lease.renew": () =>
+      Object.assign(new Error("the farm is too old."), { code: "PROTOCOL_VERSION_UNSUPPORTED" }),
+  });
+  await outdated.tool("lease_simulator", lease);
+  await dropped(outdated);
+  outdated.clock.advance(1_000);
+  await vi.waitFor(() => expect(outdated.messages()).toHaveLength(2));
+  expect(outdated.messages()[1]).toBe(
+    `the farm is too old; lease lse_env is still yours until ${DEADLINE}`,
+  );
+  outdated.stdin.end();
 }
 
 async function endingTheSessionStopsTheReconnect(): Promise<void> {

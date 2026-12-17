@@ -41,7 +41,8 @@ function utf16be(text: string): Buffer {
 const walkSpelling = (path: string) => path.replace(/^[A-Za-z]:/, "").replaceAll("\\", "/");
 
 class UnreadableFiles extends MemoryFilesystem {
-  readonly unreadable = new Set<string>();
+  /** why: a path maps to the text its refusal ends with, so a message that ends with a full stop can be told from one that does not. */
+  readonly unreadable = new Map<string, string>();
   /** why: CoreSimulator's atomic write lists a `*.sb-*` temp file and renames it away before the walk reaches it. */
   readonly vanishing = new Set<string>();
   /** why: the same rename can land just after the walk's lstat, before the file is read. */
@@ -55,8 +56,9 @@ class UnreadableFiles extends MemoryFilesystem {
   }
 
   override async openFile(path: string): ReturnType<MemoryFilesystem["openFile"]> {
-    if (this.unreadable.has(path)) {
-      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), {
+    const ending = this.unreadable.get(path);
+    if (ending !== undefined) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'${ending}`), {
         code: "EACCES",
       });
     }
@@ -78,6 +80,7 @@ async function provisionNewSeed(options: {
   readonly plant: (filesystem: UnreadableFiles) => Promise<void>;
   readonly failingPaths?: readonly string[];
   readonly unreadablePaths?: readonly string[];
+  readonly unreadableEndingInAStop?: readonly string[];
   readonly failingDatabases?: readonly string[];
   readonly keepingFrames?: readonly string[];
 }): Promise<Made> {
@@ -91,7 +94,8 @@ async function provisionNewSeed(options: {
   await filesystem.mkdirp(seedFolder);
   await filesystem.copyTree(seedFolder, `${deviceRoot}/${copyUdid}`, { timeoutMs: 1 });
   for (const path of options.failingPaths ?? []) filesystem.defineFailure(path, "EACCES");
-  for (const path of options.unreadablePaths ?? []) filesystem.unreadable.add(path);
+  for (const path of options.unreadablePaths ?? []) filesystem.unreadable.set(path, "");
+  for (const path of options.unreadableEndingInAStop ?? []) filesystem.unreadable.set(path, ".");
   const opener = new FakeSqliteOpener(filesystem, {
     failing: options.failingDatabases ?? [],
     keepingFrames: options.keepingFrames ?? [],
@@ -263,6 +267,17 @@ describe("IosSimctlDriver source records", () => {
       { kind: "unreadable", relative_path: "data/secret.db" },
     ]);
     expect(unreadable.logger.warnings).toEqual([
+      `could not read ${seedFolder}/data/secret.db in source ${seedUdid}: EACCES: permission denied, open '${seedFolder}/data/secret.db'; recorded as unreadable`,
+    ]);
+
+    const stopped = await provisionNewSeed({
+      plant: async (filesystem) => {
+        await plantBytes(filesystem, `${seedFolder}/data/secret.db`, naming);
+      },
+      unreadableEndingInAStop: [`${seedFolder}/data/secret.db`],
+    });
+    expect(stopped.error).toBeUndefined();
+    expect(stopped.logger.warnings).toEqual([
       `could not read ${seedFolder}/data/secret.db in source ${seedUdid}: EACCES: permission denied, open '${seedFolder}/data/secret.db'; recorded as unreadable`,
     ]);
 
