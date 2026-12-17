@@ -743,7 +743,7 @@ function runtimeMissingFor(platform: Platform, osVersion: string): string {
 export class RuntimeMissingError extends Error {
   readonly downloadable: boolean;
   readonly component?: string;
-  #beforeHint: string | undefined;
+  #beforeRemedy: string | undefined;
 
   constructor(
     readonly platform: Platform,
@@ -763,19 +763,28 @@ export class RuntimeMissingError extends Error {
   /** why: the next step a refusal gives for a component a download could supply, worded once for every driver and for leasing; a refusal with no component is left as it is. */
   withInstallHint(component: string | undefined = this.component): this {
     if (component !== undefined) {
-      this.#beforeHint ??= this.message;
       const joiner =
         this.message === runtimeMissingFor(this.platform, this.osVersion) ? ": " : ", or ";
-      this.message += `${joiner}install it with simlock component install ${this.platform} ${component}`;
+      this.withRemedy(
+        joiner,
+        `install it with simlock component install ${this.platform} ${component}`,
+      );
     }
     return this;
   }
 
-  /** why: a worker whose downloads policy is `never` refuses `component install`, so the refusal gives that reason in place of the command it would otherwise end with; a refusal no download could supply is left as it is. */
+  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `withDownloadsDisabled` can put the policy in the remedy's place. */
+  protected withRemedy(joiner: string, remedy: string): this {
+    this.#beforeRemedy ??= this.message;
+    this.message += `${joiner}${remedy}`;
+    return this;
+  }
+
+  /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
   withDownloadsDisabled(): this {
-    if (this.downloadable || this.#beforeHint !== undefined) {
-      this.message = `${this.#beforeHint ?? this.message} (downloads are disabled by configuration: downloads.policy is "never")`;
-      this.#beforeHint = undefined;
+    if (this.downloadable || this.#beforeRemedy !== undefined) {
+      this.message = `${this.#beforeRemedy ?? this.message} (downloads are disabled by configuration: downloads.policy is "never")`;
+      this.#beforeRemedy = undefined;
     }
     return this;
   }

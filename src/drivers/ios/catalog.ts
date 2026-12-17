@@ -174,8 +174,8 @@ export class SimulatorCatalog {
 
     throw missingRuntime(
       osVersion,
-      `iOS ${osVersion} is not installed; pass --allow-download (or set downloads.policy) ` +
-        `to download it`,
+      `iOS ${osVersion} is not installed`,
+      "pass --allow-download (or set downloads.policy) to download it",
       osVersion,
     );
   }
@@ -188,8 +188,8 @@ export class SimulatorCatalog {
 
     throw missingRuntime(
       "default",
-      `No installed iOS runtime pairs with ${deviceType.name}; pass --allow-download (or ` +
-        `set downloads.policy) to download a compatible runtime`,
+      `No installed iOS runtime pairs with ${deviceType.name}`,
+      "pass --allow-download (or set downloads.policy) to download a compatible runtime",
       isUnboundedMax(deviceType.maxRuntimeVersion)
         ? LATEST_COMPONENT
         : majorVersionString(deviceType.maxRuntimeVersion),
