@@ -14,7 +14,7 @@ export function refuseDownload(
   waiter: FleetWaiter,
   verdict: Rejection,
   downloads: GatewayDownloads,
-  workerId: string | undefined,
+  workerId: string | null | undefined,
 ): DispatchError | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined) return undefined;
@@ -30,15 +30,21 @@ export function refuseDownload(
   const allowed = policyAllows(downloads, platform, osVersion);
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
   const missing = `Runtime missing for ${platform} ${osVersion}`;
+  // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help.
+  const noDownloads = `${missing}: downloads are disabled on every worker that could run it`;
   if (allowed) {
     // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
-    return waiter.options.noWait === true
-      ? new DispatchError(
-          verdict.code,
-          `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
-          details("no-wait"),
-        )
-      : undefined;
+    if (waiter.options.noWait !== true) return undefined;
+    return new DispatchError(
+      verdict.code,
+      workerId === null
+        ? noDownloads
+        : `${missing}: this gateway installs it only for a request that may wait; send it again without --no-wait`,
+      details("no-wait"),
+    );
+  }
+  if (workerId === null) {
+    return new DispatchError(verdict.code, noDownloads, details("gateway-policy"));
   }
   const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
   const policy =
