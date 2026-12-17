@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -388,11 +389,22 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
 }
 
 /** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
+async function gatewayOver(
+  { dispatcher }: Worker,
+  options: {
+    readonly downloads?: GatewayDownloads;
+    readonly onInstall?: (answer: Promise<unknown>) => void;
+  } = {},
+) {
+  const gateway = gatewayHarness(
+    options.downloads === undefined ? {} : { downloads: options.downloads },
+  );
   const link = new ScriptedWorkerClient();
-  link.installComponentHandler = async (input) =>
-    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+  link.installComponentHandler = async (input) => {
+    const answer = overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+    options.onInstall?.(answer);
+    return answer;
+  };
   link.requestLease = async (input, options = {}) =>
     overTheUplink(
       dispatcher.dispatch("lease.request", input, {
@@ -571,5 +583,34 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         ...(row.message === undefined ? {} : { message: row.message }),
       })),
     );
+  });
+  it("a gateway whose policy lets a lease request install installs a Redroid lease's missing image, not the system image of its level", async () => {
+    const built = await worker([], []);
+    let relayed!: (install: { readonly answer: Promise<unknown> }) => void;
+    const install = new Promise<{ readonly answer: Promise<unknown> }>((resolve) => {
+      relayed = resolve;
+    });
+    const gateway = await gatewayOver(built, {
+      downloads: { policy: "workers" },
+      onInstall: (answer) => relayed({ answer }),
+    });
+
+    void gateway
+      .dispatch(
+        "lease.request",
+        {
+          ...redroid,
+          allowDownload: true,
+          model: "Pixel 8",
+          osVersion: "34",
+          platform: "android",
+          requesterId: "a",
+        },
+        gatewaySession({ role: "agent" }),
+      )
+      .catch(() => undefined);
+    await (await install).answer.catch(() => undefined);
+
+    expect(built.host.supplied).toEqual([REDROID_34]);
   });
 });
