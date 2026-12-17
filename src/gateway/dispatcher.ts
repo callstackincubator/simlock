@@ -285,11 +285,14 @@ export class GatewayDispatcher {
       "warm.forget": unsupportedByDesign("warm.forget"),
       "doctor.run": unsupportedByDesign("doctor.run"),
       "driver.passthrough": unsupportedByDesign("driver.passthrough"),
-      "component.install": unsupportedByDesign(
-        "component.install",
-        "component.install installs on one machine; on a gateway, name the workers to install on " +
-          "(simlock component install --worker <id> or --all-workers)",
-      ),
+      "component.install": (input: { platform: string; version: string }) => {
+        throw new DispatchError(
+          "UNSUPPORTED_IN_GATEWAY_MODE",
+          "component.install installs on one machine; on a gateway, name the workers to install on " +
+            `(simlock --gateway component install ${input.platform} ${input.version} --worker <id>, or --all-workers)`,
+          { operation: "component.install" },
+        );
+      },
       "seed.make": unsupportedByDesign(
         "seed.make",
         "seed acts on one machine's devices; run it against a worker",
