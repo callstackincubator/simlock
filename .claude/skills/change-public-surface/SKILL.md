@@ -34,11 +34,15 @@ steps.
 
 ## 2. Update the website in the same change
 
+Follow the `write-user-docs` skill for voice, scope, and length when
+editing any page under `website/src/content/docs/` or `README.md`.
+
 1. Find every page that describes it. The module manual's `Surface:` line
    names its reference page; then search the pages for the command, key,
    route or code by name: `rg -n '<name>' website/src/content/docs/`.
-2. Update both kinds of page: the reference table that lists it, and each
-   guide that walks through it.
+2. Update the reference table that lists it (1–2 short sentences per flag
+   or key). Update a guide only when an existing guide mentions it or a
+   user workflow changed — do not copy option specs into guides.
 3. A new task a user can do gets its own page, lower-case `.mdx`, matching
    its neighbours (rule 5). The sidebar lists every page of a folder by
    its frontmatter `sidebar.order`; there is no list to edit.
