@@ -135,8 +135,9 @@ grounds for rejecting a change even if the prose reads well.
     do when it fails. It leaves out how the tool works inside (which
     process answers, what it stores, the order of its steps), why it was
     built that way, and a catalogue of every answer, message or exit code
-    each case of a command can produce. The errors reference
-    (`website/src/content/docs/docs/reference/errors.mdx`) keeps the codes
-    a user acts on. A surface change edits the sentence a user reads; it
+    each case of a command can produce. An entry added to or changed in
+    the errors reference
+    (`website/src/content/docs/docs/reference/errors.mdx`) names a code a
+    user acts on. A surface change edits the sentence a user reads; it
     does not add a row per case. The mechanics and the reasons belong in
     the manual, the flow doc or the ADR (rule 7).
