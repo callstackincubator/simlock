@@ -259,9 +259,8 @@ describe("SystemImages", () => {
         message: expect.stringMatching(
           /Error on ZipFile unknown archive.*Run the command again\.$/s,
         ),
-        name: "ComponentDownloadFailedError",
-        platform: "android",
-        componentName: package35,
+        name: "DriverCrashError",
+        downloadFailed: true,
       });
       expect(await part.installedImages()).toEqual(before);
     });
@@ -278,6 +277,7 @@ describe("SystemImages", () => {
       await expect(installFor(createPart(filesystem, runner), "35")).rejects.toMatchObject({
         message: expect.stringContaining("Warning: disk on fire"),
         name: "DriverCrashError",
+        downloadFailed: false,
       });
     });
 

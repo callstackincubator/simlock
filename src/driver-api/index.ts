@@ -34,7 +34,6 @@ export {
   InsufficientDiskSpaceError,
   isPhysicalDriverDevice,
   KeptCategoriesError,
-  ComponentDownloadFailedError,
   LicenseNotAcceptedError,
   PassthroughRefusedError,
   removeListedComponent,

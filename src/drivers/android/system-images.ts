@@ -2,7 +2,6 @@ import { dirname, join } from "node:path";
 
 import {
   COMPONENT_REMOVAL_TIMEOUT_MS,
-  ComponentDownloadFailedError,
   DriverCrashError,
   LicenseNotAcceptedError,
   RuntimeMissingError,
@@ -335,10 +334,9 @@ export class SystemImages {
       return new AndroidPackageNotOfferedError(level, packageName);
     }
     if (/An error occurred while preparing SDK package/.test(result.stderr)) {
-      return new ComponentDownloadFailedError(
-        "android",
-        packageName,
-        result.stderr.trim().replace(/\.$/, ""),
+      return new DriverCrashError(
+        `Downloading ${packageName} failed: ${result.stderr.trim().replace(/\.$/, "")}. Run the command again.`,
+        { downloadFailed: true },
       );
     }
     return new DriverCrashError(
