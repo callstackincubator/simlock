@@ -11,7 +11,7 @@
 // bail), in name order, so each file's minutes and failures are its own and the lane is free
 // between files. A delivery that takes the lane meanwhile stops the night: the files left are
 // `not run: the lane was busy`. Each file's wait ends after 120 min with `scripts/slow-e2e.sh
-// stop`. Then, holding the lane lock, it runs the driver contract and the tool recorder of
+// stop <that run's token>`. Then it reserves the machine for the driver contract and recorder of
 // CONTRACT below (skipped, with a `not run` line, where src/drivers/driver-contract-real.test.ts
 // is missing) and reports `recordings changed: <files>` when src/drivers/recordings differs. At
 // the end it runs `report`, then `scripts/slow-e2e.sh clean`, and removes the worktree.
@@ -118,13 +118,13 @@ function start(root, apply) {
   console.log(state);
 }
 
-async function waitForExit(log, root) {
+async function waitForExit(log, root, owner) {
   const deadline = Date.now() + FILE_WAIT_MS;
   while (!existsSync(`${log}.exit`) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   if (existsSync(`${log}.exit`)) return readFileSync(`${log}.exit`, "utf8").trim();
-  laneScript(root, ["stop"]);
+  if (owner) laneScript(root, ["stop", owner]);
   return "timeout";
 }
 
@@ -146,10 +146,11 @@ async function laneRuns(state, root, save) {
       continue;
     }
     const log = started.stdout.trim().split("\n").at(-1);
+    const owner = /^owner: ([a-f0-9]{32})$/m.exec(started.stderr)?.[1];
     state.files.push({ file, log, status: "running" });
     save();
     Object.assign(state.files.at(-1), {
-      status: `exit ${await waitForExit(log, root)}`,
+      status: `exit ${await waitForExit(log, root, owner)}`,
       minutes: Math.round((Date.now() - began) / 60_000),
     });
     save();
@@ -194,59 +195,24 @@ export function removeWorktree(state) {
   );
 }
 
-const laneLock = () => process.env.SIMLOCK_SLOW_LOCK ?? "/tmp/simlock-slow-e2e.lock";
-
-function alive(pid) {
-  try {
-    process.kill(Number(pid), 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** why: the contract runs real simulators and emulators, so it takes the lane's lock as a lane run does; a lock whose pid is gone is stale. */
-function takeLaneLock(log) {
-  const lock = laneLock();
-  try {
-    mkdirSync(lock);
-  } catch {
-    const pid = existsSync(join(lock, "pid")) ? readFileSync(join(lock, "pid"), "utf8").trim() : "";
-    if (pid === "" || alive(pid)) return false;
-    rmSync(lock, { recursive: true, force: true });
-    mkdirSync(lock);
-  }
-  writeFileSync(join(lock, "pid"), String(process.pid));
-  writeFileSync(join(lock, "log"), log);
-  return true;
-}
+// why: the contract has no detached test runner, so the nightly process owns the reservation.
+const reservation = (root, ...args) => run(join(HERE, "../../scripts/slow-e2e.sh"), args, root);
 
 export function contractStep(root, statePath) {
   if (!existsSync(join(root, CONTRACT_TEST)))
     return { status: `not run: driver contract: ${CONTRACT_TEST} is not on main yet` };
   const log = statePath.replace(/\.json$/, "-contract.log");
-  if (!takeLaneLock(log)) return { status: "not run: driver contract: the lane was busy" };
-  const env = { ...process.env, TMPDIR: `${process.env.SIMLOCK_SLOW_TMP ?? "/tmp/simlock-slow"}/` };
-  mkdirSync(env.TMPDIR, { recursive: true });
-  let status = "passed";
+  const claim = reservation(root, "reserve", "nightly", String(process.pid));
+  if (claim.status === 75) return { status: "not run: driver contract: the lane was busy" };
+  if (claim.status !== 0)
+    return { status: `not run: driver contract: ${claim.error?.message ?? claim.stderr.trim()}` };
+  const token = claim.stdout.trim();
+  let status;
   try {
-    for (const step of CONTRACT) {
-      const done = spawnSync("pnpm", step.args, {
-        cwd: root,
-        env: { ...env, ...step.env },
-        encoding: "utf8",
-        timeout: CONTRACT_WAIT_MS,
-      });
-      writeFileSync(log, `$ ${shown(step)}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`, {
-        flag: "a",
-      });
-      if (done.status !== 0) {
-        status = `failed: ${shown(step)} exited ${done.status ?? "on its timeout"}`;
-        break;
-      }
-    }
+    status = runContract(root, token, log);
   } finally {
-    rmSync(laneLock(), { recursive: true, force: true });
+    const released = reservation(root, "release", token);
+    if (released.status !== 0) console.error("contract release failed", released.stderr);
   }
   const changed = run("git", ["status", "--short", RECORDINGS], root)
     .stdout.split("\n")
@@ -254,6 +220,32 @@ export function contractStep(root, statePath) {
   if (changed.length > 0)
     writeFileSync(`${log}.diff`, run("git", ["diff", RECORDINGS], root).stdout);
   return { status, log, changed: changed.map((line) => line.slice(3)) };
+}
+
+function runContract(root, token, log) {
+  const env = {
+    ...process.env,
+    SIMLOCK_SLOW_RUNNER: String(process.pid),
+    TMPDIR: `${process.env.SIMLOCK_SLOW_TMP ?? "/tmp/simlock-slow"}/`,
+  };
+  mkdirSync(env.TMPDIR, { recursive: true });
+  for (const step of CONTRACT) {
+    if (reservation(root, "heartbeat", token).status !== 0) {
+      return "failed: driver contract lost its machine reservation";
+    }
+    const done = spawnSync("pnpm", step.args, {
+      cwd: root,
+      env: { ...env, ...step.env },
+      encoding: "utf8",
+      timeout: CONTRACT_WAIT_MS,
+    });
+    writeFileSync(log, `$ ${shown(step)}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`, {
+      flag: "a",
+    });
+    if (done.status !== 0)
+      return `failed: ${shown(step)} exited ${done.status ?? "on its timeout"}`;
+  }
+  return "passed";
 }
 
 export function contractLines(contract) {

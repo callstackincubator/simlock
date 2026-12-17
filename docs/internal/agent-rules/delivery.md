@@ -297,7 +297,10 @@ is open, done means closed as completed.
     two runs at once produce timeouts that look like bugs. Agents run it
     only through the script [toolchain.md](toolchain.md) names, which holds
     a machine-wide lock, runs detached so no tool time limit kills it
-    halfway, and logs to a file. It runs once per PR, on the commit the
+    halfway, and logs to a file. Release scenarios, device debugging and
+    the nightly driver contract share this reservation. Only the owner
+    renews, stops or releases it. A busy machine waits or reports busy.
+    The PR lane runs once per PR, on the commit the
     last review round passed (no blocking finding open), so review fixes do
     not each cost a lane run. A failure starts a loop: a fix run that may
     rerun the failing tests on the lane, then the whole lane again, until it

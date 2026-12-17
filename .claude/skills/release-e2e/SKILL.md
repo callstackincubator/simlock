@@ -12,9 +12,9 @@ device the week it merges, not on release day.
 
 ## 1. Machine
 
-1. `scripts/slow-e2e.sh status` says idle or ended, else stop: busy.
-2. `scripts/slow-e2e.sh check --fix` passes, else stop with its message.
-3. `df -h ~` shows 25 GiB free or more, else stop.
+Check `df -h ~` for 25 GiB free. If `scripts/slow-e2e.sh status`
+shows a running reservation, report busy. This is only an early check.
+Build and check the briefs before taking the machine.
 
 ## 2. Build
 
@@ -36,7 +36,19 @@ grep -ho '\$SL \(--gateway \)\?[a-z]\+' e2e/release/*.md | awk '{print $NF}' | s
 
 Any line printed: fix the brief in a `chore/` PR first. Do not run a stale brief.
 
-## 4. Re-check fixed bugs
+## 4. Reserve the machine and re-check fixed bugs
+
+Before any device work, including re-checks, run
+`scripts/slow-e2e.sh reserve release "$RUN" > "$RUN/owner"` and check its
+exit status. This acquires the machine and runs the tool and worker checks
+under the reservation. Exit 75 means busy, 69 means unfit. On any failure
+stop here. Keep this single reservation through all briefs and teardown.
+
+Run `scripts/slow-e2e.sh heartbeat "$(cat "$RUN/owner")"` before each
+handoff. Renew at least hourly. On renewal failure stop device work
+immediately, report the lost reservation and leave the new owner's
+machine alone. Never copy the token into a report. On every exit after
+acquiring, including failed briefs, follow the cleanup below.
 
 A fix is proved where its bug was seen. Every bug an earlier run filed names its step (`Scenario:`, step 6). Those closed in the last 14 days:
 
@@ -53,7 +65,7 @@ Wait for its report. Next brief only when the report's Left running matches what
 
 ```text
 RUN=<RUN>  SL=$RUN/cli/node_modules/.bin/simlock  WORKER=~/.simlock-rc  GATEWAY=~/.simlock-rc-gw  WORK=$RUN/work/<brief>  PREVIOUS=<version>
-Set these at the start of every Bash call. Call $SL by full path; set SIMLOCK_HOME=$WORKER (or $GATEWAY for --gateway work).
+Set these at the start of every Bash call. Before device work in each call run `scripts/slow-e2e.sh heartbeat "$(cat "$RUN/owner")" || exit 75` from the checkout. Split long work to renew at least hourly. On loss stop immediately and report BLOCKED. Only the parent releases. Call $SL by full path; set SIMLOCK_HOME=$WORKER (or $GATEWAY for --gateway work).
 PATH starts with ~/.cache/simlock-slow-lane/agent-device-<@agent-device/proxy in package.json>/node_modules/.bin for every daemon start.
 Worker config: http.port 4721, drivers.android.adbServerPort 5039. Gateway: http.port 4720. Run npm only from /tmp.
 Restart is `$SL daemon stop && $SL daemon start`; then `$SL status` must say running.
@@ -63,6 +75,12 @@ Do not edit the repo, file issues or push. No trailing `&`: use `cmd > log 2>&1 
 A step fails: retry once, take the daemon.log lines, record FAIL, go on. Leave no lease, request or process of yours; restore every key you set.
 Report, 40 lines at most: `# <brief>: PASS | FAIL | BLOCKED`; one line per Must see: met or not met, with evidence; Bugs: command, output, log lines; Not bugs: your own slips; Left running.
 ```
+
+**Cleanup before reporting.** Wait for the last child to finish. Renew
+once more, then stop only the daemons started for this run with the
+packed CLI and their own homes if the final brief did not already do so.
+Report any leftovers. Run `scripts/slow-e2e.sh release "$(cat "$RUN/owner")"`
+even on an early return. Never force release or stop another run.
 
 ## 6. Bugs
 

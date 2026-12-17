@@ -23,7 +23,7 @@ use each.
 
 Who runs it: the main session, the `hardware-verifier` and the
 `implementer`. The tool guard refuses any other sub-agent everything but
-`scripts/slow-e2e.sh status`; such an agent reports what needs the lane
+`status` and `heartbeat`. Such an agent reports what needs the lane
 instead.
 
 ## 1. Does this need the lane?
@@ -50,7 +50,8 @@ what `scripts/slow-e2e.sh check --fix` installs. Never set
 `scripts/slow-e2e.sh <test files>`, from the checkout that holds the code
 under test. Vitest arguments pass through: `-t "<title>"` for one test,
 `--bail=1` to end at the first failure. It returns at once and prints the
-log path.
+log path on stdout and `owner: <token>` on stderr. Keep both locally.
+The runner renews its own reservation. Do not post the token.
 
 Exit 75: another run holds the lock, and the script prints the holder.
 Wait for it or report it; never start a second lane another way, and never
@@ -81,8 +82,9 @@ or the same test run through the lane from a checkout of the base commit.
 
 ## 6. Leave the machine clean
 
-The next run first stops what earlier runs left behind. By hand:
-`scripts/slow-e2e.sh stop` ends the running lane and what it started, and
-`scripts/slow-e2e.sh clean` removes what earlier runs left (refused while
-a run holds the lock). Never stop a simulator, an emulator or a daemon any
+Let a completed run release itself. To cancel your own run, use
+`scripts/slow-e2e.sh stop <token>` with the token from that launch.
+A stale or missing token grants no control over a live lane. Never
+force a stop. Use `scripts/slow-e2e.sh clean` for idle lane leftovers
+only. Never stop a simulator, emulator or daemon any
 other way.

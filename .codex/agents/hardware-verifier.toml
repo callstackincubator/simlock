@@ -44,7 +44,9 @@ the cores), then start the lane script, `scripts/slow-e2e.sh --commit <head from
 attempt 1 add `--bail=1`, so the first failure ends the run. On a later
 attempt leave it out: a run that stops at its first failure shows the
 next one only after another fix. It returns at once and prints the log
-path.
+path on stdout. Keep the owner token from stderr private. The runner
+renews the reservation and releases on completion. Never stop a busy
+holder or force recovery.
 
 Lock busy: wait in steps of at most nine minutes, 30 minutes in all, then
 try once more. Still busy: report `busy` with the holder the script printed.

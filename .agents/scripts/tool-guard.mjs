@@ -47,7 +47,7 @@
 //   slow lane  any session runs vitest on an `e2e/slow-*` file, or the e2e project without a
 //              `!slow` tags filter; a sub-agent runs `pnpm test:e2e:slow` (or a physical lane);
 //              an agent other than `hardware-verifier` and `implementer` runs `slow-e2e.sh`
-//              for anything but `status` (delivery rule 16).
+//              for anything but `status` or `heartbeat` (delivery rule 16).
 //   whole file the main session, a `spec-checker` or a `spec-explorer` prints more than 400
 //              lines of one code file in one go: `cat <file>`, `sed -n '<a>,<b>p' <file>` or
 //              `head -n <N> <file>` (file-reads.mjs says what counts as a read; a pipe that cuts
@@ -1017,7 +1017,7 @@ const SLOW_LANE_RULES = [
     when: (words) => startsSlowLane(words) && !SLOW_LANE_AGENTS.has(input.agent_type ?? ""),
     reason:
       "Refused: only the hardware verifier and the implementer run the slow lane (delivery rule " +
-      "16); `scripts/slow-e2e.sh status` is open to every agent. Report what needs the lane " +
+      "16); `status` and `heartbeat` are open to every agent. Report what needs the lane " +
       "instead.",
   },
 ];
@@ -1055,7 +1055,7 @@ function startsSlowLane(words) {
   const script = words.findIndex((w) => path.basename(w) === "slow-e2e.sh");
   if (script === -1 || typeof input.agent_type !== "string") return false;
   const shell = script === 0 || ["sh", "bash", "zsh"].includes(path.basename(words[0]));
-  return shell && words[script + 1] !== "status";
+  return shell && !["status", "heartbeat"].includes(words[script + 1]);
 }
 
 function addedLabels(words, group, verb) {

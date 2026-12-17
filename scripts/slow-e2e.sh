@@ -15,7 +15,13 @@
 #                                 test, and `not run: <reason>` for tests the run skipped
 #   scripts/slow-e2e.sh triage <log> ...   sorts a run's failed tests: reach, base, flaky, load
 #                                 (.agents/scripts/slow-lane-triage.mjs says how)
-#   scripts/slow-e2e.sh stop      stops the running lane and what it started, and frees the lock
+#   scripts/slow-e2e.sh stop <token>   cancel the lane using its owner receipt (stderr)
+#   scripts/slow-e2e.sh reserve release|debug <owner>   print a token for a multi-call session
+#   scripts/slow-e2e.sh reserve nightly <pid>           reserve for the driver contract
+#   scripts/slow-e2e.sh heartbeat <token>   renew before each device operation (two hours idle)
+#   scripts/slow-e2e.sh verify [nightly]    check the runner pid inherited by a device suite
+#   scripts/slow-e2e.sh release <token>     return a reservation after its own cleanup
+#   Manual recovery only: stop --force for a lane or release --force for a reservation.
 #   scripts/slow-e2e.sh clean     stops what earlier runs left behind (refused while a lane runs)
 #   scripts/slow-e2e.sh check     the checks a run starts with: clean and the worker lock (neither
 #                                 while a run holds the lane lock), then free disk and the lane's
@@ -34,7 +40,8 @@
 # disk, a Simlock worker outside the lane holding the machine's worker lock, or no install of
 # the agent-device version package.json pins for @agent-device/proxy. The lock is a directory
 # holding the pid of the run's shell while it checks and installs, then the runner's; a lock
-# whose pid is gone is stale and is taken over.
+# whose pid is gone is stale and is taken over. Release and debug use the same directory
+# across shell calls. Their last heartbeat determines expiry (machine_reservation.py).
 #
 # The lane keeps its own agent-device, one npm install per pinned version, under
 # ~/.cache/simlock-slow-lane, and a run gets its path as SIMLOCK_E2E_AGENT_DEVICE, whatever the
@@ -70,10 +77,13 @@ py=python3
 case $(python3 --version 2>&1) in "Python 3"*) ;; *) py=python ;; esac
 
 helper() {
-  SIMLOCK_SLOW_SCRIPTS="$agent_scripts" $py - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
+  SIMLOCK_SLOW_SCRIPTS="$agent_scripts" $py -B - "$lock" "$lane_tmp" "$root" "$min_free" "$worker_lock" "$tools" "${starter:-}" "$@" <<'EOF'
 import json, os, re, shutil, signal, subprocess, sys, tempfile, time
 lock, lane_tmp, root, min_free, worker_lock, tools, starter, command = sys.argv[1:9]
 flags = sys.argv[9:]
+sys.path.insert(0, os.environ["SIMLOCK_SLOW_SCRIPTS"])
+from machine_reservation import Reservation, alive, refused
+machine = Reservation(lock)
 
 # why: a lane log holds vitest's "❯" and "⎯", which Windows' default code page can neither read nor print.
 for stream in (sys.stdout, sys.stderr):
@@ -86,18 +96,6 @@ def read(path, default=""):
             return f.read().strip()
     except OSError:
         return default
-
-def alive(pid):
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-def holder():
-    # why: a run holds the lock under its own shell's pid while it starts; to the check that run makes, that is no other lane.
-    pid = read(os.path.join(lock, "pid"))
-    return pid if pid and pid != starter and alive(pid) else None
 
 def leftovers():
     # why: a run's processes name its homes in their command line (simulators) or environment
@@ -255,11 +253,41 @@ def android_platform():
         return shutil.which(tool) or (sdk and shutil.which(tool, path=os.path.join(sdk, sub)))
     return "present" if found("emulator", "emulator") and found("adb", "platform-tools") else "missing: no emulator and adb on PATH or under ANDROID_HOME"
 
-if command == "clean":
-    if holder():
-        print(f"busy: a slow-lane run holds the lock (pid {holder()}); stop it first", file=sys.stderr)
-        sys.exit(75)
-    clean()
+if command == "start":
+    print(machine.acquire("lane", root, root, flags[0], flags[1]))
+
+elif command == "reserve":
+    if len(flags) != 2 or flags[0] not in ("release", "debug", "nightly") or not flags[1].strip():
+        sys.exit("usage: scripts/slow-e2e.sh reserve release|debug <owner> | nightly <pid>")
+    purpose, owner = flags
+    pid = owner if purpose == "nightly" else None
+    if pid and (not pid.isdigit() or not alive(pid)):
+        sys.exit("nightly requires its live process id")
+    print(machine.acquire(purpose, owner, root, pid))
+
+elif command in ("heartbeat", "release"):
+    token = flags[0] if len(flags) == 1 else ""
+    if command == "heartbeat":
+        machine.renew(token)
+    else:
+        machine.release(token)
+
+elif command == "abort":
+    machine.release(flags[0], starter_pid=flags[1])
+
+elif command == "verify":
+    purpose = "nightly" if flags == ["nightly"] else "lane"
+    with machine.transition():
+        info = machine.current()
+        if not info or info.get("purpose") != purpose or info["pid"] != os.getenv("SIMLOCK_SLOW_RUNNER") or info["root"] != root:
+            refused(f"no active {purpose} runner for this suite in this checkout")
+
+elif command == "clean":
+    with machine.transition():
+        current = machine.current()
+        if current:
+            refused(f"busy: a slow-lane run holds the lock (pid {current['pid']})")
+        clean()
 
 elif command == "agent-device":
     print(agent_device_entry(pinned_agent_device() or "") or "")
@@ -275,8 +303,10 @@ elif command == "check":
         print("usage: scripts/slow-e2e.sh check [--fix [--dry-run]]", file=sys.stderr)
         sys.exit(64)
     # why: a running lane's processes, home, worker and agent-device are its own, not leftovers; cleaning or installing under it fails its tests.
-    running = holder()
-    would_stop = [] if running else [pid for pid, _ in clean(dry)]
+    with machine.transition():
+        current = machine.require(starter) if starter else machine.current()
+        running = current and not starter
+        would_stop = [] if running else [pid for pid, _ in clean(dry)]
     problems = []
     version = pinned_agent_device()
     if version and not agent_device_entry(version):
@@ -308,37 +338,48 @@ elif command == "check":
     sys.exit(69 if problems else 0)
 
 elif command == "stop":
-    pid = holder()
-    if pid is None:
-        print("idle: no slow-lane run holds the lock")
-    else:
-        log = read(os.path.join(lock, "log"))
+    with machine.transition():
+        if not machine.current() and not flags:
+            print("idle: no slow-lane run holds the lock")
+            clean()
+            sys.exit(0)
+        info = machine.require(flags[0] if len(flags) == 1 else "", force=True)
+        if info.get("purpose", "lane") != "lane" or info["pid"] == "starting":
+            refused("busy: this is not a stoppable lane")
+        pid, log = info["pid"], info["log"]
         for sig, wait in ((signal.SIGTERM, 30), (signal.SIGKILL, 5)):
             try:
                 os.killpg(int(pid), sig)
-            except OSError:
+            except ProcessLookupError:
                 break
             deadline = time.time() + wait
             while time.time() < deadline and alive(pid):
                 time.sleep(1)
+            if not alive(pid):
+                break
         if log and not os.path.exists(log + ".exit"):
             with open(log + ".exit", "w") as f:
                 f.write("143\n")
-        shutil.rmtree(lock, ignore_errors=True)
+        clean()
+        shutil.rmtree(lock)
         print(f"stopped run {pid}, log {log}")
-    clean()
 
 elif command == "status":
-    pid = holder()
-    log = read(os.path.join(lock, "log")) if pid else read(lock + ".last")
+    with machine.transition():
+        info = machine.current()
+        pid = info["pid"] if info else None
+        log = info["log"] if info else read(lock + ".last")
+        description = machine.describe(info) if info else ""
     if not log or not os.path.exists(log):
-        print("idle: no slow-lane run yet")
+        print(f"running: pid {pid}, {description}" if pid else "idle: no slow-lane run yet")
         sys.exit(0)
     lines = read(log).splitlines()
     ends = [l for l in lines if " SLOW END " in l]
     count = {state: sum(f" SLOW END {state} " in l for l in ends) for state in ("passed", "failed", "skipped")}
     quiet = (time.time() - os.path.getmtime(log)) / 60
     print(f"{'running: pid ' + pid if pid else 'ended: exit ' + read(log + '.exit', '?')}, log {log}")
+    if pid:
+        print(description)
     for l in lines:
         if " SLOW COMMIT " in l:
             print(f"commit: {l.split(' SLOW COMMIT ', 1)[1]}")
@@ -360,7 +401,16 @@ EOF
 }
 
 case "${1:-}" in
-  status | stop | clean | check) helper "$@"; exit $? ;;
+  status | stop | clean | check | release | heartbeat | verify) helper "$@"; exit $? ;;
+  reserve)
+    starter=$(helper "$@")
+    if [ "$2" = release ] && ! helper check --fix >&2; then
+      helper release "$starter"
+      exit 69
+    fi
+    echo "$starter"
+    exit 0
+    ;;
   triage) shift; exec node "$agent_scripts/slow-lane-triage.mjs" "$@" ;;
 esac
 
@@ -391,57 +441,46 @@ if [ -f "$machine_env" ]; then
   set +a
 fi
 
-log="${TMPDIR:-/tmp}/simlock-slow-e2e-$(date +%Y%m%d-%H%M%S).log"
-
-if ! mkdir "$lock" 2>/dev/null; then
-  holder=$(cat "$lock/pid" 2>/dev/null || echo "")
-  # why: No pid yet means another caller is still starting its runner, unless that was long ago.
-  if { [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; } \
-    || { [ -z "$holder" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin -1)" ]; }; then
-    echo "busy: slow lane running as pid $holder from $(cat "$lock/root" 2>/dev/null), log $(cat "$lock/log" 2>/dev/null)" >&2
-    exit 75
-  fi
-  rm -rf "$lock"
-  mkdir "$lock"
-fi
-# why: the check below may install for minutes; this shell's pid makes the lock a held one for all of it, until the runner's pid replaces it.
-starter=$$
-echo "$starter" > "$lock/pid"
-echo "$root" > "$lock/root"
-echo "$log" > "$lock/log"
-# why: a caller reads this script's output as the log path, so what the check stops and installs goes to stderr.
+log="${TMPDIR:-/tmp}/simlock-slow-e2e-$(date +%Y%m%d-%H%M%S)-$$.log"
+starter=$(helper start "$$" "$log")
+trap 'helper abort "$starter" "$$" 2>/dev/null || true' EXIT
 if ! helper check --fix >&2; then
-  rm -rf "$lock"
   exit 69
 fi
-# why: `stop` during the check removes the lock; a run it stopped must not start.
-if [ "$(cat "$lock/pid" 2>/dev/null)" != "$starter" ]; then
-  echo "stopped: the lane lock was removed while this run was starting" >&2
-  exit 75
-fi
-# why: the lane's own install, not a path set by hand, so the version is always the one this checkout pins.
 agent_device=$(helper agent-device)
 if [ -n "$agent_device" ]; then
   export SIMLOCK_E2E_AGENT_DEVICE="$agent_device"
 fi
-echo "$log" > "$lock.last"
-mkdir -p "$lane_tmp"
 platforms=$(helper platforms)
 
-SLOW_COMMIT="$commit" SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py - "$lock" "$log" "$root" "$script" "$platforms" "$@" <<'EOF'
-import json, os, subprocess, sys, threading, time
-lock, log, root, script, platforms, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6:]
-child = os.fork()
-if child != 0:
-    # why: Written before this returns, so a second caller never sees a lock without a live pid.
-    with open(os.path.join(lock, "pid"), "w") as f:
-        f.write(str(child))
-    sys.exit(0)
-os.setsid()
-# why: Let go of the caller's stdout and stderr, or `$(scripts/slow-e2e.sh)` waits for the whole run.
-null = os.open(os.devnull, os.O_RDWR)
-for fd in (0, 1, 2):
-    os.dup2(null, fd)
+SIMLOCK_SLOW_SCRIPTS="$agent_scripts" SLOW_COMMIT="$commit" SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py -B - "$lock" "$log" "$root" "$script" "$platforms" "$starter" "$@" <<'EOF'
+import json, os, shutil, subprocess, sys, threading, time
+sys.path.insert(0, os.environ["SIMLOCK_SLOW_SCRIPTS"])
+from machine_reservation import Reservation, refused
+lock, log, root, script, platforms, token = sys.argv[1:7]
+args = sys.argv[7:]
+machine = Reservation(lock)
+with machine.transition():
+    if (machine.current() or {}).get("token") != token:
+        refused("stopped: the lane lock was removed while this run was starting")
+    os.makedirs(os.environ["TMPDIR"], exist_ok=True)
+    with open(lock + ".last", "w") as f:
+        f.write(log)
+    # why: a stop immediately after launch must see a process group it can signal.
+    ready, notify = os.pipe()
+    if os.fork() != 0:
+        os.close(notify)
+        if not os.read(ready, 1):
+            sys.exit("the slow-lane runner failed to detach")
+        sys.exit(0)
+    os.close(ready)
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    machine.set_pid(os.getpid())
+    os.write(notify, b"1")
+    os.close(notify)
 def stamp(text):
     return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())}.000Z SLOW {text}\n".encode()
 
@@ -449,6 +488,7 @@ def sample_load(fd):
     # why: triage reads the host load while a test ran; the 1-minute load average covers the minute before each line.
     while True:
         if hasattr(os, "getloadavg"):
+            machine.renew(token)
             os.write(fd, stamp(f"LOAD {os.getloadavg()[0]:.1f} on {os.cpu_count()} cores"))
         time.sleep(60)
 
@@ -459,13 +499,18 @@ with open(log, "w") as out:
     for line in platforms.splitlines():
         os.write(out.fileno(), stamp(f"PLATFORM {line}"))
     threading.Thread(target=sample_load, args=(out.fileno(),), daemon=True).start()
+    os.environ["SIMLOCK_SLOW_RUNNER"] = str(os.getpid())
     code = subprocess.call(
         ["pnpm", "run", script, *args],
         cwd=root, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
     )
-with open(log + ".exit", "w") as f:
-    f.write(f"{code}\n")
-subprocess.call(["rm", "-rf", lock])
+with machine.transition():
+    machine.require(token)
+    with open(log + ".exit", "w") as f:
+        f.write(f"{code}\n")
+    shutil.rmtree(lock)
 EOF
 
+trap - EXIT
+echo "owner: $starter" >&2
 echo "$log"

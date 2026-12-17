@@ -40,6 +40,15 @@ issue when the manual gives one.
 
 ## 3. Ask the tool, changing nothing
 
+Help and source reads need no reservation. Before querying a real device
+outside a lane, run `scripts/slow-e2e.sh reserve debug <issue-or-run-name>`
+and keep the returned token. Exit 75 means busy. A role that cannot
+reserve hands off to the main session. Run
+`scripts/slow-e2e.sh heartbeat <token>` before each device command and
+at least hourly. If renewal fails, stop. On every exit release with
+`scripts/slow-e2e.sh release <token>`. Release before step 4, whose
+runner takes its own reservation. Never force release.
+
 `docs/internal/agent-rules/toolchain.md`, "Other tools' source", says
 where each tool's truth is read:
 

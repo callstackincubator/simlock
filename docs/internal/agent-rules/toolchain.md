@@ -300,8 +300,11 @@ was named at compile time.
 Tests that start real simulators or emulators. Run them only through
 `scripts/slow-e2e.sh <test files>`:
 
-- It holds a machine-wide lock, runs detached, prints its log path at once,
-  and writes `<log>.exit` when the run ends.
+- It holds the same machine reservation as release scenarios, device
+  debugging and the nightly driver contract. It runs detached, prints
+  its log path on stdout and `owner: <token>` on stderr, and writes
+  `<log>.exit` when done. Keep the token local. The runner renews
+  automatically. A selected slow suite checks its runner in E2E setup.
 - Each test's `daemon.log*` files are copied, pass or fail, to
   `<log without .log>-daemons/<home name>/` next to the log before its home
   is deleted (`SIMLOCK_E2E_LOG_DIR`); a flow in the lane's reused home
@@ -326,8 +329,20 @@ Tests that start real simulators or emulators. Run them only through
 - `scripts/slow-e2e.sh check --fix`: the same, and installs the agent-device
   version `package.json` pins. With `--dry-run` it only lists what it would do.
 - `scripts/slow-e2e.sh status`: the running test, the counts so far, how
-  long the log has been quiet, and each failure. `scripts/slow-e2e.sh stop`
-  ends the running lane and what it started.
+  long the log has been quiet, and each failure. For a live reservation
+  it names the owner, purpose, start and heartbeat even before a log exists.
+  Cancel only your own run with `scripts/slow-e2e.sh stop <token>`.
+- For work across separate shell calls use
+  `scripts/slow-e2e.sh reserve release|debug <owner>`. Keep the token
+  from stdout. Release runs its preflight under the reservation. Renew
+  with `scripts/slow-e2e.sh heartbeat <token>` before each device action
+  and at least hourly. A failed renewal means stop touching devices.
+  After teardown use `scripts/slow-e2e.sh release <token>` on every exit.
+  Two hours without renewal expires these reservations. A lane or nightly
+  contract is reclaimable when its process dies. A maintainer recovering
+  a stuck machine can use `stop --force` for a lane or `release --force`
+  for a reservation after checking the owner. Agents never force either.
+  Releasing a reservation leaves its devices and processes untouched.
 - `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
   root (untracked): the variables below. The script reads it; nobody

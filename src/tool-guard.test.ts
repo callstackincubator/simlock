@@ -975,6 +975,7 @@ describe("tool-guard.mjs", () => {
       "reviewer",
     ],
     ["scripts/slow-e2e.sh status", "a1", "bug-triager"],
+    ["scripts/slow-e2e.sh heartbeat abc", "a1", "general-purpose"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", "a1", "hardware-verifier"],
     ["scripts/slow-e2e.sh --physical e2e/slow-ios-physical.test.ts", "a1", "implementer"],
     ["scripts/slow-e2e.sh e2e/slow-ios.test.ts", null, "reviewer"],
