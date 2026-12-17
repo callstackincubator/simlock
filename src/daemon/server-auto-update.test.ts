@@ -769,34 +769,47 @@ describe("a worker with update.auto on", () => {
     expect(held.launcher.launches).toEqual([]);
   });
 
-  it("goes on when auto-update.json cannot be written after a failed update, releasing the hold and announcing the failure", async () => {
-    const sink = new MemoryLogSink();
-    const failing = await rigFor({
-      launcher: new FakeUpdaterLauncher({
-        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
-        exit: 1,
-      }),
-      logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
-    });
-    const announced: unknown[] = [];
-    failing.eventBus.subscribe("daemon.update-failed", (envelope) => {
-      announced.push(envelope.payload);
-    });
-    const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
-    failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
-      if (contents.includes('"failed"')) throw new Error("no space left on device");
-      return write(path, contents, options);
-    };
-    await advanceUntil(failing.clock, () => announced.length > 0, {
-      withinMs: DAY_MS,
-      stepMs: 60_000,
-    });
-    expect(announced).toMatchObject([
-      { stage: "installing", from: "0.11.0", to: "0.12.0", message: "npm failed" },
-    ]);
-    expect(
-      sink.records.filter((record) => record.message === "Could not write auto-update.json"),
-    ).toHaveLength(1);
-    await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
-  });
+  it.each([
+    ["the log takes the warning", false],
+    ["the log write fails too", true],
+  ])(
+    "goes on when auto-update.json cannot be written after a failed update, releasing the hold and announcing the failure: %s",
+    async (_name, logFails) => {
+      const sink = new MemoryLogSink();
+      const record = sink.write.bind(sink);
+      sink.write = (line) => {
+        record(line);
+        if (logFails && line.includes("Could not write auto-update.json")) {
+          throw new Error("no space left on device");
+        }
+      };
+      const failing = await rigFor({
+        launcher: new FakeUpdaterLauncher({
+          lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+          exit: 1,
+        }),
+        logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
+      });
+      const announced: unknown[] = [];
+      failing.eventBus.subscribe("daemon.update-failed", (envelope) => {
+        announced.push(envelope.payload);
+      });
+      const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+      failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+        if (contents.includes('"failed"')) throw new Error("no space left on device");
+        return write(path, contents, options);
+      };
+      await advanceUntil(failing.clock, () => announced.length > 0, {
+        withinMs: DAY_MS,
+        stepMs: 60_000,
+      });
+      expect(announced).toMatchObject([
+        { stage: "installing", from: "0.11.0", to: "0.12.0", message: "npm failed" },
+      ]);
+      expect(
+        sink.records.filter((record) => record.message === "Could not write auto-update.json"),
+      ).toHaveLength(1);
+      await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
+    },
+  );
 });

@@ -390,7 +390,7 @@ class Coordinator implements UpdateCoordinator {
     }
   }
 
-  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A write of `auto-update.json` that fails is logged, so the hold is still released and the event still goes out.
+  // why: the first failure of a run wins; a failed line is followed by the non-zero exit that reports the same failure. A failed write of `auto-update.json` is logged if the log takes it; neither failure keeps the hold or the event back.
   async #fail(run: Run, stage: UpdateFailure["stage"], message: string): Promise<void> {
     if (this.#run !== run) return;
     const { from, to } = run;
@@ -407,9 +407,7 @@ class Coordinator implements UpdateCoordinator {
       try {
         await this.#storeAuto({ ...kept, failed: { from, to, stage, at: this.#lastFailure.at } });
       } catch (error: unknown) {
-        this.options.logger.warn("Could not write auto-update.json", {
-          message: describe(error),
-        });
+        this.#warnUnwritten(error);
       }
     }
     await this.options.leasing.releaseUpdateHold();
@@ -418,6 +416,15 @@ class Coordinator implements UpdateCoordinator {
       { stage, from, to, message: this.#lastFailure.message },
       "update-coordinator",
     );
+  }
+
+  // why: the log write is synchronous and throws on the same full disk that failed the file, and a failure must still end in a released hold.
+  #warnUnwritten(error: unknown): void {
+    try {
+      this.options.logger.warn("Could not write auto-update.json", { message: describe(error) });
+    } catch {
+      // why: there is nowhere left to report it.
+    }
   }
 
   // why: S1 is read even when the result file cannot be, so a failed release is still remembered; the result file's problem is thrown after.
