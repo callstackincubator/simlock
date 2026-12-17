@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +15,7 @@ const SCRIPT = join(
 );
 
 type Machine = {
-  deviceHost?: string;
+  hostProbe?: { environmentId: string; projectId: string; checkedAt: number; eligible: boolean };
   label: string;
   environmentId: string;
   projectId: string | null;
@@ -62,14 +64,87 @@ function pick(
 }
 
 describe("pick-machine.mjs", () => {
-  it("keeps the spare for hardware and never falls back to the daily driver", () => {
+  it("discovers the local or linked spare from its own opt-in, never an attended grant, copied result or stale designation", () => {
     const daily = machine("daily");
-    const spare = machine("lab", { deviceHost: "spare" }, { cpuUsedPercent: 1 });
-    expect(pick([daily, spare], 1).lines[1]).toContain("env-daily");
-    expect(pick([daily, spare], 1, "--hardware").lines[1]).toContain("env-lab");
-    expect(pick([daily, { ...spare, reachable: false }], 1, "--hardware").lines[0]).toContain(
-      "0 of 1",
-    );
+    const spare = machine("lab", {}, { cpuUsedPercent: 1 });
+    const home = mkdtempSync(join(tmpdir(), "picker-"));
+    const folder = join(home, ".config", "simlock");
+    const marker = join(folder, "device-host");
+    mkdirSync(folder, { recursive: true });
+    const invoke = (args: string[], machines: Partial<Machine>[] = [], host = "") => {
+      const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+        input: JSON.stringify({ machines }),
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HOME: home,
+          SIMLOCK_DEVICE_HOST: host,
+          SIMLOCK_ATTENDED_DEVICE_RUN: "1",
+        },
+      });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout;
+    };
+    const local = ["--local", spare.environmentId];
+    const choose = (probe: Machine["hostProbe"], changes: Partial<Machine> = {}) =>
+      invoke(
+        ["--hardware", "--local", daily.environmentId],
+        [daily, { ...spare, ...(probe && { hostProbe: probe }), ...changes }],
+      );
+    try {
+      writeFileSync(marker, "spare\n");
+      expect(invoke(local, [daily, spare])).toContain("start 1: daily");
+      expect(invoke([...local, "--hardware"], [daily, spare])).toContain("start 1: lab");
+      const linked = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-", spare.environmentId, spare.projectId!],
+        {
+          input: readFileSync(join(dirname(SCRIPT), "device-host.mjs")),
+          encoding: "utf8",
+          cwd: home,
+          env: { ...process.env, HOME: home, SIMLOCK_DEVICE_HOST: "" },
+        },
+      );
+      expect(linked.status, linked.stderr).toBe(0);
+      const probe = JSON.parse(linked.stdout);
+      expect(probe.eligible).toBe(true);
+      expect(invoke([...local, "--hardware"], [spare], "daily")).toContain("0 of 1");
+      rmSync(marker);
+      expect(invoke(["--local", daily.environmentId], [daily, spare])).toContain("start 1: daily");
+      expect(invoke([...local, "--hardware"], [{ ...spare, hostProbe: probe }])).toContain(
+        "0 of 1",
+      );
+      expect(choose(undefined)).toContain("probe: env-lab project-lab");
+      expect(choose(probe)).toContain("start 1: lab");
+      const unavailable = {
+        environmentId: "env-unknown",
+        projectId: "p",
+        reachable: true,
+        deliveries: 0,
+        label: "unknown",
+      };
+      expect(
+        invoke(
+          ["--hardware", "--local", daily.environmentId],
+          [
+            unavailable,
+            daily,
+            { ...spare, hostProbe: { ...probe, checkedAt: Date.now() + 30000 } },
+          ],
+        ),
+      ).toContain("start 1: lab");
+      expect(choose(probe, { reachable: false })).toContain("0 of 1");
+      expect(choose(probe, { deliveries: 2 })).toContain("0 of 1");
+      for (const bad of [
+        { eligible: false },
+        { environmentId: "env-other" },
+        { projectId: "other" },
+        { checkedAt: 0 },
+      ])
+        expect(choose({ ...probe, ...bad })).toContain("0 of 1");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
   it("gives each start to the machine with the fewest deliveries, then the least busy processor, counting the starts it has just given", () => {
     const busy = machine("busy", { deliveries: 1 }, { cpuUsedPercent: 5 });

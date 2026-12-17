@@ -85,13 +85,14 @@ One top-level thread per issue or stack, never the work itself.
    `t3_project_list` on each (the project whose repository is this one),
    and one `t3_thread_list` on each for running threads whose title
    contains `[Delivery` (their count is `deliveries`). Do this once per
-   run, and only when a thread is about to start. Mark `deviceHost: "spare"`
-   only for the maintainer-designated environment. Never infer it from load.
+   run, and only when a thread is about to start. Include this environment
+   even when busy. Start with no saved host probes or machine designations.
 2. **Pick.** Write them as the JSON the header of
    `.agents/scripts/pick-machine.mjs` describes and run
-   `node .agents/scripts/pick-machine.mjs --starts <n> < <file>`. A start
-   with no `start <i>:` line does not start: its issue waits for the next
-   run. For a hardware-only handoff use `--hardware --starts 1`. Never
+   `node .agents/scripts/pick-machine.mjs --local <this-environmentId> --starts <n> < <file>`.
+   For `run the slow lane` or a hardware handoff use `--hardware --starts 1`
+   and follow [host discovery](references/host.md) for any `probe:` lines.
+   A start with no `start <i>:` line waits for the next run. Never
    start on a machine the script did not name. Recovery stays on its
    original host. Before retrying a stalled launch, reconcile its actual
    thread, pending work and unpushed changes. Uncertain ownership waits.

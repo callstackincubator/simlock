@@ -273,6 +273,10 @@ reports, starts what is `queued`, then what `runnable.mjs --next` allows
 on the least loaded machine (`pick-machine.mjs`) with a worktree of its
 own from `origin/main`.
 
+For device work, put `spare` alone in `~/.config/simlock/device-host` on
+the spare Mac. Dispatch checks the local opt-in first and requests a fresh
+read-only check on a linked candidate if needed. Unavailable hardware waits.
+
 Then it brings you what only you decide (delivery rule 21), as **Asks**:
 for each item that waits on you with none, an agent writes one on the
 issue (`ask.mjs`, the `ask-owner` skill), and the post is the open Asks,

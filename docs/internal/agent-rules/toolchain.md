@@ -201,7 +201,9 @@ was named at compile time.
 
 The maintainer opts in **only the spare** by putting `spare` alone in
 `~/.config/simlock/device-host` there, or setting `SIMLOCK_DEVICE_HOST=spare`
-in that runner's environment. Designate its T3 environment to Dispatch.
+in the environment of the picker and runner. Prefer the file so all T3
+threads on that account agree. [Dispatch](../../../.agents/skills/dispatch/references/host.md)
+discovers it at selection time; no machine name or ID goes in the schedule.
 `scripts/slow-e2e.sh host` checks permission without touching devices. Unset
 or unrecognized hosts decline with 69. Never configure a host as an agent.
 The maintainer can authorize a specific attended command on another host

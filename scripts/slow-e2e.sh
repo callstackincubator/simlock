@@ -65,11 +65,7 @@ set -eu
 case "${1:-}" in
   status | triage | stop | heartbeat | release | verify) ;;
   *)
-    host=${SIMLOCK_DEVICE_HOST:-}
-    if [ -z "$host" ] && [ -f "$HOME/.config/simlock/device-host" ]; then
-      host=$(cat "$HOME/.config/simlock/device-host")
-    fi
-    if [ "$host" != spare ] && [ "${SIMLOCK_ATTENDED_DEVICE_RUN:-}" != 1 ]; then
+    if [ "${SIMLOCK_ATTENDED_DEVICE_RUN:-}" != 1 ] && ! node "$(dirname "$0")/../.agents/scripts/device-host.mjs"; then
       echo 'not fit: real devices require the designated spare or explicit permission for this run' >&2
       exit 69
     fi
