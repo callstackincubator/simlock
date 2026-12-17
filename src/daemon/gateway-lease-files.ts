@@ -32,9 +32,9 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
         throw tooLarge(name, action);
       }
       const workerLeaseId = lease.workerLeaseId ?? lease.id;
-      let relayed: Response;
-      try {
-        relayed = await options.relay(lease.workerId ?? "", {
+      const relayed = await answerCallerGone(
+        request,
+        options.relay(lease.workerId ?? "", {
           leaseId: workerLeaseId,
           request: workerRequest(request, workerLeaseId, name, action),
           target: "files",
@@ -42,15 +42,21 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
           ...(request.method === "PUT" && name !== undefined
             ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
             : {}),
-        });
-      } catch (error: unknown) {
-        // why: the relay rejects with the caller's abort reason, which may be a bare string; a caller that left is answered 499 as a worker answers it.
-        if (request.signal.aborted) return new Response(null, { status: 499 });
-        throw error;
-      }
+        }),
+      );
       return withContentLength(await withCallersLeaseId(relayed, workerLeaseId, lease.id));
     },
   };
+}
+
+// why: the relay rejects with the caller's abort reason, which may be a bare string; a caller that left is answered 499 as a worker answers it.
+async function answerCallerGone(request: Request, relayed: Promise<Response>): Promise<Response> {
+  try {
+    return await relayed;
+  } catch (error: unknown) {
+    if (request.signal.aborted) return new Response(null, { status: 499 });
+    throw error;
+  }
 }
 
 // why: thrown, not answered, so the HTTP layer writes the 413 through `errorResponse` and its `request` line names the code.
