@@ -409,18 +409,19 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const now = clock.now();
     const failure = updateFailure(id, view, entry.at);
     if (failure !== undefined) return { reason: "worker-failed", message: failure };
+    const late = now - entry.at >= HEALTH_MS;
     // why: the 30 minutes end the wait for the return, so a worker first seen healthy past them is not back in time.
-    if (isBack(view) && entry.backAt === undefined && now - entry.at < HEALTH_MS)
-      entry.backAt = now;
+    if (entry.backAt === undefined && isBack(view) && !late) entry.backAt = now;
     if (soaked(entry, now)) {
       sent.delete(id);
       return undefined;
     }
-    if (isBack(view) && entry.backAt !== undefined) return undefined;
     if (entry.backAt !== undefined) {
-      return { reason: "worker-unhealthy", message: soakMessage(id, view) };
+      return isBack(view)
+        ? undefined
+        : { reason: "worker-unhealthy", message: soakMessage(id, view) };
     }
-    return now - entry.at >= HEALTH_MS
+    return late
       ? {
           reason: "worker-unhealthy",
           message: `worker ${id} was not back on ${version} within 30 minutes`,
