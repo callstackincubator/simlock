@@ -1003,3 +1003,123 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     );
   });
 });
+
+describe("CLI: status lists each waiting request, its place and why it waits, as queue-and-capacity.mdx says (#2523)", () => {
+  const RUNNING = EMPTY_STATUS.daemon;
+  const onWorker: StatusGetOutput = {
+    ...EMPTY_STATUS,
+    queueDepth: 2,
+    waiting: [
+      {
+        createdAt: 8_000,
+        id: "req_ios",
+        queuePosition: 1,
+        reason: "memory-pressure",
+        requesterId: "local-agent",
+        spec: { model: "iPhone 16", osVersion: "18.4", platform: "ios" },
+        stage: "queued",
+      },
+      {
+        createdAt: 45_000,
+        id: "req_android",
+        queuePosition: 2,
+        reason: "platform-running-limit",
+        requesterId: "agent-b",
+        spec: { model: "Pixel 8", platform: "android" },
+        stage: "queued",
+      },
+    ],
+  };
+  const onGateway: StatusGetOutput = {
+    ...EMPTY_STATUS,
+    daemon: { ...RUNNING, mode: "gateway" },
+    queueDepth: 1,
+    waiting: [
+      {
+        createdAt: 43_000,
+        id: "req_fleet",
+        queuePosition: 1,
+        requesterId: "ci",
+        spec: { model: "iPhone 16", platform: "ios" },
+        stage: "queued",
+        workers: [
+          { capacityReason: "memory-pressure", reason: "full", workerId: "wrk_a" },
+          { reason: "drained", workerId: "wrk_b" },
+        ],
+      },
+    ],
+    workers: [
+      {
+        catalog: [],
+        connection: "connected",
+        devices: [],
+        drained: false,
+        id: "wrk_a",
+        label: "mac-mini-1",
+        lastSeenAt: 1,
+        leases: [],
+      },
+    ],
+  };
+
+  async function printed(argv: readonly string[], status: StatusGetOutput): Promise<string> {
+    const output = outputCapture();
+    const client = async () => fakeClient({ getStatus: () => Promise.resolve(status) });
+    await expect(
+      runCli(
+        [...argv],
+        output.environmentWith({
+          clock: new FakeClock(50_000),
+          connectAdmin: client,
+          connectExistingAdmin: client,
+          daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
+        }),
+      ),
+    ).resolves.toBe(0);
+    return output.stdout;
+  }
+
+  it.each([
+    {
+      command: "status on a worker",
+      argv: ["status"],
+      status: onWorker,
+      tail:
+        "Queue depth: 2\n" +
+        "Request req_ios: local-agent, ios iPhone 16 18.4, queued at 1, waiting 42s — full: host memory pressure\n" +
+        "Request req_android: agent-b, android Pixel 8, queued at 2, waiting 5s — full: running limit for Android\n",
+    },
+    {
+      command: "daemon status on a worker",
+      argv: ["daemon", "status"],
+      status: onWorker,
+      tail:
+        "Queue depth: 2\n" +
+        "Request req_ios: local-agent, ios iPhone 16 18.4, queued at 1, waiting 42s — full: host memory pressure\n" +
+        "Request req_android: agent-b, android Pixel 8, queued at 2, waiting 5s — full: running limit for Android\n",
+    },
+    {
+      command: "status on a gateway",
+      argv: ["status"],
+      status: onGateway,
+      tail:
+        "Queue depth: 1\n" +
+        "Request req_fleet: ci, ios iPhone 16, queued at 1, waiting 7s\n" +
+        "  mac-mini-1: full: host memory pressure\n" +
+        "  wrk_b: drained\n",
+    },
+  ])(
+    "simlock $command ends with one line per waiting request after Queue depth",
+    async ({ argv, status, tail }) => {
+      const stdout = await printed(argv, status);
+
+      expect(stdout.slice(stdout.indexOf("Queue depth: "))).toBe(tail);
+    },
+  );
+
+  it("simlock status prints no request line when nothing waits", async () => {
+    const stdout = await printed(["status"], { ...EMPTY_STATUS, waiting: [] });
+
+    expect(stdout.slice(stdout.indexOf("Queue depth: "))).toBe("Queue depth: 0\n");
+  });
+});
