@@ -154,6 +154,58 @@ describe("Doctor: warm pool targets", () => {
     ]);
   });
 
+  it.each([
+    {
+      message:
+        "no installed iOS runtime satisfies <16, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "<16",
+      platform: "ios",
+      remedy:
+        "install an iOS runtime inside <16 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message:
+        "no installed iOS runtime satisfies >=15.0 <15.6, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: ">=15.0 <15.6",
+      platform: "ios",
+      remedy:
+        "install an iOS runtime inside >=15.0 <15.6 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "no installed iOS runtime satisfies <16.1",
+      osVersion: "<16.1",
+      platform: "ios",
+      remedy:
+        "run simlock component list --platform ios to see the versions, then simlock component install ios <version> for one inside <16.1",
+    },
+    {
+      message: "no installed Android runtime satisfies <16",
+      osVersion: "<16",
+      platform: "android",
+      remedy:
+        "run simlock component list --platform android to see the versions, then simlock component install android <version> for one inside <16",
+    },
+  ] as const)(
+    "names Xcode, not component install, for a missing $platform range target $osVersion that admits no version from the iOS download floor of 16.0",
+    async ({ message, osVersion, platform, remedy }) => {
+      const model = platform === "ios" ? "iPhone 13" : "Pixel 9";
+      const found = await findings({
+        figures: figuresOf([{ model, osVersion, platform, short: "runtime-missing" }]),
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / ${osVersion} / full`,
+        },
+      ]);
+    },
+  );
+
   it("names <platform>.virtualDevices for a configured target on a phones-only platform, and keeps today's findings with the key true or on the other platform", async () => {
     const androidTarget = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
     const target = "Pixel 9 / 36 / full";
