@@ -59,7 +59,8 @@ each tool's grammar and refusal list (drivers rule 6).
      alone and `reverse --list` act on a device and get it filled in.
 
    A `simctl` verb not on its list passes only when its arguments name
-   the lease's own device, and are refused when they name none or another
+   the lease's own device where the verb's grammar puts one (a positional
+   operand, or `--udid=` for `diagnose`; `diagnose --all-logs` is refused), and are refused when they name none or another
    (`logverbose`, `diagnose`, `pbsync`, `clone`, `pair`, …); `list`,
    `runtime` and `help` touch no device and pass. `upgrade` is on the
    list but the driver refuses it first, with a lease or without (#2612).
@@ -129,8 +130,8 @@ sequenceDiagram
   the website's `simlock --gateway simctl install booted ./MyApp.app`
   example is refused until task #958 rewrites it.
 - Each driver keeps a device-verb list (iOS) or a no-device list
-  (Android). A new `simctl` verb is passed through unfilled until it is
-  added to the list.
+  (Android). A new `simctl` verb is refused unless it names the lease's
+  own device, until it is added to the list.
 - A caller that names its own device another way (a simctl device name,
   a devicectl ECID or name, adb `-t <own transport id>`) is refused or,
   for a simctl name, gets the UDID put in front of it and simctl fails.

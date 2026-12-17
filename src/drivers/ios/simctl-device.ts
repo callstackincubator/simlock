@@ -3,7 +3,8 @@ import { otherDeviceRefusal } from "../other-device-refusal.js";
 
 /**
  * why: ADR 0047 §1. `xcrun simctl help` (Xcode 27.0) puts the device first among a verb's
- * operands for these verbs; a verb on neither list passes only when the caller wrote the lease's own device.
+ * operands for these verbs; a verb on neither list passes only when the caller wrote the lease's own device,
+ * except `list`, `help` and `runtime`, which touch no device.
  */
 const DEVICE_FIRST_VERBS: ReadonlySet<string> = new Set([
   "addmedia",
@@ -77,12 +78,24 @@ export function fillSimctlDevice(args: readonly string[], udid: string): readonl
  * `diagnose`) act on every booted simulator when none is named; the caller must write its own UDID.
  */
 function requireOwnDevice(args: readonly string[], udid: string): readonly string[] {
-  const words = args
-    .slice(1)
-    .map((word) => (word.startsWith("-") ? word.replace(/^[^=]*=/, "") : word));
+  const [verb = "", ...operands] = args;
+  if (collectsEveryDevice(verb, operands))
+    throw new PassthroughRefusedError(
+      "simctl",
+      `Refusing \`simctl ${args.join(" ")}\`: ${ALL_LOGS_GUIDANCE}`,
+    );
+  const words = simctlDeviceOperands(verb, operands);
   const isOwn = (word: string) => word.toLowerCase() === udid.toLowerCase();
   const named = words.find((word) => !isOwn(word) && (word === BOOTED || UUID_SHAPE.test(word)));
-  if (named !== undefined) throw otherDeviceRefusal("simctl", args, named, udid);
+  if (named !== undefined) {
+    throw otherDeviceRefusal(
+      "simctl",
+      args,
+      named,
+      udid,
+      `Name this lease's device, ${udid}, instead.`,
+    );
+  }
   if (!words.some(isOwn)) {
     throw new PassthroughRefusedError(
       "simctl",
@@ -91,3 +104,25 @@ function requireOwnDevice(args: readonly string[], udid: string): readonly strin
   }
   return args;
 }
+
+/**
+ * why: A device is named only where the verb's own grammar puts one: `diagnose` takes
+ * `--udid=<device>` (any other option's value is a path or a number), and the other verbs take a
+ * positional operand. A UDID inside `--output=/tmp/<udid>` names nothing.
+ */
+export function simctlDeviceOperands(verb: string, operands: readonly string[]): readonly string[] {
+  if (verb === "diagnose") {
+    return operands.flatMap((operand) => (operand.startsWith("--udid=") ? [operand.slice(7)] : []));
+  }
+  return operands.filter((operand) => !operand.startsWith("-"));
+}
+
+/** why: `simctl diagnose --all-logs` ignores every `--udid` and collects from every simulator (`simctl help diagnose`). */
+export function collectsEveryDevice(verb: string, operands: readonly string[]): boolean {
+  return verb === "diagnose" && operands.some((operand) => /^--all-logs(=|$)/.test(operand));
+}
+
+export const ALL_LOGS_GUIDANCE =
+  "`--all-logs` collects from every simulator, other agents' included, whatever device is named. Drop it and name your own device with `--udid=<UDID>`.";
+
+export const UUID_OPERAND = UUID_SHAPE;

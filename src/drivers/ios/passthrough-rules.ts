@@ -9,7 +9,13 @@ import {
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
 import { assertSandboxedSimctl } from "./sandbox-simctl.js";
-import { fillSimctlDevice } from "./simctl-device.js";
+import {
+  ALL_LOGS_GUIDANCE,
+  collectsEveryDevice,
+  fillSimctlDevice,
+  simctlDeviceOperands,
+  UUID_OPERAND,
+} from "./simctl-device.js";
 
 /**
  * why: a driver that refused to start has no instance to ask, so the `simlock <tool>` names
@@ -161,12 +167,11 @@ function assertProxyable(args: readonly string[]): void {
 /** why: With no device, these verbs act on every booted simulator of the worker, other agents' included. */
 const ALL_BOOTED_WITHOUT_DEVICE = new Set(["logverbose", "diagnose"]);
 
-const UUID_WORD = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
 function assertWorkerNamesDevice(args: readonly string[]): void {
   const [verb, ...operands] = subcommand(args);
   if (verb === undefined || !ALL_BOOTED_WITHOUT_DEVICE.has(verb)) return;
-  if (operands.some((operand) => UUID_WORD.test(operand))) return;
+  if (collectsEveryDevice(verb, operands)) refuse([verb, ...operands].join(" "), ALL_LOGS_GUIDANCE);
+  if (simctlDeviceOperands(verb, operands).some((operand) => UUID_OPERAND.test(operand))) return;
   refuse(
     [verb, ...operands].join(" "),
     "with no device it acts on every booted simulator, other agents' included. Name the device by its UDID.",

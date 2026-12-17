@@ -149,7 +149,9 @@ describe("IosSimctlDriver", () => {
     const noDevice = (command: string) =>
       `Refusing \`simctl ${command}\`: it names no device, and it could reach every booted simulator or another agent's. Name this lease's device, ${udid}, in the command.`;
     const otherDevice = (command: string, named: string) =>
-      `Refusing \`simctl ${command}\`: it names device ${named}, and this lease holds ${udid}. Leave the device out; Simlock fills it in.`;
+      `Refusing \`simctl ${command}\`: it names device ${named}, and this lease holds ${udid}. Name this lease's device, ${udid}, instead.`;
+    const allLogs = (command: string) =>
+      `Refusing \`simctl ${command}\`: \`--all-logs\` collects from every simulator, other agents' included, whatever device is named. Drop it and name your own device with \`--udid=<UDID>\`.`;
     const refused: readonly (readonly [readonly string[], string])[] = [
       [["logverbose", "enable"], noDevice("logverbose enable")],
       [["diagnose"], noDevice("diagnose")],
@@ -159,6 +161,14 @@ describe("IosSimctlDriver", () => {
       [["clone", other, "copy"], otherDevice(`clone ${other} copy`, other)],
       [["pair", udid, other], otherDevice(`pair ${udid} ${other}`, other)],
       [["diagnose", `--udid=${other}`], otherDevice(`diagnose --udid=${other}`, other)],
+      [
+        ["diagnose", `--udid=${udid}`, `--udid=${other}`],
+        otherDevice(`diagnose --udid=${udid} --udid=${other}`, other),
+      ],
+      [["diagnose", `--output=${udid}`], noDevice(`diagnose --output=${udid}`)],
+      [["diagnose", `--output=/tmp/${udid}/x`], noDevice(`diagnose --output=/tmp/${udid}/x`)],
+      [["logverbose", `--x=${udid}`, "enable"], noDevice(`logverbose --x=${udid} enable`)],
+      [["diagnose", `--udid=${udid}`, "--all-logs"], allLogs(`diagnose --udid=${udid} --all-logs`)],
     ];
 
     for (const args of accepted) {
@@ -183,6 +193,9 @@ describe("IosSimctlDriver", () => {
       ["logverbose", "enable"],
       ["logverbose", "booted", "disable"],
       ["diagnose", "--data-containers"],
+      ["diagnose", `--output=${udid}`],
+      ["diagnose", `--output=/tmp/${udid}/x`],
+      ["logverbose", `--x=${udid}`, "enable"],
     ];
 
     for (const args of refused) {
@@ -191,6 +204,12 @@ describe("IosSimctlDriver", () => {
         tool: "simctl",
       });
     }
+    await expect(
+      simctlPassthrough(driver, ["diagnose", `--udid=${udid}`, "--all-logs"]),
+    ).rejects.toMatchObject({
+      message: `Refusing \`simlock simctl diagnose --udid=${udid} --all-logs\`: \`--all-logs\` collects from every simulator, other agents' included, whatever device is named. Drop it and name your own device with \`--udid=<UDID>\`.`,
+      tool: "simctl",
+    });
     for (const args of [
       ["logverbose", udid, "enable"],
       ["diagnose", `--udid=${udid}`],
