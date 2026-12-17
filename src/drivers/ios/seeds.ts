@@ -891,19 +891,29 @@ export class Seeds {
       );
       if (row.throwawayUdid !== undefined) this.#sources.setUdid(row.sourceId, null);
     }
-    if (row.throwawayUdid !== undefined) {
-      const udid = row.throwawayUdid;
-      await this.#deleteThrowaway(udid, true, async () => {
-        await this.#proveSourcesRoot();
-        if (
-          !UDID_PATTERN.test(udid) ||
-          (!this.#ownsDeviceSet && !(await this.#marks.isMarkedByThisInstance(udid)))
-        ) {
-          throw new DriverCrashError(`Refusing to delete throwaway ${udid}: ownership is unproven`);
-        }
-      });
-    }
+    if (row.throwawayUdid !== undefined) await this.#deleteRecordedThrowaway(row.throwawayUdid);
     this.#sources.deleteRow(row.sourceId);
+  }
+
+  async #deleteRecordedThrowaway(udid: string): Promise<void> {
+    // why: a row keeps naming the throwaway its make deleted, and a deleted simulator has no folder and so no mark in Xcode's set: there is no simulator to prove or to ask simctl about, only what `simctl delete` leaves behind.
+    if (
+      !this.#ownsDeviceSet &&
+      UDID_PATTERN.test(udid) &&
+      !(await this.#filesystem.exists(join(this.#deviceRoot, udid)))
+    ) {
+      await this.#removeThrowawayTraces(udid);
+      return;
+    }
+    await this.#deleteThrowaway(udid, true, async () => {
+      await this.#proveSourcesRoot();
+      if (
+        !UDID_PATTERN.test(udid) ||
+        (!this.#ownsDeviceSet && !(await this.#marks.isMarkedByThisInstance(udid)))
+      ) {
+        throw new DriverCrashError(`Refusing to delete throwaway ${udid}: ownership is unproven`);
+      }
+    });
   }
 
   async #proveSourcesRoot(): Promise<void> {
@@ -955,6 +965,10 @@ export class Seeds {
     prove?: () => Promise<void>,
   ): Promise<void> {
     await this.#deleteIn(udid, undefined, shutdownFirst, prove);
+    await this.#removeThrowawayTraces(udid);
+  }
+
+  async #removeThrowawayTraces(udid: string): Promise<void> {
     if (!this.#ownsDeviceSet) await this.#deviceHub.removePasteboardPreference(udid);
     await this.deleteLogFolder(udid);
   }

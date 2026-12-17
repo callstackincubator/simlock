@@ -7,6 +7,8 @@ import { OWNED_ROOT_MARKER_FILE } from "../drivers/device-root/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { type ProcessHandle, type ProcessResult } from "../ports/process/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { plantReadySeed } from "../drivers/ios/testing.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { hostFakes } from "../test-support/host-fakes.js";
 import { start, stopDaemons } from "./test-main.js";
@@ -20,6 +22,7 @@ afterEach(() => {
 const INSTANCE_ID = "instance-of-the-refused-worker";
 const LEFTOVER = "00000000-0000-0000-0000-000000000001";
 const XCODE_DEVICE = "00000000-0000-0000-0000-000000000002";
+const DELETED_THROWAWAY = "00000000-0000-0000-0000-000000000003";
 const ADMIN = {
   manageEventSubscription: () => undefined,
   principal: "admin",
@@ -27,7 +30,7 @@ const ADMIN = {
   via: "socket",
 } as const;
 
-/** why: answers `simctl list` with one simulator in Simlock's own set and records every command, so a test sees what nuke asked of the set. */
+/** why: answers `simctl list` with one simulator and records every command, so a test sees what nuke asked of simctl; a delete removes that simulator's folder under `root`. */
 class SimctlRunner extends ScriptedProcessRunner {
   readonly commands: string[] = [];
 
@@ -140,6 +143,75 @@ describe("a worker whose iOS driver refused the device set", () => {
       ]);
       expect(await filesystem.exists(xcodeDevice)).toBe(true);
       await daemon.stop("test");
+      const { daemon: restarted } = await start(options);
+      expect(await restarted.dispatch("catalog.get", { platform: "ios" }, ADMIN)).toMatchObject({
+        platforms: expect.arrayContaining([expect.objectContaining({ platform: "ios" })]),
+      });
+    } finally {
+      if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+    }
+  });
+
+  it("deletes a seed of default whose throwaway its make already deleted with nuke under deviceSet simlock, drops its record and starts iOS", async () => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-refused-cleanup-"));
+    temporaryDirectories.push(dataDirectory);
+    const socketPath = resolveDaemonSocketPath(dataDirectory);
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { configurable: true, value: "darwin" });
+    try {
+      const sources = join(dataDirectory, "devices", "ios-sources");
+      const filesystem = new MemoryFilesystem();
+      await filesystem.mkdirp(join(sources, LEFTOVER));
+      await filesystem.writeFileAtomic(
+        join(sources, OWNED_ROOT_MARKER_FILE),
+        JSON.stringify({
+          instanceId: INSTANCE_ID,
+          owner: "simlock",
+          platform: "ios",
+          schemaVersion: 1,
+        }),
+      );
+      await filesystem.writeFileAtomic(
+        join(dataDirectory, "instance.json"),
+        JSON.stringify({ instanceId: INSTANCE_ID }),
+      );
+      const runner = new SimctlRunner(filesystem, sources);
+      const options = {
+        ...hostFakes(),
+        dataDirectory,
+        drivers: undefined,
+        filesystem,
+        processRunner: runner,
+        socketPath,
+        workerLockPath: "/tmp/simlock-test/refused-cleanup-seed.lock",
+      } as const;
+      // why: the first start creates state.db's tables, so the row can be written as a make under default leaves it.
+      await (await start(options)).daemon.stop("test");
+      const database = await new NodeSqliteOpener().open(join(dataDirectory, "state.db"), {
+        readOnly: false,
+      });
+      plantReadySeed(database, {
+        deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+        runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+        setPath: sources,
+        throwawayUdid: DELETED_THROWAWAY,
+        udid: LEFTOVER,
+      });
+      database.close();
+      const { daemon } = await start(options);
+
+      expect(
+        await daemon.dispatch("nuke.run", { deleteDevices: true, platform: "ios" }, ADMIN),
+      ).toMatchObject({
+        deletedSeeds: [expect.stringContaining(LEFTOVER)],
+      });
+
+      await daemon.stop("test");
+      const after = await new NodeSqliteOpener().open(join(dataDirectory, "state.db"), {
+        readOnly: true,
+      });
+      expect(after.prepare("SELECT source_id FROM ios_source_data").all()).toEqual([]);
+      after.close();
       const { daemon: restarted } = await start(options);
       expect(await restarted.dispatch("catalog.get", { platform: "ios" }, ADMIN)).toMatchObject({
         platforms: expect.arrayContaining([expect.objectContaining({ platform: "ios" })]),
