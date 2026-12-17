@@ -2,6 +2,7 @@ import { dirname, join } from "node:path";
 
 import {
   COMPONENT_REMOVAL_TIMEOUT_MS,
+  ComponentDownloadFailedError,
   DriverCrashError,
   LicenseNotAcceptedError,
   RuntimeMissingError,
@@ -316,6 +317,13 @@ export class SystemImages {
         `${result.stdout}\n${result.stderr}`.includes(`Failed to find package '${packageName}'`)
       ) {
         throw new AndroidPackageNotOfferedError(level, packageName);
+      }
+      if (/An error occurred while preparing SDK package/.test(result.stderr)) {
+        throw new ComponentDownloadFailedError(
+          "android",
+          packageName,
+          result.stderr.trim().replace(/\.$/, ""),
+        );
       }
       throw new DriverCrashError(
         `${this.#sdk.sdkmanager} --install ${packageName} failed: ${result.stderr || result.stdout}`,

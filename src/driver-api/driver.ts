@@ -903,8 +903,9 @@ export class ComponentDownloadFailedError extends Error {
   constructor(
     readonly platform: Platform,
     readonly componentName: string,
+    reason: string,
   ) {
-    super("");
+    super(`Downloading ${componentName} for ${platform} failed: ${reason}. Run the command again.`);
     this.name = "ComponentDownloadFailedError";
   }
 }

@@ -251,6 +251,7 @@ describe("SystemImages", () => {
         },
       ]);
       const part = createPart(filesystem, runner);
+      const before = await part.installedImages();
 
       const error = await installFor(part, "35").catch((caught: unknown) => caught);
 
@@ -262,7 +263,7 @@ describe("SystemImages", () => {
         platform: "android",
         componentName: package35,
       });
-      expect(await part.installedImages()).toEqual([]);
+      expect(await part.installedImages()).toEqual(before);
     });
 
     it("reports each percentage sdkmanager prints as progress, and nothing for a line without one", async () => {
