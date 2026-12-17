@@ -121,7 +121,7 @@ describe("edit-hook.mjs", () => {
     ["e2e/slow-ios-boot.test.ts", ["write-tests", "run-slow-lane"]],
     ["src/bus/index.ts", ["add-event"]],
     ["docs/internal/EVENTS.md", ["add-event"]],
-    ["website/src/content/docs/docs/reference/events.mdx", ["add-event"]],
+    ["website/src/content/docs/docs/reference/events.mdx", ["add-event", "write-user-docs"]],
     ["src/cli/tree.ts", ["change-public-surface"]],
     ["src/http/leases.ts", ["change-public-surface"]],
     ["src/contract/protocol.ts", ["change-public-surface"]],
@@ -132,7 +132,10 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/DESIGN.md", ["console-design"]],
     ["website/src/components/Hero.astro", ["brand-visuals"]],
     ["website/og/og.html", ["brand-visuals"]],
-    ["website/src/content/docs/docs/guides/leases.mdx", []],
+    ["website/src/content/docs/docs/guides/leases.mdx", ["write-user-docs"]],
+    ["README.md", ["write-user-docs"]],
+    ["packages/e2e/README.md", ["write-user-docs"]],
+    ["website/README.md", []],
     ["docs/internal/BRAND.md", ["brand-visuals"]],
     ["vendor/scrcpy/NOTICE.md", ["vendor-third-party-code"]],
     ["docs/internal/VENDORED-CODE.md", ["vendor-third-party-code"]],
@@ -152,7 +155,7 @@ describe("edit-hook.mjs", () => {
   ])("names for %s the skills %j, with where to read each", (file, skills) => {
     const dir = state();
     const repo = checkout();
-    edit(dir, repo, "README.md");
+    edit(dir, repo, "package.json");
 
     const said = edit(dir, repo, file);
 
@@ -242,7 +245,7 @@ describe("edit-hook.mjs", () => {
 
       expect(skillsNamed(said)).toEqual(["write-tests"]);
       expect(said).not.toContain("THE RULES");
-      expect(edit(dir, repo, "README.md", who)).toBe("");
+      expect(edit(dir, repo, "package.json", who)).toBe("");
     },
   );
 
@@ -273,6 +276,7 @@ describe("edit-hook.mjs", () => {
       "docs/internal/EVENTS.md",
       "ui/src/screens/pool.tsx",
       "website/og/og.html",
+      "website/src/content/docs/docs/introduction/index.mdx",
       "vendor/README.md",
       "docs/internal/adr/README.md",
       ".agents/memory/a-fact.md",
@@ -288,6 +292,7 @@ describe("edit-hook.mjs", () => {
       "change-public-surface",
       "console-design",
       "brand-visuals",
+      "write-user-docs",
       "vendor-third-party-code",
       "write-adr",
       "remember",
