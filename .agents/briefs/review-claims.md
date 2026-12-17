@@ -42,10 +42,9 @@ diff adds to a manual, or edits, that restates what the code says (a
 file's role, an import, a list of commands, fields or components, a
 default, steps that follow one function) is blocking under rule 7 in
 `documentation.md`, true or not: it is to be deleted. So is a line the
-diff adds to the user docs, or edits, that says how the tool works inside,
-why it was built so, or lists every answer, message or exit code of a case
-a user does not act on (rule 13 there). A case the user docs leave out is
-no finding.
+diff adds to the user docs, or edits, that the `write-user-docs` skill
+says to leave out (`.claude/skills/write-user-docs/SKILL.md`, "What to
+leave out"). A case the user docs leave out is no finding.
 
 A claim is false when the code at this commit contradicts it: a name or
 path that no longer exists, a behaviour, order, owner, default or limit that

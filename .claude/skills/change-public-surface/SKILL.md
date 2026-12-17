@@ -50,11 +50,7 @@ editing any page under `website/src/content/docs/` or `README.md`.
    repository: no ADR, no issue number, no path under `docs/internal/`,
    no internal file name (rule 2; `src/docs-audience.repo.test.ts`). State
    the fact itself.
-5. Say what a user needs to use it, and stop (rule 13): no inner
-   workings, no reasons it was built so, no row for every answer or exit
-   code a case can produce. Edit the sentence that changed; an entry you
-   add to or change in the errors reference names a code a user acts on.
-6. A value the page must show (a default, a limit) is shown, and changes
+5. A value the page must show (a default, a limit) is shown, and changes
    with the code that defines it (rule 8).
 
 No page describes the change (a refactor, an internal rename): one commit
