@@ -115,9 +115,15 @@ describe("seed settler: reservation and claim", () => {
     { call: "an Android call that names no image tag", imageTag: undefined, platform: "android" },
     { call: "an Android call naming the seed's tag", imageTag: "google_apis", platform: "android" },
     { call: "an iOS call", imageTag: undefined, platform: "ios" },
+    {
+      call: "an Android call that names no image tag, with seeds of two tags settled",
+      imageTag: undefined,
+      other: "google_apis_playstore",
+      platform: "android",
+    },
   ] as const)(
     "answers $call for a seed already settled at once: no making stage, no make and no creation reservation",
-    async ({ imageTag, platform }) => {
+    async ({ imageTag, platform, ...row }) => {
       const rig = await settlerRig({ androidApi: "36" });
       const android = platform === "android";
       const kind = android
@@ -127,7 +133,12 @@ describe("seed settler: reservation and claim", () => {
       const driver = android ? rig.android : rig.ios;
       driver.sources = [
         quick("seed", 4, { ...kind, ...seedTag, settled: true, sizeBytes: 4_773_131_025 }),
+        ...("other" in row
+          ? [quick("other-seed", 2, { ...kind, imageTag: row.other, settled: true })]
+          : []),
       ];
+      // why: the image tag the driver picks for a call that names none.
+      if (android) driver.defaultImageTag = "google_apis";
       // why: the driver's own answer for the seed it would choose, as the Android driver picks google_apis for a call naming no tag.
       driver.ensureSeed = async () => ({
         ...seedTag,
@@ -155,6 +166,7 @@ describe("seed settler: reservation and claim", () => {
         outcome: "already-settled",
         sizeBytes: 4_773_131_025,
         sourceId: "seed",
+        ...seedTag,
       });
       expect(stages, "no stage: the seed is neither made nor waited for").toEqual([]);
       expect(driver.ensures, "no make").toEqual([]);
