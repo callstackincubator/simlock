@@ -98,13 +98,16 @@ function levelFor(
       levelsInRange(profile, Object.keys(REDROID_IMAGE_TAGS)).at(-1),
     );
   }
+  // why: the range comes before the installed check: no download makes a model fit a level outside its range, so a missing image there is refused with no command to install it.
+  if (levelsInRange(profile, [level]).length === 0) {
+    throw redroidImageOutOfRange(
+      request.model,
+      level,
+      apiRangeMisfit(profile, level) ?? "it is outside its API range",
+    );
+  }
   if (!installed.includes(level)) throw missingRedroidImage(level);
-  if (fitting.includes(level)) return level;
-  throw redroidImageOutOfRange(
-    request.model,
-    level,
-    apiRangeMisfit(profile, level) ?? "it is outside its API range",
-  );
+  return level;
 }
 
 function profileOf(model: string): (typeof REDROID_PROFILES)[number] | undefined {

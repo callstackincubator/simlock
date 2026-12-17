@@ -302,6 +302,18 @@ const rows: readonly Row[] = [
     commandSupplies: "nothing",
   },
   {
+    name: "redroid, model, level below the model's range, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, model: "Pixel 8", osVersion: "33" },
+    commandSupplies: "nothing",
+  },
+  {
+    name: "redroid, model, level below the model's range, no image, downloads allowed",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "33" },
+    commandSupplies: "nothing",
+  },
+  {
     name: "redroid, model, no level, only a level below the model's range installed",
     installed: [GOOGLE_34],
     engine: [REDROID_31],
@@ -535,10 +547,14 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         verdicts.push({ row: row.name, code: "granted", breaks: [] });
         continue;
       }
+      // why: the refused lease itself pulled nothing: what the message's command supplies later is counted after this.
+      const pulled = built.host.supplied.map((name) => `the refused lease downloaded ${name}`);
+      const judged = await breaksOf(row, refusal, built, gateway);
       verdicts.push({
         row: row.name,
         code: classifyError(refusal) ?? (refusal as { readonly code?: unknown }).code,
-        ...(await breaksOf(row, refusal, built, gateway)),
+        ...judged,
+        breaks: [...pulled, ...judged.breaks],
         ...(row.message === undefined ? {} : { message: refusal.message }),
       });
     }
