@@ -475,6 +475,8 @@ describe("Doctor: warm pool targets", () => {
       { model: "Pixel 8", osVersion: "35", platform: "android", short: "runtime-missing" },
       { model: "iPhone 16", osVersion: ">=27", short: "runtime-missing" },
       { model: "iPhone 15", short: "runtime-missing" },
+      { model: "Pixel 7", osVersion: ">=34", platform: "android", short: "runtime-missing" },
+      { model: "Pixel 6", platform: "android", short: "runtime-missing" },
       { model: "iPhone 14", osVersion: "18.0", short: "runtime-missing" },
       { model: "iPhone 8", osVersion: "15.5", short: "runtime-missing" },
     ]);
@@ -514,6 +516,16 @@ describe("Doctor: warm pool targets", () => {
         remedy:
           'downloads are disabled on this worker (downloads.policy is "never"): install an iOS runtime from Xcode, or remove the target from warmPool.targets',
         target: "iPhone 15 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an Android runtime inside >=34 with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 7 / >=34 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an Android runtime with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 6 / full",
       },
       { remedy: "run simlock catalog --platform ios", target: "iPhone 14 / 18.0 / full" },
       {

@@ -164,7 +164,10 @@ export function absentBackendTagFindings(
   );
 }
 
-const FLOOR_NOTE = ", and iOS 16.0 is the oldest runtime Simlock can install";
+// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
+const IOS_DOWNLOAD_FLOOR = "16.0";
+
+const FLOOR_NOTE = `, and iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install`;
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { android: "Android", ios: "iOS" };
 
@@ -173,14 +176,16 @@ function isRange(osVersion: string): boolean {
   return parsed.ok && parsed.constraint.kind === "range";
 }
 
-// why: the bounds of a range all hold at once, so one upper bound at or below 16.0 leaves nothing the iOS driver can install.
+// why: the bounds of a range all hold at once, so one upper bound at or below the floor leaves nothing the iOS driver can install.
 function rangeBelowIosDownloadFloor(osVersion: string): boolean {
   const parsed = parseOsConstraint(osVersion);
   return (
     parsed.ok &&
     parsed.constraint.kind === "range" &&
     parsed.constraint.bounds.some(
-      (bound) => bound.before !== undefined && compareVersions(bound.before.join("."), "16.0") <= 0,
+      (bound) =>
+        bound.before !== undefined &&
+        compareVersions(bound.before.join("."), IOS_DOWNLOAD_FLOOR) <= 0,
     )
   );
 }
@@ -428,7 +433,6 @@ export function expiredLeaseFindings(
     }));
 }
 
-// why: the iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
 function belowIosDownloadFloor(version: string): boolean {
-  return compareVersions(version, "16.0") < 0;
+  return compareVersions(version, IOS_DOWNLOAD_FLOOR) < 0;
 }
