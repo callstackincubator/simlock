@@ -358,6 +358,14 @@ const rows: readonly Row[] = [
     commandSupplies: REDROID_34,
   },
   {
+    name: "gateway, redroid, class, exact level whose image is missing",
+    installed: [],
+    request: { ...redroid, allowDownload: true, class: "phone", osVersion: "34" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: REDROID_34,
+  },
+  {
     name: "gateway, routed to the worker, redroid, class, no level, no image",
     installed: [GOOGLE_34],
     request: { ...redroid, allowDownload: true, class: "phone" },
