@@ -158,8 +158,9 @@ export function deviceScreen(input: {
   readonly offer: StreamOffer;
   readonly conflict: string | undefined;
   readonly queued?: boolean;
+  readonly ended?: string | undefined;
 }): DeviceScreen {
-  const { conflict, offer, state } = input;
+  const { conflict, ended, offer, state } = input;
   if (!offer.offered) return { kind: "sentence", text: plainSentence(offer.reason ?? "") };
   if (STREAMING_STATES.has(state)) {
     if (input.queued)
@@ -171,8 +172,7 @@ export function deviceScreen(input: {
       ? { kind: "picture" }
       : { kind: "sentence", text: plainSentence(conflict) };
   }
-  return {
-    kind: "sentence",
-    text: WAITING_SENTENCES.get(state) ?? `The device is ${state}. It has no screen to show.`,
-  };
+  const sentence =
+    WAITING_SENTENCES.get(state) ?? `The device is ${state}. It has no screen to show.`;
+  return { kind: "sentence", text: ended === undefined ? sentence : `${ended} ${sentence}` };
 }
