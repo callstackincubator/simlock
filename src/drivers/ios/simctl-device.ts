@@ -1,3 +1,4 @@
+import { PassthroughRefusedError } from "../../driver-api/index.js";
 import { otherDeviceRefusal } from "../other-device-refusal.js";
 
 /**
@@ -46,6 +47,9 @@ function takesSeparateValue(verb: string, option: string | undefined): boolean {
 
 const BOOTED = "booted";
 
+/** why: These verbs touch no device (ADR 0047 §1), so they pass with no device named. */
+const DEVICELESS_VERBS: ReadonlySet<string> = new Set(["list", "help", "runtime"]);
+
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** why: A caller may leave the device out (ADR 0047 §1); this puts it where `simctl` expects it unless the caller already named it. */
@@ -58,7 +62,7 @@ export function fillSimctlDevice(args: readonly string[], udid: string): readonl
       index += takesSeparateValue(verb, args[index]) ? 2 : 1;
     }
   } else if (!DEVICE_FIRST_VERBS.has(verb)) {
-    return args;
+    return DEVICELESS_VERBS.has(verb) ? args : requireOwnDevice(args, udid);
   }
   const named = args[index];
   if (named?.toLowerCase() === udid.toLowerCase()) return args;
@@ -66,4 +70,24 @@ export function fillSimctlDevice(args: readonly string[], udid: string): readonl
     throw otherDeviceRefusal("simctl", args, named, udid);
   }
   return [...args.slice(0, index), udid, ...args.slice(index)];
+}
+
+/**
+ * why: A verb on neither list gives no place to put the device, and some of them (`logverbose`,
+ * `diagnose`) act on every booted simulator when none is named; the caller must write its own UDID.
+ */
+function requireOwnDevice(args: readonly string[], udid: string): readonly string[] {
+  const words = args
+    .slice(1)
+    .map((word) => (word.startsWith("-") ? word.replace(/^[^=]*=/, "") : word));
+  const isOwn = (word: string) => word.toLowerCase() === udid.toLowerCase();
+  const named = words.find((word) => !isOwn(word) && (word === BOOTED || UUID_SHAPE.test(word)));
+  if (named !== undefined) throw otherDeviceRefusal("simctl", args, named, udid);
+  if (!words.some(isOwn)) {
+    throw new PassthroughRefusedError(
+      "simctl",
+      `Refusing \`simctl ${args.join(" ")}\`: it names no device, and it could reach every booted simulator or another agent's. Name this lease's device, ${udid}, in the command.`,
+    );
+  }
+  return args;
 }
