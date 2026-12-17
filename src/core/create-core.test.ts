@@ -162,7 +162,7 @@ function ports(order: string[] = []): Parameters<Core["connect"]>[0] {
 }
 
 describe("createCore", () => {
-  it("nuke for refused iOS deletes the reclaiming simulator record and its saved baseline source", async () => {
+  it("nuke for refused iOS deletes the reclaiming simulator record and retries a saved baseline source it could not delete", async () => {
     const clock = new FakeClock(1_000);
     const driver = new FakeDriver({ availableOsVersions: ["1"], clock, platform: "ios" });
     const harness = await build({ androidOnly: true, refusedDrivers: [driver] });
@@ -185,12 +185,16 @@ describe("createCore", () => {
     expect(registry.snapshot.virtualDevices).toContainEqual(
       expect.objectContaining({ id: device.id, state: "reclaiming" }),
     );
-    expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: ["checkout"] });
+    driver.failOn("destroySource", 1, new Error("sources set proof failed"));
+    expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: [] });
 
     expect(registry.snapshot.virtualDevices).toContainEqual(
       expect.objectContaining({ id: device.id, state: "deleted" }),
     );
     expect((await driver.listManaged()).devices).toEqual([]);
+    expect(await driver.listSources()).toEqual([baseline]);
+
+    expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: ["checkout"] });
     expect(await driver.listSources()).toEqual([]);
     expect(await core.baselines.list()).toEqual([]);
   });

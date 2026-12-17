@@ -164,6 +164,7 @@ export class IosSimctlDriver implements Driver {
     options: IosSimctlDriverOptions,
     deviceRoot: string,
     rootOptions: EnsureOwnedRootOptions | undefined,
+    cleanupOnly: boolean,
   ) {
     this.#clock = options.clock;
     this.#logger = options.logger;
@@ -254,6 +255,7 @@ export class IosSimctlDriver implements Driver {
       boot: this.#boot,
       bootLine: this.#bootLine,
       clock: options.clock,
+      cleanupOnly,
       createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
       database: options.database,
@@ -266,7 +268,7 @@ export class IosSimctlDriver implements Driver {
       logger: options.logger,
       logsRoot: options.logsRoot,
       marks: this.#marks,
-      ownsDeviceSet: rootOptions !== undefined,
+      rootOptions,
       seedTurns: this.#seedTurns,
       simctl: this.#simctl,
       sourcesSet: sourcesSetFor(options.simlockHome, deviceRoot, rootOptions !== undefined),
@@ -365,7 +367,18 @@ export class IosSimctlDriver implements Driver {
    * the fail-closed path -- the caller skips iOS entirely rather than falling back to the
    * machine's default device set (safety rule 9).
    */
-  static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+  static create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+    return this.#create(options, false);
+  }
+
+  static createForCleanup(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+    return this.#create(options, true);
+  }
+
+  static async #create(
+    options: IosSimctlDriverOptions,
+    cleanupOnly: boolean,
+  ): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
     if (options.config?.sandbox?.enabled === true) {
       await assertSandboxPlatform(options, deviceSet);
@@ -375,24 +388,32 @@ export class IosSimctlDriver implements Driver {
       });
     }
     if (deviceSet === "default") {
-      await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
-      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
+      if (!cleanupOnly) {
+        await refuseOwnSetLeftovers(
+          options.filesystem,
+          join(options.simlockHome, "devices", "ios"),
+        );
+      }
+      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined, cleanupOnly);
     }
-    await refuseDefaultSourcesLeftovers(
-      options.filesystem,
-      join(options.simlockHome, "devices", "ios-sources"),
-    );
-    if (options.coreSimulatorRoot !== undefined) {
-      await refuseXcodeSetLeftovers(
+    if (!cleanupOnly) {
+      await refuseDefaultSourcesLeftovers(
         options.filesystem,
-        xcodeDeviceSetPath(options),
-        options.instanceId,
+        join(options.simlockHome, "devices", "ios-sources"),
       );
+      if (options.coreSimulatorRoot !== undefined) {
+        await refuseXcodeSetLeftovers(
+          options.filesystem,
+          xcodeDeviceSetPath(options),
+          options.instanceId,
+        );
+      }
     }
     const rootOptions: EnsureOwnedRootOptions = {
       filesystem: options.filesystem,
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
+      mustExist: cleanupOnly,
       path: configuredDeviceRoot(options),
       platform: "ios",
       ...(options.uid === undefined ? {} : { uid: options.uid }),
@@ -400,7 +421,7 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions, cleanupOnly);
     await driver.#releaseLeftoverGrants();
     return driver;
   }
@@ -494,6 +515,10 @@ export class IosSimctlDriver implements Driver {
 
   listSources(): Promise<readonly DriverSource[]> {
     return this.#seeds.listSources();
+  }
+
+  cleanupInterruptedSources(): Promise<void> {
+    return this.#seeds.cleanupInterruptedSources();
   }
 
   saveSource(device: VirtualDriverDevice): Promise<{ sourceId: string; sizeBytes?: number }> {

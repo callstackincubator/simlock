@@ -144,7 +144,7 @@ describe("NukeService", () => {
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
   });
 
-  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, and keeps them in a plain nuke", async () => {
+  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, retries interrupted sources, and logs and continues when a registry write fails", async () => {
     const seed = { id: "seed-1", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const orphan = { ...seed, id: "orphan-1", orphan: true } as const;
     const simulator = {
@@ -153,11 +153,16 @@ describe("NukeService", () => {
       driverData: {},
       runState: "stopped",
     } as const;
+    const swept: string[] = [];
     const refuse = (platform: "ios" | "android") => {
       const refused = new FakeDriver({ clock: new FakeClock(), platform });
       refused.setSources([seed, orphan]);
       refused.setManagedReality({ devices: [simulator], processes: [] });
-      return refused;
+      return Object.assign(refused, {
+        async cleanupInterruptedSources() {
+          swept.push(platform);
+        },
+      });
     };
     const left = async (refused: FakeDriver) => [
       (await refused.listSources()).map((source) => source.id),
@@ -167,6 +172,7 @@ describe("NukeService", () => {
     const plain = refuse("ios");
     await createHarness([], () => undefined, [], undefined, [plain]).service.nuke(false);
     expect(await left(plain)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+    expect(swept).toEqual([]);
 
     const named = refuse("ios");
     const other = refuse("android");
@@ -176,17 +182,32 @@ describe("NukeService", () => {
     );
     expect(await left(named)).toEqual([["orphan-1"], []]);
     expect(await left(other)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
+    expect(swept).toEqual(["ios"]);
 
     const all = refuse("ios");
     await createHarness([], () => undefined, [], undefined, [all]).service.nuke(true);
     expect(await left(all)).toEqual([["orphan-1"], []]);
-    // why: a leftover simulator's registry record (left `reclaiming` by a lease end) is written
-    // deleted once nuke deleted the simulator; a record of another simulator is left alone.
+    expect(swept).toEqual(["ios", "ios"]);
     const recorded = refuse("ios");
+    const sink = new MemoryLogSink();
     const marked: string[] = [];
     const sources: string[] = [];
+    recorded.setManagedReality({
+      devices: ["udid-2", "udid-3", "udid-1"].map((deviceId) => ({
+        ...simulator,
+        deviceId,
+      })),
+      processes: [],
+    });
     const harness = createHarness(
       [
+        {
+          ...device("wrong-platform", "reclaiming"),
+          driverDeviceId: "udid-2",
+          spec: { physical: false, model: "Pixel", osVersion: "35", platform: "android" },
+        },
+        { ...device("deleted", "deleted"), driverDeviceId: "udid-3" },
+        { ...device("write-fails", "reclaiming"), driverDeviceId: "udid-2" },
         { ...device("gone", "reclaiming"), driverDeviceId: "udid-1" },
         { ...device("other", "reclaiming"), driverDeviceId: "udid-9" },
       ],
@@ -199,15 +220,24 @@ describe("NukeService", () => {
         return { names: ["checkout"] };
       },
       [recorded],
-      undefined,
+      sink,
       async (deviceId) => {
         marked.push(deviceId);
+        if (deviceId === "write-fails") throw new Error("registry unavailable");
       },
     );
     await expect(harness.service.nuke(true)).resolves.toMatchObject({
       removedBaselines: ["checkout"],
     });
-    expect(marked).toEqual(["gone"]);
+    expect(marked).toEqual(["write-fails", "gone"]);
+    expect((await recorded.listManaged()).devices).toEqual([]);
+    expect(sink.records).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        message: "nuke could not mark a deleted simulator's record deleted",
+        fields: { deviceId: "write-fails", error: "Error: registry unavailable" },
+      }),
+    );
     expect(sources).toEqual(["refused"]);
     expect((await recorded.listSources()).map((source) => source.id)).toEqual(["orphan-1"]);
     expect(

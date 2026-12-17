@@ -300,7 +300,7 @@ async function iosCleanupDriver(
   const deviceSet = await cleanupDeviceSet(options, refusal);
   if (deviceSet === undefined) return undefined;
   try {
-    return await IosSimctlDriver.create(
+    return await IosSimctlDriver.createForCleanup(
       iosOptions(
         {
           ...options,

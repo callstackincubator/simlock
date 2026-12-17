@@ -27,7 +27,7 @@ import type { SqliteDatabase } from "../ports/storage/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
-import { memorySourceDatabase, plantReadySeed } from "../drivers/ios/testing.js";
+import { memorySourceDatabase, plantReadySeed, plantSource } from "../drivers/ios/testing.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { deviceModeWiring, modelPreferenceWiring, processRunnerFor } from "./worker-composition.js";
 import {
@@ -482,7 +482,7 @@ describe("discoverDrivers", () => {
     ["a drivers.ios.deviceRoot", { deviceRoot: "/Volumes/sims" }, undefined],
     ["ios.sandbox enabled", {}, { enabled: true }],
   ] as const)(
-    "offers a cleanup driver over the sets of default when the driver refuses under deviceSet simlock for what a switch left in Xcode's set or in the sources set, and what nuke asks of it deletes the marked simulators and the seeds only, with %s",
+    "offers a cleanup driver over the sets of default when the driver refuses under deviceSet simlock for what a switch left in Xcode's set or in the sources set, and cleanup lists without deleting, proves the sources set, and deletes only currently owned simulators, with %s",
     async (_name, iosSettings, sandbox) => {
       const xcodeDevices = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
       const marked = "00000000-0000-0000-0000-000000000002";
@@ -503,10 +503,52 @@ describe("discoverDrivers", () => {
       const sourcesSet = join(SIMLOCK_HOME, "devices", "ios-sources");
       await filesystem.mkdirp(join(sourcesSet, seed));
       const database = plantReadySeed(await memorySourceDatabase(), {
+        setPath: sourcesSet,
         deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
         runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
         udid: seed,
       });
+      const wrongSet = "00000000-0000-0000-0000-0000000000bb";
+      const changed = "00000000-0000-0000-0000-0000000000cc";
+      const ownedThrowaway = "00000000-0000-0000-0000-0000000000dd";
+      const interruptedUdid = "00000000-0000-0000-0000-0000000000ee";
+      const mismatchedThrowaway = "00000000-0000-0000-0000-0000000000ff";
+      const baselineUdid = "00000000-0000-0000-0000-0000000000ab";
+      for (const udid of [changed, mismatchedThrowaway, ownedThrowaway]) {
+        await plantMark(udid, INSTANCE_ID);
+      }
+      for (const udid of [wrongSet, interruptedUdid, baselineUdid]) {
+        await filesystem.mkdirp(join(sourcesSet, udid));
+      }
+      const sourceSpec = {
+        deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+        runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+      };
+      const otherSources = join(SIMLOCK_HOME, "other-sources");
+      const interrupted = [unmarked, foreign, changed, ownedThrowaway, mismatchedThrowaway];
+      for (const throwawayUdid of interrupted) {
+        plantSource(database, {
+          ...sourceSpec,
+          maker: throwawayUdid,
+          setPath: throwawayUdid === mismatchedThrowaway ? otherSources : sourcesSet,
+          state: "making",
+          throwawayUdid,
+          ...(throwawayUdid === ownedThrowaway ? { udid: interruptedUdid } : {}),
+        });
+      }
+      for (const [udid, setPath] of [
+        [wrongSet, otherSources],
+        [baselineUdid, sourcesSet],
+      ] as const) {
+        plantSource(database, { ...sourceSpec, kind: "baseline", udid, setPath });
+      }
+      const readFile = filesystem.readFile.bind(filesystem);
+      let markChanged = false;
+      vi.spyOn(filesystem, "readFile").mockImplementation(async (path) =>
+        markChanged && path === join(xcodeDevices, changed, "simlock-mark.json")
+          ? JSON.stringify({ instanceId: "someone-else", token: "changed", udid: changed })
+          : readFile(path),
+      );
       const listing = JSON.stringify({
         devices: {
           "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [marked, unmarked, foreign].map(
@@ -549,17 +591,32 @@ describe("discoverDrivers", () => {
           },
         },
         {
-          match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, "shutdown", seed] },
-          result: { code: 0, stderr: "", stdout: "" },
+          match: { command: "xcrun", args: ["simctl", "shutdown", changed] },
+          onSpawn: () => {
+            markChanged = true;
+          },
         },
+        ...["shutdown", "delete"].map((verb) => ({
+          match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, verb, interruptedUdid] },
+        })),
+        ...["shutdown", "delete"].map((verb) => ({
+          match: { command: "xcrun", args: ["simctl", verb, ownedThrowaway] },
+        })),
         {
-          match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, "delete", seed] },
-          result: { code: 0, stderr: "", stdout: "" },
+          match: { command: "defaults", args: ["export", "com.apple.dt.Devices", /\.plist$/] },
+          result: { code: 1, stderr: "", stdout: "" },
         },
+        ...[seed, baselineUdid].flatMap((udid) =>
+          ["shutdown", "delete"].map((verb) => ({
+            match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, verb, udid] },
+          })),
+        ),
       ]);
 
+      const sink = new MemoryLogSink();
       const { cleanupDrivers, rejections } = await discoverIos({
         database,
+        sink,
         driversConfig: { ios: { deviceSet: "simlock", ...iosSettings } },
         filesystem,
         processRunner,
@@ -572,23 +629,94 @@ describe("discoverDrivers", () => {
       expect(rejections.find((rejection) => rejection.platform === "ios")?.reason).toBe(
         "device-set-changed",
       );
-      const [cleanup] = cleanupDrivers;
       expect(cleanupDrivers).toHaveLength(1);
-      // why: nuke --delete-devices asks a refused driver for `listManaged` and destroys what it lists (`NukeService`, tested in core); this proves what that driver lists and so reaches.
-      const listed = (await cleanup?.listManaged())?.devices ?? [];
-      expect(listed.map((device) => device.deviceId)).toEqual([marked]);
-      for (const device of listed) {
-        await cleanup?.destroy({ ...device, physical: false });
-      }
-      const seeds =
-        (await cleanup?.listSources())?.filter((source) => source.kind === "seed") ?? [];
-      for (const source of seeds) await cleanup?.destroySource(source.id);
-      expect(
-        processRunner.calls.filter((call) => call.args.includes("delete")).map((call) => call.args),
-      ).toEqual([
+      const [cleanup] = cleanupDrivers;
+      if (cleanup === undefined) throw new Error("expected an iOS cleanup driver");
+      const { devices } = await cleanup.listManaged();
+      expect(devices.map((device) => device.deviceId)).toEqual([marked]);
+      const [owned] = devices;
+      if (owned === undefined) throw new Error("expected a marked simulator");
+      await cleanup.revalidateRoot(owned);
+      await cleanup.destroy({ ...owned, physical: false });
+      const simulatorActions = () =>
+        processRunner.calls
+          .filter((call) => call.args.includes("delete") || call.args.includes("shutdown"))
+          .map((call) => call.args);
+      const initialActions = [
+        ["simctl", "shutdown", marked],
         ["simctl", "delete", marked],
+      ];
+      const sources = await cleanup.listSources().finally(() => {
+        expect(simulatorActions()).toEqual(initialActions);
+      });
+      const idOf = (udid: string) => `planted-${udid}-${sourceSpec.runtimeId}`;
+      expect(sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: idOf(seed), kind: "seed" }),
+          expect.objectContaining({ id: idOf(baselineUdid), kind: "baseline" }),
+        ]),
+      );
+      await expect(cleanup.destroySource(idOf(seed))).rejects.toThrow("marker");
+      if (cleanup.cleanupInterruptedSources === undefined)
+        throw new Error("expected interrupted cleanup");
+      await cleanup.cleanupInterruptedSources();
+      expect(simulatorActions()).toEqual(initialActions);
+      expect(await filesystem.exists(join(sourcesSet, OWNED_ROOT_MARKER_FILE))).toBe(false);
+
+      await filesystem.rm(sourcesSet);
+      await expect(cleanup.destroySource(idOf(seed))).rejects.toThrow("it does not exist");
+      expect(await filesystem.exists(sourcesSet)).toBe(false);
+      await filesystem.mkdirp(sourcesSet);
+      const markSourcesSet = (instanceId: string) =>
+        filesystem.writeFileAtomic(
+          join(sourcesSet, OWNED_ROOT_MARKER_FILE),
+          JSON.stringify({ owner: "simlock", instanceId, platform: "ios", schemaVersion: 1 }),
+        );
+      await markSourcesSet("someone-else");
+      await expect(cleanup.destroySource(idOf(seed))).rejects.toThrow(
+        "belongs to Simlock instance",
+      );
+      await markSourcesSet(INSTANCE_ID);
+      await expect(cleanup.destroySource(idOf(wrongSet))).rejects.toThrow("different sources set");
+      await cleanup.cleanupInterruptedSources();
+      const interruptedActions = [
+        ...initialActions,
+        ["simctl", "shutdown", changed],
+        ["simctl", "--set", sourcesSet, "shutdown", interruptedUdid],
+        ["simctl", "--set", sourcesSet, "delete", interruptedUdid],
+        ["simctl", "shutdown", ownedThrowaway],
+        ["simctl", "delete", ownedThrowaway],
+      ];
+      expect(simulatorActions()).toEqual(interruptedActions);
+
+      await cleanup.destroySource(idOf(seed));
+      await cleanup.destroySource(idOf(baselineUdid));
+      expect(simulatorActions()).toEqual([
+        ...interruptedActions,
+        ["simctl", "--set", sourcesSet, "shutdown", seed],
         ["simctl", "--set", sourcesSet, "delete", seed],
+        ["simctl", "--set", sourcesSet, "shutdown", baselineUdid],
+        ["simctl", "--set", sourcesSet, "delete", baselineUdid],
       ]);
+      expect(database.prepare("SELECT udid, throwaway_udid FROM ios_source_data").all()).toEqual(
+        expect.arrayContaining([
+          { udid: wrongSet, throwaway_udid: null },
+          ...[unmarked, foreign, changed, mismatchedThrowaway].map((udid) => ({
+            udid: null,
+            throwaway_udid: udid,
+          })),
+        ]),
+      );
+      expect(
+        database.prepare("SELECT udid, throwaway_udid FROM ios_source_data").all(),
+      ).toHaveLength(5);
+      expect(sink.records.map((record) => record.message)).toEqual(
+        expect.arrayContaining(
+          [unmarked, foreign, changed, mismatchedThrowaway].map((udid) =>
+            expect.stringContaining(idOf(udid)),
+          ),
+        ),
+      );
     },
   );
 

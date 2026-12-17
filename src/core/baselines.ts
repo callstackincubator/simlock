@@ -2,6 +2,7 @@ import type { EventBus } from "../bus/index.js";
 import type { BaselineEntry } from "../contract/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
+import { inTransaction } from "../ports/storage/index.js";
 import type { StateDatabase } from "../state/index.js";
 import { assertVirtual } from "./domain/index.js";
 import {
@@ -427,11 +428,8 @@ export class BaselineService {
   }
 
   /**
-   * why: nuke's removal of every baseline: the rows go first, then the sources, so a source that
-   * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
-   * source is tried; the names whose rows went are answered with the first failure, if any. A
-   * platform whose driver refused to start has a source only through `refusedDriver`, proven ours
-   * again before each delete.
+   * why: nuke removes active drivers' rows first, leaving failed source deletions for doctor.
+   * For a refused driver, keep the baseline reference until deletion succeeds so nuke can retry.
    */
   async removeAll(
     platform?: Platform,
@@ -440,43 +438,60 @@ export class BaselineService {
     ) => Pick<Driver, "destroySource" | "revalidateRoot"> | undefined,
   ): Promise<{
     readonly failure?: unknown;
-    /** why: the sources whose delete failed, which nuke names; they stay on disk for `doctor` to list. */
     readonly left?: readonly string[];
     readonly names: readonly string[];
   }> {
     const { database } = this.options.state;
     const [where, key] = platform === undefined ? ["", []] : [" WHERE platform = ?", [platform]];
-    const rows = database
+    const targets = database
       .prepare(
         `SELECT name, version, platform, source_id FROM baselines${where} ORDER BY name, version`,
       )
-      .all(...key);
-    database.prepare(`DELETE FROM baselines${where}`).run(...key);
+      .all(...key)
+      .map((row) => {
+        const platform = String(row.platform) as Platform;
+        return {
+          name: String(row.name),
+          version: Number(row.version),
+          sourceId: String(row.source_id),
+          platform,
+          refused: refusedDriver?.(platform),
+        };
+      });
+    const remove = database.prepare("DELETE FROM baselines WHERE name = ? AND version = ?");
+    inTransaction(database, () => {
+      for (const { name, version, refused } of targets) {
+        if (refused === undefined) remove.run(name, version);
+      }
+    });
     let failure: unknown;
     const left: string[] = [];
-    for (const row of rows) {
+    const names = new Set<string>();
+    const reportRemoved = (name: string, version: number) => {
+      names.add(name);
       this.options.eventBus.emit(
         "baseline.removed",
-        { name: String(row.name), reason: "nuke", version: Number(row.version) },
+        { name, reason: "nuke", version },
         "baselines",
       );
+    };
+    for (const { name, version, sourceId, platform, refused } of targets) {
       try {
-        const refused = refusedDriver?.(String(row.platform) as Platform);
         if (refused === undefined) {
-          await this.options.drivers
-            .get(String(row.platform) as Platform)
-            .destroySource(String(row.source_id));
+          reportRemoved(name, version);
+          await this.options.drivers.get(platform).destroySource(sourceId);
         } else {
           await refused.revalidateRoot();
-          await refused.destroySource(String(row.source_id));
+          await refused.destroySource(sourceId);
+          remove.run(name, version);
+          reportRemoved(name, version);
         }
       } catch (error: unknown) {
         failure ??= error;
-        left.push(String(row.source_id));
+        left.push(sourceId);
       }
     }
-    const names = [...new Set(rows.map((row) => String(row.name)))];
-    return failure === undefined ? { names } : { failure, left, names };
+    return failure === undefined ? { names: [...names] } : { failure, left, names: [...names] };
   }
 
   /** why: the in-use check and the claim on each idle device run in one decision-gate section, so a lease cannot be granted on a device in between. */

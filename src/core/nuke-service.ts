@@ -47,7 +47,7 @@ export interface NukeServiceOptions {
   readonly devices: NukeDeviceLifecycle;
   readonly acquisition: AcquisitionMaintenance;
   readonly leases: LeaseMaintenance;
-  /** why: nuke --delete-devices removes every baseline and answers their names. */
+  /** why: nuke reports the baselines whose rows it removed. */
   readonly baselines: {
     removeAll(
       platform?: Platform,
@@ -63,12 +63,18 @@ export interface NukeServiceOptions {
   readonly registry: NukeRegistryView;
   /** why: nuke --delete-devices also deletes the seeds the drivers keep; it names no other source (ADR 0061 §1). */
   readonly drivers: readonly Pick<Driver, "platform" | "listSources" | "destroySource">[];
-  /** why: a platform whose driver refused to start (`device-set-changed`, `invalid-device-set`) still has seeds and simulators in Simlock's own set, and nuke --delete-devices deletes them so the operator need not switch the setting back first; the second exception to safety rule 1, with `revalidateRoot` before each simulator destroy, which under the default set re-reads that simulator's mark (ADR 0001 §6, ADR 0128). */
+  /** why: nuke can reach owned simulators and sources in the sets of a refused iOS driver (ADR 0001 §6, ADR 0128). */
   readonly refusedDrivers?: readonly Pick<
     Driver,
-    "platform" | "listSources" | "destroySource" | "listManaged" | "destroy" | "revalidateRoot"
+    | "platform"
+    | "listSources"
+    | "destroySource"
+    | "listManaged"
+    | "destroy"
+    | "revalidateRoot"
+    | "cleanupInterruptedSources"
   >[];
-  /** why: a refused driver's simulator can also have a registry record (left `reclaiming` by a lease end before the switch); once nuke deleted the simulator the record is written `deleted`, or a start would shut down a simulator that is gone. */
+  /** why: matching registry records must stop pointing to simulators nuke deleted. */
   readonly markMissing?: (deviceId: string) => Promise<unknown>;
   readonly logger?: Logger;
   /** why: a nuke deletes seeds, so no settle runs or swaps a seed while it does (ADR 0090 §2). */
@@ -162,7 +168,7 @@ export class NukeService implements NukeExecutor {
     return { deletedSeeds, removedBaselines: await this.#removeBaselines(platform) };
   }
 
-  /** why: a baseline source that will not delete must not fail the reset; its row is already gone, so every name is reported, and `doctor` lists the source that stayed. */
+  /** why: a stuck baseline source is reported without failing the reset. */
   async #removeBaselines(platform?: Platform): Promise<readonly string[]> {
     const { failure, left, names } = await this.options.baselines.removeAll(platform, (named) =>
       (this.options.refusedDrivers ?? []).find((driver) => driver.platform === named),
@@ -176,7 +182,7 @@ export class NukeService implements NukeExecutor {
     return names;
   }
 
-  /** why: a refused driver's simulators are not in the registry the loop above walks, so they are listed from the set itself; the root (under the default set, the simulator's mark) is proven ours again right before each destroy (safety 1) and a simulator that fails that proof or will not delete is skipped and logged, never stopping the rest. */
+  /** why: the set can hold simulators with or without registry records. Each gets a fresh ownership check before destruction. */
   async #destroyRefusedDevices(platform?: Platform): Promise<void> {
     for (const driver of this.options.refusedDrivers ?? []) {
       if (platform !== undefined && driver.platform !== platform) continue;
@@ -228,6 +234,7 @@ export class NukeService implements NukeExecutor {
     const deleted: string[] = [];
     for (const { driver, refused } of this.#seedSets(platform)) {
       try {
+        await refused?.cleanupInterruptedSources?.();
         for (const source of await driver.listSources()) {
           if (source.kind !== "seed" || source.orphan === true) continue;
           if (await this.#destroySeed(driver, source.id, refused)) deleted.push(source.id);

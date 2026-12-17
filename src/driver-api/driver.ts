@@ -359,6 +359,8 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /** why: a refused driver lists sources without deleting interrupted makes. Nuke retries those explicitly. */
+  cleanupInterruptedSources?(): Promise<void>;
   /**
    * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
    */
