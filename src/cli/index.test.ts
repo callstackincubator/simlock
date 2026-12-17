@@ -50,6 +50,7 @@ describe("CLI: exit codes", () => {
     ["QUEUE_TIMEOUT", 10],
     ["DOWNLOAD_TIMEOUT", 10],
     ["NO_CAPACITY", 11],
+    ["DOWNLOAD_FAILED", 11],
     ["RUNTIME_MISSING", 12],
     ["UNKNOWN_MODEL", 12],
     ["INSUFFICIENT_DISK_SPACE", 12],
