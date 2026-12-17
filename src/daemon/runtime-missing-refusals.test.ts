@@ -188,6 +188,8 @@ interface Row {
   readonly engine?: readonly string[];
   readonly request: Readonly<Record<string, unknown>>;
   readonly through?: "gateway";
+  /** why: set where the message must say why nothing was installed: words it holds. */
+  readonly says?: string;
   /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
   readonly commandSupplies?: string;
   /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
@@ -308,6 +310,30 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     request: { allowDownload: true, model: "Pixel 9", osVersion: "36" },
     through: "gateway",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed, may download",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, class: "phone", osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { class: "phone", osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed, may download and wait",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, class: "phone", noWait: false, osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
     commandSupplies: ANDROID_36,
   },
   {
@@ -439,6 +465,13 @@ function wordingBreaks(row: Row, message: string): string[] {
   return breaks;
 }
 
+/** why: a row that names words the message must hold: why nothing was installed. */
+function saysBreaks(row: Row, message: string): string[] {
+  return row.says === undefined || message.includes(row.says)
+    ? []
+    : [`the message does not say "${row.says}": "${message}"`];
+}
+
 /** why: the command a message gives is run, and must supply exactly one offered package. */
 async function commandBreaks(command: string, built: Worker, gateway: Gateway | undefined) {
   const ran = await runCommand(command, built, gateway);
@@ -472,7 +505,7 @@ async function bareAdviceBreaks(message: string, component: string | undefined, 
 async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gateway | undefined) {
   const { message } = refusal;
   const component = refusal.component ?? refusal.details?.component;
-  const breaks = wordingBreaks(row, message);
+  const breaks = [...wordingBreaks(row, message), ...saysBreaks(row, message)];
   const command = COMMAND.exec(message);
   if (command === null) {
     breaks.push(...(await bareAdviceBreaks(message, component, built)));
@@ -488,7 +521,7 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
 describe("RUNTIME_MISSING refusals of an Android lease", () => {
-  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), and a component field that the command names or that `component install` supplies", async () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), a component field that the command names or that `component install` supplies, and, through a gateway, a class request's message saying why nothing installed", async () => {
     const control = await worker([GOOGLE_34], [REDROID_34]);
     const granted = await control.dispatcher.dispatch(
       "lease.request",
