@@ -318,7 +318,9 @@ describe("scripts/slow-e2e.sh", () => {
 
       const { log, status } = await lane.run();
 
-      expect(readFileSync(log, "utf8")).toMatch(
+      const output = readFileSync(log, "utf8");
+      expect(output).toMatch(/SLOW LOAD [^\n]+\n[^\n]*SLOW END skipped/);
+      expect(output).toMatch(
         APPLE_SILICON
           ? /SLOW PLATFORM ios missing: xcrun simctl lists no iOS runtime\n.*SLOW PLATFORM android present\n/
           : /SLOW PLATFORM ios missing: not an Apple-silicon Mac\n.*SLOW PLATFORM android present\n/,
@@ -329,7 +331,7 @@ describe("scripts/slow-e2e.sh", () => {
         "",
       ]);
       expect(host.runWith(lane.env, "status").status).toBe(0);
-      const parsed = parseLog(readFileSync(log, "utf8")) as {
+      const parsed = parseLog(output) as {
         args: string[];
         loads: unknown[];
         platforms: Record<string, unknown>;

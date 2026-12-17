@@ -472,7 +472,7 @@ fi
 platforms=$(helper platforms)
 
 SIMLOCK_SLOW_SCRIPTS="$agent_scripts" SLOW_COMMIT="$commit" SIMLOCK_E2E_LOG_DIR="${log%.log}-daemons" TMPDIR="$lane_tmp/" $py -B - "$lock" "$log" "$root" "$script" "$platforms" "$starter" "$@" <<'EOF'
-import json, os, shutil, subprocess, sys, threading, time
+import json, os, shutil, subprocess, sys, time
 sys.path.insert(0, os.environ["SIMLOCK_SLOW_SCRIPTS"])
 from machine_reservation import Reservation, refused
 lock, log, root, script, platforms, token = sys.argv[1:7]
@@ -503,12 +503,9 @@ def stamp(text):
     return f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())}.000Z SLOW {text}\n".encode()
 
 def sample_load(fd):
-    # why: triage reads the host load while a test ran; the 1-minute load average covers the minute before each line.
-    while True:
-        if hasattr(os, "getloadavg"):
-            machine.renew(token)
-            os.write(fd, stamp(f"LOAD {os.getloadavg()[0]:.1f} on {os.cpu_count()} cores"))
-        time.sleep(60)
+    machine.renew(token)
+    if hasattr(os, "getloadavg"):
+        os.write(fd, stamp(f"LOAD {os.getloadavg()[0]:.1f} on {os.cpu_count()} cores"))
 
 with open(log, "w") as out:
     os.write(out.fileno(), stamp("ARGS " + json.dumps(args)))
@@ -516,12 +513,19 @@ with open(log, "w") as out:
         os.write(out.fileno(), stamp("COMMIT " + os.environ["SLOW_COMMIT"]))
     for line in platforms.splitlines():
         os.write(out.fileno(), stamp(f"PLATFORM {line}"))
-    threading.Thread(target=sample_load, args=(out.fileno(),), daemon=True).start()
+    # why: even a short run needs a baseline for triage; a background sampler could lose the race to log close.
+    sample_load(out.fileno())
     os.environ["SIMLOCK_SLOW_RUNNER"] = str(os.getpid())
-    code = subprocess.call(
+    run = subprocess.Popen(
         ["pnpm", "run", script, *args],
         cwd=root, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
     )
+    while True:
+        try:
+            code = run.wait(timeout=60)
+            break
+        except subprocess.TimeoutExpired:
+            sample_load(out.fileno())
 with machine.transition():
     machine.require(token)
     with open(log + ".exit", "w") as f:
