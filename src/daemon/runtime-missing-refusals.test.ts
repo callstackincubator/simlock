@@ -533,3 +533,102 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
     );
   });
 });
+
+/** why: `simlock catalog` as a user types it, its client calling `catalog.get` on the worker's dispatcher, or on the gateway's that fronts it. */
+async function catalogPrinted(
+  argv: readonly string[],
+  built: Worker,
+  gateway: Gateway | undefined,
+) {
+  let stdout = "";
+  const client: Pick<CliClient, "close" | "getCatalog"> = {
+    close: async () => undefined,
+    getCatalog: async (input) =>
+      gateway === undefined
+        ? built.dispatcher.dispatch("catalog.get", input, admin)
+        : gateway.dispatch("catalog.get", input, gatewaySession()),
+  };
+  const environment = buildCliEnvironment(
+    {
+      clock: new FakeClock(0),
+      daemonHome: {
+        dataDirectory: "/simlock",
+        gatewayPresent: gateway !== undefined,
+        role: "worker",
+      },
+      filesystem: new MemoryFilesystem(),
+      homeDirectory: "/home/operator",
+      hostPlatform: "linux",
+      ipc: new MemoryIpcTransport(),
+      launcher: new FakeDaemonLauncher(),
+      runTool: async () => ({ outcome: "not-found" }),
+      stderr: { write: () => undefined },
+      stdout: { write: (value) => (stdout += value) },
+      systemStats: new FakeSystemStats({ cpuCount: 2, totalRamBytes: 2 ** 30 }),
+      workingDirectory: "/work",
+    },
+    {},
+  );
+  const prefix = gateway === undefined ? [] : ["--gateway"];
+  const exit = await runCli([...prefix, ...argv], {
+    ...environment,
+    connectAdmin: async () => client as CliClient,
+  });
+  return { exit, stdout };
+}
+
+describe("simlock catalog on a worker running the emulator and Redroid", () => {
+  it("tells a level only an emulator image has from one Redroid can lease too, on the worker and through a gateway: the text marks the level `(avd only)` in the Runtimes line and the model's line, and --json gives each backend's levels per model in backendModelRuntimes", async () => {
+    const cases = [
+      { engine: [], through: "worker" },
+      { engine: [REDROID_34], through: "worker" },
+      { engine: [], through: "gateway" },
+      { engine: [REDROID_34], through: "gateway" },
+    ] as const;
+
+    const shown = [];
+    for (const { engine, through } of cases) {
+      const built = await worker([GOOGLE_34], engine);
+      const gateway = through === "gateway" ? await gatewayOver(built) : undefined;
+      const text = await catalogPrinted(["catalog", "--platform", "android"], built, gateway);
+      const json = await catalogPrinted(
+        ["catalog", "--platform", "android", "--json"],
+        built,
+        gateway,
+      );
+      const entry = (
+        JSON.parse(json.stdout) as {
+          platforms: { backendModelRuntimes?: Record<string, Record<string, string[]>> }[];
+        }
+      ).platforms[0];
+      shown.push({
+        through,
+        engine,
+        exits: [text.exit, json.exit],
+        runtimesLine: /^ {2}Runtimes: .*$/m.exec(text.stdout)?.[0],
+        pixel8Line: /^ {6}Pixel 8: .*$/m.exec(text.stdout)?.[0],
+        pixel8ByBackend: {
+          avd: entry?.backendModelRuntimes?.["avd"]?.["Pixel 8"],
+          redroid: entry?.backendModelRuntimes?.["redroid"]?.["Pixel 8"] ?? [],
+        },
+      });
+    }
+
+    const emulatorOnly = {
+      runtimesLine: "  Runtimes: 34 (avd only) (default: 34)",
+      pixel8Line: "      Pixel 8: 34 (avd only)",
+      pixel8ByBackend: { avd: ["34"], redroid: [] },
+    };
+    const both = {
+      runtimesLine: "  Runtimes: 34 (default: 34)",
+      pixel8Line: "      Pixel 8: 34",
+      pixel8ByBackend: { avd: ["34"], redroid: ["34"] },
+    };
+    expect(shown).toEqual([
+      { through: "worker", engine: [], exits: [0, 0], ...emulatorOnly },
+      { through: "worker", engine: [REDROID_34], exits: [0, 0], ...both },
+      { through: "gateway", engine: [], exits: [0, 0], ...emulatorOnly },
+      { through: "gateway", engine: [REDROID_34], exits: [0, 0], ...both },
+    ]);
+  });
+});
