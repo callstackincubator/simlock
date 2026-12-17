@@ -25,7 +25,7 @@ interface Row {
   readonly says: string;
 }
 
-// why: the initiators with words of their own, and one the console has none for, as the streaming
+// why: the initiators with words of their own, and two the console has none for, as the streaming
 // page of a worker's single host says them.
 const DELETED_WORDS: readonly { readonly initiator: string; readonly says: string }[] = [
   { initiator: "doctor", says: "The device was deleted because it was missing." },

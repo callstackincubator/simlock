@@ -1,4 +1,4 @@
-import { type ConsoleEvent, textField, workerIdOf } from "./events";
+import { type ConsoleEvent, isOfWorker, textField } from "./events";
 import { eventsOfLease } from "./leases";
 
 // why: the worker's last frame of a stream and the lease's own end events say how a lease ended in
@@ -58,8 +58,8 @@ export function workerRemovedText(
 }
 
 // why: every `device.deleted` gets a reason before the console's gone words (the decision on #2649):
-// the initiators the daemon documents have words of their own, any other says only that the device
-// was deleted.
+// the initiators below have words of their own; any other (`lease-engine`, `cleanup-reaper`,
+// `virtual-devices-off`, one a newer daemon adds) says only that the device was deleted.
 const DELETED_TEXT: Readonly<Record<string, string>> = {
   "baseline-remove": "The device was deleted because the baseline it was made from was removed.",
   "baseline-replaced":
@@ -84,18 +84,19 @@ function deletedText(initiator: string | undefined, physical: boolean): string {
   return own ?? "The device was deleted.";
 }
 
-// why: on a gateway a `device.deleted` names the worker it was on; a single host's names none, since
-// every event is the host's own, so one without a worker id is this worker's.
+// why: a `device.deleted` of this device on this worker (`isOfWorker`) tells how it ended.
 function deviceDeletedOf(
   workerId: string,
   deviceId: string,
 ): (event: ConsoleEvent) => string | undefined {
   return (event) => {
-    if (event.event !== "device.deleted" || textField(event.payload, "deviceId") !== deviceId) {
+    if (
+      event.event !== "device.deleted" ||
+      textField(event.payload, "deviceId") !== deviceId ||
+      !isOfWorker(event, workerId)
+    ) {
       return undefined;
     }
-    const named = workerIdOf(event);
-    if (named !== undefined && named !== workerId) return undefined;
     const physical = (event.payload as { readonly physical?: unknown }).physical === true;
     return deletedText(textField(event.payload, "initiator"), physical);
   };
