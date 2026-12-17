@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
 import { fromWireError } from "../contract/errors/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
@@ -220,6 +221,8 @@ interface Row {
   readonly engine?: readonly string[];
   readonly request: Readonly<Record<string, unknown>>;
   readonly through?: "gateway";
+  /** why: set where the message must say why nothing was installed: words it holds. */
+  readonly says?: string;
   /** why: set where the user docs promise the message carries an install command: the package running that command supplies; `nothing` where no download makes the model fit the level, so the message gives no command. */
   readonly commandSupplies?: string;
   /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
@@ -393,6 +396,38 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "gateway, model, exact level not installed, without --allow-download",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: "36" },
+    through: "gateway",
+    says: "a request without --allow-download starts no install",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed, may download",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, class: "phone", osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { class: "phone", osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "gateway, class, exact level not installed, may download and wait",
+    installed: [GOOGLE_34],
+    request: { allowDownload: true, class: "phone", noWait: false, osVersion: "36" },
+    through: "gateway",
+    says: "a request for a device class never installs",
+    commandSupplies: ANDROID_36,
+  },
+  {
     name: "gateway, model, no level, nothing installed",
     installed: [],
     request: { allowDownload: true, model: "Pixel 9" },
@@ -415,6 +450,29 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
     through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, redroid, model, exact level whose image is missing",
+    installed: [],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, redroid, model, exact level whose image is missing, without --allow-download",
+    installed: [],
+    request: { ...redroid, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    says: "a request without --allow-download starts no install",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, redroid, class, exact level whose image is missing",
+    installed: [],
+    request: { ...redroid, allowDownload: true, class: "phone", osVersion: "34" },
+    through: "gateway",
+    says: "a request for a device class never installs",
     commandSupplies: REDROID_34,
   },
   {
@@ -449,11 +507,22 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
 }
 
 /** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
+async function gatewayOver(
+  { dispatcher }: Worker,
+  options: {
+    readonly downloads?: GatewayDownloads;
+    readonly onInstall?: (answer: Promise<unknown>) => void;
+  } = {},
+) {
+  const gateway = gatewayHarness(
+    options.downloads === undefined ? {} : { downloads: options.downloads },
+  );
   const link = new ScriptedWorkerClient();
-  link.installComponentHandler = async (input) =>
-    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+  link.installComponentHandler = async (input) => {
+    const answer = overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+    options.onInstall?.(answer);
+    return answer;
+  };
   link.requestLease = async (input, options = {}) =>
     overTheUplink(
       dispatcher.dispatch("lease.request", input, {
@@ -542,6 +611,13 @@ function wordingBreaks(row: Row, message: string): string[] {
   return breaks;
 }
 
+/** why: a row that names words the message must hold: why nothing was installed. */
+function saysBreaks(row: Row, message: string): string[] {
+  return row.says === undefined || message.includes(row.says)
+    ? []
+    : [`the message does not say "${row.says}": "${message}"`];
+}
+
 /** why: the command a message gives is run, and must supply exactly one offered package. */
 async function commandBreaks(command: string, built: Worker, gateway: Gateway | undefined) {
   const ran = await runCommand(command, built, gateway);
@@ -575,7 +651,7 @@ async function bareAdviceBreaks(message: string, component: string | undefined, 
 async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gateway | undefined) {
   const { message } = refusal;
   const component = refusal.component ?? refusal.details?.component;
-  const breaks = wordingBreaks(row, message);
+  const breaks = [...wordingBreaks(row, message), ...saysBreaks(row, message)];
   const command = COMMAND.exec(message);
   if (command === null) {
     breaks.push(...(await bareAdviceBreaks(message, component, built)));
@@ -591,7 +667,7 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
 describe("RUNTIME_MISSING refusals of an Android lease", () => {
-  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), and a component field that the command names or that `component install` supplies", async () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), a component field that the command names or that `component install` supplies, and, through a gateway, a class request's message saying why nothing installed", async () => {
     const control = await worker([GOOGLE_34], [REDROID_34]);
     const granted = await control.dispatcher.dispatch(
       "lease.request",
@@ -636,6 +712,113 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         breaks: [],
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
         ...(row.message === undefined ? {} : { message: row.message }),
+      })),
+    );
+  });
+  it("a gateway whose policy lets a lease request install installs a Redroid lease's missing image, not the system image of its level", async () => {
+    const built = await worker([], []);
+    let relayed!: (install: { readonly answer: Promise<unknown> }) => void;
+    const install = new Promise<{ readonly answer: Promise<unknown> }>((resolve) => {
+      relayed = resolve;
+    });
+    const gateway = await gatewayOver(built, {
+      downloads: { policy: "workers" },
+      onInstall: (answer) => relayed({ answer }),
+    });
+
+    void gateway
+      .dispatch(
+        "lease.request",
+        {
+          ...redroid,
+          allowDownload: true,
+          model: "Pixel 8",
+          osVersion: "34",
+          platform: "android",
+          requesterId: "a",
+        },
+        gatewaySession({ role: "agent" }),
+      )
+      .catch(() => undefined);
+    await (await install).answer.catch(() => undefined);
+
+    expect(built.host.supplied).toEqual([REDROID_34]);
+  });
+});
+
+// why: ADR 0115 §1: the install a gateway relays for a lease names the model, and the worker checks it on the backend the component serves; the real platform driver is the one whose Redroid ids are no OS version.
+describe("component.install that names a model, on a worker running both Android backends", () => {
+  it("checks the model on the backend and level the component serves: a Redroid image the model can run is pulled, or answered already installed when the engine holds it, as a system image is, and a model no backend knows is refused before anything downloads", async () => {
+    const rows = [
+      {
+        name: "a system image the model can run, not installed",
+        engine: [],
+        input: { model: "Pixel 9", version: "36" },
+        answer: { component: "36", outcome: "installed", platform: "android", version: "36" },
+        supplied: [ANDROID_36],
+      },
+      {
+        name: "a Redroid image with no model",
+        engine: [],
+        input: { version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [REDROID_34],
+      },
+      {
+        name: "a Redroid image the model can run, not pulled",
+        engine: [],
+        input: { model: "Pixel 8", version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [REDROID_34],
+      },
+      {
+        name: "a Redroid image the model can run, held by the engine",
+        engine: [REDROID_34],
+        input: { model: "Pixel 8", version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "already-installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [],
+      },
+      {
+        name: "a Redroid image for a model no backend knows",
+        engine: [],
+        input: { model: "Pixel 99", version: "redroid-34" },
+        answer: "UNKNOWN_MODEL",
+        supplied: [],
+      },
+    ] as const;
+
+    const outcomes = [];
+    for (const row of rows) {
+      const built = await worker([GOOGLE_34], row.engine);
+      const answer: unknown = await built.dispatcher
+        .dispatch("component.install", { platform: "android", ...row.input }, uplink)
+        .catch((error: unknown) => `${classifyError(error)}: ${(error as Error).message}`);
+      outcomes.push({ row: row.name, answer, supplied: built.host.supplied });
+    }
+
+    expect(outcomes).toEqual(
+      rows.map((row) => ({
+        row: row.name,
+        answer:
+          typeof row.answer === "string"
+            ? expect.stringMatching(new RegExp(`^${row.answer}: `))
+            : row.answer,
+        supplied: row.supplied,
       })),
     );
   });

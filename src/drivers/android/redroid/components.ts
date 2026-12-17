@@ -24,6 +24,11 @@ export function isRedroidComponent(component: string): boolean {
   return component.startsWith(COMPONENT_PREFIX);
 }
 
+/** why: the API level a `redroid-<API level>` component is the image of. */
+export function redroidLevelOf(component: string): string {
+  return component.slice(COMPONENT_PREFIX.length);
+}
+
 /** why: B21: an API level simlock has an image of is a missing component a download can supply; any other level, or none, is a runtime no download supplies. */
 export function missingRedroidImage(level: string | undefined): RuntimeMissingError {
   const known = level !== undefined && redroidImageTag(level) !== undefined;
