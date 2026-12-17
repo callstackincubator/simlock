@@ -48,7 +48,7 @@ export class AndroidLicenseNotAcceptedError extends LicenseNotAcceptedError {
 }
 
 /** why: `sdkmanager` has no package for the level: an input the SDK does not offer, not a crash. */
-export class AndroidPackageNotOfferedError extends RuntimeMissingError {
+class AndroidPackageNotOfferedError extends RuntimeMissingError {
   constructor(level: string, packageName: string) {
     super("android", level, { downloadable: false });
     this.message = `Android ${level} has no system image to install: the Android SDK offers no package ${packageName}`;
@@ -313,21 +313,7 @@ export class SystemImages {
       return;
     }
     if (!hasUnacceptedLicense(result)) {
-      if (
-        `${result.stdout}\n${result.stderr}`.includes(`Failed to find package '${packageName}'`)
-      ) {
-        throw new AndroidPackageNotOfferedError(level, packageName);
-      }
-      if (/An error occurred while preparing SDK package/.test(result.stderr)) {
-        throw new ComponentDownloadFailedError(
-          "android",
-          packageName,
-          result.stderr.trim().replace(/\.$/, ""),
-        );
-      }
-      throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} failed: ${result.stderr || result.stdout}`,
-      );
+      throw this.#installFailure(level, packageName, result);
     }
     if (!this.#acceptAndroidLicenses) {
       throw new AndroidLicenseNotAcceptedError(packageName);
@@ -342,6 +328,22 @@ export class SystemImages {
           `${retry.stderr || retry.stdout}`,
       );
     }
+  }
+
+  #installFailure(level: string, packageName: string, result: ProcessResult): Error {
+    if (`${result.stdout}\n${result.stderr}`.includes(`Failed to find package '${packageName}'`)) {
+      return new AndroidPackageNotOfferedError(level, packageName);
+    }
+    if (/An error occurred while preparing SDK package/.test(result.stderr)) {
+      return new ComponentDownloadFailedError(
+        "android",
+        packageName,
+        result.stderr.trim().replace(/\.$/, ""),
+      );
+    }
+    return new DriverCrashError(
+      `${this.#sdk.sdkmanager} --install ${packageName} failed: ${result.stderr || result.stdout}`,
+    );
   }
 
   async #acceptLicenses(options: {

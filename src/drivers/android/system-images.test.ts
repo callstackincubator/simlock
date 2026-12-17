@@ -266,6 +266,21 @@ describe("SystemImages", () => {
       expect(await part.installedImages()).toEqual(before);
     });
 
+    it("still fails with sdkmanager's own output when it fails for a reason no refusal names", async () => {
+      const filesystem = await androidFilesystem();
+      const runner = new ScriptedProcessRunner([
+        {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: { code: 1, stderr: "Warning: disk on fire\n", stdout: "" },
+        },
+      ]);
+
+      await expect(installFor(createPart(filesystem, runner), "35")).rejects.toMatchObject({
+        message: expect.stringContaining("Warning: disk on fire"),
+        name: "DriverCrashError",
+      });
+    });
+
     it("reports each percentage sdkmanager prints as progress, and nothing for a line without one", async () => {
       const filesystem = await androidFilesystem();
       const runner = new InstallReflectingProcessRunner(
