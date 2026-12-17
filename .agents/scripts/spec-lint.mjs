@@ -7,7 +7,9 @@
 // about (`-` for a draft with no number yet). Then `spec-lint: <b> blocking, <k> notes`; exit 1
 // when anything blocks, 2 on a usage error.
 //
-// A task (task template, delivery rule 7, toolchain "Slow lane"):
+// ## Journey selects the worked-example format (spec-session/journey.md). Check outcomes,
+// parent, graph, hardware and command restrictions without requiring the tables below.
+// A full-design task (task template, delivery rule 7, toolchain "Slow lane"):
 //   - `Part of #N.` first, equal to the GitHub parent; then `## Scope`, `## Technical spec` with
 //     `### Rows`, `### Facts`, `### Modules touched`, `### Rules in play`, (`### Retired words`),
 //     `### Tests`, then `## Done when`, `## Out of scope`, `## Depends on`, in that order; the
@@ -97,7 +99,6 @@ import {
   readWorld,
   section,
   splitBody,
-  stripComments,
   tables,
   taskNumbers,
 } from "./spec-body.mjs";
@@ -279,6 +280,13 @@ function lintRefactor() {
 }
 
 function lintTask() {
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(["Scope", "Journey", "Depends on", "Done when"], "Done when");
+    checkPartOf();
+    checkCommands();
+    checkHardware(null);
+    return;
+  }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
     TASK_H2,
@@ -550,10 +558,42 @@ function checkRows(design) {
   }
 }
 
+function withoutFooter(s) {
+  return text(s)
+    .split("\n")
+    .filter((line) => !IS_FOOTER.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
+// why: a worked example replaces the design tables, but still needs runnable evidence and dependencies.
+function checkJourney(names, outcome) {
+  for (const name of names) {
+    const parts = parsed.sections.filter((s) => s.level === 2 && s.title === name);
+    if (parts.length !== 1 || !withoutFooter(parts[0]))
+      add("B", name, `give one nonempty ## ${name}`);
+  }
+  const lines = section(parsed, outcome, 2)?.lines ?? [];
+  if (!bullets(lines).length) add("B", outcome, "give a bullet with an observable result");
+}
+
 function lintFeature() {
   const first = parsed.preamble.map((l) => l.trim()).find((l) => l !== "") ?? "";
   if (!/^Request: (#\d+|none)\b/.test(first)) {
     add("B", "body", "the first line is not `Request: #<n>` or `Request: none`");
+  }
+  if (section(parsed, "Journey", 2)) {
+    checkJourney(
+      ["Journey", "Out of scope", "Completion conditions", "Decisions", "Open questions"],
+      "Completion conditions",
+    );
+    checkOpenQuestions();
+    if (self) {
+      const tasks = [...issues(self.subIssues, world).values()];
+      checkGraph(tasks);
+      checkProtocolPairs(tasks);
+    }
+    return;
   }
   checkOrder(
     parsed.sections.filter((s) => s.level === 2),
@@ -709,7 +749,7 @@ function planned() {
 }
 
 function checkOpenQuestions() {
-  const t = stripComments(text(section(parsed, "Open questions", 2)));
+  const t = withoutFooter(section(parsed, "Open questions", 2));
   if (planned() && t.trim() !== "" && !/^none\.?$/i.test(t.trim())) {
     add(
       "B",

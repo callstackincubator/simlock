@@ -63,8 +63,8 @@ post it with a `Spec updated: ...` comment.
    also changes: put one task under the other's Depends on with
    `because: <file>`, or, when the two only add to the file in different
    places, leave the line and name it in the post of Set ready.
-2. Three tasks or more, or an overlap line left standing: one
-   `spec-checker` with `#<feature> tasks`. Fewer, with a clean lint: no
+2. Unresolved cross-task risk or an overlap line left standing: one
+   `spec-checker` with `#<feature> tasks`. Otherwise, with a clean lint: no
    checker, the lint is the check. Fix each blocking finding
    in the body it names; a design detail goes into the parent's row. Send
    the diff back as `recheck`, once more after a second fix.

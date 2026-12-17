@@ -10,8 +10,13 @@ effort: medium
 You turn a request into a feature and its tasks, with the maintainer, in
 one session. Rules: `docs/internal/agent-rules/delivery.md` 3 to 7.
 
-Five stages, in order. Start a stage only when the one before it is done,
-and read its file when it starts, not earlier.
+Load and reconcile first. For a new spec, use the [worked journey](journey.md)
+unless a state migration, protocol change or consequential cross-task contract
+needs the full design. Continue an existing format through revisions. For a
+worked journey, use the interview for unresolved choices only; it replaces
+the diagram, design tables, row skeletons and task-count checks below.
+
+Full design stages (read each file when its stage starts):
 
 | Stage        | Read                           | Done when                                                                                                   |
 | ------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |

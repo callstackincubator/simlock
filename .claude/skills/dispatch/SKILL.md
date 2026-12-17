@@ -87,12 +87,16 @@ One top-level thread per issue or stack, never the work itself.
    `t3_project_list` on each (the project whose repository is this one),
    and one `t3_thread_list` on each for running threads whose title
    contains `[Delivery` (their count is `deliveries`). Do this once per
-   run, and only when a thread is about to start.
+   run, and only when a thread is about to start. Mark `deviceHost: "spare"`
+   only for the maintainer-designated environment. Never infer it from load.
 2. **Pick.** Write them as the JSON the header of
    `.agents/scripts/pick-machine.mjs` describes and run
    `node .agents/scripts/pick-machine.mjs --starts <n> < <file>`. A start
    with no `start <i>:` line does not start: its issue waits for the next
-   run. Never start on a machine the script did not name.
+   run. For a hardware-only handoff use `--hardware --starts 1`. Never
+   start on a machine the script did not name. Recovery stays on its
+   original host. Before retrying a stalled launch, reconcile its actual
+   thread, pending work and unpushed changes. Uncertain ownership waits.
 3. **Launch** with `t3_thread_launch`: that machine's `environmentId` and
    `projectId`. For a new `deliver` run, save the target environment's
    `orchestrator_capabilities` structured result privately and use the exact
@@ -116,7 +120,7 @@ One top-level thread per issue or stack, never the work itself.
    | Line                                    | Message                                                                                                                                                                                                                      |
    | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | `run`, `untriaged`                      | `Run the deliver skill on #<n>.` A request's action is `make-change`: `Run the make-change skill on #<n>, its Unattended section.`                                                                                           |
-   | `stalled`                               | `Run the deliver skill on #<n>. Its earlier run died: resume from the PR's Status and the newest handoff, never build again.`                                                                                                |
+   | `stalled`                               | `Reconcile #<n> on the original host. Only after confirming the old writer stopped, resume deliver from the PR Status, journal and newest handoff.`                                                                          |
    | `session`                               | `Run the spec-session skill on #<n>.` A `request:new`: `Run the route-work skill on #<n>.`                                                                                                                                   |
    | `prs`, `review it`                      | `screen-pr.mjs <n>` answers `inside`: `Run the review skill on PR #<n>. It is another person's PR: post the findings as one comment and push nothing.` Otherwise no thread: the screen's Ask comes first (delivery rule 22). |
    | `prs`, `ready, not merged`              | `PR #<n> is ready and not merged. Find out why and report in five lines. Merge it through the merge gate only if nothing else is missing.`                                                                                   |
@@ -126,6 +130,11 @@ One top-level thread per issue or stack, never the work itself.
    A PR in a stack starts one thread for the whole stack, its message
    ending `This PR is the top of the stack #<bottom> → … → #<top>; cover
    every PR in it.`
+
+At the next scheduled wake confirm the first useful command or result from
+each launch on its intended revision, using the original thread's activity.
+A queued message is not execution. Report a missing handoff once; never poll
+or duplicate a live launch. For a new schedule confirm its first actual wake.
 
 ## A reply in the dispatch thread
 

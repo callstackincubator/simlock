@@ -138,7 +138,9 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
    takes the small ones itself and lists them. It never asks you a fact:
    background explorers read the source for each one. Decisions that bind
    more than one task become ADRs.
-3. It posts the feature with its design: tables of the behaviours, the
+3. It first tries a [worked journey](../../.claude/skills/spec-session/journey.md):
+   what happens today, the next action, recovery and completion conditions.
+   Shared contracts or migrations that need a full design get tables of the behaviours, the
    stored state, the interfaces between tasks and the existing code they
    meet. `spec-checker` agents check the tables against the code, and it
    fixes what they find; then a new checker reads the whole design once
@@ -146,7 +148,7 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
 4. You approve once, from a short summary (the feature, each ADR, its own
    decisions, the tasks with their rows and Depends on), only when an ADR
    or a finding needs a decision. You can leave after this.
-5. It writes the tasks, which only name the design's rows, has them
+5. It writes runnable tasks with their worked examples or design rows, has them
    checked, and sets them `task:ready` and the feature `feature:planned`.
    It comes back to you only for a finding that needs a decision. Move a
    task back to `task:draft` to hold it.
@@ -189,8 +191,9 @@ proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
 still protect every path ([testing rules](agent-rules/testing.md)).
-Build and audit use fresh agents. The build report counts completed spec
-lines, even when they share one test. Hooks and CI run the wider checks
+In [T3 journey mode](../../.claude/skills/deliver/t3.md) the builder
+self-audits and records the observed outcome instead of counting spec lines.
+Full and shadow runs keep a separate audit. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
 
 What you will see:
@@ -215,8 +218,8 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** Every PR leaves draft only after the independent spec, code
-  and claims reviews in [REVIEW.md](REVIEW.md). Notes go out as one
+- **Review.** [REVIEW.md](REVIEW.md) distinguishes direct editorial checks,
+  the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through
   `verify-hardware` and the slow lane, one lane per machine (delivery rule
@@ -342,6 +345,10 @@ skip it), publishes the same tarballs to npm, `@simlock/e2e` first,
 through trusted publishing with provenance (a re-run skips a package whose
 version is already on npm), creates the GitHub release with both tarballs
 attached, and deploys the website from the release commit.
+The build installs both archives in a clean consumer and checks the CLI
+version and provider. After publication a read-only job downloads both exact
+versions, compares checksums and repeats the consumer exercise before the
+GitHub release. Retry a failed verification job independently of publication.
 `dry_run` stops after the build. The version and changelog arithmetic is
 `node scripts/release.mjs`, tested in `src/release-script.test.ts`. Agents
 cannot start the workflow (`gh workflow run` is denied in

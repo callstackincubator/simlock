@@ -297,6 +297,16 @@ was named at compile time.
 
 ## Slow lane
 
+The maintainer opts in **only the spare** by putting `spare` alone in
+`~/.config/simlock/device-host` there, or setting `SIMLOCK_DEVICE_HOST=spare`
+in that runner's environment. Designate its T3 environment to Dispatch.
+`scripts/slow-e2e.sh host` checks permission without touching devices. Unset
+or unrecognized hosts decline with 69. Never configure a host as an agent.
+The maintainer can authorize a specific attended command on another host
+with `SIMLOCK_ATTENDED_DEVICE_RUN=1`; never persist or infer that grant.
+Routine work never uses the daily driver for devices, even when the spare
+is busy. Existing owners can still stop and release if host settings change.
+
 Tests that start real simulators or emulators. Run them only through
 `scripts/slow-e2e.sh <test files>`:
 
@@ -344,6 +354,13 @@ Tests that start real simulators or emulators. Run them only through
   for a reservation after checking the owner. Agents never force either.
   Releasing a reservation leaves its devices and processes untouched.
 - `scripts/slow-e2e.sh triage <log>`: the class of each failed test; `status` ends with `not run: <reason>` lines; the nightly is `.agents/scripts/slow-lane-nightly.mjs`.
+- Give critical nightly cases stable `[journey:id]` tags, one per behaviour
+  and platform; keep them through renames or consolidation. `report <state>`
+  compares them to the last accepted run on that host. Missing, blocked,
+  skipped and failed checks are never passes. After reconciling a complete
+  comparable run use `report <state> --accept` to establish or advance the
+  baseline. Keep different hardware profiles in separate `SIMLOCK_SLOW_TOOLS`
+  directories. `--apply` files findings but cannot advance the baseline.
 - This machine's settings live in `.slow-lane.env` at the main checkout's
   root (untracked): the variables below. The script reads it; nobody
   passes them by hand.

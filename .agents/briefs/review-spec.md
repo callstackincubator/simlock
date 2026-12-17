@@ -17,7 +17,9 @@ tests in the diff; `moved-since-triage.txt`, the commits the base took
 after the triage report was written that touch a file the report or the
 diff names.
 
-Answer five questions, and only these:
+For a worked Journey read each observable outcome as a Tests line. Check the
+next consumer action that would expose a false pass; no design rows or
+separate red commit are required. Answer five questions:
 
 1. Is every line of Scope and Done when, and every row of `feature.md` the
    task names under Rows (for a bug: the Simplest fix, as the `## Decision` sections after it in `triage.md` amend it; for a

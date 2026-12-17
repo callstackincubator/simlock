@@ -2,7 +2,8 @@
 // model-router.mjs parent <capabilities.json> prints dispatch's modelSelection.
 // bind <attempt> <taskId> saves a T3 launch reply. status <attempt> recovers it.
 // usage <attempt> <child.jsonl> attaches usage.mjs weighted tokens by exact task text.
-// metrics <issue> prints one row per attempt, including unbound and rejected work.
+// metrics <issue> includes unbound and rejected work. Separate shadow cost from authoritative
+// specialist work; neither figure includes native agents. Missing usage stays unknown.
 // --state-dir <dir> selects an offline journal. Live worktrees share the git directory.
 // deliver-step creates the request under its issue lock and accepts only its own result.
 import { execFileSync } from "node:child_process";
@@ -30,6 +31,7 @@ const roles = {
   owner: "design",
   decision: "design",
   acceptance: "test",
+  verify: "review",
   discovery: "research",
   docs: "review",
   integration: "test",
@@ -176,7 +178,7 @@ export function prepare(input, context, caps) {
   const { stage, profile } = input;
   if (!Object.hasOwn(roles, stage)) throw new Error("unknown delivery specialist");
   nativeDefaults();
-  const key = profileOf(profile)[stage] ?? "owner";
+  const key = profileOf(profile)[stage === "verify" ? "acceptance" : stage] ?? "owner";
   const target = select(key, read(caps));
   const id = randomUUID();
   const row = { ...input, id, target, version, started: Date.now(), outcome: "prepared" };
@@ -197,6 +199,7 @@ const verdicts = {
   owner: ["plan"],
   decision: ["recommend"],
   acceptance: ["pass", "defect"],
+  verify: ["pass", "defect", "escalate", "copy"],
   discovery: ["inventory"],
   docs: ["pass", "edit", "defect"],
   integration: ["pass", "defect"],
@@ -230,7 +233,7 @@ function report(row, summary) {
   const wrong = ["id", "stage", "issue", "pr", "head"].some((key) => result[key] !== row[key]);
   if (wrong || ![...verdicts[row.stage], "blocked"].includes(verdict))
     throw new Error("wrong attempt, identity or verdict");
-  const probes = verdict === "pass" && ["acceptance", "integration"].includes(row.stage);
+  const probes = verdict === "pass" && ["acceptance", "integration", "verify"].includes(row.stage);
   if (
     !line(detail) ||
     !Array.isArray(evidence) ||
@@ -339,6 +342,11 @@ function measured(row) {
   };
 }
 
+function tokensOf(rows) {
+  if (!rows.length || rows.some((row) => row.tokens === null)) return null;
+  return rows.reduce((sum, row) => sum + row.tokens, 0);
+}
+
 function metrics(issue) {
   const rows = readdirSync(directory())
     .filter((name) => name.endsWith(".json"))
@@ -346,9 +354,15 @@ function metrics(issue) {
     .filter((row) => String(row.issue) === issue)
     .sort((a, b) => a.started - b.started);
   const attempts = rows.map(measured);
-  const known = attempts.length && attempts.every((row) => row.tokens !== null);
-  const tokens = known ? attempts.reduce((sum, row) => sum + row.tokens, 0) : null;
-  return { attempts: rows.length, tokens, cost: null, rows: attempts };
+  const shadow = attempts.filter((row) => row.flow === "shadow" && row.stage === "verify");
+  return {
+    attempts: rows.length,
+    tokens: tokensOf(attempts),
+    cost: null,
+    rows: attempts,
+    shadow: { attempts: shadow.length, tokens: tokensOf(shadow) },
+    authoritativeTokens: tokensOf(attempts.filter((row) => !shadow.includes(row))),
+  };
 }
 
 function main([command, arg, value]) {

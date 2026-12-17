@@ -150,13 +150,17 @@ is open, done means closed as completed.
    that they could not before, and how anyone would check it. An
    implementation detail belongs there only when it *is* a requirement — "no
    inbound port on the worker" is an outcome; "use a WebSocket" is not.
-   Implementation lives in an ADR and in the feature's design tables
+    Prefer [worked journeys](../../../.claude/skills/spec-session/journey.md).
+    In a full design implementation lives in an ADR and in the feature's design tables
    (Behaviours, Stored state, Interfaces, Existing code), each fact once.
    The same spec session writes the business sections, the design and the
    tasks.
 
-7. **The design is checked before a task is written, and a task names
-   its rows.** A task's Scope is the slice of the parent's outcome it
+7. **Check the consumer before splitting work.** A `## Journey` spec uses
+   the worked example, ownership and outcome bullets in place of the design
+   tables and Tests rows. Check a disputed contract before parallel work
+   depends on it. Run spec lint on either format. For full designs only:
+   a task's Scope is the slice of the parent's outcome it
    delivers; its Technical spec names the parent's design rows it
    delivers and adds what a delivery agent needs to build them without
    asking: the facts no row holds, modules touched, which rules in this
@@ -172,10 +176,10 @@ is open, done means closed as completed.
    body's structure, the spec session fixes its blocking lines before any
    checker starts, and the issue-state workflow moves a task whose lint
    fails back to `task:draft`. A fresh `spec-checker` agent reads the
-   feature's design against the code before any task exists (three, one
-   per lens, for a feature of five tasks or more), and one reads the
-   tasks against the design before they get `task:ready` when there are
-   three or more or `task-overlap.mjs` printed a line; the spec
+   feature's design against the code before any task exists (split lenses
+   only for independent consequential risks), and one reads the tasks
+   against the design before `task:ready` for uncertain cross-task risk
+   or outstanding overlap; the spec
    session fixes what they report, and the same checker rechecks only
    what the fix changed. A new one checks the design once more only when
    the first check found three blocking lines or more, or a fix changed a
@@ -257,8 +261,10 @@ is open, done means closed as completed.
 
 13. **Assume every agent is in a worktree:** [coding.md](coding.md) rule 4.
 
-14. **Review before ready.** Every PR starts in draft and leaves it only
-    after [the review protocol](../REVIEW.md): independent spec, code and
+14. **Review before ready.** Every PR starts in draft. The bounded T3
+    journey path uses a fresh verifier and a head-bound receipt instead of
+    separate lenses. Editorial corrections can use the narrow author check
+    in `make-change`. Otherwise follow [the review protocol](../REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as
@@ -283,7 +289,7 @@ is open, done means closed as completed.
     task of the same feature starts on top of it: the issue-state workflow
     counts it as done. The script merges only a ready PR with no
     `needs-hardware` label, a body `pr-body-check.mjs` accepts (a `## Review`
-    section with its counts line, no "spec needs" line, the agent footer),
+    section with current proof, no "spec needs" line, the agent footer),
     no CodeRabbit finding nobody answered (REVIEW.md, the cap),
     green CI, and no conflict. Before calling it the agent also checks what
     the script cannot read: no blocking finding is open and assessment is complete. A conflict, or red

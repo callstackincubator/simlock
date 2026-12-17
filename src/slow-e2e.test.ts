@@ -104,6 +104,7 @@ function machine({ installed = true }: { installed?: boolean } = {}) {
   const env = {
     ...process.env,
     SIMLOCK_SLOW_LOCK: join(dir, "lane.lock"),
+    SIMLOCK_DEVICE_HOST: "spare",
     SIMLOCK_SLOW_TMP: join(dir, "lane"),
     SIMLOCK_SLOW_MIN_FREE_GIB: "0",
     SIMLOCK_SLOW_WORKER_LOCK: join(dir, "worker.lock"),
@@ -221,6 +222,14 @@ function laneWith({ dir, runWith }: ReturnType<typeof machine>, xcrun: string) {
 }
 
 describe("scripts/slow-e2e.sh", () => {
+  it("an unassigned host refuses unattended starts before checking the named revision", () => {
+    const { runWith, lock } = machine();
+    const host = { SIMLOCK_DEVICE_HOST: "daily" };
+    expect(runWith(host, "--commit", "absent").status).toBe(69);
+    expect(runWith(host, "host").stderr).toContain("spare");
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("direct Vitest runs can use fakes but cannot start a slow suite without a reservation", () => {
     const source = (file: string) => readFileSync(join(dirname(SCRIPT), "..", file), "utf8");
     const specimen = [

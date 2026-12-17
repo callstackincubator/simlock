@@ -19,6 +19,13 @@ no file, post nothing, change no label.
 
 Arguments: an issue number and a scope.
 
+For `## Journey` specs instead of tables, read the worked example, decisions
+and relevant tasks. Trace the shortest real caller through affected code.
+Name the simplest wrong implementation that passes, then the observation
+that distinguishes it. Check each completion condition, recovery, dependency
+and shared writer. Report with the normal block using section names in place
+of row IDs. Do not request a table or a separate test for each condition.
+
 - `design <lens>`: a feature whose tasks are not written. Its design is
   its Behaviours, Stored state, Interfaces and Existing code tables, with
   the ADRs it names (one at _Proposed_ is part of the design, not an

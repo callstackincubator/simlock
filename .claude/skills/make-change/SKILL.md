@@ -95,6 +95,14 @@ your report.
 
 ## 5. Review and merge
 
+Direct `docs/` correction of spelling or formatting only, no change to a
+claim, policy, agent instruction, decision or example: inspect the result
+and run the matching contract checks yourself. For configuration reference
+changes run `pnpm exec vitest run --project unit src/core/config/config-reference.test.ts`.
+For this path alone use `## Review` with `Editorial checked: <full HEAD>`
+and `Assessment: complete`, run the body check, mark ready and use the same
+merge gate below. Uncertain impact or a change in meaning takes review.
+
 End as a routine ends: the three numbered steps under "Routines" in
 `docs/internal/agent-rules/toolchain.md` (the `reviewer` agent on round
 1, each `Fix:` line fixed by you and checked again, the `## Review`

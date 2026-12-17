@@ -1055,7 +1055,7 @@ function startsSlowLane(words) {
   const script = words.findIndex((w) => path.basename(w) === "slow-e2e.sh");
   if (script === -1 || typeof input.agent_type !== "string") return false;
   const shell = script === 0 || ["sh", "bash", "zsh"].includes(path.basename(words[0]));
-  return shell && !["status", "heartbeat"].includes(words[script + 1]);
+  return shell && !["host", "status", "heartbeat"].includes(words[script + 1]);
 }
 
 function addedLabels(words, group, verb) {

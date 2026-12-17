@@ -5,6 +5,9 @@ description: Run tests that start real simulators, emulators or phones through `
 
 # Run the slow lane
 
+Check `scripts/slow-e2e.sh host` before any setup or device inspection.
+Exit 69: unavailable. Never grant yourself a host override.
+
 The slow lane is the tests that need real hardware on a shared machine.
 Two runs at once produce timeouts that look like bugs, so the lane runs one
 at a time and only through its script, which holds a machine-wide lock,

@@ -9,6 +9,7 @@
 #                                 else exits 65 naming both, before the lock; the run's log and
 #                                 `status` then name the commit. First argument; a name such as
 #                                 HEAD or a branch never matches
+#   scripts/slow-e2e.sh host      check eligibility without acquiring, cleaning or probing devices
 #   scripts/slow-e2e.sh status    the running lane: its tests so far, the one running, how long
 #                                 the log has been quiet; or the last run's log and exit code;
 #                                 then `failed:` for a suite or file that failed outside a
@@ -58,6 +59,23 @@
 # The run is detached from the calling shell, so no tool time limit kills it halfway and
 # leaves booted devices behind. Its own harness tears down the devices it created.
 set -eu
+
+# why: consent is local to the host, independent of the checkout. Existing owners must still
+# be able to finish or release after a configuration change. A manual grant is per command.
+case "${1:-}" in
+  status | triage | stop | heartbeat | release | verify) ;;
+  *)
+    host=${SIMLOCK_DEVICE_HOST:-}
+    if [ -z "$host" ] && [ -f "$HOME/.config/simlock/device-host" ]; then
+      host=$(cat "$HOME/.config/simlock/device-host")
+    fi
+    if [ "$host" != spare ] && [ "${SIMLOCK_ATTENDED_DEVICE_RUN:-}" != 1 ]; then
+      echo 'not fit: real devices require the designated spare or explicit permission for this run' >&2
+      exit 69
+    fi
+    if [ "${1:-}" = host ]; then exit 0; fi
+    ;;
+esac
 
 # why: the overrides let the script's own tests use a scratch lock, home and tools directory.
 lock=${SIMLOCK_SLOW_LOCK:-/tmp/simlock-slow-e2e.lock}

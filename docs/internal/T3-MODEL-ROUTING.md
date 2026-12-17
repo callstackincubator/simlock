@@ -52,7 +52,17 @@ runs on their original path and select profiles between runs.
 
 ## 3. Evidence before review
 
-For each candidate, after audit and before independent review, a fresh
+The [flow selection](../../.claude/skills/deliver/t3.md#select-the-flow-once)
+is saved independently of the model profile. Missing flow on an older run
+means full. Shadow compares one combined verifier (the profile's acceptance
+model) against the full path. Its journal is private; reconcile misses after
+the independent checks. Journey runs use the builder's observation and
+self-audit followed by that verifier. It can send affected claims directly
+to the writer, return a reproducer or escalate to full checks. The gate reads
+the verified head, base, branch and receipt, and still needs the final
+feature integration. A hardware obligation expands the journey to full.
+
+For full checks, after audit and before independent review, a fresh
 agent tries the promised user journey and recovery without reading the
 diff or the builder's narrative. Another inventories affected claims
 including unchanged references. The writer compares them with observed
@@ -101,7 +111,9 @@ issue, PR, branch, candidate, prior state, reported model and effort,
 successful completion, no outstanding requests or children, and the
 stage's evidence. Recover a lost reply before retrying. An interrupted
 status update can reuse the same result. A different machine lacks this
-journal, so keep recovery on the original clone.
+journal, so keep recovery on the original clone. A device handoff sends
+only the pinned verification work to the designated spare and returns the
+original report to that clone. Silence never transfers ownership.
 
 ## 5. Measurement and rollout
 
@@ -121,6 +133,15 @@ then documentation, then owner delegation. Track accepted features,
 weighted defects, false blocks, human intervention, elapsed time, cost
 per accepted feature including fixes, and escapes over 30 days.
 Use [review evaluation](REVIEW-EVALUATION.md) before changing any lens.
+
+Start with frozen warm-pool cleanup, a reference-only omission, an interrupted
+delivery, a clean fix and a feature with an unchanged downstream caller.
+Hide expected defects. Compare the combined verifier against the full checks
+at the same revisions. Include time to first useful result, repair rounds,
+hardware wait versus execution, and the full cost of rejected attempts. Hold
+model choice fixed while comparing flows, then vary models separately. Only
+promote a class after equivalent protection and a measured saving. Return
+new work to full on a consequential miss; keep in-flight runs pinned.
 
 ### Testing use cases
 

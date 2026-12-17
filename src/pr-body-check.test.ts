@@ -192,6 +192,16 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     docs: "10000000-0000-4000-8000-000000000003",
     owed: "gate",
   };
+  it("author-only proof is limited to the exact editorial head on a direct docs branch", () => {
+    const head = "d".repeat(40);
+    const body = valid.replace(COUNTS, `Editorial checked: ${head}`);
+    const verify = (branch: string, kind: string, sha = head) =>
+      check(body, "--branch", branch, "--kind", kind, "--head", sha);
+    expect(verify("docs/typo", "docs-only").status).toBe(0);
+    expect(verify("docs/typo", "docs-only", "a".repeat(40)).status).toBe(1);
+    expect(verify("task/12", "docs-only").status).toBe(1);
+    expect(verify("docs/typo", "full").status).toBe(1);
+  });
   it("holds routed deliveries without acceptance and docs on the PR head", () => {
     const head = "a".repeat(40);
     const checkAt = (sha: string, docs = quality.docs) =>

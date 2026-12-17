@@ -62,6 +62,14 @@ For each class:
 
 ## 3. Escaped bugs
 
+For escapes, repeated repairs and stalls, reconstruct the first observable
+failure and the next action. Replay it against the old revision. Prefer a
+stronger observation, corrected recording, check-selection fix or recovery
+fix over another reminder. When agents repeat the same investigation, name
+one owner and the handoff to remove. Propose a general rule only for a
+recurring or consequential failure. Retire superseded instructions and
+update the planner, gate, adapters and tests that enforce them together.
+
 A bug that reached `main` got past a spec, a test and a review. Record
 where, so a class that keeps escaping shows.
 

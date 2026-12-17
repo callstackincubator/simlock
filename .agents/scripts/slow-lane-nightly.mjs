@@ -3,7 +3,7 @@
 //
 //   node .agents/scripts/slow-lane-nightly.mjs plan            the files, in order, and the runs
 //   node .agents/scripts/slow-lane-nightly.mjs start [--apply] starts the night's run, detached
-//   node .agents/scripts/slow-lane-nightly.mjs report <state> [--apply]   the report of a run
+//   node .agents/scripts/slow-lane-nightly.mjs report <state> [--apply|--accept]   report; --accept reconciles the journey baseline
 //
 // `start` exits 75 when a slow-lane run holds the lane, before it makes anything. Else it makes
 // a detached worktree at origin/main, prints the state file's path and leaves a detached process
@@ -19,7 +19,7 @@
 // `report` prints, per failed test, the issue it would open (title, body) or the comment it
 // would add to the open one for that test, then the `not run:` lines and the known list. With
 // `--apply` it files them with `gh` and writes the known list `scripts/slow-e2e.sh triage` reads
-// (`~/.cache/simlock-slow-lane/nightly/known.json`). Without it, nothing is written anywhere.
+// (`~/.cache/simlock-slow-lane/nightly/known.json`). Without --apply or --accept, nothing is written.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { failures, label, notRunLines, readLog } from "./slow-lane-log.mjs";
 import { knownPath, rerunCommand } from "./slow-lane-triage.mjs";
+import { compareJourneys, recordJourneys } from "./journey-results.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE_WAIT_MS = 120 * 60_000;
@@ -89,6 +90,11 @@ function stateDir() {
 }
 
 function start(root, apply) {
+  const eligible = reservation(root, "host");
+  if (eligible.status !== 0) {
+    console.error(eligible.stderr.trim());
+    process.exit(69);
+  }
   if (laneScript(root, ["status"]).stdout.startsWith("running")) {
     console.error("busy: a slow-lane run holds the lane; the nightly run does not start");
     process.exit(75);
@@ -298,9 +304,17 @@ export function issueText(test, night) {
   return { title, body, comment, marker };
 }
 
+function finishedNight(state) {
+  return (
+    state.contract?.status === "passed" &&
+    state.files.every((entry) => entry.status === "exit 0" && existsSync(entry.log ?? ""))
+  );
+}
+
 function nightOf(statePath) {
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   const tests = [];
+  const journeys = new Map();
   const notRun = [];
   for (const entry of state.files) {
     if (!entry.log || !existsSync(entry.log)) {
@@ -308,6 +322,7 @@ function nightOf(statePath) {
       continue;
     }
     const log = readLog(entry.log);
+    recordJourneys(journeys, log.tests);
     // why: each nightly run is one file, so a failure of the run is that file's, with its own issue.
     for (const test of failures(log))
       tests.push({ ...test, file: test.file || entry.file, log: entry.log, args: log.args });
@@ -319,6 +334,8 @@ function nightOf(statePath) {
     date,
     files: state.files,
     tests,
+    journeys,
+    complete: finishedNight(state) && tests.length === 0,
     notRun,
     contract: contractLines(state.contract),
   };
@@ -397,8 +414,9 @@ function searchIssues(errors) {
   }
 }
 
-export function report(statePath, apply) {
+export function report(statePath, apply, accept = false) {
   const night = nightOf(statePath);
+  compareJourneys("nightly", night.commit, night.journeys, night.complete, accept);
   for (const entry of night.files) {
     console.log(
       `${entry.file}: ${entry.status}${entry.minutes === undefined ? "" : `, ${entry.minutes} min`}`,
@@ -440,7 +458,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (command === "plan") plan(root);
   else if (command === "start") start(root, apply);
   else if (command === "run" && path) await runAll(path, apply);
-  else if (command === "report" && path) report(path, apply);
+  else if (command === "report" && path) report(path, apply, process.argv.includes("--accept"));
   else {
     console.error("usage: slow-lane-nightly.mjs plan | start [--apply] | report <state> [--apply]");
     process.exit(64);

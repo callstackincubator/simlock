@@ -20,6 +20,7 @@ const REVIEW_KEYS = [
 const IMPLEMENTER_KEYS = [
   "Assessment",
   "tests",
+  "observed",
   "remaining",
   "audit",
   "fixes",
@@ -110,6 +111,7 @@ const REPORTS = [
         complete: claimsComplete(s.Assessment),
         assessment: s.Assessment[0] ?? "",
         built: cycles === null ? null : Number(cycles[1]),
+        ...(s.observed.length && { observed: s.observed.join(" ").slice(0, 300) }),
         remaining: s.remaining,
         hardware: /^(?:none|n\/a)\b/i.test(s.hardware[0] ?? "none") ? "" : s.hardware.join(", "),
         fixes: s.fixes,

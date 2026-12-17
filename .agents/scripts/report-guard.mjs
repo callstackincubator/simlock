@@ -123,8 +123,9 @@ function firstDefect(checks) {
 }
 
 function cyclesDefect() {
+  if (/^observed: \S/m.test(message) && !/\bcycles:/.test(message)) return null;
   const cycles = /\bcycles: (\d+)\/(\d+)/.exec(message);
-  // why: without the count nothing tells a build that stands still from one that moves on.
+  // why: legacy builders without an outcome line still use cumulative cycle counts.
   if (cycles === null && /\bmode: build\b/.test(message) && items("remaining").length > 0) {
     return (
       "Your build report lists `remaining` lines but no `cycles: <built>/<Tests lines>`, two " +

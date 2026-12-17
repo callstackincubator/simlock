@@ -8,7 +8,7 @@
 # nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label;
 # fast-track.mjs's exit check passes for every bug it fixes, the one its `bug/<n>` branch names and
 # each its body closes (delivery rule 17); its body
-# passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
+# passes pr-body-check.mjs (a `## Review` section with current proof, no "spec needs" line,
 # the agent footer, routed quality checks and feature integration on the top PR); external-findings.mjs counts no CodeRabbit finding nobody answered, as its
 # review threads stand at that moment (the gate waits for no review; a read of the threads that
 # GitHub refuses stops nothing and prints `merge-pr: #<pr> review threads not read, ...` on

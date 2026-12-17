@@ -78,7 +78,7 @@ function cli() {
       ...args,
     );
   const route = (...args: string[]) => run("model-router", ...args);
-  const native = (mode: string, revision: string, sha = head, extra = "") =>
+  const native = (mode: string, revision: string, sha = head, extra = "", journey = false) =>
     step(
       "--expect",
       revision,
@@ -87,7 +87,7 @@ function cli() {
         mode + ++reports,
         `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
 Assessment: complete
-tests: 2/2  cycles: 2/2
+${journey ? "observed: queued, released and reacquired" : "tests: 2/2  cycles: 2/2"}
 audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
@@ -190,14 +190,14 @@ Findings file: ${findings}`;
     const docs = step("--result", result(discovery.data.action, "inventory"));
     return step("--result", result(docs.data.action));
   }
-  function hardware(revision: string) {
+  function hardware(revision: string, tested = candidate) {
     return step(
       "--expect",
       revision,
       "--report",
       file(
         "device" + ++reports,
-        "PR: #9  Hardware: pass\nRan: e2e/slow-a.test.ts, 4 min\nLines: 3 pass\nEvidence: none",
+        `PR: #9  Hardware: pass\nRan: e2e/slow-a.test.ts, commit ${tested}, 4 min\nLines: 3 pass\nEvidence: none`,
       ),
     );
   }
@@ -218,6 +218,82 @@ Findings file: ${findings}`;
 }
 
 describe("T3 delivery", () => {
+  it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced", "--flow", "journey").data;
+    const built = d.native("build", first.revision, head, "", true).data;
+    expect(built.action.stage).toBe("verify");
+    expect(d.step("--flow", "shadow").error).toContain("original flow");
+    const repair = d.step("--result", d.result(built.action, "defect")).data;
+    expect(repair.action.prompt).toContain("mode: fix");
+    const fixed = "2".repeat(40);
+    d.pins(fixed);
+    const again = d.native("fix", repair.revision, fixed, "", true).data;
+    expect(again.action.stage).toBe("verify");
+    const end = d.step("--result", d.result(again.action)).data;
+    expect(end.action.type).toBe("finish");
+    expect(end.action.commands.join(" ")).toContain(`Journey verified: ${fixed}`);
+    const body = `Closes #7\n\n### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nJourney verified: ${fixed}\nAssessment: complete\n\n*Written by an agent.*`;
+    const gate = (text: string) =>
+      spawnSync(
+        process.execPath,
+        [
+          ".agents/scripts/pr-body-check.mjs",
+          "--body-file",
+          d.file("pr", text),
+          "--branch",
+          "task/7",
+          "--kind",
+          "full",
+          "--head",
+          fixed,
+          "--base",
+          base,
+          "--merge-target",
+        ],
+        { encoding: "utf8" },
+      );
+    expect(gate(body).status).toBe(0);
+    expect(gate(body.replace(again.action.id, "lost")).status).toBe(1);
+    expect(
+      gate(body.replace(`Journey verified: ${fixed}`, `Journey verified: ${head}`)).status,
+    ).toBe(1);
+    expect(d.step().data.action.type).toBe("finish");
+    d.pins("3".repeat(40));
+    expect(d.step().data.action.stage).toBe("verify");
+  });
+
+  it("requests replacement copy only for observed drift, then verifies the repair independently", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced", "--flow", "journey").data;
+    const built = d.native("build", first.revision, head, "", true).data;
+    const writer = d.step("--result", d.result(built.action, "copy")).data;
+    expect(writer.action.stage).toBe("docs");
+    const fix = d.step("--result", d.result(writer.action, "edit")).data;
+    expect(fix.action.prompt.join(" ")).toContain("Closing releases the lease.");
+    d.pins(base);
+    const again = d.native("fix", fix.revision, base, "", true).data;
+    expect(again.action.stage).toBe("verify");
+    expect(d.step("--result", d.result(again.action)).data.action.type).toBe("finish");
+  });
+
+  it("retains full checks for shadow trials and escalated journey risk", () => {
+    for (const flow of ["journey", "shadow"]) {
+      const d = cli();
+      const first = d.step("--route", "balanced", "--flow", flow).data;
+      const built = d.native("build", first.revision, head, "", true).data;
+      expect(built.action.stage).toBe("verify");
+      const audit = d.step(
+        "--result",
+        d.result(built.action, flow === "shadow" ? "pass" : "escalate"),
+      ).data;
+      expect(audit.action.prompt).toContain("mode: audit");
+      const acceptance = d.native("audit", audit.revision);
+      const reviewer = d.checked(acceptance).data;
+      expect(reviewer.action.agent).toBe("reviewer");
+      expect(d.review(reviewer.revision, reviewer.action.prompt).data.action.type).toBe("finish");
+    }
+  });
   it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
     const d = cli();
     expect(d.route("parent", d.caps).data).toEqual({
@@ -356,11 +432,12 @@ describe("T3 delivery", () => {
 
   it("requires a fresh review and device pass after a push to an approved PR", () => {
     const d = cli();
-    const first = d.step("--route", "balanced", "--hardware", "3");
-    const build = d.native("build", first.data.revision);
+    const first = d.step("--route", "balanced", "--flow", "journey", "--hardware", "3");
+    const build = d.native("build", first.data.revision, head, "", true);
     const review = d.checked(d.native("audit", build.data.revision));
     const device = d.review(review.data.revision, review.data.action.prompt);
     expect(device.data.action.agent).toBe("hardware-verifier");
+    expect(d.hardware(device.data.revision, base).error).toContain("candidate head");
     expect(d.hardware(device.data.revision).data.action.type).toBe("finish");
     expect(d.step().data.action.type).toBe("finish");
     expect(d.status()).toContain("Routing: balanced");

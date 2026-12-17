@@ -39,6 +39,10 @@ your arguments.
 
 ## 1. Can this machine run it?
 
+First run `scripts/slow-e2e.sh host`. Refusal: report unavailable without
+device probes or cleanup. A `head:` in the assignment must match the PR
+and checkout before device use. Return that full commit in `Ran:`.
+
 Get the PR's worktree with `.agents/scripts/worktree.sh <branch>` every time
 (an existing one is fast-forwarded to the PR's head, not left behind), and
 read the PR's head with `.agents/scripts/pr-shas.sh <pr>`. A sub-agent's

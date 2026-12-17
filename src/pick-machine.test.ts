@@ -13,6 +13,7 @@ const SCRIPT = join(
 );
 
 type Machine = {
+  deviceHost?: string;
   label: string;
   environmentId: string;
   projectId: string | null;
@@ -48,8 +49,12 @@ function machine(
   };
 }
 
-function pick(machines: Machine[], starts: number): { status: number | null; lines: string[] } {
-  const out = spawnSync("node", [SCRIPT, "--starts", String(starts)], {
+function pick(
+  machines: Machine[],
+  starts: number,
+  ...options: string[]
+): { status: number | null; lines: string[] } {
+  const out = spawnSync("node", [SCRIPT, "--starts", String(starts), ...options], {
     input: JSON.stringify({ machines }),
     encoding: "utf8",
   });
@@ -57,6 +62,15 @@ function pick(machines: Machine[], starts: number): { status: number | null; lin
 }
 
 describe("pick-machine.mjs", () => {
+  it("keeps the spare for hardware and never falls back to the daily driver", () => {
+    const daily = machine("daily");
+    const spare = machine("lab", { deviceHost: "spare" }, { cpuUsedPercent: 1 });
+    expect(pick([daily, spare], 1).lines[1]).toContain("env-daily");
+    expect(pick([daily, spare], 1, "--hardware").lines[1]).toContain("env-lab");
+    expect(pick([daily, { ...spare, reachable: false }], 1, "--hardware").lines[0]).toContain(
+      "0 of 1",
+    );
+  });
   it("gives each start to the machine with the fewest deliveries, then the least busy processor, counting the starts it has just given", () => {
     const busy = machine("busy", { deliveries: 1 }, { cpuUsedPercent: 5 });
     const calm = machine("calm", {}, { cpuUsedPercent: 20 });

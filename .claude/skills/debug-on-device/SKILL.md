@@ -40,6 +40,9 @@ issue when the manual gives one.
 
 ## 3. Ask the tool, changing nothing
 
+Run `scripts/slow-e2e.sh host` first. Refusal: stop without probing the
+platform or changing the host setting.
+
 Help and source reads need no reservation. Before querying a real device
 outside a lane, run `scripts/slow-e2e.sh reserve debug <issue-or-run-name>`
 and keep the returned token. Exit 75 means busy. A role that cannot

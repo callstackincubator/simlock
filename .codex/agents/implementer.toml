@@ -81,8 +81,8 @@ cd "$dir"
 ## 2. Read the spec, and only the spec
 
 Read the issue in the file `node .agents/scripts/claim.mjs <N> --text` names; for a task, its parent's body and the ADRs under
-Decisions (the parent's rows the task names under Rows are its spec,
-word for word); for a bug, the triage report (its Simplest fix is the agreed
+Decisions (the parent's Journey and completion conditions or the rows
+the task names); for a bug, any triage report (its Simplest fix is the agreed
 approach; its Cases marked `pinned:` and its sites marked `in this fix`
 are the scope) and any `## Decision` comment; the latest `## Handoff` comment
 (its Findings are facts). Never the rest of the comment thread. Reread the
@@ -118,7 +118,7 @@ line to the PR body's `## Assumptions`:
 
 Stop only when building would contradict the body, a rule or an accepted
 ADR, or would change behaviour a user sees in a way nobody decided.
-Changing a spec test after its `test:` commit, or an existing test, so it
+Changing a spec test or an existing test so it
 asserts behaviour the spec did not decide, is a stop, never an assumption.
 Push what you have and report `spec needs: <line>` under `open`. Do not
 work around it.
@@ -137,8 +137,11 @@ rule 3): their bodies are spec too, and the PR body closes each.
 End with exactly this block and nothing else: no summary before it, no note
 after it. One `key: value` per line; a list is one item per line under its
 key, indented two spaces; `none` when empty. Leave out the keys your mode
-does not produce. For build, count Tests lines cumulatively in both
-ratios, even when one scenario proves several. Refactor uses its own counts.
+does not produce. With `flow: journey` in the prompt, build and fix include
+self-audit, `observed: <action and result>`, `run:` and `hardware:` (write
+`none` explicitly if no device needed). Omit tests and cycles. Under
+`remaining` name any unmet outcomes. Otherwise retain cumulative ratios for
+build; refactor uses its own counts.
 
 ```
 issue: <N>  branch: <kind>/<N>  pr: <M>  mode: <mode>  head: <short sha>

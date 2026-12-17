@@ -12,19 +12,26 @@ device the week it merges, not on release day.
 
 ## 1. Machine
 
+Run `scripts/slow-e2e.sh host` first. Refusal means unavailable, never an
+automatic fallback to the daily driver. Use the spare for routine scenarios.
+Only on an explicit cross-host request, see [two hosts](two-hosts.md).
+
 Check `df -h ~` for 25 GiB free. If `scripts/slow-e2e.sh status`
 shows a running reservation, report busy. This is only an early check.
 Build and check the briefs before taking the machine.
 
 ## 2. Build
 
-```bash
-RUN=$(mktemp -d /tmp/simlock-release.XXXXXX)
-pnpm build && pnpm pack --config.ignore-scripts=true --pack-destination "$RUN"
-(cd /tmp && npm install --prefix "$RUN/cli" "$RUN"/simlock-*.tgz && npm view simlock version)
-```
-
-The last line is `PREVIOUS`, the release to upgrade from.
+Create `RUN` with `mktemp -d` outside the checkout, then `mkdir "$RUN/reports"`.
+Prefer the Release build's package artifact for the requested revision.
+Extract into `$RUN`, verify `shasum -a 256 -c SHA256SUMS.txt` there, and
+select the CLI by its manifest name, never by a wildcard matching both
+packages. Otherwise use `pnpm build` and `pnpm pack --config.ignore-scripts=true
+--pack-destination "$RUN"`, and label it locally packed. Record the source
+commit, version and archive hashes with the run. Repeat affected checks if
+the archive changes. Install the selected archive from outside the checkout
+with `npm install --prefix "$RUN/cli" <archive>`. `PREVIOUS` is the version
+to upgrade from (`npm view simlock version` before publication).
 
 ## 3. Stale briefs
 
@@ -73,7 +80,7 @@ The docs under website/src/content/docs/docs/ are the expected behaviour: the pr
 Never touch another Simlock home, a device this run did not make, DeviceHub, Simulator.app or the adb on port 5037. Never `simctl shutdown all` or `erase all` outside $SL. At most 2 devices at once.
 Do not edit the repo, file issues or push. No trailing `&`: use `cmd > log 2>&1 & echo $! > pidfile`.
 A step fails: retry once, take the daemon.log lines, record FAIL, go on. Leave no lease, request or process of yours; restore every key you set.
-Report, 40 lines at most: `# <brief>: PASS | FAIL | BLOCKED`; one line per Must see: met or not met, with evidence; Bugs: command, output, log lines; Not bugs: your own slips; Left running.
+Report, 40 lines at most: first line `# <brief without .md>: PASS` (or FAIL or BLOCKED); one line per Must see: met or not met, with evidence; Bugs: command, output, log lines; Not bugs: your own slips; Left running.
 ```
 
 **Cleanup before reporting.** Wait for the last child to finish. Renew
@@ -98,5 +105,10 @@ Lowest lane: <unit | fast e2e | recorded fixture | slow>: <why nothing cheaper s
 `Seen on:` starts with one of its three words, those exactly: the merge gate reads them to ask the fix for a hardware test or a recording (testing rule 9). `device`: it took the real simulator, emulator, phone or container engine; `tool output`: it shows in what an outside tool printed; `fakes`: the built CLI and daemon show it with no device. The lowest lane is the first row of testing rule 7's table that can show the bug; it says where the regression test goes, not that the fix needs no real run. When the fix merges, add its test to that brief's `Fast tests` line.
 
 ## 7. Report
+
+For a complete run compare `node .agents/scripts/journey-results.mjs release e2e/release "$RUN/reports" <commit>`.
+Brief numbers are stable behaviour IDs. Explain losses and missing proof.
+Only after reconciliation, on explicit acceptance, repeat with `--accept`.
+Never advance the baseline for a subset or a different host configuration.
 
 A table: brief, PASS, FAIL or BLOCKED, the first Must see line not met, the issues filed. Then one line per re-check: `#<n>: fixed` or `#<n>: follow-up #<m>`. Then `$RUN`. Last line: `Release e2e: <p> pass, <f> fail, <b> blocked`.

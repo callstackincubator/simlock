@@ -42,7 +42,7 @@ Done when line nothing proves, a maintainer's answer, a sync conflict.
 Never invoke the stage skills from here: a skill waits for an earlier run
 of itself.
 
-Every stage is a new agent; never send a finished agent its next stage
+Outside the T3 builder repair path every stage is a new agent; never send a finished agent its next stage
 with SendMessage. SendMessage is only for a question to a running agent,
 or for a report block that is missing.
 
@@ -157,9 +157,8 @@ prints or exits with.
 gh issue view <N> --json number,title,labels,assignees
 ```
 
-Never read the issue's body here: the stage agents and `deliver-step.mjs`
-read it themselves, and every line you read is sent again with each later
-turn. Read an issue or a PR once in a run, and never to see a state
+Read the promise once for T3 risk selection. Avoid rereading issue or PR
+text and never read it to see a state
 `deliver-step.mjs` already printed.
 
 - `task:ready` whose Depends on allow (delivery rule 1), `bug:ready`,
@@ -184,10 +183,7 @@ turn. Read an issue or a PR once in a run, and never to see a state
 
 - Anything else, or assigned to someone else: stop and say why (rule 1).
 
-When a Done when line of an issue in the run needs the slow lane, and the
-run has no `no-hardware`: run the lane script's `check --fix` (`toolchain.md`)
-once, now. What it prints as unfit does not stop the run: say it in one
-line, so the machine can be fixed while the first build runs.
+Leave device checks and setup to the hardware stage on the designated spare.
 
 ## 2. Deliver one issue
 
@@ -199,8 +195,8 @@ when the run has it. A PR that has no `State:` line in its `### Status`
 yet: pass the last stage's report with `--report`, and read the latest
 `## Handoff`; never build again or restart review at round 1.
 
-The audit's `hardware:` line names the Done when lines for the slow lane;
-when they need no slow-lane test, pass `--hardware none` once.
+The build or audit's `hardware:` line names the required device proof. Do
+not clear a device obligation to get a shorter route.
 
 1. **Decide** what the reports leave to you:
    - `spec needs` in any report: decide, then tell (above).

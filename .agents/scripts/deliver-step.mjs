@@ -3,6 +3,8 @@
 // decides a delivery's next stage, so the orchestrator walks no path by hand. Run it once to
 // start an issue and once after every stage report.
 //
+// --flow shadow compares a combined verifier with full checks. --flow journey uses that
+// verifier for bounded changes, escalating consequential work. Omit for the full path.
 //   --json             emit one object with the action, original lines, identity and commit pins.
 //   --route <profile>  start T3 delivery (balanced, claude or codex). Keep --json and
 //                      --caps <capabilities.json> on every call. Native reports require
@@ -114,7 +116,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
-import { finishQuality, qualityFix, startQuality } from "./delivery-quality.mjs";
+import { compact, finishQuality, qualityFix, startQuality } from "./delivery-quality.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
@@ -239,6 +241,7 @@ function statusText(state, answer) {
   return [
     `Implement: ${implementWord(state)}  Review: ${reviewWord(state)}  Hardware: ${hardwareWord(state)}  Gate: ${gateWord(state, answer)}`,
     `Next: ${answer.summary}`,
+    ...optional("Observed", state.observed),
     ...optional("Routing", state.quality?.profile),
     ...block("Fix", fixes),
     ...block("Ledger", ledger),
@@ -250,6 +253,7 @@ const short = (sha) => (sha ?? "").slice(0, 7);
 const implementWord = (s) => (s.pr === null ? "build running" : `${s.mode ?? "build"} done`);
 
 function reviewWord(s) {
+  if (compact(s.quality) && s.quality.verify) return `journey at ${short(s.commit)}, passed`;
   if (s.round === null) return "not run";
   if (!s.complete && s.done === "review") return `${roundName(s.round)} incomplete`;
   const open = s.fixes.length === 0 ? "passed" : `${s.fixes.length} fixes open`;
@@ -279,7 +283,7 @@ const fewerRemaining = (state, r) =>
 // why: what each mode's report adds to the state beside the fields every report sets.
 const BY_MODE = {
   build: (state, r) => {
-    const progress = r.built === null ? fewerRemaining(state, r) : r.built > state.built;
+    const progress = r.observed ? r.observed !== state.observed : buildProgress(state, r);
     return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
   },
   refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
@@ -290,6 +294,9 @@ const BY_MODE = {
   fix: (state) => ({ fixes: [], requestedFixes: [], fixRuns: state.fixRuns + 1 }),
   "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
 };
+
+const buildProgress = (state, r) =>
+  r.built === null ? fewerRemaining(state, r) : r.built > state.built;
 
 // why: what an incomplete check's lenses found and where, so its second run, or the fix run after a park,
 // starts from it. `commit` stays the last complete check's: the next check still covers the delta
@@ -336,6 +343,8 @@ const ABSORB = {
             .map((l) => l.slice(0, 160))
             .slice(0, 5),
       remaining: r.remaining,
+      ...(r.observed && { observed: r.observed }),
+      ...(r.hardware && { hardware: r.hardware }),
       stuck: 0,
       ...BY_MODE[r.mode]?.(state, r),
     };
@@ -534,6 +543,7 @@ function verifier(state) {
       ledgerTag(state, "hardware", null),
       `pr: ${state.pr}`,
       `branch: ${state.branch}`,
+      ...optional("head", state.quality?.head),
       `lines: ${state.hardware}`,
       `attempt: ${state.lane.runs + 1}`,
       ...list("known", state.lane.known),
@@ -563,7 +573,9 @@ function ledgerLine(state, env) {
 function finish(state, env, hold) {
   const commands = [
     "tick every Done when line in the PR body",
-    ledgerLine(state, env),
+    compact(state.quality)
+      ? `set ## Review to two lines: Journey verified: ${state.commit}\nAssessment: complete`
+      : ledgerLine(state, env),
     `gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
@@ -645,6 +657,7 @@ function noCycle(state, remaining) {
 }
 
 const PLAN = {
+  verified: afterReviewPass,
   start(state, env) {
     if (state.adr) return reviewer(state, env, "1", "review");
     const mode = state.branch.startsWith("refactor/") ? "refactor" : "build";
@@ -1273,9 +1286,15 @@ function routingFor(inputs, asked, raw) {
   const expect = option("--expect");
   if (expect && expect !== current) throw new Error("stale revision, resume without a report");
   const profile = option("--route") ?? stored?.quality?.profile;
-  const requested = ["--result", "--retire", "--route", "--integrate", "--feature", "--plan"].some(
-    (flag) => process.argv.includes(flag),
-  );
+  const requested = [
+    "--result",
+    "--retire",
+    "--route",
+    "--integrate",
+    "--feature",
+    "--plan",
+    "--flow",
+  ].some((flag) => process.argv.includes(flag));
   if (!profile && !requested) return null;
   if (!profile) throw new Error("use --route on the first step of a new delivery");
   if (!process.argv.includes("--json")) throw new Error("use --json for T3 delivery");
@@ -1284,6 +1303,7 @@ function routingFor(inputs, asked, raw) {
     current,
     expect,
     profile,
+    flow: option("--flow"),
     caps: option("--caps"),
     feature: option("--feature"),
     plan: option("--plan"),

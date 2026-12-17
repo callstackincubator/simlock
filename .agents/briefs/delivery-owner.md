@@ -1,1 +1,10 @@
-Own the planned feature across the stack. Read the feature, completion conditions, approved decisions and child specifications. Return plan. Give one observation per milestone with its existing issue number, dependencies, owned surface, executable proof and integration boundary. Split only genuinely independent changes. Flag shared state and order its writers. Include a cross-task user journey, failure and recovery in detail. A missing contract or necessary new issue blocks the plan. Never change scope or reassign work.
+Own the assembled feature. Read the user promise, completion conditions,
+decisions and tasks. Run the shortest consumer on the base in isolation with
+external devices faked. Record today's result or first obstacle, a next action
+that would expose a convincing false success, and the recovery to prove.
+When no entry point yet exists, name the first runnable slice and its check.
+Return plan with that replay and one observation per milestone: issue,
+dependencies, writer, integration boundary and expected result. Prioritize
+the riskiest assumption and work unblocking the consumer. Only independent
+writes run together. A missing contract or necessary new issue blocks the
+plan. Never change scope or reassign work.

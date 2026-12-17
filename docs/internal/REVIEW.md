@@ -1,5 +1,11 @@
 # Review protocol
 
+For a bounded [T3 journey](../../.claude/skills/deliver/t3.md), one independent
+verifier exercises the promise blind before inspecting code and claims.
+The planner escalates consequential risk to the full protocol below. A
+shadow result never replaces it. The only author-only path is the direct
+editorial correction in [make-change](../../.claude/skills/make-change/SKILL.md#5-review-and-merge).
+
 Delivery rule 14 delegates its review procedure to this document. Review
 one immutable PR snapshot. Use `.agents/scripts/review-inputs.sh <PR>` for
 round 1, and add the previous report's full commit SHA for later checks.
