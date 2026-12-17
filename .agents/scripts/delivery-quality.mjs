@@ -202,7 +202,7 @@ function checkAttempt(row, state, q) {
     row.pr !== state.pr ||
     row.branch !== state.branch ||
     row.stage !== q.pending.stage ||
-    row.prior !== fingerprint(state)
+    !sameFingerprint(row, state)
   )
     throw new Error("attempt does not match the pending delivery");
 }
@@ -259,6 +259,16 @@ function fingerprint(state) {
   // why: a pending result stays valid when --route moves the delivery to another profile.
   delete copy.quality.profile;
   return revision(copy);
+}
+
+// why: attempts reserved before the profile left the fingerprint hashed in the profile they were
+// issued under; accept that form so they can still report, retire or restart after a --route move.
+function sameFingerprint(row, state) {
+  if (row.prior === fingerprint(state)) return true;
+  const legacy = structuredClone(state);
+  delete legacy.quality.pending;
+  legacy.quality.profile = row.profile;
+  return row.prior === revision(legacy);
 }
 
 function journeyStage(q, answer) {
