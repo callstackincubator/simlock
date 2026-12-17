@@ -82,8 +82,8 @@ grounds for rejecting a change even if the prose reads well.
    `simlock/client` and `simlock/admin` exports; events; console screens;
    prerequisites and install steps. A change that adds, removes or alters
    any of it updates every website page that describes it — the guide
-   that walks through it and the reference table that lists it — and adds
-   a page to the sidebar when a new task needs one. Nothing generates
+   that walks through it and the reference table that lists it — within
+   rule 13, and adds a page to the sidebar when a new task needs one. Nothing generates
    these pages: the author and the reviews keep them true. The push hook
    and CI run `.agents/scripts/docs-surface-check.mjs`, which fails a
    change to the surface files its header lists that changes no page under
@@ -129,3 +129,14 @@ grounds for rejecting a change even if the prose reads well.
     is false. The `remember` skill holds the steps, and
     `node .agents/scripts/notes.mjs --check` the shape
     (`src/memory.repo.test.ts`).
+13. **An end-user doc says what a user needs to use the tool, and no
+    more.** A page under `website/src/content/docs/` says what to run,
+    what to set, what comes back that a user reads or acts on, and what to
+    do when it fails. It leaves out how the tool works inside (which
+    process answers, what it stores, the order of its steps), why it was
+    built that way, and a catalogue of every answer, message or exit code
+    each case of a command can produce. The errors reference
+    (`website/src/content/docs/docs/reference/errors.mdx`) keeps the codes
+    a user acts on. A surface change edits the sentence a user reads; it
+    does not add a row per case. The mechanics and the reasons belong in
+    the manual, the flow doc or the ADR (rule 7).

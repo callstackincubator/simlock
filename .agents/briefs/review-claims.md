@@ -41,7 +41,11 @@ A module manual is the exception: no hook judges its prose. A line the
 diff adds to a manual, or edits, that restates what the code says (a
 file's role, an import, a list of commands, fields or components, a
 default, steps that follow one function) is blocking under rule 7 in
-`documentation.md`, true or not: it is to be deleted.
+`documentation.md`, true or not: it is to be deleted. So is a line the
+diff adds to the user docs, or edits, that says how the tool works inside,
+why it was built so, or lists every answer, message or exit code of a case
+a user does not act on (rule 13 there). A case the user docs leave out is
+no finding.
 
 A claim is false when the code at this commit contradicts it: a name or
 path that no longer exists, a behaviour, order, owner, default or limit that
@@ -74,5 +78,6 @@ defect, in this form and no other:
 F<n> B|N <path:line> <the claim and what the code does instead, at most 25 words> [architecture 13] ev: <path:line, ...>
 ```
 
-For a manual line that restates code the tag is `[documentation 7]`.
+For a manual line that restates code the tag is `[documentation 7]`; for
+a user docs line past what a user needs, `[documentation 13]`.
 B is blocking, N a note. Do not suggest fixes. No findings after complete assessment: `F0`. Append the Assessment line.
