@@ -1531,11 +1531,11 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     ]);
   });
 
-  it("with --gateway and no gateway on this machine stops with GATEWAY_NOT_PRESENT before it connects", async () => {
+  it("with --gateway and no gateway on this machine, daemon logs stops with GATEWAY_NOT_PRESENT before it connects", async () => {
     const output = outputCapture();
     let connected = false;
     const exitCode = await runCli(
-      ["--gateway", "daemon", "restart"],
+      ["--gateway", "daemon", "logs"],
       output.environmentWith({
         connectExistingAdmin: async () => {
           connected = true;

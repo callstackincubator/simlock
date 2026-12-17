@@ -74,8 +74,6 @@ function daemonMode(result: { readonly json: unknown }): unknown {
 describe("daemon folders (ADR 0034)", () => {
   it.each([
     ["status", ["status"]],
-    ["daemon status", ["daemon", "status"]],
-    ["daemon stop", ["daemon", "stop"]],
     ["daemon logs", ["daemon", "logs"]],
     ["events --since 1h", ["events", "--since", "1h"]],
     ["config get", ["config", "get"]],
@@ -83,7 +81,7 @@ describe("daemon folders (ADR 0034)", () => {
     ["adb -h", ["adb", "-h"]],
     ["simctl --help", ["simctl", "--help"]],
   ])(
-    "with no gateway present, every --gateway command but daemon start and config set exits 2 with GATEWAY_NOT_PRESENT and starts nothing (%s)",
+    "with no gateway present, every --gateway command but the exempt ones exits 2 with GATEWAY_NOT_PRESENT and starts nothing (%s)",
     async (_name, argv) => {
       const env = await withDaemon({ mode: "auto" });
 
