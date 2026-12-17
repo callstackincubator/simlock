@@ -96,7 +96,9 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   }
   write(
     status === undefined
-      ? "Daemon stopped\n"
+      ? environment.daemonHome.role === "gateway"
+        ? "Gateway not running\n"
+        : "Daemon stopped\n"
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
   if (service !== undefined) write(`${serviceLine(service)}\n`);
@@ -114,6 +116,10 @@ async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
   } finally {
     await client.close();
   }
+}
+
+function notRunning(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
 }
 
 function runningLines(status: StatusGetOutput): string {
@@ -210,7 +216,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const stopped = await stopRunningDaemon(environment, token);
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : "Daemon not running\n");
+    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
     return 0;
   }
   if (command === "restart") {
@@ -221,7 +227,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
     else
       environment.stdout.write(
-        answer === undefined ? "Daemon not running\n" : "Daemon restarting\n",
+        answer === undefined ? `${notRunning(environment)}\n` : "Daemon restarting\n",
       );
     return 0;
   }

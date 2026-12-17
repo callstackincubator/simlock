@@ -35,7 +35,7 @@ Every `simlock` command talks to one daemon on the machine where you run it.
 | `simlock <command>` | The worker, unless this machine has a gateway and has never run a worker. Then the gateway. |
 
 - `--gateway` and `--local` together are refused.
-- `--gateway` on a machine with no gateway fails with `GATEWAY_NOT_PRESENT` and starts nothing. `daemon stop`, `restart` and `status` are the exception: they answer that no daemon is running.
+- `--gateway` on a machine with no gateway fails with `GATEWAY_NOT_PRESENT` and starts nothing. `daemon stop`, `restart` and `status` are the exception: they answer `Gateway not running` and exit 0.
 - A gateway-only command, such as `simlock worker drain`, sent to a worker fails with `UNSUPPORTED_IN_WORKER_MODE`. When a gateway runs on the same machine, the message says to run it again with `--gateway`.
 
 From another machine, agents reach the gateway over HTTP, or with the CLI pointed at its URL, with a [token](/simlock/docs/concepts/tokens-and-roles).

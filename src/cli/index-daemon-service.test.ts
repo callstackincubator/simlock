@@ -1531,7 +1531,7 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
     ]);
   });
 
-  it("with --gateway and no gateway on this machine, daemon logs stops with GATEWAY_NOT_PRESENT before it connects", async () => {
+  it("with --gateway and no gateway on this machine, daemon logs stops with GATEWAY_NOT_PRESENT", async () => {
     const output = outputCapture();
     let connected = false;
     const exitCode = await runCli(
@@ -1557,7 +1557,7 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
   async function lifecycle(role: "worker" | "gateway", argv: readonly string[]) {
     const dataDirectory = role === "gateway" ? join(root, "gateway") : root;
     const filesystem = new MemoryFilesystem();
-    const launcher = new FakeDaemonLauncher();
+    const launcher = new FakeDaemonLauncher(undefined, { exit: { code: 1, signal: null } });
     const serviceManager = new FakeServiceManager();
     const output = outputCapture({
       filesystem,
@@ -1593,7 +1593,7 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
     };
   }
 
-  it("answers as the worker does with no daemon running, in text and --json, exits 0, starts nothing and makes no gateway folder", async () => {
+  it("answers not running, in text (the gateway says Gateway, the worker Daemon) and --json, exits 0, starts nothing and makes no gateway folder", async () => {
     const answer = (stdout: string) => ({
       exitCode: 0,
       stdout,
@@ -1626,13 +1626,13 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
           '{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}\n',
         ),
       },
-      { role: "gateway", argv: ["daemon", "stop"], expected: answer("Daemon not running\n") },
+      { role: "gateway", argv: ["daemon", "stop"], expected: answer("Gateway not running\n") },
       {
         role: "gateway",
         argv: ["daemon", "stop", "--json"],
         expected: answer('{"status":"not-running"}\n'),
       },
-      { role: "gateway", argv: ["daemon", "restart"], expected: answer("Daemon not running\n") },
+      { role: "gateway", argv: ["daemon", "restart"], expected: answer("Gateway not running\n") },
       {
         role: "gateway",
         argv: ["daemon", "restart", "--json"],
@@ -1641,7 +1641,7 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
       {
         role: "gateway",
         argv: ["daemon", "status"],
-        expected: answer("Daemon stopped\nService: not installed\n"),
+        expected: answer("Gateway not running\nService: not installed\n"),
       },
       {
         role: "gateway",

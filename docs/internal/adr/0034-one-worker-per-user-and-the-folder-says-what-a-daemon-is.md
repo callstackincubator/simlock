@@ -127,7 +127,10 @@ flowchart TD
   `simlock --gateway daemon start`. An MCP tool call fails the same way; MCP
   checks again on every call, so a gateway started mid-session is found. A
   present gateway that is not running is auto-started like a worker. The
-  code is raised only by the CLI and MCP; no daemon sends it.
+  code is raised only by the CLI and MCP; no daemon sends it. `daemon stop`, `restart` and `status` start
+  nothing and create no gateway folder: with no gateway running they print
+  `Gateway not running` (`status` adds its `Service:` line) and exit 0, and
+  `--json` answers as a worker does (#2528).
 - `--local` always reaches the worker and auto-starts it. On a machine that
   got its gateway first, `simlock --local daemon start` starts the worker;
   from its first start on, plain commands reach it.

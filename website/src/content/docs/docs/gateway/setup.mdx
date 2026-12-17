@@ -139,6 +139,6 @@ Device settings, such as `capacity`, `warmPool` or `ios`, belong on the workers.
 | `Invalid config value for "http.enabled": expected true in gateway mode (a gateway is reached over HTTP)` | `http.enabled` is `false` in the gateway's `config.json`. | Set it to `true`, or remove it. |
 | `"mode" is no longer a config key. …` | A `mode` key left from an older Simlock. | Remove `mode` from `config.json`. A daemon started with `--gateway` is a gateway. |
 | `DAEMON_STARTUP_FAILED` (exit 1), the message names the port | Something else holds `http.port`. | Stop it, or set another `http.port`. |
-| `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command on a machine where no gateway has started, other than `daemon stop`, `restart` and `status`, which answer that no daemon is running. | Run `simlock --gateway daemon start` first. |
+| `GATEWAY_NOT_PRESENT` (exit 2) | A `--gateway` command on a machine where no gateway has started, other than `daemon stop`, `restart` and `status`, which answer `Gateway not running`. | Run `simlock --gateway daemon start` first. |
 | Workers do not join through the proxy | The proxy does not pass WebSocket upgrades to `/v1/uplink`. | Fix the proxy, then see [Add a worker](/simlock/docs/gateway/add-a-worker#when-it-fails). |
 | Lease progress or command output arrives all at once | The proxy buffers responses. | Turn buffering off (Caddy: `flush_interval -1`). |
