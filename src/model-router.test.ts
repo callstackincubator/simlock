@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,10 +54,11 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
   }
   const status = join(dir, "status");
   const caps = file("caps", JSON.stringify(capabilities));
+  let scripts = ".agents/scripts";
   function call(input: string, script: string, ...args: string[]) {
     const out = spawnSync(
       process.execPath,
-      [`.agents/scripts/${script}.mjs`, ...args, "--state-dir", dir],
+      [`${scripts}/${script}.mjs`, ...args, "--state-dir", dir],
       {
         input,
         encoding: "utf8",
@@ -264,6 +265,9 @@ Findings file: ${findings}`;
     );
   }
   return {
+    useScripts: (path = ".agents/scripts") => {
+      scripts = path;
+    },
     run,
     call,
     checked,
@@ -462,6 +466,48 @@ describe("T3 delivery", () => {
         .type,
     ).toBe("park");
     expect(d.step("--restart").data.action.stage).toBe("acceptance");
+  });
+
+  it("tells each specialist the exact verdicts its stage accepts", () => {
+    const d = cli();
+    const acceptance = d.start().data.action;
+    const contract = (task: string) => task.match(/"verdict":"[^"]*"/)?.[0];
+    expect(contract(acceptance.request.task)).toBe('"verdict":"pass | defect | blocked"');
+    const discovery = d.step("--result", d.result(acceptance)).data.action;
+    expect(contract(discovery.request.task)).toBe('"verdict":"inventory | blocked"');
+  });
+
+  it("moves a running delivery to another provider when a later step names one", () => {
+    const d = cli();
+    const acceptance = d.start("openai").data.action;
+    expect(acceptance.request.target.providerInstanceId).toBe("codex");
+    const discovery = d.step("--route", "claude", "--result", d.result(acceptance));
+    expect(discovery.error).toBe("");
+    expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
+    const docs = d.step("--result", d.result(discovery.data.action, "inventory")).data.action;
+    expect(docs.request.target.providerInstanceId).toBe("claudeAgent");
+    expect(d.status()).toContain("Routing: claude");
+  });
+
+  it("resolves an attempt reserved before the profile left the fingerprint, also after a move", () => {
+    const d = cli();
+    // why: recreate the previous fingerprint, which hashed the profile, in a copy of the kit.
+    const old = mkdtempSync(join(tmpdir(), "kit-"));
+    cpSync(".agents", join(old, ".agents"), { recursive: true });
+    const quality = join(old, ".agents/scripts/delivery-quality.mjs");
+    const source = readFileSync(quality, "utf8");
+    const legacy = source.replace(
+      /\n *\/\/ why: a pending result stays valid[^\n]*\n *delete copy\.quality\.profile;/,
+      "",
+    );
+    expect(legacy).not.toBe(source);
+    writeFileSync(quality, legacy);
+    d.useScripts(join(old, ".agents/scripts"));
+    const acceptance = d.start("openai").data.action;
+    d.useScripts();
+    const discovery = d.step("--route", "claude", "--result", d.result(acceptance));
+    expect(discovery.error).toBe("");
+    expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
   });
 
   it("keeps the same task through pending work and a mismatched reply until it completes", () => {
