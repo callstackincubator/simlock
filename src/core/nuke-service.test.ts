@@ -11,7 +11,12 @@ import { DeviceOperationClaims } from "./device-operation-claims.js";
 import { DriverCatalog } from "./driver-catalog.js";
 import { ManagedDeviceLifecycle } from "./managed-device-lifecycle.js";
 import { SerializedDecision } from "./domain/index.js";
-import { NukeService, type NukeDeviceLifecycle, type NukeRegistryView } from "./nuke-service.js";
+import {
+  NukeService,
+  type NukeDeviceLifecycle,
+  type NukeRegistryView,
+  type NukeServiceOptions,
+} from "./nuke-service.js";
 import { businessEvent } from "../test-support/events.js";
 
 /** why: no settle ever runs in these tests, so holding the settler runs the work as it is. */
@@ -45,13 +50,10 @@ function createHarness(
   devices: VirtualDevice[],
   onForget: () => void = () => undefined,
   drivers: readonly FakeDriver[] = [],
-  removeBaselines: () => Promise<{
-    readonly failure?: unknown;
-    readonly left?: readonly string[];
-    readonly names: readonly string[];
-  }> = async () => ({ names: [] }),
+  removeBaselines: NukeServiceOptions["baselines"]["removeAll"] = async () => ({ names: [] }),
   refusedDrivers: readonly FakeDriver[] = [],
   sink?: MemoryLogSink,
+  markMissing?: (deviceId: string) => Promise<unknown>,
 ) {
   const registry = new MutableRegistry(devices);
   const calls: string[] = [];
@@ -86,6 +88,7 @@ function createHarness(
     devices: lifecycle,
     drivers,
     refusedDrivers,
+    ...(markMissing === undefined ? {} : { markMissing }),
     ...(sink === undefined
       ? {}
       : { logger: new JsonLinesLogger({ clock: new FakeClock(1_000), sink }) }),
@@ -177,6 +180,36 @@ describe("NukeService", () => {
     const all = refuse("ios");
     await createHarness([], () => undefined, [], undefined, [all]).service.nuke(true);
     expect(await left(all)).toEqual([["orphan-1"], []]);
+    // why: a leftover simulator's registry record (left `reclaiming` by a lease end) is written
+    // deleted once nuke deleted the simulator; a record of another simulator is left alone.
+    const recorded = refuse("ios");
+    const marked: string[] = [];
+    const sources: string[] = [];
+    const harness = createHarness(
+      [
+        { ...device("gone", "reclaiming"), driverDeviceId: "udid-1" },
+        { ...device("other", "reclaiming"), driverDeviceId: "udid-9" },
+      ],
+      () => undefined,
+      [],
+      async (_platform, refusedDriver) => {
+        const reached = refusedDriver?.("ios");
+        await reached?.destroySource("seed-1");
+        sources.push(reached === undefined ? "none" : "refused");
+        return { names: ["checkout"] };
+      },
+      [recorded],
+      undefined,
+      async (deviceId) => {
+        marked.push(deviceId);
+      },
+    );
+    await expect(harness.service.nuke(true)).resolves.toMatchObject({
+      removedBaselines: ["checkout"],
+    });
+    expect(marked).toEqual(["gone"]);
+    expect(sources).toEqual(["refused"]);
+    expect((await recorded.listSources()).map((source) => source.id)).toEqual(["orphan-1"]);
     expect(
       all.calls
         .filter((call) => call.operation === "revalidateRoot")

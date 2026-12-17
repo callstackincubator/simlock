@@ -49,7 +49,12 @@ export interface NukeServiceOptions {
   readonly leases: LeaseMaintenance;
   /** why: nuke --delete-devices removes every baseline and answers their names. */
   readonly baselines: {
-    removeAll(platform?: Platform): Promise<{
+    removeAll(
+      platform?: Platform,
+      refusedDriver?: (
+        platform: Platform,
+      ) => Pick<Driver, "destroySource" | "revalidateRoot"> | undefined,
+    ): Promise<{
       readonly failure?: unknown;
       readonly left?: readonly string[];
       readonly names: readonly string[];
@@ -63,6 +68,8 @@ export interface NukeServiceOptions {
     Driver,
     "platform" | "listSources" | "destroySource" | "listManaged" | "destroy" | "revalidateRoot"
   >[];
+  /** why: a refused driver's simulator can also have a registry record (left `reclaiming` by a lease end before the switch); once nuke deleted the simulator the record is written `deleted`, or a start would shut down a simulator that is gone. */
+  readonly markMissing?: (deviceId: string) => Promise<unknown>;
   readonly logger?: Logger;
   /** why: a nuke deletes seeds, so no settle runs or swaps a seed while it does (ADR 0090 §2). */
   readonly seedSettler: Pick<SeedSettler, "holdWhile">;
@@ -157,7 +164,9 @@ export class NukeService implements NukeExecutor {
 
   /** why: a baseline source that will not delete must not fail the reset; its row is already gone, so every name is reported, and `doctor` lists the source that stayed. */
   async #removeBaselines(platform?: Platform): Promise<readonly string[]> {
-    const { failure, left, names } = await this.options.baselines.removeAll(platform);
+    const { failure, left, names } = await this.options.baselines.removeAll(platform, (named) =>
+      (this.options.refusedDrivers ?? []).find((driver) => driver.platform === named),
+    );
     if (failure !== undefined) {
       this.#logger.error("nuke could not remove every baseline", {
         error: stableError(failure),
@@ -177,6 +186,7 @@ export class NukeService implements NukeExecutor {
             const target = virtualDriverDevice(device);
             await driver.revalidateRoot(target);
             await driver.destroy(target);
+            await this.#markRecordMissing(driver.platform, device.deviceId);
           } catch (error: unknown) {
             this.#logger.error("nuke could not delete a simulator of a refused driver", {
               platform: driver.platform,
@@ -191,6 +201,25 @@ export class NukeService implements NukeExecutor {
           error: stableError(error),
         });
       }
+    }
+  }
+
+  /** why: the record of a simulator nuke just deleted ends `deleted` (and is reported so); a failure is logged and the rest goes on. */
+  async #markRecordMissing(platform: Platform, driverDeviceId: string): Promise<void> {
+    const record = this.options.registry.snapshot.virtualDevices.find(
+      (device) =>
+        device.driverDeviceId === driverDeviceId &&
+        device.spec.platform === platform &&
+        device.state !== "deleted",
+    );
+    if (record === undefined || this.options.markMissing === undefined) return;
+    try {
+      await this.options.markMissing(record.id);
+    } catch (error: unknown) {
+      this.#logger.error("nuke could not mark a deleted simulator's record deleted", {
+        deviceId: record.id,
+        error: stableError(error),
+      });
     }
   }
 

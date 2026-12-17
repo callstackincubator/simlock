@@ -395,9 +395,16 @@ export class BaselineService {
   /**
    * why: nuke's removal of every baseline: the rows go first, then the sources, so a source that
    * will not delete is an orphan `doctor` lists and not a baseline that points at nothing. Every
-   * source is tried; the names whose rows went are answered with the first failure, if any.
+   * source is tried; the names whose rows went are answered with the first failure, if any. A
+   * platform whose driver refused to start has a source only through `refusedDriver`, proven ours
+   * again before each delete.
    */
-  async removeAll(platform?: Platform): Promise<{
+  async removeAll(
+    platform?: Platform,
+    refusedDriver?: (
+      platform: Platform,
+    ) => Pick<Driver, "destroySource" | "revalidateRoot"> | undefined,
+  ): Promise<{
     readonly failure?: unknown;
     /** why: the sources whose delete failed, which nuke names; they stay on disk for `doctor` to list. */
     readonly left?: readonly string[];
@@ -420,9 +427,15 @@ export class BaselineService {
         "baselines",
       );
       try {
-        await this.options.drivers
-          .get(String(row.platform) as Platform)
-          .destroySource(String(row.source_id));
+        const refused = refusedDriver?.(String(row.platform) as Platform);
+        if (refused === undefined) {
+          await this.options.drivers
+            .get(String(row.platform) as Platform)
+            .destroySource(String(row.source_id));
+        } else {
+          await refused.revalidateRoot();
+          await refused.destroySource(String(row.source_id));
+        }
       } catch (error: unknown) {
         failure ??= error;
         left.push(String(row.source_id));
