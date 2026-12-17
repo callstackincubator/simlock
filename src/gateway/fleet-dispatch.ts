@@ -86,8 +86,6 @@ export interface FleetDispatchOptions {
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
-  /** why: ADR 0125 §6: from the gateway's own update's start until its stop, a request that would queue is refused. */
-  readonly refusingQueuing: () => boolean;
 }
 
 export class FleetDispatch {
@@ -158,14 +156,7 @@ export class FleetDispatch {
       );
       return;
     }
-    if (this.options.refusingQueuing()) {
-      this.options.outcomes.reject(
-        waiter,
-        new DispatchError("DAEMON_UPDATING", "The gateway is updating"),
-        "updating",
-      );
-      return;
-    }
+    if (this.options.outcomes.refuseQueuing(waiter)) return;
     // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
     if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);

@@ -735,9 +735,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     // why: the rollout stops ticking and an attempt still resolving its install launches nothing, from the moment a stop is asked for.
     beginStop: () => {
       stopping = true;
+      rollout?.stop();
       rolloutTicks?.dispose();
     },
     dispose: async () => {
+      rolloutTicks?.dispose();
       options.versionCheck.dispose();
       gatewayDispatcher.dispose();
       fleetCoordinator.dispose();
@@ -854,7 +856,8 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
   }
   if (httpResult.status === "rejected") throw httpResult.reason;
   // why: the rollout reads S1 only after the daemon read it at its start, so its first tick sees a failed update the previous run left.
-  if (rollout !== undefined) {
+  // why: a stop that began during converge has already run `beginStop`, which found nothing to dispose, so nothing is armed into it.
+  if (rollout !== undefined && !stopping) {
     rolloutTicks = startFleetRolloutTicks({
       clock,
       eventBus,

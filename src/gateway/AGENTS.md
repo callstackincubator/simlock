@@ -34,8 +34,8 @@ Leases:
 Fleet rollout (`fleet-rollout.ts`):
 
 - Its state is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
-- A tick starts nothing after a halt or a pause; a sent worker that disconnects stays in flight until back or 30 minutes pass.
-- From the gateway's own launch, a request that would queue fails `DAEMON_UPDATING` until its updater is ready.
+- A tick starts nothing after a halt, a pause or a stop, and each start reads its worker and the window again; a sent worker that disconnects stays in flight until back or 30 minutes pass.
+- From the gateway's own launch, a request that would queue, by any path, fails `DAEMON_UPDATING` until its updater is ready.
 
 State and reads:
 

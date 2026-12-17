@@ -907,7 +907,7 @@ describe("the fleet rollout's sends", () => {
     expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 
-  it.each(["a refused update", "pause"] as const)(
+  it.each(["a refused update", "pause", "a drain", "the window closing", "a stop"] as const)(
     "starts no call and holds no worker after %s ended the rollout in the middle of a tick",
     async (ending) => {
       const fleet = buildFleet();
@@ -915,22 +915,39 @@ describe("the fleet rollout's sends", () => {
       const first = addWorker(fleet, "wrk_a", "0.11.0");
       const second = addWorker(fleet, "wrk_b", "0.11.0");
       const file = memoryFile();
-      const rollout = rolloutOver(fleet, 2, file);
+      // why: the fake clock starts at minute 0, so this window is open at the soak's end (minute 10) and closed 6 minutes later.
+      const rollout = rolloutOver(
+        fleet,
+        2,
+        file,
+        ending === "the window closing" ? "00:00-00:15" : undefined,
+      );
       await rollout.tick();
       fleet.clock.advance(10 * 60_000);
-      if (ending === "pause") {
+      const during: Record<string, () => Promise<void>> = {
+        pause: () => rollout.pause(),
+        "a drain": async () => {
+          await fleet.workers.setDrained("wrk_b", true);
+        },
+        "the window closing": async () => fleet.clock.advance(6 * 60_000),
+        "a stop": async () => rollout.stop(),
+      };
+      const act = during[ending];
+      if (act === undefined) {
+        first.updateFailWith = new SimlockError("INTERNAL", "domain", "boom", {});
+      } else {
         first.updateDaemon = async () => {
-          await rollout.pause();
+          await act();
           return first.updateAnswer;
         };
-      } else {
-        first.updateFailWith = new SimlockError("INTERNAL", "domain", "boom", {});
       }
 
       await rollout.tick();
 
       expect(second.updateInputs).toEqual([]);
-      for (const id of ["wrk_a", "wrk_b"]) {
+      // why: only a refusal or a pause releases the worker already sent; after a drain, a closed window or a stop it is in flight and stays held.
+      const released = act === undefined || ending === "pause" ? ["wrk_a", "wrk_b"] : ["wrk_b"];
+      for (const id of released) {
         expect(fleet.workers.view(id)?.held).not.toBe(true);
       }
     },

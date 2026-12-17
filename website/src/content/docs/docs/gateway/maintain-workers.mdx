@@ -117,7 +117,7 @@ To update the gateway itself, run `simlock update --gateway` on its machine. It 
 
 Set `update.auto` to `latest` or `patch` on the gateway and it keeps its whole fleet current, inside `update.window` and no earlier than `update.minAgeMs` after a release is published.
 
-1. The gateway updates itself first. It waits while a worker it counts is behind it or a request waits in the fleet queue, and from the moment its own update starts it refuses a request it would queue with `DAEMON_UPDATING`. It steps one release at a time: it never moves to a release that serves no worker as old as its own.
+1. The gateway updates itself first. It waits while a worker it counts is behind it or a request waits in the fleet queue, and from the moment its own update starts it refuses a request it would queue with `DAEMON_UPDATING`. With a worker counted it takes the newest release that still serves a worker as old as its own, never one that serves none; with no worker counted yet it takes the newest release.
 2. It then updates one worker, the one holding the fewest leases, and waits 10 minutes for it to stay connected on the new release.
 3. It updates the rest, `update.maxUnavailable` at a time, the workers with the fewest leases first.
 

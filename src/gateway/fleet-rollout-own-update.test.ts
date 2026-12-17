@@ -10,7 +10,13 @@ import { testConfig } from "../core/testing.js";
 import { autoUpdateStatusOf } from "../daemon/auto-update.js";
 import { promiseState } from "../test-support/promise-state.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
-import { addWorker, memoryFile, rolloutOver, type RolloutFleet } from "./test-fleet-rollout.js";
+import {
+  addWorker,
+  GATEWAY_VERSION,
+  memoryFile,
+  rolloutOver,
+  type RolloutFleet,
+} from "./test-fleet-rollout.js";
 import { grantFixture } from "./test-support.js";
 
 interface Release {
@@ -296,7 +302,9 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
     expect(fleet.coordinator.waitingRequests()).toHaveLength(1);
     const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
     const started: string[] = [];
-    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+    const file = memoryFile();
+    // why: the window is closed and only S1's `now` opens it, so a skip that dropped `now` would leave the later tick nothing to start in.
+    const rollout = rolloutOver(fleet, 1, file, "01:00-02:00", {
       version: "0.11.0",
       step: () => check.pick(),
       update: {
@@ -308,10 +316,12 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
         },
       },
     });
+    await rollout.now();
 
     await rollout.tick();
 
     expect(started).toEqual([]);
+    expect(file.record.now).toBeDefined();
     expect(rollout.status().lastSkip).toMatchObject({ reason: "fleet-queue", to: "0.12.0" });
     const another = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
     const anotherState = promiseState(another);
@@ -354,6 +364,55 @@ describe("the gateway's own update and the fleet queue (ADR 0125 §6)", () => {
 
     expect(state.state).toBe("rejected");
     await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+  });
+});
+
+describe("the gateway's own update and a request a worker refuses (ADR 0125 §6)", () => {
+  it("refuses with DAEMON_UPDATING a request a worker answered NO_CAPACITY after the update started, instead of queueing it again", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", "0.11.0");
+    const check = await dailyCheck(fleet, "0.11.0", { "0.12.0": { oldestWorker: "0.11.0" } });
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      version: "0.11.0",
+      step: () => check.pick(),
+      update: {
+        ready: () => true,
+        requireInstall: async () => {},
+        start: () => new Promise(() => {}),
+      },
+    });
+    await rollout.tick();
+
+    const refused = fleet.coordinator.request(REQUEST, requestOptions());
+    const state = promiseState(refused);
+    await tick();
+
+    expect(state.state).toBe("rejected");
+    await expect(refused).rejects.toMatchObject({ code: "DAEMON_UPDATING" });
+  });
+});
+
+describe("the gateway's own update with no release to resolve (ADR 0125 §6, I12)", () => {
+  it("says resolve-failed once when the daily check's lookup failed", async () => {
+    const fleet = buildFleet();
+    addWorker(fleet, "wrk_a", GATEWAY_VERSION);
+    const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+      step: () => ({ ok: false, message: "could not resolve simlock@latest: registry down" }),
+    });
+    const skips: unknown[] = [];
+    fleet.eventBus.subscribe("daemon.update-skipped", (event) => skips.push(event.payload));
+
+    await rollout.tick();
+    await rollout.tick();
+
+    expect(skips).toEqual([
+      {
+        to: null,
+        reason: "resolve-failed",
+        message: "could not resolve simlock@latest: registry down",
+      },
+    ]);
+    expect(rollout.status().lastSkip).toMatchObject({ reason: "resolve-failed", to: null });
   });
 });
 

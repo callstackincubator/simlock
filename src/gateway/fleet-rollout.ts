@@ -81,12 +81,16 @@ export interface FleetRollout {
   pause(): Promise<void>;
   resume(): Promise<void>;
   status(): FleetRolloutStatus;
+  /** why: the daemon's stop began: a tick still awaiting a worker's call starts nothing more, and no later tick runs. */
+  stop(): void;
   tick(): Promise<void>;
 }
 
 function leaseCount(view: WorkerView): number {
   return view.leases?.length ?? 0;
 }
+
+type OwnUpdate = "started" | "waiting" | "skipped";
 
 const SOAK_MS = 10 * 60_000;
 const IDLE_WAIT_MS = 30 * 60_000;
@@ -165,10 +169,19 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       );
     }
   };
-  // why: a halt or a pause can land while a tick awaits a worker's call, and that tick must start nothing more.
-  const live = (): boolean => record?.halted === undefined && record?.paused !== true;
-  const send = async (view: WorkerView): Promise<void> => {
-    if (!live() || sent.has(view.id) || leaseCount(view) > 0) return;
+  let stopped = false;
+  // why: a halt, a pause or a stop can land while a tick awaits a worker's call, and that tick must start nothing more.
+  const live = (): boolean => !stopped && record?.halted === undefined && record?.paused !== true;
+  // why: a tick reads its views and its window before awaiting a worker's call, so each start reads them again: a worker drained, gone, caught up or leased meanwhile, or a window closed, is not started (a worker that cannot serve is caught up outside the window).
+  const startable = (id: string): WorkerView | undefined => {
+    const view = workers.view(id);
+    if (!live() || view === undefined || view.drained) return undefined;
+    if (view.connection === "incompatible") return isBehind(view) ? view : undefined;
+    return view.connection === "connected" && isBehind(view) && isOpen() ? view : undefined;
+  };
+  const send = async (stale: WorkerView): Promise<void> => {
+    const view = startable(stale.id);
+    if (view === undefined || sent.has(view.id) || leaseCount(view) > 0) return;
     const client = directory.target(view.id)?.client();
     if (client === undefined) return;
     startedThisTick = true;
@@ -268,13 +281,13 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     return false;
   };
   // why: a launch ends only when the daemon stops or the update fails, so a tick starts it and does not wait for it; the queue refusal lasts until the updater is ready again, found when `start` returns or by the tick a failure starts, and a refused install is skipped.
-  const launchOwn = (to: string): boolean => {
+  const launchOwn = (to: string): OwnUpdate => {
     options.coordinator.refuseQueuing(true);
     refusing = true;
     if (options.coordinator.waitingRequests().length > 0) {
       endRefusal();
       skip(to, "fleet-queue", "a fleet request is waiting for a worker");
-      return false;
+      return "waiting";
     }
     const launch = options.update.start(to).then(
       () => undefined,
@@ -288,21 +301,33 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
         await haltOnOwnFailure();
       })
       .catch(() => undefined);
-    return true;
+    return "started";
   };
-  const updateSelf = async (): Promise<boolean> => {
+  const anyBehind = (): boolean =>
+    workers
+      .views()
+      .some((view) => view.connection === "connected" && !view.drained && isBehind(view));
+  // why: "waiting" is a skip a later tick may lift (a queued request, a busy updater, a stop, a closed window, a worker that fell behind meanwhile), so S1's `now` stays; "skipped" is the step's own refusal for this round.
+  const updateSelf = async (): Promise<OwnUpdate> => {
     const kept = options.step();
-    if (launching !== undefined || kept?.ok !== true || !options.update.ready()) return false;
+    if (launching !== undefined || !options.update.ready()) return "waiting";
+    if (kept?.ok === false) {
+      skip(null, "resolve-failed", kept.message);
+      return "skipped";
+    }
+    if (kept === null) return "skipped";
     const picked = stepFor(kept);
-    if (ownUpdateHeld(picked) || picked.to === null) return false;
+    if (ownUpdateHeld(picked) || picked.to === null) return "skipped";
     const { to } = picked;
     try {
       await options.update.requireInstall();
     } catch (error: unknown) {
       skipFor(to, error);
-      return false;
+      return "skipped";
     }
-    return live() && launchOwn(to);
+    // why: the install check awaited a worker-side call, so the window, the fleet and the updater are read again before the launch.
+    if (!live() || !isOpen() || anyBehind() || !options.update.ready()) return "waiting";
+    return launchOwn(to);
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
@@ -405,6 +430,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const isBehind = (view: WorkerView): boolean =>
     view.version !== undefined && isNewerVersion(version, view.version);
+  const isOpen = (): boolean => {
+    const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
+    return inWindow(options.window(), options.localMinuteOfDay(clock.now())) || asked;
+  };
   // why: S1's `pending.from` is the running version only at a start that found the update lost; during a live attempt it is also the running version, so only the first tick reads it as a failure.
   const gatewayFailureOf = (
     current: FleetRolloutRecord,
@@ -437,10 +466,8 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const openNow = (): boolean => {
     const minute = options.localMinuteOfDay(clock.now());
-    const windowOpen = inWindow(options.window(), minute);
-    if (roundEnded(minute, windowOpen)) skipped.clear();
-    const asked = record?.now !== undefined && clock.now() - record.now.at < NOW_MS;
-    return windowOpen || asked;
+    if (roundEnded(minute, inWindow(options.window(), minute))) skipped.clear();
+    return isOpen();
   };
   // why: an incompatible worker serves nothing and is asked only `daemon.update`, so it is caught up at once, apart from the rollout's steps (ADR 0125 §6).
   const catchUpIncompatible = async (): Promise<void> => {
@@ -495,7 +522,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     }
   };
   const updateOwn = async (): Promise<void> => {
-    if (!(await updateSelf()) && launching === undefined) await dropNow();
+    if ((await updateSelf()) === "skipped" && launching === undefined) await dropNow();
   };
   const warnStuck = (behind: readonly WorkerView[]): void => {
     const stuck = behind.find((view) => skipped.has(view.id));
@@ -526,6 +553,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       .sort(byLeasesThenId)
       .slice(0, room)) {
       if (!live()) return;
+      if (startable(view.id) === undefined) continue;
       hold(view);
       await send(view);
     }
@@ -544,6 +572,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       record = kept;
       await file.write(record);
     },
+    stop() {
+      stopped = true;
+    },
     status: () => ({
       halted: record?.halted ?? null,
       held: [...held].map(([workerId, at]) => ({ workerId, at })),
@@ -558,6 +589,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       releaseAll();
     },
     async tick() {
+      if (stopped) return;
       endRefusal();
       expireRestarts();
       if (!(await readRecord())) return;
