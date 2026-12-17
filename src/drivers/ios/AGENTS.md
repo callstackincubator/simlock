@@ -38,7 +38,7 @@ Seeds (ADR 0061):
 - A make waits, to a limit, for the throwaway's global settings file to hold the first boot's language key; a quick seed saved without it is remade once.
 - A settle (ADR 0090) swaps a ready quick seed for its idle copy; one it cannot delete keeps a `making` row for the next start's sweep.
 - A `clone` or `create` waits `ios.simulator.createTimeoutMs`. At the limit it fails but `simctl` runs on: the UDID it later prints is deleted, the seed's deletion waits, and 5 silent minutes more kills and logs it.
-- The first active `listSources` sweeps interrupted makes. A refused driver lists sources without sweeping and nuke retries them explicitly. A sweep proves the sources set and the throwaway's ownership.
+- Active drivers sweep interrupted makes on the first source list and stale makes on the next make of that kind. For refused drivers, only nuke sweeps them.
 - `destroy` and a seed's deletion count `Invalid device` as gone, drop its record. `removeComponent` deletes the runtime's seeds, then its settle rows.
 
 Physical, passthrough, screen:
