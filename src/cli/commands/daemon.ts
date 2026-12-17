@@ -96,9 +96,7 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   }
   write(
     status === undefined
-      ? environment.daemonHome.role === "gateway"
-        ? "Gateway not running\n"
-        : "Daemon stopped\n"
+      ? `${stoppedLine(environment)}\n`
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
   if (service !== undefined) write(`${serviceLine(service)}\n`);
@@ -116,6 +114,10 @@ async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
   } finally {
     await client.close();
   }
+}
+
+function stoppedLine(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon stopped";
 }
 
 function notRunning(environment: CommandContext["environment"]): string {
