@@ -774,7 +774,7 @@ export class RuntimeMissingError extends Error {
   }
 
   /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `withDownloadsDisabled` can put the policy in the remedy's place. */
-  protected withRemedy(joiner: string, remedy: string): this {
+  withRemedy(joiner: string, remedy: string): this {
     this.#beforeRemedy ??= this.message;
     this.message += `${joiner}${remedy}`;
     return this;

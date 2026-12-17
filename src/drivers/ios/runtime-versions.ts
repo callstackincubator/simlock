@@ -22,7 +22,7 @@ export function missingRuntime(
 ): RuntimeMissingError {
   return belowDownloadFloor(component)
     ? new IosDownloadFloorError(component)
-    : new IosRuntimeMissingError(osVersion, what, remedy, component);
+    : new IosRuntimeMissingError(osVersion, what, component).withRemedy("; ", remedy);
 }
 
 export function belowDownloadFloor(component: string): boolean {
@@ -30,10 +30,9 @@ export function belowDownloadFloor(component: string): boolean {
 }
 
 class IosRuntimeMissingError extends RuntimeMissingError {
-  constructor(osVersion: string, what: string, remedy: string, component: string) {
+  constructor(osVersion: string, what: string, component: string) {
     super("ios", osVersion, { component });
     this.message = what;
-    this.withRemedy("; ", remedy);
   }
 }
 
