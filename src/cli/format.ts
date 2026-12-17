@@ -35,7 +35,7 @@ export function formatWorkers(
       const skew =
         worker.protocol === undefined
           ? ""
-          : ` protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
+          : ` -- protocol ${worker.protocol.worker.min}-${worker.protocol.worker.max}` +
             ` vs gateway ${worker.protocol.gateway.min}-${worker.protocol.gateway.max}`;
       const host = worker.host === undefined ? "" : ` -- ${formatHost(worker.host)}`;
       const capabilities = (worker.capabilities ?? [])

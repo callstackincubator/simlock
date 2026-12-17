@@ -250,7 +250,7 @@ simlock device remove 00008110-001A2B3C4D5E
 Removed 00008110-001A2B3C4D5E. It is no longer enrolled; nothing on the device changed.
 ```
 
-**Check:** `simlock status` no longer lists the device.
+**Check:** `simlock status` lists the device as `deleted`, or no longer lists it. A removed device stays listed for `devices.deletedRetentionMs`, an hour by default.
 
 `device remove` asks for no confirmation and sends nothing to the device. It refuses a device that is leased or busy; release the lease first. Enrolled again, the device gets a new record.
 

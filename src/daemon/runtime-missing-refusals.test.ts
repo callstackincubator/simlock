@@ -17,6 +17,8 @@ import {
   gatewaySession,
   ScriptedWorkerClient,
 } from "../gateway/testing.js";
+import { type ErrorDetailsMap, SimlockError } from "../contract/errors/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { MemoryIpcTransport } from "../ports/link/index.js";
@@ -188,6 +190,8 @@ interface Row {
   readonly through?: "gateway";
   /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
   readonly commandSupplies?: string;
+  /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
+  readonly message?: string;
 }
 
 const GOOGLE_34: Image = ["34", "google_apis"];
@@ -247,6 +251,12 @@ const rows: readonly Row[] = [
     commandSupplies: ANDROID_36,
   },
   {
+    name: "emulator, class, exact level not installed and outside the first preferred model's range",
+    installed: [["36", "google_apis"]],
+    request: { ...avd, class: "phone", osVersion: "34" },
+    commandSupplies: "system-images;android-34;google_apis;arm64-v8a",
+  },
+  {
     name: "emulator, class, no level, nothing installed",
     installed: [],
     request: { ...avd, class: "phone" },
@@ -260,6 +270,9 @@ const rows: readonly Row[] = [
     name: "emulator, class, level installed only as an automated test device image",
     installed: [GOOGLE_34, ["36", "aosp_atd"]],
     request: { ...avd, class: "phone", osVersion: "36" },
+    commandSupplies: ANDROID_36,
+    message:
+      "Runtime missing for android 36: only images that need their image tag named fit; list them with simlock catalog and pass --image-tag, or install it with simlock component install android 36",
   },
   {
     name: "redroid, model, exact level whose image is missing",
@@ -303,16 +316,57 @@ const rows: readonly Row[] = [
     request: { allowDownload: true, class: "phone" },
     through: "gateway",
   },
+  {
+    name: "gateway, routed to the worker, redroid, model, exact level whose image is missing",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8", osVersion: "34" },
+    through: "gateway",
+    commandSupplies: REDROID_34,
+  },
+  {
+    name: "gateway, routed to the worker, redroid, class, no level, no image",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, class: "phone" },
+    through: "gateway",
+  },
 ];
 
 type Worker = Awaited<ReturnType<typeof worker>>;
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and an install it relays reaches the worker's own `component.install`. */
+const uplink = session({
+  isGatewayUplink: true,
+  principal: "gateway",
+  role: "admin",
+  via: "uplink",
+});
+
+/** why: the uplink client throws a typed error carrying the `details` the worker sent, and only a `DispatchError` sends any (`server.ts`), so a call the gateway forwards reads as it does on the wire. */
+async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
+  return answer.catch((error: unknown) => {
+    const code = classifyError(error) ?? "INTERNAL";
+    const details = error instanceof DispatchError ? error.details : undefined;
+    throw new SimlockError(
+      code,
+      "domain",
+      (error as Error).message,
+      (details ?? {}) as ErrorDetailsMap[typeof code],
+    );
+  });
+}
+
+/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
 async function gatewayOver({ dispatcher }: Worker) {
   const gateway = gatewayHarness();
   const link = new ScriptedWorkerClient();
   link.installComponentHandler = async (input) =>
-    dispatcher.dispatch("component.install", input, admin);
+    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+  link.requestLease = async (input, options = {}) =>
+    overTheUplink(
+      dispatcher.dispatch("lease.request", input, {
+        ...uplink,
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+      }),
+    );
   gateway.directory.add("wrk_a", link);
   connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
   const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
@@ -434,7 +488,7 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
 describe("RUNTIME_MISSING refusals of an Android lease", () => {
-  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, and a component field that the command names or that `component install` supplies", async () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), and a component field that the command names or that `component install` supplies", async () => {
     const control = await worker([GOOGLE_34], [REDROID_34]);
     const granted = await control.dispatcher.dispatch(
       "lease.request",
@@ -464,6 +518,7 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         row: row.name,
         code: classifyError(refusal) ?? (refusal as { readonly code?: unknown }).code,
         ...(await breaksOf(row, refusal, built, gateway)),
+        ...(row.message === undefined ? {} : { message: refusal.message }),
       });
     }
 
@@ -473,6 +528,7 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         code: "RUNTIME_MISSING",
         breaks: [],
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
+        ...(row.message === undefined ? {} : { message: row.message }),
       })),
     );
   });

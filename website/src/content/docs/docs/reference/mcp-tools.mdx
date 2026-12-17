@@ -37,7 +37,7 @@ Read-only. Never downloads anything. Call it once before `lease_simulator` to pi
 | Answer field | Meaning |
 | --- | --- |
 | `platforms[]` | One entry per platform this machine or fleet serves, as `simlock catalog --json` prints it. |
-| `platforms[].models`, `runtimes`, `defaultRuntime` | Model names, installed OS versions, and the one used when you name none (the newest). |
+| `platforms[].models`, `runtimes`, `defaultRuntime` | Model names, installed OS versions, and the newest installed. A lease that names no OS gets `defaultRuntime`, except on Android with no image tag when the model has only automated test device images at that version: then it gets the newest version that has another image. |
 | `platforms[].modelRuntimes` | For each model, the installed OS versions it pairs with. A listed model and a listed runtime don't always pair. |
 | `platforms[].tagOnlyRuntimes` | Android only. For each model, the OS versions in `modelRuntimes` where every fitting image is an automated test device image, so a lease that names no image tag gets that version only on a worker whose `defaultImageTag` names that tag; `--image-tag` always does. Absent when no model has one. Through a gateway, a version is listed only when every worker that pairs it with the model lists it. |
 | `platforms[].modelAliases` | Other names a model answers to (on Android, the device profile id). |

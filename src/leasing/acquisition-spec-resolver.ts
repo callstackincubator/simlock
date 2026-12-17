@@ -352,7 +352,7 @@ export class AcquisitionSpecResolver {
   }
 
   /**
-   * why: a class request for an exact untagged version no candidate fits is refused before any driver is asked, so the driver is asked here, with downloads off, for the first candidate at that level: its refusal names the component to install, and the refusal stays not downloadable.
+   * why: a class request for an exact untagged version no candidate fits is refused before any driver is asked, so the driver is asked here, with downloads off, for each candidate in turn at that level until one refusal names the component to install (a model whose range leaves the level out names none), and the refusal stays not downloadable.
    */
   async #resolveExactClass(
     driver: Driver,
@@ -360,28 +360,43 @@ export class AcquisitionSpecResolver {
     mode: DeviceMode,
     fresh: boolean,
   ): Promise<ResolvedTarget> {
-    let first: string | undefined;
+    let tried: readonly string[] = [];
     try {
       return await this.#resolveClass(request, mode, undefined, fresh, (candidates) => {
-        first = candidates[0];
+        tried = candidates;
       });
     } catch (error: unknown) {
       if (
         !(error instanceof RuntimeMissingError) ||
-        first === undefined ||
+        tried.length === 0 ||
         request.osVersion === undefined ||
         request.imageTag !== undefined
       ) {
         throw error;
       }
       const { class: _class, ...rest } = request;
-      try {
-        await driver.resolveSpec({ ...rest, mode, model: first });
-      } catch (missing: unknown) {
-        if (missing instanceof RuntimeMissingError) error.withInstallHint(missing.component);
+      for (const model of tried) {
+        const component = await this.#componentMissing(driver, { ...rest, mode, model });
+        if (component !== undefined) {
+          error.withInstallHint(component);
+          break;
+        }
       }
       throw error;
     }
+  }
+
+  /** why: the component a driver's refusal of this exact request names, or none when it accepts or names none. */
+  async #componentMissing(
+    driver: Driver,
+    request: Parameters<Driver["resolveSpec"]>[0],
+  ): Promise<string | undefined> {
+    try {
+      await driver.resolveSpec(request);
+    } catch (missing: unknown) {
+      if (missing instanceof RuntimeMissingError) return missing.component;
+    }
+    return undefined;
   }
 
   async #resolveClass(
