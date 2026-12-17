@@ -143,7 +143,8 @@ shows it, each followed by the Behaviours row whose case proves it there,
 or `not shown: <why>`. The places: a command's `--json` answer, its text
 view, each event's payload, the answer of each operation or route that
 returns it, the gateway's relay of it, doctor and status, the console, and
-each docs page that states it. Example: `seed --json (B7); events
+each docs page that states it (a page states only what a user needs:
+documentation rule 13). Example: `seed --json (B7); events
 seed.settle-* (B23); doctor (not shown: lists the seed, not the settle)`.
 Where paths take the value from different places, say which on each ("the
 request", "what the driver resolved"). A row nothing outside the code

@@ -97,8 +97,9 @@ ids exist. Do check that each is true: run the seam's helper path for
   line that accepts it. For each Interfaces row with a Shown on cell, search
   every printer, serializer and relay of the type, field or message it adds
   (CLI text and `--json`, each event, each operation's answer, the gateway,
-  the console, each docs page): one the cell lacks is a finding, and so is
-  a path that takes the value from elsewhere than the row says (the request
+  the console, each docs page that states it; a page states only what a
+  user needs, documentation rule 13): one the cell lacks is a finding, and
+  so is a path that takes the value from elsewhere than the row says (the request
   where the driver resolves it). Then write the five most likely reasons this
   feature breaks in its first week; each one no row answers is a finding.
 

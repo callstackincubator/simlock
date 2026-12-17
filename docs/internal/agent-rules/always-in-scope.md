@@ -14,7 +14,8 @@ unless the maintainer explicitly authorizes its amendment. See
    the change makes false is fixed or deleted in the same change
    (architecture rule 13). That covers the end-user docs — `README.md` and
    the website pages under `website/src/content/docs/`, which a change to
-   the public surface updates in the same change (documentation rule 9) —
+   the public surface updates in the same change, saying only what a user
+   needs (documentation rules 9 and 13) —
    the maintainer docs under `docs/internal/`, and the manual
    (`src/<module>/AGENTS.md`) of every module the change touches
    (documentation rule 7). A manual gains a line only for what the code

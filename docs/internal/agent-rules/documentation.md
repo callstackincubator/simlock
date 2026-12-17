@@ -82,9 +82,9 @@ grounds for rejecting a change even if the prose reads well.
    `simlock/client` and `simlock/admin` exports; events; console screens;
    prerequisites and install steps. A change that adds, removes or alters
    any of it updates every website page that describes it — the guide
-   that walks through it and the reference table that lists it — and adds
-   a page to the sidebar when a new task needs one. Nothing generates
-   these pages: the author and the reviews keep them true. The push hook
+   that walks through it and the reference table that lists it — within
+   rule 13, and adds a page to the sidebar when a new task needs one.
+   Nothing generates these pages: the author and the reviews keep them true. The push hook
    and CI run `.agents/scripts/docs-surface-check.mjs`, which fails a
    change to the surface files its header lists that changes no page under
    `website/src/content/docs/`, unless a commit carries the trailer
@@ -129,3 +129,8 @@ grounds for rejecting a change even if the prose reads well.
     is false. The `remember` skill holds the steps, and
     `node .agents/scripts/notes.mjs --check` the shape
     (`src/memory.repo.test.ts`).
+13. **An end-user doc says what a user needs to use the tool, and no
+    more.** The `write-user-docs` skill holds what a page leaves out; an
+    entry added to or changed in the errors reference
+    (`website/src/content/docs/docs/reference/errors.mdx`) names a code a
+    user acts on.
