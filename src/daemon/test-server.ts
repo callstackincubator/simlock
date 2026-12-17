@@ -473,7 +473,7 @@ export async function createHarness(
       clock,
       config,
       eventBus,
-      logger: new NoopLogger(),
+      logger: options.update?.logger ?? new NoopLogger(),
       localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,

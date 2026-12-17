@@ -819,4 +819,38 @@ describe("a worker with update.auto on", () => {
       await expect(failing.lease("next")).resolves.toMatchObject({ ok: true });
     },
   );
+
+  it("tries again at later ticks and keeps taking leases when the pending write and the log write both fail", async () => {
+    const sink = new MemoryLogSink();
+    const record = sink.write.bind(sink);
+    sink.write = (line) => {
+      record(line);
+      if (line.includes("The automatic update failed to start")) {
+        throw new Error("no space left on device");
+      }
+    };
+    const failing = await rigFor({
+      logger: new JsonLinesLogger({ clock: new FakeClock(NOW), level: "warn", sink }),
+    });
+    const write = failing.updateFilesystem.writeFileAtomic.bind(failing.updateFilesystem);
+    let full = true;
+    failing.updateFilesystem.writeFileAtomic = async (path, contents, options) => {
+      if (full && contents.includes('"pending"')) throw new Error("no space left on device");
+      return write(path, contents, options);
+    };
+    const failures = () =>
+      sink.records.filter((entry) => entry.message === "The automatic update failed to start");
+    await advanceUntil(failing.clock, () => failures().length > 1, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    const holder = leaseIdOf(await failing.lease("next"));
+    await failing.client.request("lease.release", { leaseId: holder });
+    full = false;
+    await advanceUntil(failing.clock, () => failing.launcher.launches.length > 0, {
+      withinMs: DAY_MS,
+      stepMs: 60_000,
+    });
+    expect(failing.launcher.launches).toMatchObject([{ from: "0.11.0", to: "0.12.0" }]);
+  });
 });
