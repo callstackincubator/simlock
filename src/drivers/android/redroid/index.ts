@@ -84,6 +84,29 @@ function levelsInRange(
   );
 }
 
+/** why: the level a lease runs on, or the refusal that tells the user which image to install, never an empty version. */
+function levelFor(
+  profile: (typeof REDROID_PROFILES)[number],
+  request: ExactDeviceRequest,
+  installed: readonly string[],
+): string {
+  const fitting = levelsInRange(profile, installed);
+  const level = request.osVersion ?? fitting.at(-1);
+  if (level === undefined) {
+    throw noRedroidImage(
+      request.model,
+      levelsInRange(profile, Object.keys(REDROID_IMAGE_TAGS)).at(-1),
+    );
+  }
+  if (!installed.includes(level)) throw missingRedroidImage(level);
+  if (fitting.includes(level)) return level;
+  throw redroidImageOutOfRange(
+    request.model,
+    level,
+    apiRangeMisfit(profile, level) ?? "it is outside its API range",
+  );
+}
+
 function profileOf(model: string): (typeof REDROID_PROFILES)[number] | undefined {
   const lowered = model.toLowerCase();
   return REDROID_PROFILES.find((candidate) =>
@@ -241,25 +264,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     if (profile === undefined) {
       throw new UnknownModelError("android", request.model);
     }
-    const levels = await installedLevels();
-    const fitting = levelsInRange(profile, levels);
-    const level = request.osVersion ?? fitting.at(-1);
-    if (level === undefined) {
-      throw noRedroidImage(
-        request.model,
-        levelsInRange(profile, Object.keys(REDROID_IMAGE_TAGS)).at(-1),
-      );
-    }
-    if (!levels.includes(level)) {
-      throw missingRedroidImage(level);
-    }
-    if (!fitting.includes(level)) {
-      throw redroidImageOutOfRange(
-        request.model,
-        level,
-        apiRangeMisfit(profile, level) ?? "it is outside its API range",
-      );
-    }
+    const level = levelFor(profile, request, await installedLevels());
     return {
       backend: "redroid",
       model: request.model,
