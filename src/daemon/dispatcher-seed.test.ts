@@ -553,9 +553,8 @@ describe("Dispatcher: seed.make", () => {
     {
       code: "RUNTIME_MISSING",
       input: { model: "iPhone 14", osVersion: "<16.1", platform: "ios" },
-      label: "an iOS range that admits 16.0, with the range's install advice",
-      message:
-        "no installed iOS runtime fits <16.1; install one with simlock component install ios and a version",
+      label: "an iOS range that admits 16.0, in the lease's own words",
+      message: "Runtime missing for ios <16.1",
       options: { driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] } },
     },
     {
@@ -641,12 +640,12 @@ describe("Dispatcher: seed.make", () => {
       },
       {
         input: { model: "iPhone 17", platform: "ios" },
-        message: `no installed iOS runtime fits the default ${disabled}`,
+        message: `no installed iOS runtime fits iPhone 17 ${disabled}`,
         options: { driverOptions: { availableOsVersions: [] } },
       },
       {
         input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
-        message: `no installed iOS runtime fits >=27 ${disabled}`,
+        message: "Runtime missing for ios >=27",
         options: { driverOptions: { knownModels: ["iPhone 17"] } },
       },
       {
@@ -655,9 +654,11 @@ describe("Dispatcher: seed.make", () => {
         options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
       },
       {
-        failure: new RuntimeMissingError("android", "default", { downloadable: false }),
+        failure: androidDefault(
+          "No installed system image fits Pixel 9: no system image is installed",
+        ),
         input: { model: "Pixel 9", platform: "android" },
-        message: `no installed Android runtime fits the default ${disabled}`,
+        message: "No installed system image fits Pixel 9: no system image is installed",
         options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
       },
       {
