@@ -575,6 +575,23 @@ describe("a queued request that only the worker being rolled can serve", () => {
     await returns(queued);
   });
 
+  it("does not wait for an incompatible worker being caught up: not while it is connected, and not once it drops having never been read", async () => {
+    const protocol = { gateway: { min: 7, max: 7 }, worker: { min: 5, max: 5 } };
+    for (const ending of ["connected, read before", "dropped, never read"] as const) {
+      const fleet = buildFleet();
+      if (ending === "connected, read before") addWorker(fleet, "wrk_a", "0.11.0");
+      const client = new ScriptedWorkerClient();
+      fleet.directory.add("wrk_a", client);
+      fleet.workers.incompatible("wrk_a", undefined, protocol, "0.11.0");
+      await rolloutOver(fleet).tick();
+      expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+      if (ending === "dropped, never read") fleet.workers.disconnected("wrk_a");
+
+      const request = fleet.coordinator.request(REQUEST, requestOptions());
+      await refusesForNoCapacity(request, promiseState(request));
+    }
+  });
+
   it("does not wait for a worker that drops before it is sent its update", async () => {
     const { fleet, request, state, worker } = await queuedForTheRolledWorker();
     fleet.workers.disconnected("wrk_a");
