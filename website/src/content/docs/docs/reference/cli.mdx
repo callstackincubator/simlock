@@ -273,6 +273,7 @@ simlock daemon uninstall [--json]
 
 - `stop` and `restart` keep active leases running.
 - `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon.
+- `logs` prints the last 100 lines of `daemon.log`. With no log yet it prints nothing (`{"logs":""}` with `--json`) and exits 0.
 
 ## simlock config
 
