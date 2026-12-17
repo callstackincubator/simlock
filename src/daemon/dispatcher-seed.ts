@@ -72,9 +72,9 @@ const DOWNLOADS_DISABLED = '(downloads are disabled by configuration: downloads.
 
 /**
  * why: `seed.make` never downloads, so the lease's "pass --allow-download" is no advice here; it names the command that installs the runtime (ADR 0090 §4), or, on a worker whose downloads policy is `never`, which refuses that command, says downloads are disabled.
- * A refusal no download could fix (a range, an Android default, an image tag, an exact version below iOS 16) keeps the lease's own words, because no command would fix it; a range wholly below iOS 16.0 adds that Xcode installs it.
+ * A refusal no download could fix (an Android default, an image tag, an exact version below iOS 16) keeps the lease's own words, because no command would fix it; a range wholly below iOS 16.0 adds that Xcode installs it.
  */
-function runtimeMissing(
+export function runtimeMissing(
   error: RuntimeMissingError,
   request: { readonly model: string; readonly osVersion?: string | undefined },
   downloadsDisabled: boolean,
@@ -123,7 +123,12 @@ function refusalMessage(
     return `${error.message}: iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install; install one from Xcode`;
   }
   const fix = installFix(error, asked, request);
-  if (fix === undefined) return error.message;
+  if (fix === undefined) {
+    // why: a range names no install under any policy, but under `never` the reason it cannot be supplied is the policy (the #2569 Decision: every `RUNTIME_MISSING` under `never` says so).
+    return downloadsDisabled && asked.kind === "range"
+      ? `${error.message} ${DOWNLOADS_DISABLED}`
+      : error.message;
+  }
   return downloadsDisabled
     ? `${fix.missing} ${DOWNLOADS_DISABLED}`
     : `${fix.missing}; ${fix.advice}`;

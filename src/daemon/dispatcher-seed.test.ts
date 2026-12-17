@@ -645,7 +645,7 @@ describe("Dispatcher: seed.make", () => {
       },
       {
         input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
-        message: "Runtime missing for ios >=27",
+        message: `Runtime missing for ios >=27 ${disabled}`,
         options: { driverOptions: { knownModels: ["iPhone 17"] } },
       },
       {

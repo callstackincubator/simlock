@@ -10,6 +10,8 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
+const admin = session({ principal: "operator", role: "admin" });
+
 /** why: the host as Xcode 27.2 left it when the recordings were made: every call answers what `xcrun` printed then, and a call nobody recorded fails the test. The driver reads its catalog scoped to its set, which nobody recorded; device types and runtimes are the machine's whatever the set, so that call gets the unscoped recording. */
 class RecordedXcode implements ProcessRunner {
   readonly commands: string[] = [];
@@ -20,7 +22,15 @@ class RecordedXcode implements ProcessRunner {
 
   spawn(command: string, args: readonly string[]): ProcessHandle {
     this.commands.push([command, ...args].join(" "));
-    const scope = args[1] === "--set" && args[4] === "-j" && args[5] === "devicetypes";
+    // why: the recording holds no download; an install the recorded catalog already satisfies ends at once, so the call that starts one is all the test reads.
+    if (command === "xcodebuild") {
+      return new ScriptedProcessRunner([
+        { match: { args: [...args], command }, result: { code: 0, stderr: "", stdout: "" } },
+      ]).spawn(command, args);
+    }
+    const scope =
+      args[1] === "--set" &&
+      ((args[4] === "-j" && args[5] === "devicetypes") || args[3] === "runtime");
     const result = recorded(command, scope ? [args[0] ?? "", ...args.slice(3)] : args);
     return new ScriptedProcessRunner([{ match: { args: [...args], command }, result }]).spawn(
       command,
@@ -52,6 +62,12 @@ async function worker(downloadsPolicy: "never" | "on-request") {
     downloadsPolicy,
     driverOptions: { platform: "android" },
     extraDrivers: [driver],
+    seedVerbs: {
+      ensureSeed: async () => ({ leases: 0, settled: false, sourceId: "made" }),
+      settleSeed: async () => {
+        throw new Error("unreachable");
+      },
+    },
   });
   return { dispatcher, host };
 }
@@ -134,5 +150,36 @@ describe("RUNTIME_MISSING refusals of an iOS lease under downloads.policy never"
         downloads: [],
       })),
     );
+  });
+});
+
+// why: `simlock seed` builds its own advice (`dispatcher-seed.ts`), since it never downloads; the docs promise it names the command to run, so the command is run as a user would type it, against the driver that refused.
+describe("RUNTIME_MISSING refusals of an iOS seed", () => {
+  it("names, for a model no installed runtime pairs with and no version, an install command that starts the iOS download it asks for", async () => {
+    const built = await worker("on-request");
+    const refusal: unknown = await built.dispatcher
+      .dispatch("seed.make", { model: "iPhone 8", platform: "ios" }, admin)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    const message = refusal instanceof Error ? refusal.message : "granted";
+    const component = /simlock component install ios (\S+)/.exec(message)?.[1];
+    const downloads = () => built.host.commands.filter((line) => line.includes("xcodebuild"));
+
+    expect(classifyError(refusal)).toBe("RUNTIME_MISSING");
+    expect(component, message).toBeDefined();
+    expect(downloads()).toEqual([]);
+
+    // why: the recorded catalog gains no runtime from the download, so the install ends in its own verification failure after it has started the download; the call is what the claim reads.
+    await built.dispatcher
+      .dispatch("component.install", { platform: "ios", version: component ?? "" }, admin)
+      .catch(() => undefined);
+
+    expect(downloads(), message).toEqual([
+      component === "latest"
+        ? "xcodebuild -downloadPlatform iOS"
+        : `xcodebuild -downloadPlatform iOS -buildVersion ${component}`,
+    ]);
   });
 });
