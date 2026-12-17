@@ -105,7 +105,7 @@ How to run commands on a device: [Run simctl or adb on a device](/simlock/docs/u
 | `DAEMON_CONNECTION_LOST` | 1 | The daemon stopped or crashed while the command talked to it. A held lease is not released. | Run the command again; the daemon starts on demand. Renew a held lease with `simlock lease renew <lease-id>`. |
 | `DAEMON_STOPPING` | 1 | The daemon is shutting down. | Wait a moment and run the command again. |
 | `SERVICE_FAILED` | 1 | A start through the login service could not finish. The message names the command and its first error line. | See [Start, stop and update the daemon](/simlock/docs/worker/daemon#when-it-fails). |
-| `GATEWAY_NOT_PRESENT` | 2 | You passed `--gateway`, but no gateway has run on this machine. | Drop `--gateway`, or start one with `simlock --gateway daemon start`. |
+| `GATEWAY_NOT_PRESENT` | 2 | You passed `--gateway` to a command other than `daemon stop`, `restart` and `status`, but no gateway has run on this machine. | Drop `--gateway`, or start one with `simlock --gateway daemon start`. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | 1 | The CLI and the running daemon are versions that cannot work together. | After an upgrade, restart the daemon: `simlock daemon stop`, then any command. |
 
 If the CLI cannot read the admin credential, it says so on stderr and connects as an agent. Admin-only commands then fail with `FORBIDDEN`.
