@@ -14,7 +14,8 @@ Each step names the section of BRAND.md that holds its figures. Read the
 section; this skill copies none of them.
 
 What an end-user docs page under `website/src/content/docs/` says has
-its own steps: the `change-public-surface` skill.
+its own steps: the `write-user-docs` skill (and `change-public-surface`
+when code changed too).
 
 ## 1. Find what you are making
 
