@@ -202,9 +202,11 @@ const SAY: Say = {
   stalled: (item) => `${item.device.spec.model} has stayed in one state longer than expected.`,
   "update failed": (item) => {
     const failure = item.worker.lastUpdateFailure;
-    return failure === undefined || failure === null
-      ? ""
-      : `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${failure.message}. It runs ${failure.from} again.`;
+    if (failure === undefined || failure === null) return "";
+    const reason = failure.message.trimEnd();
+    // why: the daemon's failure text may end with its own full stop, which a second would double.
+    const stop = /[.!?]$/.test(reason) ? "" : ".";
+    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${reason}${stop} It runs ${failure.from} again.`;
   },
   waiting: (item, now) =>
     `${item.request.requesterId} has waited ${formatDuration(waitedMs(item, now))} for a device.`,

@@ -193,10 +193,13 @@ function finish(
   if (json) {
     writeResult((value) => environment.stdout.write(value), answer);
   } else if (failed) {
+    const reason = escapeControl(failure.message).trimEnd();
+    // why: the daemon's failure text may end with its own full stop, which a second would double.
+    const stop = /[.!?]$/.test(reason) ? "" : ".";
     say(
       failure.stage === "installing"
         ? `Update failed (installing): ${escapeControl(failure.message)}\nsimlock ${escapeControl(failure.from)} is still running and takes leases again.`
-        : `Update failed (restarting): ${escapeControl(failure.message)}. Rolled back to ${escapeControl(failure.from)}.`,
+        : `Update failed (restarting): ${reason}${stop} Rolled back to ${escapeControl(failure.from)}.`,
     );
   } else {
     say(`simlock ${escapeControl(answer.version)} is running`);

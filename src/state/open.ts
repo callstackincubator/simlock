@@ -162,8 +162,11 @@ function migrateOwner(
       database.exec(owner.migrations[from] ?? "");
     } catch (error: unknown) {
       if (isLockError(error)) throw error;
+      const reason = describe(error).trimEnd();
+      // why: a driver's message may end with its own full stop, which a second would double.
+      const stop = /[.!?]$/.test(reason) ? "" : ".";
       throw new StateRefusal(
-        `${owner.name} in ${path} could not move from version ${String(from)} to ${String(from + 1)}: ${describe(error)}. Upgrade Simlock, or move state.db away.`,
+        `${owner.name} in ${path} could not move from version ${String(from)} to ${String(from + 1)}: ${reason}${stop} Upgrade Simlock, or move state.db away.`,
         { cause: error },
       );
     }

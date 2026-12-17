@@ -107,7 +107,11 @@ export class BaselineSaveFailedError extends Error {
     readonly leaseId: string,
     readonly reason: string,
   ) {
-    super(`baseline ${baselineName} was not saved: ${reason}. Lease ${leaseId} has ended.`);
+    // why: a driver's failure text may end with its own full stop, which a second would double.
+    const stop = /[.!?]\s*$/.test(reason) ? "" : ".";
+    super(
+      `baseline ${baselineName} was not saved: ${reason.trimEnd()}${stop} Lease ${leaseId} has ended.`,
+    );
     this.name = "BaselineSaveFailedError";
   }
 }

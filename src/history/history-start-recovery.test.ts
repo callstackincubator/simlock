@@ -379,4 +379,40 @@ describe("createEventHistory", () => {
     expect(holdEnded).toBe(true);
     expect(rebuilt).toBe(0);
   });
+
+  it("a failed projection migration refuses the start with one full stop before the advice, whether the database's message ends with one or not", async () => {
+    const failing = (migration: string) => [
+      {
+        check: () => true,
+        create: () => ({
+          apply: () => undefined,
+          prune: () => undefined,
+          rebuild: () => undefined,
+        }),
+        migrations: [migration],
+        name: "gamma",
+        version: 1,
+      },
+    ];
+    const refusals: string[] = [];
+    for (const migration of [
+      "INSERT INTO nowhere VALUES (1)",
+      "CREATE TABLE guarded (x); CREATE TRIGGER stop BEFORE INSERT ON guarded BEGIN SELECT RAISE(ABORT, 'refused here.'); END; INSERT INTO guarded VALUES (1)",
+    ]) {
+      const rigged = await rig();
+      const history = rigged.history({ projections: failing(migration) });
+      refusals.push(
+        await history.start().then(
+          () => "",
+          (error: Error) => error.message,
+        ),
+      );
+      await history.stop();
+    }
+
+    expect(refusals).toEqual([
+      "History projection gamma could not move from version 0 to 1: no such table: nowhere. Upgrade simlock, or move history.db away.",
+      "History projection gamma could not move from version 0 to 1: refused here. Upgrade simlock, or move history.db away.",
+    ]);
+  });
 });
