@@ -23,6 +23,10 @@ function spec(backend: string): VirtualSpec {
   return { backend, model: "Pixel 8", osVersion: "14", physical: false, platform: "android" };
 }
 
+function withoutBackend({ backend: _backend, ...rest }: VirtualSpec): VirtualSpec {
+  return rest;
+}
+
 function reality(deviceId: string): DriverReality {
   return {
     devices: [{ address: "", deviceId, driverData: {}, runState: "running" }],
@@ -416,6 +420,10 @@ describe("the Android platform driver", () => {
     await expect(
       reversed.defaultSeedImageTag!(spec("avd")),
       "an avd spec: the emulator backend's tag",
+    ).resolves.toBe("google_apis");
+    await expect(
+      reversed.defaultSeedImageTag!(withoutBackend(spec("avd"))),
+      "a spec naming no backend is the emulator's",
     ).resolves.toBe("google_apis");
     await expect(
       reversed.defaultSeedImageTag!(spec("redroid")),
