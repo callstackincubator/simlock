@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { resolveDaemonHome } from "../ports/service/index.js";
 import { SimlockError } from "../contract/errors/index.js";
 import type { SimlockAdminClient, StatusGetOutput } from "../simlock-client/client.js";
 import { type WorkerView } from "../admin/index.js";
@@ -905,6 +907,66 @@ describe("simlock worker update", () => {
           ...(spec.argv.includes("--force") ? { force: true } : {}),
         },
       ]);
+    }
+  });
+
+  it("--detach names the worker list of the daemon it ran on: through --gateway on a machine that also runs a worker, `simlock --gateway worker list`, which reaches the gateway; with no flag on a gateway-only machine, the plain form, which reaches the gateway too", async () => {
+    const gatewayHome = {
+      role: "gateway",
+      dataDirectory: "/simlock/gateway",
+      gatewayPresent: true,
+    } as const;
+    const rows = [
+      {
+        name: "--gateway, worker also here",
+        argv: ["--gateway", "worker", "update", "3f81a2c4", "--detach"],
+        folders: ["/simlock/instance.json", "/simlock/gateway/instance.json"],
+        stdout:
+          "Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock --gateway worker list.\n",
+      },
+      {
+        name: "no flag, gateway only",
+        argv: ["worker", "update", "3f81a2c4", "--detach"],
+        folders: ["/simlock/gateway/instance.json"],
+        stdout:
+          "Updating mac-studio-2 (3f81a2c4) 0.3.0 → 0.4.0. Follow it with simlock worker list.\n",
+      },
+    ] as const;
+    for (const row of rows) {
+      const client = (): ReturnType<typeof fakeClient> =>
+        fakeClient({
+          listWorkers: async () => ({ workers: [view()] }),
+          updateWorker: async () => answer(),
+        });
+      const output = outputCapture();
+
+      const code = await runCli(
+        row.argv,
+        output.environmentWith({ connectAdmin: async () => client(), daemonHome: gatewayHome }),
+      );
+
+      expect({ name: row.name, code, stdout: output.stdout }).toEqual({
+        name: row.name,
+        code: 0,
+        stdout: row.stdout,
+      });
+      // why: the advice is followed as printed: its words run through the CLI, and its flag picks the folder as the CLI's environment builder does.
+      const words = (/Follow it with simlock (.*)\.\n$/.exec(output.stdout)?.[1] ?? "").split(" ");
+      const followed = outputCapture();
+      const followedCode = await runCli(
+        words,
+        followed.environmentWith({ connectAdmin: async () => client(), daemonHome: gatewayHome }),
+      );
+      expect({ name: row.name, code: followedCode }).toEqual({ name: row.name, code: 0 });
+      expect(followed.stdout).toContain("3f81a2c4 (mac-studio-2)");
+      const filesystem = new MemoryFilesystem();
+      for (const file of row.folders) {
+        await filesystem.mkdirp(file.slice(0, file.lastIndexOf("/")));
+        await filesystem.writeFileAtomic(file, "{}");
+      }
+      const flag = words.includes("--gateway") ? "gateway" : undefined;
+      const home = await resolveDaemonHome({ root: "/simlock", flag, filesystem });
+      expect({ name: row.name, role: home.role }).toEqual({ name: row.name, role: "gateway" });
     }
   });
 });
