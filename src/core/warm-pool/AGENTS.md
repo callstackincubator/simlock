@@ -16,7 +16,6 @@ Boundaries:
 - Leasing reaches the pool only through `CorePorts.warmPoolDemand` and `core.passWarmPool()`.
 - The pool learns from committed facts on the bus, never from the lease path (ADR 0017 §3).
 - Never installs: every target resolves through `warmPoolDemand.resolve` with downloads off, on every pass, and a missing runtime is a report, not a download.
-- A baseline copy whose version is no longer current when its creation ends is deleted.
 - Reclaim commits the driver's state and decides nothing; keep or shut down is decided here.
 
 Passes:
