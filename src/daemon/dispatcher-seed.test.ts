@@ -596,4 +596,65 @@ describe("Dispatcher: seed.make", () => {
       expect(built.driver.calls.map((call) => call.operation)).not.toContain("provision");
     },
   );
+
+  it("under downloads.policy never, refuses every seed whose runtime is missing with RUNTIME_MISSING and a message that says downloads are disabled and names no component install, which the worker refuses, and keeps a refusal that names no install in its own words", async () => {
+    const disabled = '(downloads are disabled by configuration: downloads.policy is "never")';
+    const rows = [
+      {
+        input: { model: "iPhone 17", osVersion: "27.0", platform: "ios" },
+        message: `iOS 27.0 is not installed ${disabled}`,
+        options: {},
+      },
+      {
+        input: { model: "iPhone 17", platform: "ios" },
+        message: `no installed iOS runtime fits the default ${disabled}`,
+        options: { driverOptions: { availableOsVersions: [] } },
+      },
+      {
+        input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
+        message: `no installed iOS runtime fits >=27 ${disabled}`,
+        options: { driverOptions: { knownModels: ["iPhone 17"] } },
+      },
+      {
+        input: { model: "Pixel 9", osVersion: "36", platform: "android" },
+        message: `Android 36 is not installed ${disabled}`,
+        options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
+      },
+      {
+        failure: new RuntimeMissingError("android", "default", { downloadable: false }),
+        input: { model: "Pixel 9", platform: "android" },
+        message: `no installed Android runtime fits the default ${disabled}`,
+        options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
+      },
+      {
+        failure: unfixable("iOS 15.0 predates the download floor; install it manually via Xcode"),
+        input: { model: "iPhone 17", osVersion: "15.0", platform: "ios" },
+        message: "iOS 15.0 predates the download floor; install it manually via Xcode",
+        options: {},
+      },
+    ];
+    const verdicts = [];
+    for (const { failure, input, options } of rows) {
+      const built = await buildDispatcher({
+        ...options,
+        downloadsPolicy: "never",
+        seedVerbs: {
+          ensureSeed: async () => ({ leases: 0, settled: false, sourceId: "made" }),
+          settleSeed: async () => {
+            throw new Error("unreachable");
+          },
+        },
+      });
+      if (failure !== undefined) built.driver.failOn("resolveSpec", 1, failure);
+      const error = await built.dispatcher
+        .dispatch("seed.make", input, admin)
+        .catch((caught: unknown) => caught);
+      verdicts.push({
+        code: classifyError(error),
+        message: error instanceof Error ? error.message : "made",
+      });
+    }
+
+    expect(verdicts).toEqual(rows.map(({ message }) => ({ code: "RUNTIME_MISSING", message })));
+  });
 });
