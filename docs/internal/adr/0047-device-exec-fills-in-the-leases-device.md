@@ -50,7 +50,7 @@ each tool's grammar and refusal list (drivers rule 6).
      `get_app_container`, `getenv`, `icloud_sync`, `install`,
      `install_app_data`, `io`, `keychain`, `listapps`, `location`,
      `openurl`, `privacy`, `push`, `reboot`, `rename`, `shutdown`,
-     `status_bar`, `terminate`, `ui`, `uninstall`, `upgrade`; device after
+     `status_bar`, `terminate`, `ui`, `uninstall`; device after
      the verb's own options: `launch`, `spawn`, `pbcopy`, `pbpaste`. Among
      those options only `-a` takes a separate value.
    - **adb no-device subcommands**: `devices`, `help`, `version`,
