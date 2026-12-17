@@ -301,11 +301,14 @@ async function iosCleanupDriver(
     return undefined;
   }
   const driverConfig = options.driversConfig["ios"] ?? {};
+  // why: under `simlock`, `device-set-changed` is a refusal over what a switch left in the sets of `default`: Xcode's set and the sources set.
+  const overDefault =
+    refusal.reason === "device-set-changed" && driverConfig["deviceSet"] !== "default";
   const root =
     typeof driverConfig["deviceRoot"] === "string"
       ? driverConfig["deviceRoot"]
       : defaultIosDeviceRoot(options.simlockHome);
-  if (!(await options.filesystem.exists(root))) return undefined;
+  if (!overDefault && !(await options.filesystem.exists(root))) return undefined;
   try {
     return await IosSimctlDriver.create(
       iosOptions(
@@ -313,7 +316,7 @@ async function iosCleanupDriver(
           ...options,
           driversConfig: {
             ...options.driversConfig,
-            ios: { ...driverConfig, deviceSet: "simlock" },
+            ios: { ...driverConfig, deviceSet: overDefault ? "default" : "simlock" },
           },
           iosConfig: cleanupConfig(options.iosConfig),
         },
