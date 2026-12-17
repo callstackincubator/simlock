@@ -31,6 +31,10 @@ export const CALLER_SUPPLIED_SCOPE_FLAGS = new Set(["set", "profiles"]);
 
 export const SHUTDOWN_ALL_TARGET = "all";
 
+const BOOTED_TARGET = "booted";
+
+const BOOTED_REFUSAL = `it acts on a booted device simctl picks from Simlock's set -- another agent's, not only yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Name your own device by its udid instead.`;
+
 export const REFUSED_RUNTIME_OPERATION = "delete";
 
 /** why: ADR 0103 §7: the verbs that read a file the client uploaded to its lease's folder. */
@@ -135,6 +139,9 @@ function assertProxyable(args: readonly string[]): void {
       `shutdown ${SHUTDOWN_ALL_TARGET}`,
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
     );
+  }
+  if (verb === "shutdown" && operands.includes(BOOTED_TARGET)) {
+    refuse(`shutdown ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }
   // why: A bare `simctl` reaches this too, so refusing it takes no capability away. The
   // wrapper is advertised as the safe path, and being the convenient route to a
