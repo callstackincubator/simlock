@@ -119,21 +119,34 @@ function refusalMessage(
   request: { readonly model: string; readonly osVersion?: string | undefined },
   downloadsDisabled: boolean,
 ): string {
-  const name = error.platform === "ios" ? "iOS" : "Android";
   if (error.platform === "ios" && asked.kind === "range" && asked.belowFloor) {
     return `${error.message}: iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install; install one from Xcode`;
   }
+  const fix = installFix(error, asked, request);
+  if (fix === undefined) return error.message;
+  return downloadsDisabled
+    ? `${fix.missing} ${DOWNLOADS_DISABLED}`
+    : `${fix.missing}; ${fix.advice}`;
+}
+
+/** why: what is missing and the one command that installs it, or none when no install command would fix the refusal. */
+function installFix(
+  error: RuntimeMissingError,
+  asked: AskedVersion,
+  request: { readonly model: string; readonly osVersion?: string | undefined },
+): { readonly missing: string; readonly advice: string } | undefined {
+  const name = error.platform === "ios" ? "iOS" : "Android";
+  const install = `simlock component install ${error.platform}`;
   if (asked.kind === "exact" && error.downloadable) {
-    const missing = `${name} ${asked.version} is not installed`;
-    return downloadsDisabled
-      ? `${missing} ${DOWNLOADS_DISABLED}`
-      : `${missing}; install it with simlock component install ${error.platform} ${asked.version}`;
+    return {
+      missing: `${name} ${asked.version} is not installed`,
+      advice: `install it with ${install} ${asked.version}`,
+    };
   }
-  if (error.component !== undefined) {
-    const missing = `no installed ${name} runtime fits ${request.osVersion ?? request.model}`;
-    return downloadsDisabled
-      ? `${missing} ${DOWNLOADS_DISABLED}`
-      : `${missing}; install one with simlock component install ${error.platform} ${error.component}`;
-  }
-  return error.message;
+  return error.component === undefined
+    ? undefined
+    : {
+        missing: `no installed ${name} runtime fits ${request.osVersion ?? request.model}`,
+        advice: `install one with ${install} ${error.component}`,
+      };
 }
