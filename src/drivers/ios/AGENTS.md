@@ -7,7 +7,7 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 The device set:
 
-- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and the read-only `simctl list -j devices` of `listComponents`; and ADR 0128's cleanup driver, the `default` driver, for nuke only.
+- Under `drivers.ios.deviceSet: simlock`, never `simctl` without `--set`, except three unscoped calls: `findLegacy`, `destroyLegacy`, and read-only `simctl list -j devices` of `listComponents`; ADR 0128's nuke-only cleanup driver.
 - Under `default` (ADR 0048) the set is Xcode's own: never `--set`, no owned root, never act on a device whose durable mark does not name this instance. `listManaged` lists only those; `findLegacy` answers `undefined`.
 - `ios.simulator.headless: false` needs `default`: the `simlock` set has no DeviceHub, so iOS is refused (`invalid-device-set`). Simulators left in the set given up refuse iOS too (`device-set-changed`).
 - `ios.sandbox` sandboxes each leased simulator (ADR 0103).
@@ -34,7 +34,7 @@ Seeds (ADR 0061):
 - A seed is made from a throwaway (ADR 0076): `simlock-seed-<id>` is booted once, shut down, cloned unbooted into the sources set, then deleted with its log folder; a folder that cannot be deleted is logged, one that cannot is a failed make.
 - A source records its lineage and, in `ios_source_files`, the files and links naming it. A copy keeps that lineage and, before its first boot, has those files and links swapped to its own UDID; a failed step deletes it. No lineage: a seed is remade, a baseline stale, and so is a settled seed saved before ADR 0104.
 - App database (ADR 0104): a copy keeps the app database its source recorded and rewrites its checksum after the swap; any other is deleted, one warn per source. A prepare boot warns once per runtime if it rebuilt one.
-- Two provisions of a kind make one seed; copies of a seed and its deletion take turns.
+- Provisions of a kind make one seed; copies and a seed's deletion take turns.
 - A make waits, to a limit, for the throwaway's global settings file to hold the first boot's language key; a quick seed saved without it is remade once.
 - A settle (ADR 0090) swaps a ready quick seed for its idle copy; one it cannot delete keeps a `making` row for the next start's sweep.
 - A `clone` or `create` waits `ios.simulator.createTimeoutMs`. At the limit it fails but `simctl` runs on: the UDID it later prints is deleted, the seed's deletion waits, and 5 silent minutes more kills and logs it.
@@ -58,9 +58,10 @@ Tunnels (`device-tcp.ts`):
 - **A restart between `simctl create` and the durable mark under `default` (#968)** leaves an unlisted `simlock-<id>` simulator: `simctl delete` it.
 - **Runtime downloads outlive deletion (#79):** reclaim in Xcode Settings.
 - **Slim costs (#87, #172).** Below iOS 18.5 a slim request gets `full`. Slim loses push, Spotlight, StoreKit, universal links, Siri, iCloud sync; use `--mode full`.
-- **A cold slim lease takes a full cold boot;** MCP clients need a longer timeout.
-- **A recovered slim device runs full but is recorded `slim` (#174)** until its `makeReady`.
-- **A screen stream can freeze after a reboot:** reopen the Screen tab.
+- **The overrides file is undocumented:** if Apple ignores it, the readback gives `full`.
+- **A cold slim lease takes a full boot;** MCP clients need a longer timeout.
+- **A recovered slim device runs full but is recorded `slim` (#174)** until `makeReady`.
+- **A screen stream can freeze after a reboot:** reopen it.
 - **A foldable's stream follows SpringBoard's `DisplayContentMode` log** (ADR 0075): another wording keeps the opening panel.
 - **A SIGKILLed capture cannot stop its CoreDevice stream**.
 - **A new Xcode major turns iPhone streams off** until `vendor/screen-capture/Stubs/` is checked and the pin moves.
