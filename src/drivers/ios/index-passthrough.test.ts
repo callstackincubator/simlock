@@ -132,6 +132,48 @@ describe("IosSimctlDriver", () => {
     });
   });
 
+  it("refuses a simctl verb off the fill lists unless it names the lease's own device, except list, help and runtime", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const other = "0A1B2C3D-0000-4000-8000-123456789ABC";
+    const simulator = { address: "", deviceId: udid, driverData: {}, physical: false } as const;
+    const context = { hasTerminal: false, platform: "ios" } as const;
+    const accepted: readonly (readonly string[])[] = [
+      ["pbsync", udid, "host"],
+      ["logverbose", udid.toLowerCase(), "enable"],
+      ["diagnose", `--udid=${udid}`],
+      ["list", "devices"],
+      ["help", "logverbose"],
+      ["runtime", "list"],
+    ];
+    const noDevice = (command: string) =>
+      `Refusing \`simctl ${command}\`: it names no device, and it could reach every booted simulator or another agent's. Name this lease's device, ${udid}, in the command.`;
+    const otherDevice = (command: string, named: string) =>
+      `Refusing \`simctl ${command}\`: it names device ${named}, and this lease holds ${udid}. Leave the device out; Simlock fills it in.`;
+    const refused: readonly (readonly [readonly string[], string])[] = [
+      [["logverbose", "enable"], noDevice("logverbose enable")],
+      [["diagnose"], noDevice("diagnose")],
+      [["diagnose", "--data-containers"], noDevice("diagnose --data-containers")],
+      [["pbsync", other, "host"], otherDevice(`pbsync ${other} host`, other)],
+      [["pbsync", "booted", "host"], otherDevice("pbsync booted host", "booted")],
+      [["clone", other, "copy"], otherDevice(`clone ${other} copy`, other)],
+      [["pair", udid, other], otherDevice(`pair ${udid} ${other}`, other)],
+      [["diagnose", `--udid=${other}`], otherDevice(`diagnose --udid=${other}`, other)],
+    ];
+
+    for (const args of accepted) {
+      await expect(driver.passthrough("simctl", simulator, args, context)).resolves.toMatchObject({
+        command: "xcrun",
+      });
+    }
+    for (const [args, message] of refused) {
+      await expect(driver.passthrough("simctl", simulator, args, context)).rejects.toMatchObject({
+        message,
+        tool: "simctl",
+      });
+    }
+  });
+
   it.each([["create"], ["erase"], ["delete"]])(
     "refuses to proxy %s, naming the command that reclaims a device properly",
     async (verb) => {
