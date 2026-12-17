@@ -40,38 +40,57 @@ const WORKER_REMOVED_TEXT: Readonly<Record<string, string>> = {
   retention: "The gateway forgot this worker after it was disconnected for too long.",
 };
 
-export function workerRemovedText(
-  events: readonly ConsoleEvent[],
-  workerId: string,
-): string | undefined {
-  return newest(events, (event) => {
+function workerRemovedOf(workerId: string): (event: ConsoleEvent) => string | undefined {
+  return (event) => {
     if (event.event !== "worker.removed" || textField(event.payload, "workerId") !== workerId) {
       return undefined;
     }
     const reason = textField(event.payload, "reason");
     return reason === undefined ? undefined : WORKER_REMOVED_TEXT[reason];
-  });
+  };
 }
 
-function deletedText(initiator: string | undefined, physical: boolean): string | undefined {
-  if (initiator === "lease-end") return "The device was deleted when its lease ended.";
+export function workerRemovedText(
+  events: readonly ConsoleEvent[],
+  workerId: string,
+): string | undefined {
+  return newest(events, workerRemovedOf(workerId));
+}
+
+// why: every `device.deleted` gets a reason before the console's gone words (the decision on #2649):
+// the initiators the daemon documents have words of their own, any other says only that the device
+// was deleted.
+const DELETED_TEXT: Readonly<Record<string, string>> = {
+  "baseline-remove": "The device was deleted because the baseline it was made from was removed.",
+  "baseline-replaced":
+    "The device was deleted because a newer version of its baseline replaced the one it was made from.",
+  "baseline-save": "The device was deleted after a baseline was saved from it.",
+  doctor: "The device was deleted because it was missing.",
+  "lease-end": "The device was deleted when its lease ended.",
+  nuke: "The device was deleted by nuke.",
+};
+
+function deletedText(initiator: string | undefined, physical: boolean): string {
   if (initiator === "operator") {
     return physical ? "An operator removed the device." : "An operator deleted the device.";
   }
   if (initiator === "quarantine" || initiator === "quarantine-coordinator") {
     return `The device was ${physical ? "unenrolled" : "deleted"} after its quarantine retries ran out.`;
   }
-  return undefined;
+  const own =
+    initiator !== undefined && Object.hasOwn(DELETED_TEXT, initiator)
+      ? DELETED_TEXT[initiator]
+      : undefined;
+  return own ?? "The device was deleted.";
 }
 
 // why: on a gateway a `device.deleted` names the worker it was on; a single host's names none, since
 // every event is the host's own, so one without a worker id is this worker's.
-export function deviceDeletedText(
-  events: readonly ConsoleEvent[],
+function deviceDeletedOf(
   workerId: string,
   deviceId: string,
-): string | undefined {
-  return newest(events, (event) => {
+): (event: ConsoleEvent) => string | undefined {
+  return (event) => {
     if (event.event !== "device.deleted" || textField(event.payload, "deviceId") !== deviceId) {
       return undefined;
     }
@@ -79,7 +98,15 @@ export function deviceDeletedText(
     if (named !== undefined && named !== workerId) return undefined;
     const physical = (event.payload as { readonly physical?: unknown }).physical === true;
     return deletedText(textField(event.payload, "initiator"), physical);
-  });
+  };
+}
+
+export function deviceDeletedText(
+  events: readonly ConsoleEvent[],
+  workerId: string,
+  deviceId: string,
+): string | undefined {
+  return newest(events, deviceDeletedOf(workerId, deviceId));
 }
 
 // why: the first line of a driver's message is the sentence; the rest is its command output.
@@ -116,7 +143,8 @@ export function inboxEndText(key: string, events: readonly ConsoleEvent[]): stri
   const [first = "", second = "", third] = key.split("/");
   if (third === "waiting" && first === "request") return requestEndText(events, second);
   if (third === "ending" && first === "lease") return leaseEndText(events, second);
-  const worker = workerRemovedText(events, first);
-  if (third === undefined) return worker;
-  return deviceDeletedText(events, first, second) ?? worker;
+  const worker = workerRemovedOf(first);
+  if (third === undefined) return newest(events, worker);
+  const device = deviceDeletedOf(first, second);
+  return newest(events, (event) => device(event) ?? worker(event));
 }

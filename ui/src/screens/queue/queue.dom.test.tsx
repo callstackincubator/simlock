@@ -113,7 +113,7 @@ describe("the Queue page", () => {
     expect(fleet).toHaveTextContent("1 of 1");
   });
 
-  it("drops a request that is granted while its drawer is open from the list, and the drawer says Request not waiting.", async () => {
+  it("drops a request that leaves the list with no end event held while its drawer is open, and the drawer says Request not waiting.", async () => {
     let requests = [request({ id: "req_b", requesterId: "agent-b", spec: IOS_16 })];
     const { events, user } = renderConsole({
       path: "/queue",
@@ -134,7 +134,7 @@ describe("the Queue page", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  // why: a gap (#2548): the expected sentences are the triage's proposal. The payloads are what each
+  // why: the payloads are what each
   // daemon emits for that end: a worker's own refusal carries `message` on a boot or provisioning
   // failure, a gateway's `worker-failed` adds `code` and `worker`, a relayed event `workerId`.
   it.each<{

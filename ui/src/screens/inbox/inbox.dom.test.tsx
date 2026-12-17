@@ -373,10 +373,11 @@ describe("the Inbox view", () => {
     },
   );
 
-  // why: a gap (#2586): the cause before "This is no longer in the Inbox." is the triage's
-  // proposal, in the words #2550 gives the worker page and the device drawer. Each row pushes an
-  // earlier end of the same subject, then the real one, then a decoy about another worker or device,
-  // so neither the newest event of the kind nor the first one for the subject is the one to read.
+  // why: the cause comes before "This is no longer in the Inbox.", in the words the worker page and
+  // the device drawer use. Each row pushes an earlier end of the same subject, then the real one,
+  // then a decoy about another worker or device, so neither the newest event of the kind nor the
+  // first one for the subject is the one to read. A row with `deleted` pushes that device's deletion
+  // before them all: a worker's removal after it is the newer end of the device's item.
   it.each<{
     readonly mode: "gateway" | "worker";
     readonly open: InboxItem;
@@ -385,6 +386,7 @@ describe("the Inbox view", () => {
     readonly payload: Record<string, unknown>;
     readonly decoy: Record<string, unknown>;
     readonly earlier: Record<string, unknown>;
+    readonly deleted?: Record<string, unknown>;
     readonly says: string;
   }>([
     {
@@ -412,6 +414,7 @@ describe("the Inbox view", () => {
       decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
       mode: "gateway",
       name: "worker.removed",
+      deleted: { deviceId: "dev_1", initiator: "lease-end", physical: false, workerId: "wrk_a" },
       earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
       open: quarantinedDevice("wrk_a", "dev_1", false),
       payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
@@ -459,7 +462,7 @@ describe("the Inbox view", () => {
     },
   ])(
     "says why an open $open.condition item left the Inbox ($name, $cause, $mode console) before This is no longer in the Inbox.",
-    async ({ decoy, earlier, mode, name, open, payload, says }) => {
+    async ({ decoy, deleted, earlier, mode, name, open, payload, says }) => {
       let items: InboxItem[] = [open];
       const { events } = renderConsole({
         mode,
@@ -472,6 +475,7 @@ describe("the Inbox view", () => {
       ).toHaveTextContent(open.condition);
 
       items = [];
+      if (deleted !== undefined) events.push("device.deleted", event("device.deleted", deleted));
       events.push(name, event(name, earlier));
       events.push(name, event(name, payload));
       events.push(name, event(name, decoy));

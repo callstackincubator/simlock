@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest";
 import { renderConsole, type Routes } from "../test/console";
 import { device, event, lease, leaseDetails, worker } from "../test/fixtures";
 
+function escapeRegExp(text: string): string {
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 const IDLE = "The lease ended: its device was not used for the worker's idle limit.";
 
 interface Row {
@@ -21,7 +25,40 @@ interface Row {
   readonly says: string;
 }
 
+// why: the initiators with words of their own, and one the console has none for, as the streaming
+// page of a worker's single host says them.
+const DELETED_WORDS: readonly { readonly initiator: string; readonly says: string }[] = [
+  { initiator: "doctor", says: "The device was deleted because it was missing." },
+  { initiator: "nuke", says: "The device was deleted by nuke." },
+  {
+    initiator: "baseline-save",
+    says: "The device was deleted after a baseline was saved from it.",
+  },
+  {
+    initiator: "baseline-remove",
+    says: "The device was deleted because the baseline it was made from was removed.",
+  },
+  {
+    initiator: "baseline-replaced",
+    says: "The device was deleted because a newer version of its baseline replaced the one it was made from.",
+  },
+  { initiator: "cleanup-reaper", says: "The device was deleted." },
+  { initiator: "an-initiator-from-a-newer-daemon", says: "The device was deleted." },
+];
+
 const ROWS: readonly Row[] = [
+  ...DELETED_WORDS.map(({ initiator, says }): Row => ({
+    before: () => screen.findByRole("heading", { level: 1, name: /iPhone 16/ }),
+    cause: initiator,
+    gone: "This device is gone.",
+    mode: "worker",
+    name: "device.deleted",
+    page: "streaming page",
+    path: "/fleet/wrk_a/devices/dev_1/",
+    payload: { deviceId: "dev_1", initiator, physical: false },
+    says,
+    where: () => screen.getByRole("main"),
+  })),
   {
     before: () => screen.findByRole("heading", { level: 1, name: "Fleet / mac-a" }),
     cause: "operator",
@@ -159,8 +196,11 @@ describe("a page open on a worker, device or lease that ends", () => {
       listed = false;
       events.push(row.name, event(row.name, row.payload));
 
-      await waitFor(() => expect(row.where()).toHaveTextContent(row.gone));
-      await waitFor(() => expect(row.where()).toHaveTextContent(row.says));
+      await waitFor(() =>
+        expect(row.where()).toHaveTextContent(
+          new RegExp(`${escapeRegExp(row.says)}\\s*${escapeRegExp(row.gone)}`),
+        ),
+      );
     },
   );
 });
