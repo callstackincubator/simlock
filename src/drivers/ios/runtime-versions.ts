@@ -36,6 +36,14 @@ class IosRuntimeMissingError extends RuntimeMissingError {
   }
 }
 
+/** why: a refusal no download could fix, so it carries no component and the caller is told nothing to install. */
+export class IosDeviceTypeNotIosError extends RuntimeMissingError {
+  constructor(model: string) {
+    super("ios", "default");
+    this.message = `No installed runtime pairs with ${model}; Simlock installs iOS runtimes only, and this device type needs another platform's`;
+  }
+}
+
 export class IosUnknownModelError extends UnknownModelError {
   constructor(model: string) {
     super("ios", model);

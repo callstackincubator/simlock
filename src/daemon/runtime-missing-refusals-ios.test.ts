@@ -183,3 +183,51 @@ describe("RUNTIME_MISSING refusals of an iOS seed", () => {
     ]);
   });
 });
+
+const NOT_AN_IOS_DEVICE = (model: string) =>
+  `No installed runtime pairs with ${model}; Simlock installs iOS runtimes only, and this device type needs another platform's`;
+
+// why: a watch, a TV and a Vision model pair with watchOS, tvOS and visionOS runtimes, which `component install ios` never installs, so the refusal of a lease or a seed that names one names no component and starts no download.
+describe("RUNTIME_MISSING refusals for a model that pairs with no iOS runtime", () => {
+  it("refuses a lease with or without --allow-download, and a seed, for a watch and a TV model with no version, naming no install command, telling no one to pass --allow-download and starting no download, while an iPhone's refusal still names the iOS component", async () => {
+    const built = await worker("on-request");
+    const seen = [];
+    for (const model of ["Apple Watch Series 10 (46mm)", "Apple TV 4K (3rd generation)"]) {
+      const lease = await refusalOf(built, { model });
+      const allowed = await refusalOf(built, { allowDownload: true, model });
+      const seed: unknown = await built.dispatcher
+        .dispatch("seed.make", { model, platform: "ios" }, admin)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      seen.push({
+        model,
+        lease,
+        allowed,
+        seed: classifyError(seed),
+        seedMessage: seed instanceof Error ? seed.message : "granted",
+      });
+    }
+    expect(seen).toEqual(
+      ["Apple Watch Series 10 (46mm)", "Apple TV 4K (3rd generation)"].map((model) => ({
+        model,
+        lease: { code: "RUNTIME_MISSING", message: NOT_AN_IOS_DEVICE(model) },
+        allowed: { code: "RUNTIME_MISSING", message: NOT_AN_IOS_DEVICE(model) },
+        seed: "RUNTIME_MISSING",
+        seedMessage: NOT_AN_IOS_DEVICE(model),
+      })),
+    );
+    expect(built.host.commands.filter((command) => command.includes("xcodebuild"))).toEqual([]);
+
+    const phone: unknown = await built.dispatcher
+      .dispatch("seed.make", { model: "iPhone 8", platform: "ios" }, admin)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(phone instanceof Error ? phone.message : "granted").toMatch(
+      /simlock component install ios \S+/,
+    );
+  });
+});
