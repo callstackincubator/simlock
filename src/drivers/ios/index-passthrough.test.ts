@@ -200,6 +200,29 @@ describe("IosSimctlDriver", () => {
     }
   });
 
+  it("refuses simctl upgrade, on a worker and through a lease, and says to lease the iOS version needed", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "6F1D2A8C-3B4E-4F7A-9C2D-8E5B1A7F3C90";
+    const simulator = { address: "", deviceId: udid, driverData: {}, physical: false } as const;
+    const message =
+      "Refusing `simlock simctl upgrade`: it moves the simulator to another runtime, and Simlock would go on recording the old one. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.";
+
+    await expect(
+      simctlPassthrough(driver, ["upgrade", udid, "com.apple.CoreSimulator.SimRuntime.iOS-27-2"]),
+    ).rejects.toMatchObject({ message, tool: "simctl" });
+    await expect(
+      driver.passthrough(
+        "simctl",
+        simulator,
+        ["upgrade", "com.apple.CoreSimulator.SimRuntime.iOS-27-2"],
+        {
+          hasTerminal: false,
+          platform: "ios",
+        },
+      ),
+    ).rejects.toMatchObject({ message, tool: "simctl" });
+  });
+
   it.each([["create"], ["erase"], ["delete"]])(
     "refuses to proxy %s, naming the command that reclaims a device properly",
     async (verb) => {
