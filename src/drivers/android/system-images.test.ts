@@ -283,15 +283,18 @@ describe("SystemImages", () => {
     });
 
     it.each([
-      ["the first attempt", false],
-      ["the retry after licenses were accepted", true],
+      ["the first attempt", false, ".", "."],
+      ["the retry after licenses were accepted", true, ".", "."],
+      ["the first attempt with an exclamation mark in the warning", false, "!", "!"],
+      ["the first attempt with no stop in the warning", false, "", "."],
     ] as const)(
-      "refuses an install whose download sdkmanager could not unpack, on %s, with a failure that says to run the command again",
-      async (_attempt, afterLicenses) => {
+      "refuses an install whose download sdkmanager could not unpack, on %s, with advice after the warning's final stop",
+      async (_attempt, afterLicenses, warningStop, expectedStop) => {
         const filesystem = await androidFilesystem();
+        const output = recorded(sdkmanager, ["--install", package35]);
         const unpack = {
           match: { args: ["--install", package35], command: sdkmanager },
-          result: recorded(sdkmanager, ["--install", package35]),
+          result: { ...output, stderr: output.stderr.replace(/\.\n$/, `${warningStop}\n`) },
         };
         const runner = new ScriptedProcessRunner(
           afterLicenses
@@ -310,8 +313,8 @@ describe("SystemImages", () => {
         const error = await installFor(part, "35").catch((caught: unknown) => caught);
 
         expect(error).toMatchObject({
-          message: expect.stringMatching(
-            /Error on ZipFile unknown archive.*Run the command again\.$/s,
+          message: expect.stringContaining(
+            `Error on ZipFile unknown archive${expectedStop} Run the command again.`,
           ),
           name: "DriverCrashError",
           downloadFailed: true,
