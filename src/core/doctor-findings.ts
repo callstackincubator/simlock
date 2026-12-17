@@ -137,13 +137,21 @@ const DRIVER_RETRY_REMEDY =
   "Driver discovery runs once, at daemon startup: restart the daemon (`simlock daemon stop`, then any command relaunches it) once this is fixed, or the platform stays unavailable.";
 
 export function driverUnavailableFindings(rejections: readonly DriverRejection[]): DoctorFinding[] {
-  return rejections.map((rejection) => ({
+  return rejections.map((rejection) => {
     // why: a driver's summary is an error message of any length; the remedy is kept whole.
-    detail: `${boundDriverSummary(rejection.summary, DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2)}. ${DRIVER_RETRY_REMEDY}`,
-    kind: "driver-unavailable" as const,
-    platform: rejection.platform,
-    reason: rejection.reason,
-  }));
+    const summary = boundDriverSummary(
+      rejection.summary,
+      DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2,
+    ).trimEnd();
+    // why: five iOS refusals end with their own full stop, which a second one would double.
+    const stop = /[.!?]$/.test(summary) ? "" : ".";
+    return {
+      detail: `${summary}${stop} ${DRIVER_RETRY_REMEDY}`,
+      kind: "driver-unavailable" as const,
+      platform: rejection.platform,
+      reason: rejection.reason,
+    };
+  });
 }
 
 /** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
