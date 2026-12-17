@@ -13,14 +13,16 @@ export const LATEST_COMPONENT = "latest";
 // `belowIosDownloadFloor` (gateway/fleet-download-policy.ts).
 const IOS_DOWNLOAD_FLOOR: readonly [number, number, number] = [16, 0, 0];
 
+/** why: `what` says what is missing and `remedy` how to download it, apart, so a worker whose downloads policy is `never` can give the policy in the remedy's place. */
 export function missingRuntime(
   osVersion: string,
-  message: string,
+  what: string,
+  remedy: string,
   component: string,
 ): RuntimeMissingError {
   return belowDownloadFloor(component)
     ? new IosDownloadFloorError(component)
-    : new IosRuntimeMissingError(osVersion, message, component);
+    : new IosRuntimeMissingError(osVersion, what, component).withRemedy("; ", remedy);
 }
 
 export function belowDownloadFloor(component: string): boolean {
@@ -28,9 +30,17 @@ export function belowDownloadFloor(component: string): boolean {
 }
 
 class IosRuntimeMissingError extends RuntimeMissingError {
-  constructor(osVersion: string, message: string, component: string) {
+  constructor(osVersion: string, what: string, component: string) {
     super("ios", osVersion, { component });
-    this.message = message;
+    this.message = what;
+  }
+}
+
+/** why: a refusal no download could fix, so it carries no component and the caller is told nothing to install. */
+export class IosDeviceTypeNotIosError extends RuntimeMissingError {
+  constructor(model: string) {
+    super("ios", "default");
+    this.message = `No installed runtime pairs with ${model}; Simlock installs iOS runtimes only, and this device type needs another platform's`;
   }
 }
 

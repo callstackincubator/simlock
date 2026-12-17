@@ -22,6 +22,7 @@ import { requireIosPlatform } from "./simulator-data.js";
 
 import {
   LATEST_COMPONENT,
+  IosDeviceTypeNotIosError,
   missingRuntime,
   IosUnknownModelError,
   IosVersionOutOfRangeError,
@@ -45,6 +46,11 @@ const PRODUCT_FAMILY_CLASSES: ReadonlyMap<string | undefined, DeviceClass> = new
   ["Apple TV", "tv"],
   ["Apple Vision", "vision"],
 ]);
+
+function pairsWithIosRuntime(deviceType: DeviceType): boolean {
+  const deviceClass = PRODUCT_FAMILY_CLASSES.get(deviceType.productFamily);
+  return deviceClass === undefined || deviceClass === "phone" || deviceClass === "tablet";
+}
 
 export interface ResolvedIosSpec {
   readonly deviceType: DeviceType;
@@ -174,8 +180,8 @@ export class SimulatorCatalog {
 
     throw missingRuntime(
       osVersion,
-      `iOS ${osVersion} is not installed; pass --allow-download (or set downloads.policy) ` +
-        `to download it`,
+      `iOS ${osVersion} is not installed`,
+      "pass --allow-download (or set downloads.policy) to download it",
       osVersion,
     );
   }
@@ -186,10 +192,15 @@ export class SimulatorCatalog {
       return this.#commitResolution(deviceType, paired);
     }
 
+    // why: a watch, TV or Vision model pairs with a runtime of its own platform, which `component install ios` never installs, so its refusal names no component and no download.
+    if (!pairsWithIosRuntime(deviceType)) {
+      throw new IosDeviceTypeNotIosError(deviceType.name);
+    }
+
     throw missingRuntime(
       "default",
-      `No installed iOS runtime pairs with ${deviceType.name}; pass --allow-download (or ` +
-        `set downloads.policy) to download a compatible runtime`,
+      `No installed iOS runtime pairs with ${deviceType.name}`,
+      "pass --allow-download (or set downloads.policy) to download a compatible runtime",
       isUnboundedMax(deviceType.maxRuntimeVersion)
         ? LATEST_COMPONENT
         : majorVersionString(deviceType.maxRuntimeVersion),

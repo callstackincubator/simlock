@@ -18,6 +18,7 @@ import {
   ScriptedWorkerClient,
 } from "../gateway/testing.js";
 import { type ErrorDetailsMap, SimlockError } from "../contract/errors/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -136,7 +137,11 @@ function adbAnswer(args: readonly string[]): ProcessResult | undefined {
 const admin = session({ principal: "operator", role: "admin" });
 
 /** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
-async function worker(installed: readonly Image[], engineImages: readonly string[]) {
+async function worker(
+  installed: readonly Image[],
+  engineImages: readonly string[],
+  downloadsPolicy?: "never",
+) {
   const clock = new FakeClock(1_000);
   const filesystem = await androidFilesystem({
     images: installed.map(([level, tag]) => [level, tag, "arm64-v8a"]),
@@ -152,6 +157,7 @@ async function worker(installed: readonly Image[], engineImages: readonly string
   });
   const { dispatcher } = await buildDispatcher({
     clock,
+    ...(downloadsPolicy === undefined ? {} : { downloadsPolicy }),
     engine: { modelPreferences: { android: driver.defaultModels } },
     extraDrivers: [inFakeDeviceData(driver)],
   });
@@ -188,7 +194,7 @@ interface Row {
   readonly engine?: readonly string[];
   readonly request: Readonly<Record<string, unknown>>;
   readonly through?: "gateway";
-  /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
+  /** why: set where the message carries an install command: the package running that command supplies. */
   readonly commandSupplies?: string;
   /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
   readonly message?: string;
@@ -371,25 +377,33 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
   });
 }
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
-  const link = new ScriptedWorkerClient();
-  link.installComponentHandler = async (input) =>
-    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
-  link.requestLease = async (input, options = {}) =>
-    overTheUplink(
-      dispatcher.dispatch("lease.request", input, {
-        ...uplink,
-        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
-      }),
-    );
-  gateway.directory.add("wrk_a", link);
-  connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
-  const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
-  gateway.workers.refresh("wrk_a", { catalog: platforms });
+/** why: a gateway's dispatcher fronting these workers: each view holds the catalog and the `downloads` the worker itself reports, and the `lease.request` and `component.install` it forwards reach that worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
+async function fleetOver(workers: Readonly<Record<string, Worker>>, downloads?: GatewayDownloads) {
+  const gateway = gatewayHarness(downloads === undefined ? {} : { downloads });
+  for (const [workerId, { dispatcher }] of Object.entries(workers)) {
+    const link = new ScriptedWorkerClient();
+    link.installComponentHandler = async (input) =>
+      overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+    link.requestLease = async (input, options = {}) =>
+      overTheUplink(
+        dispatcher.dispatch("lease.request", input, {
+          ...uplink,
+          ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        }),
+      );
+    gateway.directory.add(workerId, link);
+    connectWorker(gateway.workers, workerId, { platform: "android" });
+    const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+    const config = await dispatcher.dispatch("config.get", {}, admin);
+    gateway.workers.refresh(workerId, {
+      catalog: platforms,
+      downloads: { policy: config.downloads.policy, timeoutMs: config.downloads.timeoutMs },
+    });
+  }
   return gateway.dispatcher;
 }
+
+const gatewayOver = async (built: Worker) => fleetOver({ wrk_a: built });
 
 type Gateway = Awaited<ReturnType<typeof gatewayOver>>;
 
@@ -510,7 +524,7 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
 
 // why: the refusal is built in leasing, the driver API, both Android backends and the gateway, so it is tested where a user meets it: the worker's and the gateway's dispatcher over the real Android platform driver, and the CLI that runs the command the message gives.
 describe("RUNTIME_MISSING refusals of an Android lease", () => {
-  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the docs promise where they promise a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), and a component field that the command names or that `component install` supplies", async () => {
+  it("grants a Redroid lease whose image the engine holds, and refuses every lease whose runtime is missing or unfit, on a worker or through a gateway, with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for, and no version where none was asked for, an install command (where it gives one) that the CLI runs to supply one offered package, the package the command supplies where the message gives a command, the whole message where a row names it (two remedies as two choices, never one explaining the other), and a component field that the command names or that `component install` supplies", async () => {
     const control = await worker([GOOGLE_34], [REDROID_34]);
     const granted = await control.dispatcher.dispatch(
       "lease.request",
@@ -551,6 +565,224 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         breaks: [],
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
         ...(row.message === undefined ? {} : { message: row.message }),
+      })),
+    );
+  });
+});
+
+const DISABLED = '(downloads are disabled by configuration: downloads.policy is "never")';
+
+/** why: under `downloads.policy: "never"` the worker refuses `component.install` itself (ADR 0010 §4), so a refusal that names that command gives advice nobody can follow there. */
+const underNever: readonly { readonly row: string; readonly message: string }[] = [
+  {
+    row: "emulator, model, exact level not installed",
+    message: `No installed system image fits Pixel 9 at Android 36: Android 36 is not installed ${DISABLED}`,
+  },
+  {
+    row: "emulator, class, exact level not installed",
+    message: `Runtime missing for android 36 ${DISABLED}`,
+  },
+  {
+    row: "emulator, class, level installed only as an automated test device image",
+    message: `Runtime missing for android 36: only images that need their image tag named fit; list them with simlock catalog and pass --image-tag ${DISABLED}`,
+  },
+  {
+    row: "redroid, model, exact level whose image is missing",
+    message: `Runtime missing for android 34 ${DISABLED}`,
+  },
+  {
+    row: "redroid, class, exact level whose image is missing",
+    message: `Runtime missing for android 34 ${DISABLED}`,
+  },
+];
+
+describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy never", () => {
+  it("refuses a lease whose runtime is missing, in each row of `underNever`, with RUNTIME_MISSING and a message that ends with the policy as its reason and names no component install, which the worker refuses", async () => {
+    const verdicts = [];
+    for (const { row: name } of underNever) {
+      const row = rows.find((candidate) => candidate.name === name);
+      if (row === undefined) throw new Error(`no row is named ${name}`);
+      const built = await worker(row.installed, row.engine ?? [], "never");
+      const request = { noWait: true, platform: "android", requesterId: "a", ...row.request };
+      const refusal: unknown = await built.dispatcher
+        .dispatch("lease.request", request, session())
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      verdicts.push({
+        row: name,
+        code: classifyError(refusal),
+        message: refusal instanceof Error ? refusal.message : "granted",
+      });
+    }
+
+    expect(verdicts).toEqual(
+      underNever.map(({ row, message }) => ({ row, code: "RUNTIME_MISSING", message })),
+    );
+  });
+});
+
+const NO_DOWNLOADS =
+  "Runtime missing for android 36: downloads are disabled on every worker that could run it";
+
+/** why: a worker whose `downloads.policy` is `never` refuses every install (ADR 0010 §4), and the gateway's view of it says so, so the gateway's own refusal names an install command only on a worker that would run it. */
+const gatewayRows: readonly {
+  readonly name: string;
+  readonly downloads?: GatewayDownloads;
+  readonly never: readonly string[];
+  readonly others: readonly string[];
+  readonly message: string;
+  readonly suppliedOn?: string;
+}[] = [
+  {
+    name: "gateway policy never, the one worker that lacks the level has downloads.policy never",
+    never: ["wrk_a"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+  {
+    name: "gateway policy never, both workers that lack the level have downloads.policy never",
+    never: ["wrk_a", "wrk_b"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+  {
+    name: "gateway policy never, the first worker that lacks the level has downloads.policy never, the second allows downloads",
+    never: ["wrk_a"],
+    others: ["wrk_b"],
+    message:
+      "Runtime missing for android 36: this gateway does not let lease requests start installs; an operator can install it with: simlock --gateway component install android 36 --worker wrk_b",
+    suppliedOn: "wrk_b",
+  },
+  {
+    name: "gateway policy workers, the one worker that lacks the level has downloads.policy never",
+    downloads: { policy: "workers" },
+    never: ["wrk_a"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+];
+
+describe("RUNTIME_MISSING refusals through a gateway of workers whose downloads.policy is never", () => {
+  it("refuses a --no-wait lease for a level no worker has installed with RUNTIME_MISSING and a message that names an install command only on a worker whose downloads.policy allows it, which the CLI runs there to supply the level, and otherwise says downloads are disabled on every worker that could run it", async () => {
+    const verdicts = [];
+    for (const row of gatewayRows) {
+      const workers: Record<string, Worker> = {};
+      for (const id of row.never) workers[id] = await worker([GOOGLE_34], [], "never");
+      for (const id of row.others) workers[id] = await worker([GOOGLE_34], []);
+      const gateway = await fleetOver(workers, row.downloads);
+      const refusal: unknown = await gateway
+        .dispatch(
+          "lease.request",
+          {
+            allowDownload: true,
+            model: "Pixel 9",
+            noWait: true,
+            osVersion: "36",
+            platform: "android",
+            requesterId: "a",
+          },
+          gatewaySession({ role: "agent" }),
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      const message = refusal instanceof Error ? refusal.message : "granted";
+      const command = COMMAND.exec(message)?.[0];
+      const ran =
+        command === undefined
+          ? undefined
+          : await runCommand(command, Object.values(workers)[0] as Worker, gateway);
+      verdicts.push({
+        row: row.name,
+        code: classifyError(refusal),
+        message,
+        reason: (refusal as { details?: { reason?: unknown } }).details?.reason,
+        ...(ran === undefined ? {} : { commandExits: ran.exit }),
+        supplied: Object.fromEntries(
+          Object.entries(workers).map(([id, built]) => [id, built.host.supplied]),
+        ),
+      });
+    }
+
+    expect(verdicts).toEqual(
+      gatewayRows.map((row) => ({
+        row: row.name,
+        code: "RUNTIME_MISSING",
+        message: row.message,
+        reason: "gateway-policy",
+        ...(row.suppliedOn === undefined ? {} : { commandExits: 0 }),
+        supplied: Object.fromEntries(
+          [...row.never, ...row.others].map((id) => [
+            id,
+            id === row.suppliedOn ? [ANDROID_36] : [],
+          ]),
+        ),
+      })),
+    );
+  });
+});
+
+/** why: what a seed refusal's words get wrong besides the lease's: a version the call never named. */
+function unnamedVersionBreaks(row: Row, message: string): string[] {
+  if (row.request["osVersion"] !== undefined) return [];
+  return /(^|\W)default($|\W)/i.test(message)
+    ? [`the message names the version "default": "${message}"`]
+    : [];
+}
+
+const seedRows: readonly Row[] = [
+  {
+    name: "seed, model, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: "36" },
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "seed, model, no level, nothing installed",
+    installed: [],
+    request: { model: "Pixel 9" },
+  },
+  {
+    name: "seed, model, range no installed image fits",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: ">=35" },
+  },
+];
+
+// why: `simlock seed` builds its own RUNTIME_MISSING advice (`dispatcher-seed.ts`), since it never downloads; it names the command to run, so the command is run as a user would type it.
+describe("RUNTIME_MISSING refusals of an Android seed", () => {
+  it("refuses every seed whose system image is missing with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for and no version the call did not name, and an install command only when whole, which the CLI runs to supply one offered package", async () => {
+    const verdicts = [];
+    for (const row of seedRows) {
+      const built = await worker(row.installed, []);
+      const refusal: unknown = await built.dispatcher
+        .dispatch("seed.make", { platform: "android", ...row.request }, admin)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      if (!(refusal instanceof Error)) {
+        verdicts.push({ row: row.name, code: "granted", breaks: [] });
+        continue;
+      }
+      const { breaks, ...supplied } = await breaksOf(row, refusal, built, undefined);
+      verdicts.push({
+        row: row.name,
+        code: classifyError(refusal),
+        breaks: [...breaks, ...unnamedVersionBreaks(row, refusal.message)],
+        ...supplied,
+      });
+    }
+
+    expect(verdicts).toEqual(
+      seedRows.map((row) => ({
+        row: row.name,
+        code: "RUNTIME_MISSING",
+        breaks: [],
+        ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
       })),
     );
   });

@@ -1,7 +1,7 @@
 import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
 import { SeedSettleFailedError } from "../core/errors/index.js";
 import { type SeedSettler } from "../core/index.js";
-import { parseOsConstraint } from "../contract/grammar/index.js";
+import { compareVersions, parseOsConstraint } from "../contract/grammar/index.js";
 import { DispatchError, type SeedKind } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
@@ -31,7 +31,7 @@ export class SeedHandlers {
       })
       .catch((error: unknown) => {
         if (!(error instanceof RuntimeMissingError)) throw error;
-        throw runtimeMissing(error, input.osVersion, input.imageTag);
+        throw runtimeMissing(error, input, this.options.config.downloads.policy === "never");
       });
     const kind: SeedKind = {
       model: spec.model,
@@ -65,23 +65,22 @@ export class SeedHandlers {
   };
 }
 
+/** why: the oldest iOS runtime `component install` supplies; the driver holds the floor (`drivers/ios/runtime-versions.ts`) and a daemon module may not import it. */
+const IOS_DOWNLOAD_FLOOR = "16.0";
+
 /**
- * why: `seed.make` never downloads, so the lease's "pass --allow-download" is no advice here; it names the command that installs the runtime (ADR 0090 §4).
- * A refusal no download could fix for an exact version (below iOS 16, out of range) or an image tag keeps the lease's own words, because that command would fail for it.
+ * why: `seed.make` never downloads, so the lease's "pass --allow-download" is no advice here; it names the command that installs the runtime (ADR 0090 §4), or, on a worker whose downloads policy is `never`, which refuses that command, says downloads are disabled.
+ * A refusal no download could fix (an Android default, an image tag, an exact version below iOS 16) keeps the lease's own words, because no command would fix it; a range wholly below iOS 16.0 adds that Xcode installs it.
  */
-function runtimeMissing(
+export function runtimeMissing(
   error: RuntimeMissingError,
-  osVersion: string | undefined,
-  imageTag: string | undefined,
+  request: { readonly model: string; readonly osVersion?: string | undefined },
+  downloadsDisabled: boolean,
 ): DispatchError {
-  const asked = askedVersion(osVersion);
-  // why: the Android driver never marks a default request downloadable, yet a runtime installed by version fixes it, unless an image tag is what no image fits; an iOS default refusal that is not downloadable is the download floor, which no install command fixes.
-  const defaultFixable =
-    error.platform === "android" && osVersion === undefined && imageTag === undefined;
-  const advice = error.downloadable || asked.kind === "range" || defaultFixable;
+  const asked = askedVersion(request.osVersion);
   return new DispatchError(
     "RUNTIME_MISSING",
-    advice ? installAdvice(error, asked, osVersion) : error.message,
+    refusalMessage(error, asked, request, downloadsDisabled),
     {
       downloadable: error.downloadable,
       osVersion: error.osVersion,
@@ -92,24 +91,65 @@ function runtimeMissing(
 
 type AskedVersion =
   | { readonly kind: "exact"; readonly version: string }
-  | { readonly kind: "range" | "none" };
+  | { readonly kind: "range"; readonly belowFloor: boolean }
+  | { readonly kind: "none" };
 
 function askedVersion(osVersion: string | undefined): AskedVersion {
   if (osVersion === undefined) return { kind: "none" };
   const parsed = parseOsConstraint(osVersion);
   if (!parsed.ok) return { kind: "none" };
-  return parsed.constraint.kind === "exact"
-    ? { kind: "exact", version: parsed.constraint.version }
-    : { kind: "range" };
+  const { constraint } = parsed;
+  return constraint.kind === "exact"
+    ? { kind: "exact", version: constraint.version }
+    : {
+        kind: "range",
+        belowFloor: constraint.bounds.some(
+          (bound) =>
+            bound.before !== undefined &&
+            compareVersions(bound.before.join("."), IOS_DOWNLOAD_FLOOR) <= 0,
+        ),
+      };
 }
 
-function installAdvice(
+function refusalMessage(
   error: RuntimeMissingError,
   asked: AskedVersion,
-  osVersion: string | undefined,
+  request: { readonly model: string; readonly osVersion?: string | undefined },
+  downloadsDisabled: boolean,
 ): string {
+  if (error.platform === "ios" && asked.kind === "range" && asked.belowFloor) {
+    return `${error.message}: iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install; install one from Xcode`;
+  }
+  const fix = installFix(error, asked, request);
+  if (fix === undefined) {
+    // why: a range names no install under any policy, but under `never` the reason it cannot be supplied is the policy (the #2569 Decision: every `RUNTIME_MISSING` under `never` says so).
+    return downloadsDisabled && asked.kind === "range"
+      ? `${error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`
+      : error.message;
+  }
+  return downloadsDisabled
+    ? `${fix.missing} ${RuntimeMissingError.DOWNLOADS_DISABLED}`
+    : `${fix.missing}; ${fix.advice}`;
+}
+
+/** why: what is missing and the one command that installs it, or none when no install command would fix the refusal. */
+function installFix(
+  error: RuntimeMissingError,
+  asked: AskedVersion,
+  request: { readonly model: string; readonly osVersion?: string | undefined },
+): { readonly missing: string; readonly advice: string } | undefined {
   const name = error.platform === "ios" ? "iOS" : "Android";
-  return asked.kind === "exact"
-    ? `${name} ${asked.version} is not installed; install it with simlock component install ${error.platform} ${asked.version}`
-    : `no installed ${name} runtime fits ${osVersion ?? "the default"}; install one with simlock component install ${error.platform} and a version`;
+  const install = `simlock component install ${error.platform}`;
+  if (asked.kind === "exact" && error.downloadable) {
+    return {
+      missing: `${name} ${asked.version} is not installed`,
+      advice: `install it with ${install} ${asked.version}`,
+    };
+  }
+  return error.component === undefined
+    ? undefined
+    : {
+        missing: `no installed ${name} runtime fits ${request.osVersion ?? request.model}`,
+        advice: `install one with ${install} ${error.component}`,
+      };
 }
