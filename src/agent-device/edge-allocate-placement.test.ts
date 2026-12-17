@@ -22,6 +22,8 @@ import {
   queueTimeoutMessage,
   maxTtlMs,
   adminSession,
+  sessionFor,
+  principals,
   type Rig,
   androidDriver,
   sleep,
@@ -558,4 +560,33 @@ describe("the agent-device front, through the whole worker daemon", () => {
       });
     }
   });
+});
+
+describe("the agent-device front: an allocate whose simlock request someone cancels (#2521)", () => {
+  it.each([
+    ["lease.cancel", () => ["lease.cancel", { requesterId: hex(2) }, sessionFor(principals.one)]],
+    [
+      "lease.release-run",
+      () => ["lease.release-run", { runId: "123-2" }, sessionFor(principals.one)],
+    ],
+    ["nuke.run", () => ["nuke.run", {}, adminSession]],
+  ] as const)(
+    "refuses with the cancel's own message, not the generic one, when %s ends it, and leaves no lease for it",
+    async (_label, cancel) => {
+      const rig = await setUp({ maxRunning: 1 });
+      await granted(rig, 1);
+      const second = track(allocate(rig, 2, { runId: "123-2" }));
+      await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+
+      const [operation, input, session] = cancel();
+      await rig.daemon.dispatch(operation as never, input as never, session as never);
+
+      const answer = await envelopeOf(await second.promise);
+      expect(answer.result).toBeUndefined();
+      expect(answer.error?.data?.message).toMatch(
+        /^refused by simlock: (Lease request cancelled: \S+|Request cancelled by nuke)$/,
+      );
+      expect(allocatesReceived(rig, 2)).toEqual([]);
+    },
+  );
 });

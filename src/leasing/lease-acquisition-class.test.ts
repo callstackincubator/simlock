@@ -500,6 +500,38 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       expect(asked).toEqual([]);
     });
 
+    it("ends a class request for an uninstalled level with the install command a later model gives when the first preferred model's range leaves that level out and names no component", async () => {
+      // why: the fake serves every model at every level; only a driver whose first preferred model refuses the level with no component shows the first candidate alone does not give the command.
+      class FirstModelRangeDriver extends FakeDriver {
+        override async resolveSpec(request: Parameters<FakeDriver["resolveSpec"]>[0]) {
+          if (request.model === "iPhone 17") throw new RuntimeMissingError("ios", "18.5");
+          return super.resolveSpec(request);
+        }
+      }
+      const driver = new FirstModelRangeDriver({
+        availableOsVersions: ["18.4", "26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: iosModels,
+        modelClasses: iosClasses,
+        modelRuntimes: {
+          "iPhone 15": ["18.4"],
+          "iPhone 16": ["18.4"],
+          "iPhone 17": ["26.5"],
+        },
+        platform: "ios",
+      });
+      const harness = await classHarness(driver);
+
+      await expect(
+        harness.coordinator.request({ ...phone, osVersion: "18.5" }, owner("agent")),
+      ).rejects.toMatchObject({
+        downloadable: false,
+        message: expect.stringContaining("simlock component install ios 18.5"),
+        name: "RuntimeMissingError",
+      });
+      expect(installs(driver)).toEqual([]);
+    });
+
     it("creates an exact model with a range on the newest listed pairing in range", async () => {
       const harness = await classHarness(rangeDriver());
 
@@ -876,7 +908,7 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         },
         {
           driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
-          message: `Runtime missing for android default: ${tagOnlyMessage}`,
+          message: `No installed android runtime fits class phone: ${tagOnlyMessage}`,
           request: { class: "phone", platform: "android" },
         },
       ] as const;
@@ -1048,20 +1080,30 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
 
     it.each([
-      ["names none", undefined, "default"],
-      ["names a version", "18.4", "18.4"],
-    ])(
-      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s",
-      async (_label, osVersion, named) => {
-        const driver = iosDriver({ modelRuntimes: { "iPhone 16": [] } });
-        const harness = await classHarness(driver, { ios: { phone: ["iPhone 16"] } });
+      ["names none", "phone", undefined, "default", "No installed ios runtime fits class phone"],
+      [
+        "names none, class auto",
+        "auto",
+        undefined,
+        "default",
+        "No installed ios runtime fits class auto",
+      ],
+      ["names a version", "phone", "18.4", "18.4", "Runtime missing for ios 18.4"],
+    ] as const)(
+      "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s, and words its message with no version the request did not name",
+      async (_label, deviceClass, osVersion, named, message) => {
+        const driver = iosDriver({
+          modelClasses: { ...iosClasses, "iPhone 16": deviceClass },
+          modelRuntimes: { "iPhone 16": [] },
+        });
+        const harness = await classHarness(driver, { ios: { [deviceClass]: ["iPhone 16"] } });
 
         await expect(
           harness.coordinator.request(
-            { ...phone, ...(osVersion === undefined ? {} : { osVersion }) },
+            { ...phone, class: deviceClass, ...(osVersion === undefined ? {} : { osVersion }) },
             owner("agent"),
           ),
-        ).rejects.toMatchObject({ name: "RuntimeMissingError", osVersion: named });
+        ).rejects.toMatchObject({ message, name: "RuntimeMissingError", osVersion: named });
       },
     );
 
