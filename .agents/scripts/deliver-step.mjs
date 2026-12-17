@@ -6,7 +6,8 @@
 // --flow shadow compares a combined verifier with full checks. --flow journey uses that
 // verifier for bounded changes, escalating consequential work. Omit for the full path.
 //   --json             emit one object with the action, original lines, identity and commit pins.
-//   --route <profile>  start T3 delivery with a profile from model-routing.json. Keep --json and
+//   --route <profile>  start T3 delivery with a profile from model-routing.json, or move a running
+//                      one: later stages use it, journaled attempts keep theirs. Keep --json and
 //                      --caps <capabilities.json> on every call. Local reports require
 //                      --expect <revision>. A delegate action goes to T3 once, resume
 //                      reconciles a previous launch. Bind via model-router.mjs, then use

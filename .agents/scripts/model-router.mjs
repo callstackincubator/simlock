@@ -54,7 +54,7 @@ function taskText(row, context) {
     issue,
     pr,
     head,
-    verdict: "see brief",
+    verdict: [...verdicts[stage], "blocked"].join(" | "),
     evidence: ["concrete observation"],
     detail: "specific conclusion or correction",
   };

@@ -38,8 +38,10 @@ Choose a profile before starting the parent. For example, tell dispatch
 takes priority over `SIMLOCK_MODEL_PROFILE`, then the policy default
 (`balanced`). An existing thread's model is already set. Pass the profile
 name in the launch message; another host may have a different default.
-Resume with the saved profile. Review lenses inherit their coordinator's
-profile from the journal.
+Resume with the saved profile unless the maintainer names another:
+`--route` on any later step moves the remaining stages, and each journaled
+attempt keeps the profile it ran under. Review lenses inherit their
+coordinator's profile from the journal.
 
 | Profile | Provider selection |
 | --- | --- |

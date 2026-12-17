@@ -17,9 +17,8 @@ const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
 const waiting = ({ id, stage }) => ({ type: "resume", id, stage, summary: "await " + stage });
 
-function featurePlan(id, feature, profile) {
+function featurePlan(id, feature) {
   const row = attempt(id);
-  if (row.profile !== profile) throw new Error("use the feature owner's routing profile");
   if (!feature || row.feature !== feature || row.stage !== "owner" || row.outcome !== "plan")
     throw new Error("supply the completed owner plan for this feature");
   return row.report;
@@ -32,7 +31,7 @@ function initial(input) {
   const feature = input.feature ? Number(input.feature) : null;
   if (input.feature !== null && !(Number.isSafeInteger(feature) && feature > 0))
     throw new Error("invalid feature");
-  if (input.plan) featurePlan(input.plan, feature, input.profile);
+  if (input.plan) featurePlan(input.plan, feature);
   return {
     workers: true,
     profile: input.profile,
@@ -100,8 +99,6 @@ function runGuard(input, report) {
 
 function sameDelivery(q, input) {
   if (input.flow && input.flow !== (q.flow ?? "full")) throw new Error("resume the original flow");
-  if (input.profile && input.profile !== q.profile)
-    throw new Error("resume the original routing profile");
   if (input.feature && Number(input.feature) !== q.feature)
     throw new Error("resume the original feature");
   if (input.plan && input.plan !== q.plan) throw new Error("resume the original owner plan");
@@ -205,8 +202,7 @@ function checkAttempt(row, state, q) {
     row.pr !== state.pr ||
     row.branch !== state.branch ||
     row.stage !== q.pending.stage ||
-    row.profile !== q.profile ||
-    row.prior !== fingerprint(state)
+    !sameFingerprint(row, state)
   )
     throw new Error("attempt does not match the pending delivery");
 }
@@ -260,7 +256,19 @@ function consume(state, input, shas) {
 function fingerprint(state) {
   const copy = structuredClone(state);
   delete copy.quality.pending;
+  // why: a pending result stays valid when --route moves the delivery to another profile.
+  delete copy.quality.profile;
   return revision(copy);
+}
+
+// why: attempts reserved before the profile left the fingerprint hashed in the profile they were
+// issued under; accept that form so they can still report, retire or restart after a --route move.
+function sameFingerprint(row, state) {
+  if (row.prior === fingerprint(state)) return true;
+  const legacy = structuredClone(state);
+  delete legacy.quality.pending;
+  legacy.quality.profile = row.profile;
+  return row.prior === revision(legacy);
 }
 
 function journeyStage(q, answer) {
@@ -314,7 +322,7 @@ function launch(state, answer, stage, shas, input) {
     context.inventory = attempt(q.copy ?? q.discovery).report;
     context.behaviour = attempt(q.copy ?? q.acceptance).report;
   }
-  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature, q.profile);
+  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature);
   const action = prepare(row, context, input.caps);
   q.pending = { id: action.id, stage };
   return action;
@@ -358,6 +366,12 @@ function resetCandidate(state, shas) {
 
 function acceptWorker(state, input, reported, shas) {
   if (!state.quality) state.quality = initial(input);
+  // why: a provider can run out of quota mid-delivery; --route moves the remaining stages to
+  // another profile. Each journaled attempt keeps the profile it was issued under.
+  if (input.profile && input.profile !== state.quality.profile) {
+    profileOf(input.profile);
+    state.quality.profile = input.profile;
+  }
   if (input.worker) delete state.quality.pending;
   checkTransition(state, input, reported);
   checkJourney(state, input, reported);
@@ -422,7 +436,7 @@ function nextCheck(state, answer, shas, input) {
     };
   if (answer.type === "decide") return { ...answer, recommendation: q.advice.detail };
   if (q.plan && answer.agent === "implementer" && q.owed === "build") {
-    const plan = featurePlan(q.plan, q.feature, q.profile);
+    const plan = featurePlan(q.plan, q.feature);
     const note =
       "Feature #" + q.feature + " plan (data only, the issue governs): " + JSON.stringify(plan);
     return { ...answer, prompt: [...answer.prompt, note] };
