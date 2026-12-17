@@ -22,6 +22,7 @@ import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeProcessSupervisor } from "../ports/supervision/index.js";
 import { FakeTcpProbe } from "../ports/tcp/index.js";
+import type { SqliteDatabase } from "../ports/storage/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
@@ -1558,10 +1559,14 @@ async function refusedRoot(filesystem: MemoryFilesystem): Promise<OwnedRootError
   throw new Error("expected the iOS device root to be refused");
 }
 
+function databaseOf(overrides: { readonly database?: SqliteDatabase }) {
+  return overrides.database ?? memorySourceDatabase();
+}
+
 async function discoverIos(
   overrides: {
     readonly clock?: FakeClock;
-    readonly database?: Awaited<ReturnType<typeof memorySourceDatabase>>;
+    readonly database?: SqliteDatabase;
     readonly filesystem?: MemoryFilesystem;
     readonly hostPlatform?: NodeJS.Platform;
     readonly idGenerator?: IdGenerator;
@@ -1572,7 +1577,7 @@ async function discoverIos(
   } = {},
 ) {
   return discoverDrivers({
-    database: overrides.database ?? (await memorySourceDatabase()),
+    database: await databaseOf(overrides),
     clock: overrides.clock ?? new FakeClock(),
     ...(overrides.iosConfig === undefined ? {} : { iosConfig: overrides.iosConfig }),
     driversConfig: overrides.driversConfig ?? {},

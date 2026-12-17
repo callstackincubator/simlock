@@ -297,18 +297,8 @@ async function iosCleanupDriver(
   logger: Logger,
   refusal: OwnedRootError,
 ): Promise<Driver | undefined> {
-  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
-    return undefined;
-  }
-  const driverConfig = options.driversConfig["ios"] ?? {};
-  // why: under `simlock`, `device-set-changed` is a refusal over what a switch left in the sets of `default`: Xcode's set and the sources set.
-  const overDefault =
-    refusal.reason === "device-set-changed" && driverConfig["deviceSet"] !== "default";
-  const root =
-    typeof driverConfig["deviceRoot"] === "string"
-      ? driverConfig["deviceRoot"]
-      : defaultIosDeviceRoot(options.simlockHome);
-  if (!overDefault && !(await options.filesystem.exists(root))) return undefined;
+  const deviceSet = await cleanupDeviceSet(options, refusal);
+  if (deviceSet === undefined) return undefined;
   try {
     return await IosSimctlDriver.create(
       iosOptions(
@@ -316,7 +306,7 @@ async function iosCleanupDriver(
           ...options,
           driversConfig: {
             ...options.driversConfig,
-            ios: { ...driverConfig, deviceSet: overDefault ? "default" : "simlock" },
+            ios: { ...options.driversConfig["ios"], deviceSet },
           },
           iosConfig: cleanupConfig(options.iosConfig),
         },
@@ -329,6 +319,25 @@ async function iosCleanupDriver(
     if (error instanceof OwnedRootError || error instanceof SandboxRejectedError) return undefined;
     throw error;
   }
+}
+
+/** why: the set a cleanup driver is over: under `simlock`, `device-set-changed` is a refusal over what a switch left in the sets of `default` (Xcode's set and the sources set), which no set on disk of Simlock's own is needed for; otherwise Simlock's own set, only once it is on disk. */
+async function cleanupDeviceSet(
+  options: DriverDiscoveryContext,
+  refusal: OwnedRootError,
+): Promise<"default" | "simlock" | undefined> {
+  if (refusal.reason !== "device-set-changed" && refusal.reason !== "invalid-device-set") {
+    return undefined;
+  }
+  const driverConfig = options.driversConfig["ios"] ?? {};
+  if (refusal.reason === "device-set-changed" && driverConfig["deviceSet"] !== "default") {
+    return "default";
+  }
+  const root =
+    typeof driverConfig["deviceRoot"] === "string"
+      ? driverConfig["deviceRoot"]
+      : defaultIosDeviceRoot(options.simlockHome);
+  return (await options.filesystem.exists(root)) ? "simlock" : undefined;
 }
 
 function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
