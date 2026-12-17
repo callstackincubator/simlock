@@ -39,9 +39,7 @@ export function noRedroidImage(model: string, newest: string | undefined): Runti
   if (newest === undefined) {
     return new RuntimeMissingError("android", "default", { downloadable: false });
   }
-  const error = new RuntimeMissingError("android", newest, {
-    component: COMPONENT_PREFIX + newest,
-  });
+  const error = new RuntimeMissingError("android", newest);
   error.message = `No Redroid image is installed for ${model}: install one with simlock component install android ${COMPONENT_PREFIX + newest}`;
   return error;
 }

@@ -289,6 +289,19 @@ const rows: readonly Row[] = [
     commandSupplies: REDROID_35,
   },
   {
+    name: "redroid, model, no level, no image, downloads allowed",
+    installed: [GOOGLE_34],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8" },
+    commandSupplies: REDROID_35,
+  },
+  {
+    name: "redroid, model, no level, only a level below the model's range installed, downloads allowed",
+    installed: [GOOGLE_34],
+    engine: [REDROID_31],
+    request: { ...redroid, allowDownload: true, model: "Pixel 8" },
+    commandSupplies: REDROID_35,
+  },
+  {
     name: "redroid, model, a level Redroid has no image of",
     installed: [GOOGLE_34],
     engine: [REDROID_34],

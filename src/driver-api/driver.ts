@@ -747,12 +747,14 @@ export class RuntimeMissingError extends Error {
   constructor(
     readonly platform: Platform,
     readonly osVersion: string,
-    options?: { readonly downloadable?: false } | { readonly component: string },
+    options?:
+      | { readonly downloadable?: false }
+      | { readonly component: string; readonly downloadable?: false },
   ) {
     super(runtimeMissingFor(platform, osVersion));
     this.name = "RuntimeMissingError";
     if (options !== undefined && "component" in options) {
-      this.downloadable = true;
+      this.downloadable = options.downloadable !== false;
       this.component = options.component;
     } else {
       this.downloadable = false;
