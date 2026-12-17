@@ -321,7 +321,7 @@ Requires a global `npm i -g simlock` install. `--force` restarts immediately whi
 Emergency worker reset: end all leases, stop Simlock devices, and clear the queue (admin). See [Free disk space](/simlock/docs/worker/free-disk).
 
 <Aside type="danger">
-`nuke` terminates every active lease (or every lease on `--platform`). Adding `--delete-devices` also deletes all managed devices, seeds, and baselines. Enrolled physical phones stay enrolled.
+`nuke` terminates every active lease (or every lease on `--platform`). Adding `--delete-devices` also deletes all managed devices, seeds, and baselines. After an iOS device-set switch, it also deletes the simulators and seeds this Simlock left in the old set. Enrolled physical phones stay enrolled.
 </Aside>
 
 ```text
