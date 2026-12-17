@@ -114,7 +114,8 @@ export class LeaseHandlers {
         // why: The lease path sees only the clamped-to-false permission, so this is the one place that can
         // tell the caller that config, not missing consent, blocked the download.
         if (downloadsPolicy === "never" && error instanceof RuntimeMissingError) {
-          error.withDownloadsDisabled();
+          const refusal: RuntimeMissingError = error;
+          refusal.withDownloadsDisabled();
         }
         throw error;
       }
