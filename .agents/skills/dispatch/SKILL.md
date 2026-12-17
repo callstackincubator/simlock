@@ -99,7 +99,8 @@ One top-level thread per issue or stack, never the work itself.
 3. **Launch** with `t3_thread_launch`: that machine's `environmentId` and
    `projectId`. Use the maintainer's selected profile or the one printed by
    `node .agents/scripts/model-router.mjs profile`. On resume recover the
-   original profile from Status or the issuing thread. Save the target
+   original profile from Status or the issuing thread, unless the maintainer
+   switched it. Save the target
    environment's `orchestrator_capabilities` privately. Use the exact
    `modelSelection` from `node .agents/scripts/model-router.mjs parent <capabilities.json> --route <profile> --role <role>`.
    Use `parent` for delivery, `planning` for design and `standard` for

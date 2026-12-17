@@ -464,6 +464,27 @@ describe("T3 delivery", () => {
     expect(d.step("--restart").data.action.stage).toBe("acceptance");
   });
 
+  it("tells each specialist the exact verdicts its stage accepts", () => {
+    const d = cli();
+    const acceptance = d.start().data.action;
+    const contract = (task: string) => task.match(/"verdict":"[^"]*"/)?.[0];
+    expect(contract(acceptance.request.task)).toBe('"verdict":"pass | defect | blocked"');
+    const discovery = d.step("--result", d.result(acceptance)).data.action;
+    expect(contract(discovery.request.task)).toBe('"verdict":"inventory | blocked"');
+  });
+
+  it("moves a running delivery to another provider when a later step names one", () => {
+    const d = cli();
+    const acceptance = d.start("openai").data.action;
+    expect(acceptance.request.target.providerInstanceId).toBe("codex");
+    const discovery = d.step("--route", "claude", "--result", d.result(acceptance));
+    expect(discovery.error).toBe("");
+    expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
+    const docs = d.step("--result", d.result(discovery.data.action, "inventory")).data.action;
+    expect(docs.request.target.providerInstanceId).toBe("claudeAgent");
+    expect(d.status()).toContain("Routing: claude");
+  });
+
   it("keeps the same task through pending work and a mismatched reply until it completes", () => {
     const d = cli();
     const { action } = d.start("claude").data;
