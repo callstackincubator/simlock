@@ -1,5 +1,5 @@
 import { boundDriverSummary, DRIVER_DETAIL_MAX } from "../contract/index.js";
-import { parseOsConstraint } from "../contract/grammar/index.js";
+import { compareVersions, parseOsConstraint } from "../contract/grammar/index.js";
 import type { Config } from "./config/index.js";
 import {
   type DeviceMode,
@@ -224,6 +224,18 @@ export function unreachableTarget(
         },
       ];
     }
+    if (platform === "ios" && osVersion !== undefined && belowIosDownloadFloor(osVersion)) {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${name} ${osVersion} is not installed, and iOS 16.0 is the oldest runtime Simlock can install`,
+          platform,
+          reason: short,
+          remedy: `install ${name} ${osVersion} from Xcode, or remove the target from warmPool.targets`,
+          target: named,
+        },
+      ];
+    }
     return [
       {
         kind: "warm-pool-target-unreachable",
@@ -358,4 +370,9 @@ export function expiredLeaseFindings(
       kind: "expired-live-lease" as const,
       leaseId: lease.id,
     }));
+}
+
+// why: the iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
+function belowIosDownloadFloor(version: string): boolean {
+  return compareVersions(version, "16.0") < 0;
 }
