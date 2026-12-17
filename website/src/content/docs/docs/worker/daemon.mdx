@@ -177,7 +177,7 @@ Service removed: com.callstack.simlock.worker (launchd)
 simlock daemon status
 ```
 
-It never starts the daemon. It prints `Daemon stopped`, or the report of `simlock status` without its `CLI:` line (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
+It never starts the daemon. It prints `Daemon stopped`, or the `simlock status` report (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
 
 | Line | Meaning | Fix |
 | --- | --- | --- |
@@ -200,15 +200,13 @@ When the Node or Simlock the service starts is gone, the notice names the paths:
 Service com.callstack.simlock.worker is broken (<path> is gone); started the daemon without it. Run simlock daemon install again.
 ```
 
-Add `--json` for a machine-readable answer. With no daemon running:
+Add `--json` for a machine-readable answer, such as this one with no daemon running:
 
 ```json
 {"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
 ```
 
-A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows.
-
-When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
+When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1.
 
 ## Where files live
 
