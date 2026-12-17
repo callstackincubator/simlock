@@ -153,7 +153,7 @@ describe("RUNTIME_MISSING refusals of an iOS lease under downloads.policy never"
   });
 });
 
-// why: `simlock seed` builds its own advice (`dispatcher-seed.ts`), since it never downloads; the docs promise it names the command to run, so the command is run as a user would type it, against the driver that refused.
+// why: `simlock seed` builds its own advice (`dispatcher-seed.ts`), since it never downloads; it names the command to run, so the command is run as a user would type it, against the driver that refused.
 describe("RUNTIME_MISSING refusals of an iOS seed", () => {
   it("names, for a model no installed runtime pairs with and no version, an install command that starts the iOS download it asks for", async () => {
     const built = await worker("on-request");
