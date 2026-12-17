@@ -200,11 +200,7 @@ When the Node or Simlock the service starts is gone, the notice names the paths:
 Service com.callstack.simlock.worker is broken (<path> is gone); started the daemon without it. Run simlock daemon install again.
 ```
 
-Add `--json` for a machine-readable answer, such as this one with no daemon running:
-
-```json
-{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
-```
+Add `--json` for a machine-readable answer.
 
 When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1.
 
