@@ -303,7 +303,7 @@ export class SystemImages {
     }
     if (!hasUnacceptedLicense(result)) {
       throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --install ${packageName} failed: ${result.stderr || result.stdout}`,
+        `${this.#sdk.sdkmanager} --install ${packageName} failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );
     }
     if (!this.#acceptAndroidLicenses) {
@@ -333,7 +333,7 @@ export class SystemImages {
     });
     if (result.code !== 0) {
       throw new DriverCrashError(
-        `${this.#sdk.sdkmanager} --licenses failed: ${result.stderr || result.stdout}`,
+        `${this.#sdk.sdkmanager} --licenses failed: ${(result.stderr || result.stdout).trimEnd()}`,
       );
     }
   }
