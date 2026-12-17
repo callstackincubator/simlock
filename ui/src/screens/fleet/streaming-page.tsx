@@ -13,6 +13,7 @@ import {
   Ring,
   RowMenu,
 } from "../../ds";
+import { useDeviceEnded } from "../../state/ended";
 import {
   agentKind,
   type DeviceRow,
@@ -60,6 +61,7 @@ function StreamingBody(props: { readonly page: StreamingPageView; readonly worke
   const { page, workerId } = props;
   const { device, gone, offer, worker } = page;
   const lease = gone ? undefined : device.lease;
+  const ended = useDeviceEnded(workerId, device.id);
   return (
     <div className="page stream-page">
       <header className="page-head">
@@ -98,7 +100,8 @@ function StreamingBody(props: { readonly page: StreamingPageView; readonly worke
       </header>
       {gone ? (
         <p className="muted stream-gone">
-          This device is gone. <Link to={worker.to}>Back to the worker</Link>
+          {ended === undefined ? null : `${ended} `}This device is gone.{" "}
+          <Link to={worker.to}>Back to the worker</Link>
         </p>
       ) : null}
       <div className="stream-grid">
