@@ -622,3 +622,81 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
     expect(built.host.supplied).toEqual([REDROID_34]);
   });
 });
+
+// why: ADR 0115 §1: the install a gateway relays for a lease names the model, and the worker checks it on the backend the component serves; the real platform driver is the one whose Redroid ids are no OS version.
+describe("component.install that names a model, on a worker running both Android backends", () => {
+  it("checks the model on the backend and level the component serves: a Redroid image the model can run is pulled, or answered already installed when the engine holds it, as a system image is, and a model no backend knows is refused before anything downloads", async () => {
+    const rows = [
+      {
+        name: "a system image the model can run, not installed",
+        engine: [],
+        input: { model: "Pixel 9", version: "36" },
+        answer: { component: "36", outcome: "installed", platform: "android", version: "36" },
+        supplied: [ANDROID_36],
+      },
+      {
+        name: "a Redroid image with no model",
+        engine: [],
+        input: { version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [REDROID_34],
+      },
+      {
+        name: "a Redroid image the model can run, not pulled",
+        engine: [],
+        input: { model: "Pixel 8", version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [REDROID_34],
+      },
+      {
+        name: "a Redroid image the model can run, held by the engine",
+        engine: [REDROID_34],
+        input: { model: "Pixel 8", version: "redroid-34" },
+        answer: {
+          component: "redroid-34",
+          outcome: "already-installed",
+          platform: "android",
+          version: "redroid-34",
+        },
+        supplied: [],
+      },
+      {
+        name: "a Redroid image for a model no backend knows",
+        engine: [],
+        input: { model: "Pixel 99", version: "redroid-34" },
+        answer: "UNKNOWN_MODEL",
+        supplied: [],
+      },
+    ] as const;
+
+    const outcomes = [];
+    for (const row of rows) {
+      const built = await worker([GOOGLE_34], row.engine);
+      const answer: unknown = await built.dispatcher
+        .dispatch("component.install", { platform: "android", ...row.input }, uplink)
+        .catch((error: unknown) => `${classifyError(error)}: ${(error as Error).message}`);
+      outcomes.push({ row: row.name, answer, supplied: built.host.supplied });
+    }
+
+    expect(outcomes).toEqual(
+      rows.map((row) => ({
+        row: row.name,
+        answer:
+          typeof row.answer === "string"
+            ? expect.stringMatching(new RegExp(`^${row.answer}: `))
+            : row.answer,
+        supplied: row.supplied,
+      })),
+    );
+  });
+});
