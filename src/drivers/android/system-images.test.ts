@@ -242,6 +242,29 @@ describe("SystemImages", () => {
       });
     });
 
+    it("refuses an install whose download sdkmanager could not unpack with a failure that says to run the command again, and installs nothing", async () => {
+      const filesystem = await androidFilesystem();
+      const runner = new ScriptedProcessRunner([
+        {
+          match: { args: ["--install", package35], command: sdkmanager },
+          result: recorded(sdkmanager, ["--install", package35]),
+        },
+      ]);
+      const part = createPart(filesystem, runner);
+
+      const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({
+        message: expect.stringMatching(
+          /Error on ZipFile unknown archive.*Run the command again\.$/s,
+        ),
+        name: "ComponentDownloadFailedError",
+        platform: "android",
+        componentName: package35,
+      });
+      expect(await part.installedImages()).toEqual([]);
+    });
+
     it("reports each percentage sdkmanager prints as progress, and nothing for a line without one", async () => {
       const filesystem = await androidFilesystem();
       const runner = new InstallReflectingProcessRunner(

@@ -898,6 +898,17 @@ function formatGibibytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 }
 
+/** why: a download that broke part way, so running the same command again may succeed. */
+export class ComponentDownloadFailedError extends Error {
+  constructor(
+    readonly platform: Platform,
+    readonly componentName: string,
+  ) {
+    super("");
+    this.name = "ComponentDownloadFailedError";
+  }
+}
+
 export class LicenseNotAcceptedError extends Error {
   constructor(
     readonly platform: Platform,

@@ -15,6 +15,12 @@
       "code": 1,
       "stdout": "Loading package information...                                                  \rLoading local repository...                                                     \r[                                       ] 3% Loading local repository...        \r[                                       ] 3% Fetch remote repository...         \r[=                                      ] 3% Fetch remote repository...         \r[=                                      ] 4% Fetch remote repository...         \r[=                                      ] 5% Fetch remote repository...         \r[==                                     ] 5% Fetch remote repository...         \r[==                                     ] 6% Fetch remote repository...         \r[==                                     ] 7% Fetch remote repository...         \r[==                                     ] 7% Computing updates...               \r[===                                    ] 8% Computing updates...               \r[===                                    ] 10% Computing updates...              \r                                                                                \r[===                                    ] 10% Computing updates...              \r",
       "stderr": "Warning: Failed to find package 'system-images;android-37;google_apis;arm64-v8a'\n"
+    },
+    {
+      "argv": ["--install", "system-images;android-35;google_apis;arm64-v8a"],
+      "code": 1,
+      "stdout": "Loading package information...                                                  \rLoading local repository...                                                     \r[=========                              ] 25% Loading local repository...       \r                                                                                \r[=========                              ] 25% Loading local repository...       \r",
+      "stderr": "Warning: An error occurred while preparing SDK package Google APIs ARM 64 v8a System Image: Error on ZipFile unknown archive.\n"
     }
   ],
   "tool": "sdkmanager",
