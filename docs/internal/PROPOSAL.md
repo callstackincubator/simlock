@@ -1,24 +1,91 @@
-# Proposal: verify Simlock through the journeys users depend on
+# Proposal: organize Simlock delivery around a working user journey
 
-**Status: proposed follow-up to [PR #2646](https://github.com/callstackincubator/simlock/pull/2646).**
-The baseline below includes that draft at `e49a252d6`. This document describes
-future changes, not operating instructions. It adapts ideas from
-[Software Factory](https://github.com/mrousavy/software-factory/tree/c885bf8b283fe7809cfd60df0ca97783171bbd21)
-to Simlock's existing delivery tools and two available Macs.
+**Proposal for trial.** [PR #2646](https://github.com/callstackincubator/simlock/pull/2646)
+at `e49a252d6` is the comparison point. Its roles, stage order, models,
+templates and gates are all open to replacement. The changes below are
+experiments to run before adopting new operating instructions.
 
-**Make the shortest convincing user journey the unit of progress.** Run it
-early, repeat it when components meet and notice if a later build stops
-proving it. Spend real-device time on questions only the platform can answer.
-The spare Mac handles routine hardware work. The daily driver stays available
-to its owner, even when the spare is busy.
+**Give one owner responsibility for getting a user from a starting state to
+a verified result.** Start with the shortest convincing example. Run it,
+identify the first obstacle, fix it and try again. Bring in another agent
+when they can answer a question the current evidence leaves open. Stop when
+the requested outcome and its important failure paths have been demonstrated.
+
+## What we learned
+
+| Observation | Implication for the instructions |
+| --- | --- |
+| In [#2642](https://github.com/callstackincubator/simlock/pull/2642), review followed a failed cleanup into the acquisition planner. It needed a fix to prevent a superseded copy from being leased. | Test the next consumer after failure. Keep independent review for ownership and state transitions. |
+| [#2670](https://github.com/callstackincubator/simlock/pull/2670) restored 21 configuration keys missing from the reference. An existing completeness test exposed the omission. | Run the matching contract check when either side changes, including prose-only edits. Reserve human or model judgment for meaning and usability. |
+| [The routing test change](https://github.com/callstackincubator/simlock/commit/7f479bd84) replaced isolated refusals with one interrupted task that eventually completed. | A test that continues after a refusal can reveal lost state that separate fresh starts miss. Count what the test distinguishes. |
+| The [live T3 probes](T3-MODEL-ROUTING.md#6-original-feasibility-probes) included a reply after a wait timed out. They exercised report transport, not a complete delivery. | Reconcile a timeout before retrying. Treat cost and quality gains as hypotheses until measured on real work. |
+
+These examples suggest experiments; they do not establish how often a stage
+helps. Borrow [Software Factory's delivery loop](https://github.com/mrousavy/software-factory/blob/c885bf8b283fe7809cfd60df0ca97783171bbd21/skills/software-factory/SKILL.md),
+especially early consumer checks, one integration owner, and recovery from
+observed results. Adapt it to a long-lived product with one spare Mac.
+
+## Replace the default sequence
+
+The [draft planner](../../.agents/scripts/delivery-quality.mjs) asks for
+acceptance, discovery and documentation before review on every routed
+candidate. A new head can repeat that work. Replace the fixed sequence with
+a short assignment: **who needs what, how to try it, what can go wrong, what
+is out of scope, and where delivery ends**. Use the issue or existing run
+record. Do not create a parallel tracker.
+
+| Work | Proposed default | When to expand it |
+| --- | --- | --- |
+| Mechanical or editorial correction | One author runs the relevant checks and inspects the result. Let CI verify objective constraints. | A changed promise, ambiguous instruction or user-visible policy needs independent judgment. |
+| Bounded behaviour change or bug | One builder owns the change through repair. One fresh verifier tries to disprove the result before inspecting the diff. | Add a separate specialist for a consequential risk the verifier cannot settle. |
+| Feature spanning several components | One owner establishes the consumer and integrates runnable increments. Builders own independent changes. A fresh verifier tries the assembled feature. | Review a risky contract before other work depends on it. Check individual increments independently when they introduce their own material risk. |
+
+Risk overrides size. A one-line change to lease ownership, deletion,
+concurrency, persistence, compatibility or access can need both an independent
+code review and a separate blind consumer exercise. An ordinary fix need not
+pay for a triager, builder, auditor, acceptance agent, inventory agent, writer
+and several reviewers to rediscover the same facts.
+
+### Instructions to retire or narrow
+
+- **Specification:** replace mandatory design tables, a Tests line per row
+  and checker counts driven by task count with worked examples. Document
+  shared contracts, durable state and consequential decisions where they
+  matter. Ask only about choices that change the outcome or authority. A
+  local reproduction can start before a full plan exists.
+- **Build and repair:** fold ordinary triage and self-audit into the builder's
+  work. Keep the same builder for repairs when useful context survives.
+  Show a meaningful failing observation before a fix; remove the requirement
+  for a separate red commit and per-line cycle accounting. Preserve a durable
+  regression check when a real defect would otherwise escape.
+- **Review:** for ordinary changes, let the fresh verifier first work from
+  the promise alone, record what happened, then inspect the implementation
+  for risks the example missed. Replace overlapping reports with one finding
+  per distinct failure, its reproducer and what would demonstrate a fix.
+  Escalate uncertainty rather than routinely convening additional reviewers.
+- **Documentation:** check affected claims, including unchanged references,
+  when behaviour, defaults, errors, interfaces or instructions can drift.
+  Use mechanical inventories where possible. Ask a writer for replacement
+  copy only when a correction is needed. Remove blanket discovery and writer
+  passes on unrelated changes. Uncertain impact calls for inspection.
+- **Handoffs and gates:** keep one short record of the last result, exact
+  revision, outstanding work and next check. Bind required proof to the
+  candidate and its inputs. After a change, reassess what it invalidates and
+  rerun affected checks; expand when scope is uncertain. Never carry forward
+  an old approval as approval of a new head. Eliminate duplicate prose and
+  counters whose only consumer is another agent checking the format.
+
+Keep scripts responsible for exclusive ownership, attempt and revision
+identity, outstanding fixes, required checks and publication authority.
+Agents judge whether the evidence supports the promise. A handoff should
+survive a lost conversation without requiring a transcript to understand it.
 
 ## What changes in delivery
 
-### 1. Specification and triage: challenge the proposed proof
+### 1. Before building, challenge the proposed proof
 
-Today the [spec checker](../../.claude/agents/spec-checker.md) looks for
-unreachable cases, missed interactions and likely failures. Add one question
-to that check and the [implementation audit](../../.agents/briefs/implement-audit.md):
+The owner asks this while choosing the example. The verifier tries it
+independently, without seeing the builder's answer:
 **What is the simplest wrong implementation that would pass these checks?**
 Replace a weak observation with one that rules it out. For a bug, start with
 the reporter's reproduction and check the next action they need to take.
@@ -32,54 +99,60 @@ simulator unless the contract promises that too.
 
 ### 2. Feature planning and implementation: run the journey earlier
 
-The [feature owner](../../.agents/briefs/delivery-owner.md) already plans a
-cross-task journey and recovery. Today the owner verifies the assembled
-feature after the [final stack sync](../../.claude/skills/deliver/feature.md).
-Move the first attempt to the start of implementation:
+Today the [feature owner](../../.agents/briefs/delivery-owner.md) plans a
+cross-task journey and verifies it after the [final stack sync](../../.claude/skills/deliver/feature.md).
+Instead let the first attempt shape the plan:
 
 1. Work backwards from a real CLI command, API call or console action. Name
    the starting state, expected result, recovery and the first boundary that
    might fail. Identify the smallest runnable slice and its dependencies.
-2. The first builder runs the closest existing scenario on the base. Record
+2. The owner or builder runs the closest existing scenario on the base. Record
    today's result or the first meaningful failure. Reuse passing proof;
    extend the scenario for a gap before changing production behaviour.
-3. Builders replay that same fast scenario when a producer meets its consumer
+3. Split work only where it can advance independently. Give each shared
+   contract one writer. Prioritize what unblocks the example. Challenge the
+   riskiest assumption immediately rather than scheduling by issue order.
+4. Builders replay that same fast scenario when a producer meets its consumer
    or a shared contract changes. If one failure hides others, use a known-good
    recording or fixture to check downstream work independently, then rerun
    with the actual Simlock components together. A temporary substitute cannot
    prove the integration it bypassed.
-4. Keep independent acceptance blind to the builder's approach. It chooses
-   its own probes from the promise. The owner still checks the combined head
-   and recovery after sync. An earlier pass never approves a later commit.
+5. The owner keeps the assembled path runnable and resolves interactions.
+   Verify it independently on the final combined revision, including recovery.
+   Report the command, observed result and any remaining limitation. Say
+   whether it was built, verified, merged or published.
 
-Use the existing [red-green cycle](../../.agents/briefs/implement-build.md).
 One journey can prove several requirements. Keep focused tests for distinct
 faults and preserve strict safety, concurrency and regression coverage. No
 per-task integration agent, permanent feature supervisor or test-count quota.
 
 ### 3. Dispatch and recovery: distinguish a launch from useful work
 
-[Dispatch](../../.claude/skills/dispatch/SKILL.md) selects a machine by load;
-the [inbox](../../.agents/scripts/inbox.mjs) uses GitHub inactivity to flag
-stalls. Check host eligibility before load balancing. Start unattended
-deliveries with known hardware requirements on the spare so the existing
-same-machine recovery rule holds. If a delivery elsewhere discovers a device
-requirement later, keep its parent and journal in place and request a check
-of the exact pushed head on the spare. Return the result to the parent. If
-the spare is unavailable, independent fake-backed work can still proceed.
+Schedule the work that needs a resource, rather than pinning a whole feature
+to it. Reserve the spare for the hardware step, send the exact candidate and
+return its result to the owner. A busy device lane leaves unrelated work free
+to proceed. Before dispatch, check actual capabilities, load, dependencies
+and overlapping writes. A proposed assignment is not a machine reservation.
 
-At the next existing handoff or scheduled check, confirm the intended run
-started useful work on the right host and revision. Use the existing status
-and journal to name the last observed result and next check. For example,
+For unattended work, confirm the first scheduled wake can recover the run,
+and that the assignment led to a useful action on the right revision.
+At handoff name the last observed result and next check. For example,
 “B now queues; next verify it receives the released slot” is progress.
 An active thread or growing token count alone is not.
 
 Before restarting, distinguish queue time, a healthy long command, a missing
 handoff and repeated failure at the same step. Reconcile the original task,
 processes and unpushed work on the original host. Never start a second
-writer on silence alone. For repeated failures, try a different hypothesis
-on the same input within the existing retry budget, then park with a specific
-blocker. Use existing events and checks rather than frequent agent polling.
+writer on silence alone. If a dependency reopens, keep the dependent writer's
+reservation and patch but set its result aside. Recheck against the repaired
+input even if the dependency now passes. Transfer ownership only after the
+previous writer has stopped and its work is recoverable.
+
+If the same failure recurs, change one assumption and try the same input.
+If the failure moves downstream, continue within the authorized budget.
+When progress stops, state the blocker, what could still proceed and what
+will resume the work. Use completion events and scheduled recovery rather
+than a permanent monitoring agent.
 
 ## Where verification runs
 
@@ -155,26 +228,55 @@ propagation time. On failure report the affected package and version as
 published but unverified; check registry state before any retry. Publication
 remains maintainer-initiated. These checks need neither devices nor an agent.
 
-## Rollout and decision criteria
+## How the instructions should evolve
 
-1. **Establish the baseline.** Pilot the draft workflow on real deliveries.
-   Keep [model routing and accounting](T3-MODEL-ROUTING.md), documentation
-   checks, review independence, commit-bound evidence and merge rules stable.
-   Protect the daily driver from unattended device work from the outset.
-2. **Change one thing at a time.** Try the counterexample question, early
-   journey replay, scenario comparison and package smoke checks. Then use
-   observed stalls to refine recovery. Reuse current briefs, reports and
-   scripts; agents judge evidence, scripts check identity and completion.
-3. **Only if the pilot shows recurring waste:** prioritize ready tasks on the
-   longest dependency chain, avoid overlapping writes and preserve scarce
-   host capacity. If a prerequisite reopens during a dependent build, retain
-   its reservation and patch, then recheck the affected assumptions against
-   the repaired input before accepting the result, even if the prerequisite
-   has turned green again.
+Use delivery history to edit the workflow itself. For each escaped defect,
+expensive repair or stalled run, reconstruct the earliest point where an
+agent could reasonably have noticed it. Look at the actual input, command,
+output and next action. Ask what the existing instruction led the agent to
+do, and which work added no new information.
 
-Compare similar changes using the same hidden journeys and injected faults.
-Track escaped defects over 30 days, missed regressions, false blocks, time to
-first useful result, integration rework, queue time versus hardware minutes,
-and total agent usage per accepted outcome including repairs. Keep unknown
-costs unknown. Retain changes that catch more meaningful failures or reduce
-time and cost without losing protection. A smaller suite alone is not success.
+| What happened | First change to try |
+| --- | --- |
+| The check passed for a broken implementation | Improve its observation and replay the broken revision. |
+| A real tool contradicted a fake | Capture the real response and correct the fixture or contract. |
+| A suitable check existed but never ran | Fix check selection or wiring. Another reminder is unlikely to help. |
+| Several agents repeated the same investigation | Give one role ownership, remove the duplicate assignment and measure misses. |
+| A worker followed a stale decision after an interruption | Correct the handoff or recovery logic and replay the interruption. |
+| A new instruction would address only one past incident | Prefer a targeted regression case. Generalize the instruction only for a recurring or consequential class of failure. |
+
+Keep one authoritative instruction for each decision. Update or delete the
+old wording, including copies in role prompts and platform adapters. Change
+the planner, report parser, gate and tests together when they enforce the old
+procedure. A test that only preserves yesterday's wording or stage count
+should give way to a check of the failure it was meant to prevent.
+
+### First trial and decision to adopt
+
+1. **Replay before rolling out.** Compare the draft with the shorter path on
+   frozen examples: the warm-pool failure, a configuration reference edit,
+   interrupted delivery and a clean routine fix. Hide known fixes and expected
+   defects from agents. Include an integrated feature and an unchanged caller
+   outside the diff. Use the [review replay data](REVIEW-EVALUATION.md) where
+   applicable. These are examples for learning, not a sufficient sample for
+   promotion.
+2. **Try the shorter path on bounded changes first.** Compare the same work
+   with and without each proposed handoff. Keep the current checks authoritative
+   during shadow runs. Evaluate the early consumer loop on a multi-task feature.
+   Keep the daily driver out of unattended device work throughout.
+3. **Tune models separately.** Hold model choice fixed for equivalent work.
+   Then try the least expensive capable model for routine work and reserve
+   stronger reasoning for difficult failures, risky contracts and disputed
+   findings. Verify what actually ran. Count unsuccessful attempts, repairs
+   and handoffs in the cost of an accepted outcome.
+4. **Decide what to remove.** Compare missed defects and their severity,
+   false blocks, time to first useful result and verified completion,
+   integration rework, hardware wait versus execution and agent usage. Track
+   escapes for 30 days. Unknown cost stays unknown. Adopt a shorter path only
+   when it saves time or cost without losing protection. Restore a removed
+   check if a consequential miss shows why it mattered. Keep each delivery
+   on one workflow version through recovery.
+
+The first question for the pilot is concrete: **can one builder and one
+independent verifier find the same consequential failures as the full routed
+pipeline on ordinary changes, with less time and fewer tokens?**
