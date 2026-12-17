@@ -946,7 +946,25 @@ describe("FleetLeaseCoordinator refuses a lease that asks to download a runtime,
       },
     },
     { name: "a range", request: { ...exact, osVersion: ">=16.0 <26" } },
-    { name: "an iOS major only", request: { ...exact, osVersion: "16" } },
+    {
+      name: "an iOS major only",
+      request: { ...exact, osVersion: "16" },
+      refusal: {
+        message:
+          "a request for an iOS version without its minor never installs; name it with its minor",
+      },
+    },
+    {
+      name: "an iOS version below 16.0, a class",
+      request: { class: "phone", osVersion: "15.5", platform: "ios" },
+      refusal: { message: floor },
+    },
+    {
+      name: "an iOS version below 16.0, no allowDownload",
+      allowDownload: false,
+      request: belowFloor,
+      refusal: { message: floor },
+    },
     {
       name: "a class",
       request: { class: "phone", osVersion: "16.4", platform: "ios" },
