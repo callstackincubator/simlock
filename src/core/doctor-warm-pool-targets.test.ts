@@ -49,14 +49,21 @@ describe("Doctor: warm pool targets", () => {
     readonly enabled?: boolean;
     readonly limit?: { ios?: number; android?: number; global?: number };
     readonly figures?: ReturnType<typeof figuresOf>;
-    readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock">;
+    readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock" | "platform"> & {
+      readonly platform?: "ios" | "android";
+    };
     readonly virtualDevices?: Partial<Record<"ios" | "android", boolean>>;
     readonly platforms?: readonly ("ios" | "android")[];
+    readonly downloads?: Pick<Config["downloads"], "policy">;
   }): Promise<DoctorFinding[]> {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
     const registry = await loadRegistry(clock, eventBus);
-    const base = config();
+    // why: the downloads policy decides which remedy a runtime-missing target gets (#2594).
+    const base = {
+      ...config(),
+      downloads: { policy: "on-request" as const, ...options.downloads },
+    };
     const doctor = new Doctor({
       decisions: new SerializedDecision(),
       clock,
@@ -356,6 +363,55 @@ describe("Doctor: warm pool targets", () => {
           "run simlock component list --platform ios to see the versions, then simlock component install ios <version> for one inside >=27",
         target: "iPhone 17 / >=27 / full",
       },
+    ]);
+  });
+
+  it("under downloads.policy never, names no component install, which the worker refuses, for a missing exact version, range or unnamed OS on either platform, says downloads are disabled, and keeps the catalog remedy of an unpaired model", async () => {
+    const figures = figuresOf([
+      { model: "iPhone 17", osVersion: "27.0", short: "runtime-missing" },
+      { model: "Pixel 8", osVersion: "35", platform: "android", short: "runtime-missing" },
+      { model: "iPhone 16", osVersion: ">=27", short: "runtime-missing" },
+      { model: "iPhone 15", short: "runtime-missing" },
+      { model: "iPhone 14", osVersion: "18.0", short: "runtime-missing" },
+    ]);
+    const driver = {
+      availableOsVersions: ["18.0", "26.0"],
+      knownModels: ["iPhone 14", "iPhone 15", "iPhone 16", "iPhone 17"],
+      modelRuntimes: { "iPhone 14": ["26.0"] },
+    };
+    const remedies = async (downloads: Config["downloads"]["policy"]) =>
+      (await findings({ downloads: { policy: downloads }, driver, figures })).flatMap((finding) =>
+        finding.kind === "warm-pool-target-unreachable"
+          ? [{ remedy: finding.remedy, target: finding.target }]
+          : [],
+      );
+
+    expect((await remedies("on-request"))[0]).toStrictEqual({
+      remedy: "run simlock component install ios 27.0",
+      target: "iPhone 17 / 27.0 / full",
+    });
+    expect(await remedies("never")).toStrictEqual([
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install iOS 27.0 from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 17 / 27.0 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install Android 35 with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 8 / 35 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an iOS runtime inside >=27 from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 16 / >=27 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an iOS runtime from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 15 / full",
+      },
+      { remedy: "run simlock catalog --platform ios", target: "iPhone 14 / 18.0 / full" },
     ]);
   });
 
