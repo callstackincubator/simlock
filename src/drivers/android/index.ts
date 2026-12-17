@@ -724,6 +724,10 @@ export class AndroidDriver implements Driver {
     return this.#seeds.needsSeedMake(spec);
   }
 
+  async defaultSeedImageTag(_spec: VirtualSpec): Promise<string | undefined> {
+    return undefined;
+  }
+
   async provision(
     spec: VirtualSpec,
     options: { readonly source?: string; readonly signal?: AbortSignal } = {},
