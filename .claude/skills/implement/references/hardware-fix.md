@@ -4,7 +4,9 @@
 that failed, its assertion, and the run's log, with the machine's load
 before the run. Unlike `fix`, you may run the slow lane, for the failing
 tests only. No review follows each fix: the
-loop ends with one review over all of them.
+loop ends with one review over all of them. Before device work check
+`scripts/slow-e2e.sh host` and follow `run-slow-lane`. On refusal report
+unavailable without probing or cleaning. Never grant yourself an override.
 
 1. **Read the failure first.** The log's `SLOW ERROR` line, the test's own
    output, and the daemon logs in its home. `scripts/slow-e2e.sh status`
@@ -39,7 +41,7 @@ loop ends with one review over all of them.
    part) is not yours to fix: report it under `open`.
 6. **Prove it on the lane**, the failing tests only:
    `scripts/slow-e2e.sh <file> -t "<title>" --bail=1`, then wait for
-   `<log>.exit` as `toolchain.md` says. Busy: wait as the hardware verifier
+   `<log>.exit` as `run-slow-lane` says. Busy: wait as the hardware verifier
    does, then report what you have. Passing here is not the end: the
    verifier runs the whole lane next.
 7. Run the other commands under "Tests agents run" that the fix reaches.

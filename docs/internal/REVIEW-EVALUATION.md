@@ -1,6 +1,6 @@
 # Evaluating a cheaper reviewer model
 
-The maintainer's procedure for changing who reviews; [REVIEW.md](REVIEW.md)
+The maintainer's procedure for changing who reviews; [REVIEW.md](../../.claude/skills/review/REVIEW.md)
 is what a reviewer runs. No review agent opens this file.
 
 Before promoting Sonnet code review, freeze at least 20 representative

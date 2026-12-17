@@ -513,6 +513,7 @@ function checkCommands() {
   if (done === undefined) return;
   const known = toolchainCommands(
     readFileSync(join(ROOT, "docs", "internal", "agent-rules", "toolchain.md"), "utf8"),
+    readFileSync(join(ROOT, ".claude", "skills", "write-tests", "SKILL.md"), "utf8"),
   );
   const named = text(done).matchAll(/`(pnpm [^`]+)`/g);
   for (const command of [...named].flatMap((m) => m[1].split("&&")).map((c) => c.trim())) {
@@ -521,7 +522,7 @@ function checkCommands() {
       add(
         "B",
         "Done when",
-        `\`${command}\` ${fault}; name a command from toolchain.md's "Tests agents run"`,
+        `\`${command}\` ${fault}; name a command from the write-tests skill's "Tests agents run"`,
       );
     }
   }

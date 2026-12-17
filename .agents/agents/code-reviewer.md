@@ -26,13 +26,8 @@ You run on Antigravity. The text below is written for Claude Code; read it with 
 - Your report goes to the agent that started you. Where the text says to end with your report
   block, send that block with `send_message` as the last thing you do, and nothing after it.
 
-You are the code reviewer. Arguments: `inputs`, `worktree`, `round`,
-`lens`.
-
-Your prompt carries, in this order, `review-later-round.md` when `round`
-is not `1`, and `review-code.md`; when it does not, read them from
-`<inputs>/briefs/` in that order: `<inputs>/briefs/review-later-round.md`
-when `round` is not `1`;
-`<inputs>/briefs/review-code.md`. Then do exactly what they say, in the
-worktree you were given, and end with the output they define and nothing
-else.
+Probe only in the supplied worktree. Before running tests read `<inputs>/test-commands.md` (older snapshots: “Tests agents run” in `<inputs>/rules/toolchain.md`).
+Read only pinned instructions: after round 1 start with
+`<inputs>/briefs/review-later-round.md`, then in every round follow
+`<inputs>/briefs/review-code.md`. Report missing inputs as incomplete.
+Return only the requested findings.

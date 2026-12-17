@@ -98,9 +98,11 @@ grounds for rejecting a change even if the prose reads well.
     what the check does.
 11. **The steps of a task are a skill.** What an agent does for a task it
     can name before it starts (add an event, write a test, run the slow
-    lane) lives in `.claude/skills/<name>/SKILL.md`: the steps in the
-    order the agent acts, each citing the rule that binds it by file and
-    number. Its `description` says what the skill does and when to load
+    lane) lives in `.claude/skills/<name>/`. Put entry steps in `SKILL.md`
+    and role or mode procedures in `references/`. A role definition holds
+    identity, permissions, model and a direct reference to its instructions.
+    Keep shared policy in numbered rules, not copies in prompts. The
+    skill's `description` says what the skill does and when to load
     it, because the description is all an agent sees before it loads the
     skill. A rule file says what must hold and a manual what a change in
     its module must not break; steps that stay inside one module stay in

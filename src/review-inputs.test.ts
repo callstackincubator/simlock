@@ -85,9 +85,25 @@ beforeAll(() => {
   writeFileSync(join(work, "docs", "internal", "adr", "README.md"), "# ADRs\n");
   writeFileSync(join(work, "docs", "internal", "agent-rules", "always-in-scope.md"), "# Scope\n");
   git(work, "init", "-q", "-b", "main");
+  mkdirSync(join(work, ".agents", "briefs"), { recursive: true });
+  writeFileSync(join(work, ".agents", "briefs", "review-code.md"), "legacy lens\n");
+  writeFileSync(join(work, "docs", "internal", "REVIEW.md"), "legacy protocol\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "chore: legacy instructions");
+  git(work, "rm", "-qr", ".agents/briefs", "docs/internal/REVIEW.md");
+  const review = join(work, ".claude", "skills", "review");
+  const tests = join(work, ".claude", "skills", "write-tests");
+  mkdirSync(join(review, "references"), { recursive: true });
+  mkdirSync(tests);
+  writeFileSync(join(review, "REVIEW.md"), "base protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "base lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\nbase commands\n## Never\nother\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "chore: base");
   git(work, "checkout", "-q", "-b", "bug/12");
+  writeFileSync(join(review, "REVIEW.md"), "candidate protocol\n");
+  writeFileSync(join(review, "references", "review-code.md"), "candidate lens\n");
+  writeFileSync(join(tests, "SKILL.md"), "## Tests agents run\ncandidate commands\n");
   writeFileSync(join(work, "src", "a.test.ts"), "test\n");
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "test: red");
@@ -173,7 +189,11 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     const from = (head: object | null) =>
       inputs(BUG, [], undefined, "main", "bug/12", [], {}, { head, base: ours });
 
-    expect(from(ours).read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    const snapshot = from(ours);
+    expect(snapshot.read("commit")).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(snapshot.read("review-protocol.md")).toBe("base protocol\n");
+    expect(snapshot.read("briefs/review-code.md")).toBe("base lens\n");
+    expect(snapshot.read("test-commands.md")).toBe("## Tests agents run\nbase commands\n");
     expect(() => from({ full_name: "guest/r" })).toThrow(
       /PR 7 comes from guest\/r: no review runs on an outside commit/,
     );
@@ -418,14 +438,21 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     );
   });
 
-  it("reads no review thread in a replay", () => {
+  it("replays a legacy rules revision without mixing in current instructions or review threads", () => {
     const sha = (ref: string) =>
       execFileSync("git", ["rev-parse", ref], { cwd: work, encoding: "utf8" }).trim();
-    const replay = { REVIEW_HEAD: sha("bug/12"), REVIEW_BASE: sha("main") };
+    const replay = {
+      REVIEW_HEAD: sha("bug/12"),
+      REVIEW_BASE: sha("main"),
+      REVIEW_RULES: sha("main^"),
+    };
 
     const result = inputs(BUG, [], undefined, "main", "bug/12", [botThread("src/a.ts")], replay);
 
     expect(result.read("commit")).toBe(`${replay.REVIEW_HEAD}\n`);
+    expect(result.read("review-protocol.md")).toBe("legacy protocol\n");
+    expect(result.read("briefs/review-code.md")).toBe("legacy lens\n");
+    expect(result.read("test-commands.md")).toBeNull();
     expect(result.read("external-findings.md")).toBe(
       "The external review findings of PR #7 are not read in a replay.\n",
     );

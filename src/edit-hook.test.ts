@@ -142,10 +142,10 @@ describe("edit-hook.mjs", () => {
     [".claude/skills/add-event/SKILL.md", ["change-agent-kit"]],
     [".claude/agents/reviewer.md", ["change-agent-kit"]],
     [".claude/settings.json", ["change-agent-kit"]],
-    [".agents/briefs/review-code.md", ["change-agent-kit"]],
+    [".claude/skills/review/references/review-code.md", ["change-agent-kit"]],
     [".agents/scripts/claim.mjs", ["change-agent-kit"]],
     ["docs/internal/agent-rules/testing.md", ["change-agent-kit"]],
-    ["docs/internal/REVIEW.md", ["change-agent-kit"]],
+    [".claude/skills/review/REVIEW.md", ["change-agent-kit"]],
     [".github/labels.json", ["change-agent-kit"]],
     [".github/workflows/ci.yml", []],
     ["src/core/lease.ts", []],
@@ -232,7 +232,7 @@ describe("edit-hook.mjs", () => {
   });
 
   it.each(["implementer", "bug-triager"])(
-    "sends a %s, whose definition holds the rules in short, the skill line and never the rules",
+    "sends a %s the shared scope once alongside its path skill",
     (agent) => {
       const dir = state();
       const repo = checkout();
@@ -241,7 +241,7 @@ describe("edit-hook.mjs", () => {
       const said = edit(dir, repo, "src/a.test.ts", who);
 
       expect(skillsNamed(said)).toEqual(["write-tests"]);
-      expect(said).not.toContain("THE RULES");
+      expect(said).toContain("THE RULES");
       expect(edit(dir, repo, "README.md", who)).toBe("");
     },
   );

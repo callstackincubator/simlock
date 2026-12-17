@@ -34,8 +34,8 @@
 #                          the repo that still name something the diff removed, or a word the
 #                          Retired words section of issue.md or feature.md names; with a previous
 #                          commit, only what fix.patch removed
-#   briefs/                every file in .agents/briefs/ as the base has it: each reviewer's
-#                          brief
+#   briefs/                only the pinned review skill's lens briefs
+#   test-commands.md       permitted commands from the same revision's write-tests skill
 #   issue.md               the issue the PR closes: the second segment of a <kind>/<n> branch
 #                          (feature/<n>-adr[-suffix] is the feature <n>), else the first "Closes #n" in the PR body
 #   feature.md             the issue's parent: its GitHub parent, else its "Part of #n" line
@@ -200,8 +200,24 @@ echo "$base" >"$out/base"
 echo "$fork" >"$out/merge-base"
 [ -z "$previous" ] || echo "$previous" >"$out/previous"
 [ -z "${mapped_from:-}" ] || echo "$mapped_from" >"$out/previous-mapped-from"
-if git cat-file -e "$rules_ref:docs/internal/REVIEW.md" 2>/dev/null; then
-  git show "$rules_ref:docs/internal/REVIEW.md" >"$out/review-protocol.md"
+review=.claude/skills/review
+if git cat-file -e "$rules_ref:$review/REVIEW.md" 2>/dev/null; then
+  git show "$rules_ref:$review/REVIEW.md" >"$out/review-protocol.md"
+  briefs=$review/references
+  git show "$rules_ref:.claude/skills/write-tests/SKILL.md" | awk '
+    /^## / { selected = ($0 == "## Tests agents run") }
+    selected { print }
+  ' >"$out/test-commands.md"
+  if [ ! -s "$out/test-commands.md" ]; then
+    say "missing Tests agents run at $rules_ref"
+    exit 65
+  fi
+else
+  # why: frozen reviews and stacked PRs may still name a base from before skill-owned procedures.
+  briefs=.agents/briefs
+  if git cat-file -e "$rules_ref:docs/internal/REVIEW.md" 2>/dev/null; then
+    git show "$rules_ref:docs/internal/REVIEW.md" >"$out/review-protocol.md"
+  fi
 fi
 node "$(dirname "$0")/diff-kind.mjs" "$fork" "$head" >"$out/kind"
 if [ -n "$previous" ]; then
@@ -221,7 +237,8 @@ if [ -n "$previous" ]; then
   fi
 fi
 mkdir "$out/briefs"
-for f in $(git ls-tree --name-only "$rules_ref" .agents/briefs/); do
+for f in $(git ls-tree --name-only "$rules_ref" "$briefs/"); do
+  case "$f" in "$briefs"/review-*.md) ;; *) continue ;; esac
   git show "$rules_ref:$f" >"$out/briefs/$(basename "$f")"
 done
 

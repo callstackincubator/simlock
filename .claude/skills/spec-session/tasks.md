@@ -24,7 +24,7 @@ One body per task, in dependency order, started from the task skeleton
   `toolchain.md`, with `because: <symbol or file>`. Tasks that only add
   to one file in different places run at once.
 - Done when: lines a reviewer can check from the diff, the suite or a
-  command of `toolchain.md`; one that needs the slow lane says so and
+  command from `write-tests` or `toolchain.md`; one that needs the slow lane says so and
   names its test.
 - Retired words: every word whose meaning the task ends.
 - The scenario: the task that completes the feature's outcome adds or

@@ -14,16 +14,6 @@ at a time and only through its script, which holds a machine-wide lock,
 runs detached so no tool time limit kills it halfway, and cleans up what a
 run leaves behind (delivery rule 16).
 
-Read the lane's facts once, before step 1:
-
-```bash
-sed -n '/^## Slow lane/,/^## Other tools/p' docs/internal/agent-rules/toolchain.md
-```
-
-That section holds the script's subcommands and exit codes, and the table
-of what a machine needs for each kind of test. The steps below say when to
-use each.
-
 Who runs it: the main session, the `hardware-verifier` and the
 `implementer`. The tool guard refuses any other sub-agent everything but
 `status` and `heartbeat`. Such an agent reports what needs the lane
@@ -37,10 +27,10 @@ or a recorded fixture. The lane proves that it works on a real device.
 
 ## 2. Can this machine run it?
 
-1. Find the row of the section's table for what the test needs (iOS,
+1. Find the row in `references/machine.md` for what the test needs (iOS,
    Android, a physical phone, ...) and run its checks. The row also names
    the flag the script takes for that kind (`--physical`,
-   `--physical-manual`).
+   `--physical-manual`). Those example commands are for step 3 only.
 2. `scripts/slow-e2e.sh check`. Exit 69: the machine is unfit, and the
    script prints why.
 
@@ -54,7 +44,9 @@ what `scripts/slow-e2e.sh check --fix` installs. Never set
 under test. Vitest arguments pass through: `-t "<title>"` for one test,
 `--bail=1` to end at the first failure. It returns at once and prints the
 log path on stdout and `owner: <token>` on stderr. Keep both locally.
-The runner renews its own reservation. Do not post the token.
+The runner renews its own reservation. Do not post the token. For a pinned
+run pass `--commit <full sha>` first. Exit 65 means wrong checkout. Exit
+69 means unavailable. `status` names the tested commit and missing coverage.
 
 Exit 75: another run holds the lock, and the script prints the holder.
 Wait for it or report it; never start a second lane another way, and never
@@ -76,8 +68,9 @@ output and each failing test's assertion, not the whole log.
 ## 5. Sort each failure
 
 `scripts/slow-e2e.sh triage <log>` prints a class per failed test. A
-test's daemon logs sit next to the run's log, pass or fail; the section
-says where.
+test's `daemon.log*` files are copied before teardown, pass or fail, to
+`<log without .log>-daemons/<home name>/` (`SIMLOCK_E2E_LOG_DIR`). A reused
+home gets `simlock-lane-home-<6 hex digits>/`.
 
 Before calling a failure a bug in the change, see it fail without the
 change (testing rule 5): an open `flaky-test` issue that names the test,

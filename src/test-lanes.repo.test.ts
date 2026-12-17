@@ -313,7 +313,7 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
       ["docs/internal/adr/0092-device-tags.md", "docs/internal/adr/README.md"],
       ["website/src/content/docs/docs/reference/cli.mdx", "README.md"],
       ["e2e/console/leases.spec.ts", "e2e/helpers/setup.ts", "playwright.config.ts"],
-      [".claude/agents/reviewer.md", ".agents/briefs/build.md", "AGENTS.md"],
+      [".claude/agents/reviewer.md", ".claude/skills/implement/references/build.md", "AGENTS.md"],
       ["vendor/screen-capture/Package.swift", ".github/workflows/website.yml"],
       [".github/labels.json", "CHANGELOG.md"],
     ]) {
@@ -481,7 +481,7 @@ describe("the Linux unit job in CI (.github/workflows/ci.yml)", () => {
       "src/test-support/unit-skip.json",
       "docs/internal/agent-rules/testing.md",
       "docs/internal/templates/task.md",
-      "docs/internal/REVIEW.md",
+      ".claude/skills/review/REVIEW.md",
       "docs/internal/DELIVERY.md",
       "AGENTS.md",
       "package.json",

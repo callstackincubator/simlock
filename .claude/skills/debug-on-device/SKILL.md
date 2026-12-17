@@ -73,7 +73,7 @@ in and refuse the verbs that destroy.
 What a hand command must not do:
 
 - Stop, erase or delete a simulator, an emulator or a daemon. The lane's
-  own `clean` and `stop` are the only way (`toolchain.md`, "Slow lane").
+  own `clean` and `stop` are the only way (`run-slow-lane`).
 - Treat a name as ownership: a `simlock-` name proves nothing, and the
   device may be a person's or another instance's (safety rule 8 in
   `docs/internal/agent-rules/safety.md`). Everything Simlock's registry
@@ -98,8 +98,8 @@ file, not steps typed by hand. `e2e/README.md`, "Writing a flow", binds it:
 - A case in a slow file whose body reads no real device needs a `why:`
   comment (the test lint, testing rule 7).
 
-Check the machine for what the case needs (the table in `toolchain.md`,
-"Slow lane"), then run that one case:
+Check the machine for what the case needs (the table in
+`.claude/skills/run-slow-lane/references/machine.md`), then run that one case:
 `scripts/slow-e2e.sh <file> -t "<title>" --bail=1`.
 
 ## 5. Read the run
@@ -119,7 +119,7 @@ Read these, in this order, and not the whole log:
 ## 6. Test the assumption before another fix
 
 Two fixes for one test have failed: stop fixing
-(`.agents/briefs/implement-hardware-fix.md`, step 3). Write, in one
+(`.claude/skills/implement/references/hardware-fix.md`, step 3). Write, in one
 sentence, what both assumed about the device. Make the one measurement
 that would come out differently if it were false, on the lane.
 

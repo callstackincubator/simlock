@@ -63,7 +63,7 @@ The body: one line per note that moved or went, with where to or why, and
 
 ## 4. Review and merge
 
-As `toolchain.md` "Routines" says.
+Follow `.claude/skills/make-change/references/finish.md`.
 
 ## Report
 

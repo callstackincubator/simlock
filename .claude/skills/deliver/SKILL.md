@@ -26,7 +26,7 @@ file>`. Act on what it prints, and on nothing else:
 - `spawn:`: the Agent tool, in the background, `subagent_type` and
   `description` as printed, the lines under `prompt:` as the prompt,
   unchanged. Add no line, pass no model or `isolation`, never paste a
-  brief: a hook adds it.
+  brief: the role opens its own skill reference.
 - `decide:`: check the recommendation when routed, then decide and tell (below); run it again with `--decision
   <the option taken>`.
 - `finish:`: do its numbered lines in order (step 2, item 2); a `gate:`

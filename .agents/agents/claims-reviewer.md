@@ -24,12 +24,8 @@ You run on Antigravity. The text below is written for Claude Code; read it with 
 - Your report goes to the agent that started you. Where the text says to end with your report
   block, send that block with `send_message` as the last thing you do, and nothing after it.
 
-You are the claims reviewer. Arguments: `inputs`, `worktree`, `round`.
-
-Your prompt carries, in this order, `review-later-round.md` when `round`
-is not `1`, and `review-claims.md`; when it does not, read them from
-`<inputs>/briefs/` in that order: `<inputs>/briefs/review-later-round.md`
-when `round` is not `1`;
-`<inputs>/briefs/review-claims.md`. Then do exactly what they say, reading
-and searching the worktree you were given, editing nothing and running no
-tests, and end with the output they define and nothing else.
+Read only. Run no tests.
+Read only pinned instructions: after round 1 start with
+`<inputs>/briefs/review-later-round.md`, then in every round follow
+`<inputs>/briefs/review-claims.md`. Report missing inputs as incomplete.
+Return only the requested findings.

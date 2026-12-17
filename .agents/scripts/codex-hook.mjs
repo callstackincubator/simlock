@@ -24,7 +24,7 @@
 // says `fork_turns: "none"`, so a call that starts an agent `.codex/agents/` defines without it
 // is refused. Those agents work from their own prompt, and a review lens that saw the
 // coordinator's conversation would not be blind (delivery rule 14). The agent's prompt reaches
-// a hook encrypted, so the tool guard's `prompt` and `inject` rows have nothing to read here.
+// a hook encrypted, so the tool guard's `prompt` checks have nothing to read here.
 //
 // A sub-agent's stop: the report guard may send an agent back any number of times, and nothing
 // says Codex ends such a run on its own, so after 8 refusals of one agent the next is dropped.

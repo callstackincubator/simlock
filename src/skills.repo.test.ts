@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -178,13 +178,16 @@ describe("the skills under .claude/skills/", () => {
     expect(target.replaceAll("\\", "/")).toBe("../.claude/skills");
   });
 
-  it("name, in every file of a skill, only paths that exist", () => {
+  it("name only existing paths in skills and the roles that open them", () => {
     const sample =
       "Read `src/bus/index.ts`, `src/bus/gone.ts`, `feature.md` and `e2e/slow-*.test.ts`.";
     expect(missingPaths(".claude/skills/deliver/SKILL.md", sample)).toEqual([
       ".claude/skills/deliver/SKILL.md:1: src/bus/gone.ts",
     ]);
 
-    expect(skillFiles.flatMap((file) => missingPaths(file, read(file)))).toEqual([]);
+    const roles = readdirSync(join(REPO_ROOT, ".claude/agents"))
+      .filter((name) => name.endsWith(".md"))
+      .map((name) => `.claude/agents/${name}`);
+    expect([...skillFiles, ...roles].flatMap((file) => missingPaths(file, read(file)))).toEqual([]);
   });
 });

@@ -16,7 +16,7 @@ when and assumptions; retain earlier evidence for unaffected claims.
   the diff removed, or a word the spec's Retired words section names. Then, for every name, behaviour, limit or guarantee the diff
   removes, renames or narrows, search the repo (comments, docs, test titles,
   config, help text), directly or with bounded Haiku discovery following
-  `docs/internal/EXPLORATION.md`, by
+  `.claude/skills/explore-before-change/SKILL.md`, by
   its name and by the plain words that describe it. Fix every line that still states the
   old fact.
 - **Replaced.** When one mechanism takes over another's job (a lint rule for
@@ -80,27 +80,10 @@ edited after its `test:` commit:
 
 Run the "Project checks" in `toolchain.md` that the diff triggers. Then the
 tests from mode `build` pass, and you push.
-Every test command runs in the foreground, and nothing is left running:
-no `run_in_background`, no
-trailing `&`, no loop that sleeps, no bare `cat > file`. The tool guard
-refuses each; a background job would hold your report until it ends or
-hits its 30-minute cap, which stalls the whole delivery.
-
-**A failing test you did not touch**, locally or in a failed CI run
-(`gh run view <id> --log-failed`):
-
-1. An open `flaky-test` issue names it
-   (`gh issue list --label flaky-test --search "<title>"`): list it under
-   `flaky` and move on.
-2. Otherwise run that one file up to three times in a worktree of the base
-   commit (`.agents/scripts/worktree.sh --detach <merge-base> --prepare`
-   prints its path), with the
-   one-file command from `toolchain.md` (testing rule 5). It fails there:
-   open a `bug:new` issue labelled `flaky-test` naming the file, the title
-   and the error line, list it, and move on. It never fails there: it is
-   yours.
-
-Never rerun the whole suite to decide. Never skip, disable or loosen a test.
+For an unrelated failure use `write-tests`, “A flaky or failing test you
+did not touch”. Use `.agents/scripts/worktree.sh --detach <merge-base>
+--prepare` for up to three base attempts (testing rule 5). Record confirmed
+inherited failures with their issue numbers under `flaky`.
 
 **Slow lane.** List every Done when line that needs the slow lane
 (`toolchain.md`) under `hardware`. Do not run it: the orchestrator does.

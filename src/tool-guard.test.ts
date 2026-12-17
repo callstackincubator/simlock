@@ -130,12 +130,6 @@ function sent(type: string, prompt: string, agentId?: string) {
   return JSON.parse(result.stdout).hookSpecificOutput.updatedInput.prompt as string;
 }
 
-// why: a `##` section of a rule file as it stands in this checkout, cut by its headings.
-function section(file: string, heading: string, next: string): string {
-  const text = readFileSync(join(ROOT, "docs", "internal", "agent-rules", file), "utf8");
-  return text.slice(text.indexOf(heading), text.indexOf(next)).trim();
-}
-
 describe("tool-guard.mjs", () => {
   it.each([
     "pnpm check",
@@ -1113,8 +1107,6 @@ describe("tool-guard.mjs", () => {
     ],
   ])("puts the ledger tag in place of an implementer's `%s`", (first, branch, mode, tag) => {
     const rest = `issue: 48\nbranch: ${branch}\nmode: ${mode}`;
-    const brief = readFileSync(join(ROOT, ".agents", "briefs", `implement-${mode}.md`), "utf8");
-
     const result = answered({
       tool_name: "Agent",
       tool_input: {
@@ -1124,116 +1116,37 @@ describe("tool-guard.mjs", () => {
     });
 
     expect(result.status).toBe(0);
-    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}\nbrief:\n${brief}`);
+    expect(result.updatedInput?.["prompt"]).toBe(`${tag}\n${rest}`);
     expect(result.additionalContext).toContain(`first line to \`${tag}\``);
   });
 
   it("puts the ledger tag above a prompt that has none, from its type and its own lines", () => {
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-
     expect(sent("reviewer", "pr: #975\nissue: 966\nround: fix-check")).toBe(
-      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check\nprotocol:\n${protocol}`,
+      `ledger: pr=975 issue=966 stage=review round=fix-check role=reviewer lens=-\npr: #975\nissue: 966\nround: fix-check`,
     );
     expect(sent("hardware-verifier", "pr: 975")).toMatch(
-      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975\n/,
+      /^ledger: pr=975 issue=- stage=hardware round=- role=hardware-verifier lens=-\npr: 975$/,
     );
     expect(sent("code-reviewer", "pr: 975\nround: `2`\nlens: tests\ninputs: /gone", "a1")).toBe(
       "ledger: pr=975 issue=- stage=review round=2 role=code lens=tests\npr: 975\nround: `2`\nlens: tests\ninputs: /gone",
     );
   });
 
-  it("adds an implementer's brief, a reviewer's protocol and a lens's pinned briefs to the prompt the agent receives", () => {
-    const build = readFileSync(join(ROOT, ".agents", "briefs", "implement-build.md"), "utf8");
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-    const inputs = mkdtempSync(join(tmpdir(), "tool-guard-briefs-"));
-    mkdirSync(join(inputs, "briefs"));
-    writeFileSync(join(inputs, "briefs", "review-later-round.md"), "LATER pinned\n");
-    writeFileSync(join(inputs, "briefs", "review-claims.md"), "CLAIMS pinned\n");
-    const lensTag = "ledger: pr=975 issue=966 stage=review round=2 role=claims lens=-";
-
-    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build`)).toBe(
-      `${LEDGER}\nissue: 966\nmode: build\nbrief:\n${build}`,
-    );
-    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build\nbrief:\n${build}`)).toEqual(OK);
-    expect(sent("implementer", `${LEDGER}\nissue: 966`)).toMatchObject({
-      status: 2,
-      stderr: expect.stringContaining("`mode:` line"),
-    });
-    expect(sent("reviewer", `${LEDGER}\npr: 975`)).toBe(
-      `${LEDGER}\npr: 975\nprotocol:\n${protocol}`,
-    );
-    expect(sent("reviewer", `${LEDGER}\npr: 975\nprotocol:\n${protocol}`)).toEqual(OK);
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}\nround: 2`, "a1")).toBe(
-      `${lensTag}\ninputs: ${inputs}\nround: 2\n=== briefs/review-later-round.md ===\nLATER pinned\n\n=== briefs/review-claims.md ===\nCLAIMS pinned\n\n`,
-    );
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}\nround: 1`, "a1")).toBe(
-      `${lensTag}\ninputs: ${inputs}\nround: 1\n=== briefs/review-claims.md ===\nCLAIMS pinned\n\n`,
-    );
-    expect(sent("claims-reviewer", `${lensTag}\ninputs: ${inputs}/gone\nround: 1`, "a1")).toEqual(
-      OK,
-    );
-  });
-
-  it("gives a reviewer whose prompt names inputs the protocol pinned there, and this checkout's when there is none", () => {
-    const protocol = readFileSync(join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-    const inputs = slashed(mkdtempSync(join(tmpdir(), "tool-guard-protocol-")));
-    writeFileSync(join(inputs, "review-protocol.md"), "PROTOCOL pinned\n");
-    const replay = `${LEDGER}\npr: 975\nreplay: true\ninputs: `;
-
-    expect(sent("reviewer", `${replay}${inputs}`)).toBe(
-      `${replay}${inputs}\nprotocol:\nPROTOCOL pinned\n`,
-    );
-    expect(sent("reviewer", `${replay}${inputs}/gone`)).toBe(
-      `${replay}${inputs}/gone\nprotocol:\n${protocol}`,
-    );
-  });
-
-  it("adds the pinned Tests agents run table to a code lens's prompt, after its brief", () => {
-    const inputs = slashed(mkdtempSync(join(tmpdir(), "tool-guard-rules-")));
-    mkdirSync(join(inputs, "briefs"));
-    mkdirSync(join(inputs, "rules"));
-    writeFileSync(join(inputs, "briefs", "review-code.md"), "CODE pinned\n");
-    writeFileSync(
-      join(inputs, "rules", "toolchain.md"),
-      "# Toolchain\n\n## Tests agents run\n\nTABLE pinned\n\n## Code search\n\nSEARCH\n",
-    );
-    const prompt = `ledger: pr=975 issue=966 stage=review round=1 role=code lens=behaviour\ninputs: ${inputs}\nround: 1`;
-
-    expect(sent("code-reviewer", prompt, "a1")).toBe(
-      `${prompt}\n=== briefs/review-code.md ===\nCODE pinned\n\n` +
-        '=== toolchain.md, "Tests agents run", in full ===\n## Tests agents run\n\nTABLE pinned\n',
-    );
-  });
-
-  it("adds this checkout's Slow lane section to a hardware verifier's prompt, once", () => {
-    const slowLane = section("toolchain.md", "## Slow lane", "## Other tools' source");
-    const prompt = "ledger: pr=975 issue=966 stage=hardware round=- role=hardware lens=-\npr: 975";
-    const added = `${prompt}\n=== toolchain.md, "Slow lane", in full ===\n${slowLane}\n`;
-
-    expect(sent("hardware-verifier", prompt)).toBe(added);
-    expect(sent("hardware-verifier", added)).toEqual(OK);
-  });
-
-  it("adds the test commands, testing rule 10 and delivery rules 8 and 17 to a bug triager's prompt", () => {
-    const tests = section("toolchain.md", "## Tests agents run", "## Code search");
-    const delivery = readFileSync(
-      join(ROOT, "docs", "internal", "agent-rules", "delivery.md"),
-      "utf8",
-    );
-    const testing = readFileSync(
-      join(ROOT, "docs", "internal", "agent-rules", "testing.md"),
-      "utf8",
-    );
-    const rule10 = testing.slice(testing.indexOf("\n10. **") + 1).trim();
-    const rule = (from: string, to: string) =>
-      delivery.slice(delivery.indexOf(`\n${from}. **`) + 1, delivery.indexOf(`\n${to}. **`)).trim();
-
-    const prompt = sent("bug-triager", "issue: 1790") as string;
-
-    expect(prompt).toContain(`=== toolchain.md, "Tests agents run", in full ===\n${tests}\n`);
-    expect(prompt).toContain(`=== testing.md, rule 10, in full ===\n${rule10}\n`);
-    expect(prompt).toContain(`=== delivery.md, rule 8, in full ===\n${rule("8", "9")}\n`);
-    expect(prompt).toContain(`=== delivery.md, rule 17, in full ===\n${rule("17", "18")}\n`);
+  it("checks mode even on a tagged assignment and leaves valid assignments free of checkout policy", () => {
+    for (const mode of ["", "mode: unknown", "mode: build/extra"]) {
+      expect(sent("implementer", `${LEDGER}\nissue: 966\n${mode}`)).toMatchObject({
+        status: 2,
+        stderr: expect.stringContaining("`mode:` line"),
+      });
+    }
+    expect(sent("implementer", `${LEDGER}\nissue: 966\nmode: build`)).toEqual(OK);
+    expect(
+      sent(
+        "reviewer",
+        "ledger: pr=975 issue=966 stage=review round=1 role=reviewer lens=-\npr: 975",
+      ),
+    ).toEqual(OK);
+    expect(sent("bug-triager", "issue: 966")).toEqual(OK);
   });
 
   it("refuses a code review off Opus on a diff that touches a strict area, outside a replay", () => {

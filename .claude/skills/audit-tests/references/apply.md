@@ -21,7 +21,7 @@ assertion that fails against the unchanged source is a real bug: change no
 source, keep no weakened assertion, narrow the title, and report it.
 
 Run the retained test again after deletion. After each file, its
-one-file command from `toolchain.md` passes. Run
+one-file command from `.claude/skills/write-tests/SKILL.md` passes. Run
 nothing else, and do not commit.
 
 Report one line per verdict: `<file>:<line> <verdict> done | skipped: <why>`;

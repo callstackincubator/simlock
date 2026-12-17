@@ -99,12 +99,12 @@ Run these, and no other check:
 - When the diff touches `website/`, `src/http/`, `src/contract/`,
   `src/modules/` or a module's `definition.ts`: the website build and its
   HTTP API check. The command is the row of that name under "Tests agents
-  run" in `docs/internal/agent-rules/toolchain.md`.
+  run" in the `write-tests` skill.
 - When a console page's look changes: the console screenshots, from the
   same table, and open the pictures the change touched.
 
 Lint, the formatter and Fallow belong to the commit and push hooks, never
-to you ("Checks agents never run" in the same file). The push hook also
+to you ("Checks agents never run" in `docs/internal/agent-rules/toolchain.md`). The push hook also
 runs `.agents/scripts/docs-surface-check.mjs` and
 `.agents/scripts/protocol-bump-check.mjs`, and each prints what it found
 missing. When you may not commit or push, those checks stay unrun; say so

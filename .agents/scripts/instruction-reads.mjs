@@ -5,8 +5,8 @@
 //
 // A run is a ledger-tagged transcript (`toolchain.md`, "Review measurement"); its role is
 // `<stage>/<role>`. A file counts as opened when any tool call of the run names it: a rule
-// under docs/internal/agent-rules/, a brief under .agents/briefs/ (or the rules/ and briefs/
-// copies a review's inputs directory holds), REVIEW.md, EXPLORATION.md, a flow doc, or a
+// under docs/internal/agent-rules/, a skill or reference (including old briefs and the pinned
+// copies a review's inputs directory holds), a flow doc, or a
 // module manual (AGENTS.md). The agent's own definition is not a file it opens: the harness
 // loads it. Prints one Markdown table per role: runs, then each file with the runs that
 // opened it, most opened first. This is the number that judges a rewrite of the rules, the
@@ -52,7 +52,7 @@ const repo = sessions ? (option("--repo") ?? mainCheckoutName()) : null;
 const TOP = /(?:^|\/)((?:src|ui|e2e|docs|website|packages)\/.*)$/;
 
 const FILE = new RegExp(
-  String.raw`(?:docs/internal/agent-rules/[\w.-]+\.md|\.agents/briefs/[\w.-]+\.md|(?:^|["'\s/])(?:rules|briefs)/[\w.-]+\.md|review-protocol\.md|docs/internal/REVIEW\.md|docs/internal/EXPLORATION\.md|docs/internal/flows/[\w.-]+\.md|(?:src/[\w/.-]*)?AGENTS\.md)`,
+  String.raw`(?:\.(?:claude|agents)/skills/[\w/.-]+\.md|docs/internal/agent-rules/[\w.-]+\.md|\.agents/briefs/[\w.-]+\.md|(?:^|["'\s/])(?:rules|briefs)/[\w.-]+\.md|review-protocol\.md|test-commands\.md|docs/internal/REVIEW\.md|docs/internal/EXPLORATION\.md|docs/internal/flows/[\w.-]+\.md|(?:src/[\w/.-]*)?AGENTS\.md)`,
   "g",
 );
 
@@ -74,9 +74,10 @@ for (const file of transcripts(projectsRoot())) {
       opened.add(
         m[0]
           .replace(/^["'\s/]/, "")
-          .replace(/^(?:rules|briefs)\//, (p) =>
-            p === "rules/" ? "docs/internal/agent-rules/" : ".agents/briefs/",
-          ),
+          .replace(/^\.agents\/skills\//, ".claude/skills/")
+          .replace(/^rules\//, "docs/internal/agent-rules/")
+          .replace(/^briefs\//, ".claude/skills/review/references/")
+          .replace(/^review-protocol\.md$/, ".claude/skills/review/REVIEW.md"),
       );
     }
   }

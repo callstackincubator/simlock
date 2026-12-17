@@ -2,8 +2,9 @@
 
 The maintainer's guide to how work moves from a request or an issue to
 `main`: what you do, what agents do, and where each step is defined. The binding rules are
-in [agent-rules/delivery.md](agent-rules/delivery.md); each skill and agent
-holds its own steps. This page links to them rather than restating them.
+in [agent-rules/delivery.md](agent-rules/delivery.md). Skills own the steps,
+including each worker's procedure. Agent definitions select a role, model,
+tools and the reference to open. Scripts check assignments and reports.
 
 ## Which lane
 
@@ -218,7 +219,7 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** [REVIEW.md](REVIEW.md) distinguishes direct editorial checks,
+- **Review.** [REVIEW.md](../../.claude/skills/review/REVIEW.md) distinguishes direct editorial checks,
   the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through
@@ -387,11 +388,9 @@ See [adr/README.md](adr/README.md).
 
 ## Moving the agent kit to another project
 
-The agents, the skills that run the pipeline and the routines, the briefs,
-the scripts, `delivery.md`, `testing.md`, the templates and the issue-state
-workflow and labels hold no fact about this project. To move them, copy
-those, then write the new project's `toolchain.md`, `always-in-scope.md`,
-its own rules and its own task skills (documentation rule 11), rewrite
+Copy skills with their references, agents, scripts, rules, templates,
+issue-state workflow and labels. Adapt the `write-tests` commands,
+`toolchain.md`, `always-in-scope.md`, domain rules and skills, rewrite
 `worktree.sh` and `ensure-pnpm.sh` for its package manager, and change
 `tool-guard.mjs`'s list of checks and `surface-paths.mjs`'s `SURFACE_PATHS`.
 
@@ -403,7 +402,7 @@ its own rules and its own task skills (documentation rule 11), rewrite
 | Spec templates            | [templates/](templates/)                                                 |
 | Skills (what you run)     | `.claude/skills/`                                                        |
 | Agents (stages, reviewers) | `.claude/agents/`                                                        |
-| Stage and review briefs   | `.agents/briefs/`                                                        |
+| Stage procedures and briefs | `references/` in the owning skill                                                        |
 | Scripts and hooks         | `.agents/scripts/` (hooks wired in `.claude/settings.json`), `scripts/` |
 | Labels and reporter forms | `.github/labels.json`, `.github/ISSUE_TEMPLATE/`                         |
 | Issue automation          | `.github/workflows/issue-state.yml`                                      |

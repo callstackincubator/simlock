@@ -68,20 +68,11 @@
 //              and `issue:` lines (or a wrong tag's `key=value` pairs) give every value. Every
 //              sub-agent call starts with `export SIMLOCK_GH_AGENT=<agent type>`, for the shim.
 //
-//   inject     not a refusal: the guard appends to the prompt the text the agent would otherwise
-//              open or its caller paste: an `implementer`'s mode brief under `brief:`; a
-//              `reviewer`'s protocol under `protocol:`, from `<inputs>/review-protocol.md` when
-//              the prompt names `inputs:` (a replay) and this checkout's
-//              `docs/internal/REVIEW.md` otherwise; a lens's brief from `<inputs>/briefs/`, after
-//              `review-later-round.md` when the round is not 1; and the rule-file sections a
-//              role opens on almost every run (`RULE_TEXT`), read from the files at run time.
-//              A prompt that already carries the text is left alone.
-//
 // A refusal exits 2 with the reason on stderr, which the agent reads.
 //
 // On Codex (codex-hook.mjs runs this with `SIMLOCK_HARNESS=codex`) a hook cannot change a call,
 // so nothing is repaired: a sub-agent's `tsc --noEmit` is refused as the check it is, and its
-// test run keeps the wait Codex gives it. The `prompt` and `inject` rows do not run there: Codex
+// test run keeps the wait Codex gives it. The `prompt` checks do not run there: Codex
 // shows a hook no agent's prompt (the header of codex-hook.mjs).
 //
 // On Antigravity (agy-hook.mjs runs this with `SIMLOCK_HARNESS=antigravity`) a command has no
@@ -95,12 +86,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const SCRIPTS = new Set([
   "check",
@@ -200,7 +188,7 @@ const OWN_WAIT =
   "ends: there is nothing to poll.";
 const TYPECHECK_NOTE =
   "The tool guard ran `pnpm typecheck` in place of this call's `tsc --noEmit`: it is the type " +
-  'check agents run (toolchain.md, "Tests agents run").';
+  'check agents run (write-tests, "Tests agents run").';
 const GH_API_VALUE_FLAGS = new Set([
   "-X",
   "--method",
@@ -268,43 +256,18 @@ const AGENT_RULES = [
       "it ends.",
   },
 ];
-// why: a model that pastes a brief pays for it twice and paraphrases it; the hook adds the file's
-// own bytes to the prompt the agent receives, and the caller's context keeps the short one.
-const PROMPT_TEXT = {
-  implementer: briefText,
-  reviewer: protocolText,
-  "spec-reviewer": (prompt) => lensText(prompt, "review-spec.md"),
-  "code-reviewer": (prompt) =>
-    lensText(prompt, "review-code.md") + ruleText(prompt, "code-reviewer"),
-  "claims-reviewer": (prompt) => lensText(prompt, "review-claims.md"),
-  "hardware-verifier": (prompt) => ruleText(prompt, "hardware-verifier"),
-  "bug-triager": (prompt) => ruleText(prompt, "bug-triager"),
-};
-// why: the parts of the rule files a role opened on almost every run (transcripts 2026-11-06 to
-// 27): a `##` section by its heading, a numbered rule by its number.
-const RULE_TEXT = {
-  "code-reviewer": [["toolchain.md", "Tests agents run"]],
-  "hardware-verifier": [["toolchain.md", "Slow lane"]],
-  "bug-triager": [
-    ["toolchain.md", "Tests agents run"],
-    ["testing.md", 10],
-    ["delivery.md", 8],
-    ["delivery.md", 17],
-  ],
-};
 
 function agentRules() {
   const ctx = { type: args.subagent_type, prompt: String(args.prompt ?? "") };
   refuseFirst(AGENT_RULES, ctx);
   const tagged = taggedPrompt(ctx);
   if (ctx.type === "code-reviewer" && !antigravity) strictAreaCheck(tagged.prompt);
-  const text = PROMPT_TEXT[ctx.type]?.(tagged.prompt) ?? "";
-  if (text === "" && tagged.note === undefined) return;
-  const prompt = text === "" ? tagged.prompt : `${tagged.prompt.trimEnd()}\n${text}`;
-  answer({
-    updatedInput: { ...args, prompt },
-    ...(tagged.note !== undefined && { additionalContext: tagged.note }),
-  });
+  if (ctx.type === "implementer" && !tagStage(ctx.type, tagged.prompt))
+    refuse(
+      "Refused: give the implementer a `mode:` line: build, audit, fix, hardware-fix or refactor.",
+    );
+  if (tagged.note !== undefined)
+    answer({ updatedInput: { ...args, prompt: tagged.prompt }, additionalContext: tagged.note });
 }
 
 // why: a refused spawn costs the orchestrator a turn, and its second try was refused again in 19
@@ -380,7 +343,10 @@ function tagPart(key, value, placeholder, name) {
 }
 
 function tagStage(type, prompt, first) {
-  if (type === "implementer") return MODE_STAGES[/^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1]];
+  if (type === "implementer") {
+    const mode = /^mode:[ \t]*`?([\w-]+)`?[ \t]*$/m.exec(prompt)?.[1];
+    return Object.hasOwn(MODE_STAGES, mode) ? MODE_STAGES[mode] : undefined;
+  }
   if (type === "hardware-verifier") return "hardware";
   return /\bstage=replay\b/.test(first) || /^replay:\s*true\b/m.test(prompt) ? "replay" : "review";
 }
@@ -395,32 +361,6 @@ function firstLine(prompt) {
   return prompt.replace(/^\s+/, "").split("\n")[0];
 }
 
-function carries(prompt, text) {
-  return squash(prompt).includes(squash(text).slice(0, 200));
-}
-
-function briefText(prompt) {
-  const mode = /^mode:\s*`?([\w-]+)/m.exec(prompt)?.[1];
-  const file = path.join(ROOT, ".agents", "briefs", `implement-${mode}.md`);
-  if (mode === undefined || !fs.existsSync(file)) {
-    refuse(
-      "Refused: an implementer's prompt names its mode on a `mode:` line: build, audit, fix, " +
-        "hardware-fix or refactor. Start the agent again with it.",
-    );
-  }
-  const brief = fs.readFileSync(file, "utf8");
-  return carries(prompt, brief) ? "" : `brief:\n${brief}`;
-}
-
-// why: a prompt that names `inputs:` (a replay) is judged by the pinned base's protocol; a live
-// reviewer builds its inputs after this hook ran, so it gets this checkout's.
-function protocolText(prompt) {
-  const protocol =
-    inputsFile(prompt, "review-protocol.md") ??
-    fs.readFileSync(path.join(ROOT, "docs", "internal", "REVIEW.md"), "utf8");
-  return carries(prompt, protocol) ? "" : `protocol:\n${protocol}`;
-}
-
 // why: null when the prompt names no `inputs:` directory, or the guard cannot read the file.
 function inputsFile(prompt, ...name) {
   const dir = /^inputs:\s*[`'"]?([^`'"\s]+)/m.exec(prompt)?.[1];
@@ -430,50 +370,6 @@ function inputsFile(prompt, ...name) {
   } catch {
     return null;
   }
-}
-
-// why: a lens is judged by the pinned base's briefs, which the inputs directory holds; a
-// directory the guard cannot read leaves the prompt alone, and the lens reads the files itself.
-function lensText(prompt, name) {
-  const round =
-    /^round:\s*`?([\w-]+)/m.exec(prompt)?.[1] ?? /\bround=(\S+)/.exec(firstLine(prompt))?.[1];
-  const names = round === "1" ? [name] : ["review-later-round.md", name];
-  let text = "";
-  for (const n of names) {
-    const brief = inputsFile(prompt, "briefs", n);
-    if (brief === null) return "";
-    if (!carries(prompt, brief)) text += `=== briefs/${n} ===\n${brief}\n`;
-  }
-  return text;
-}
-
-// why: a lens reads the pinned base's rule files (`<inputs>/rules/`), every other role this
-// checkout's; a file or a part the guard cannot find adds nothing, and the agent opens the file.
-function ruleText(prompt, role) {
-  let text = "";
-  for (const [file, part] of RULE_TEXT[role]) {
-    const rules = LENSES.has(role)
-      ? inputsFile(prompt, "rules", file)
-      : readOrNull(path.join(ROOT, "docs", "internal", "agent-rules", file));
-    const found = rules === null ? "" : rulePart(rules, part);
-    if (found === "" || carries(prompt, found)) continue;
-    const label = typeof part === "number" ? `rule ${part}` : `"${part}"`;
-    text += `=== ${file}, ${label}, in full ===\n${found}\n`;
-  }
-  return text;
-}
-
-function rulePart(rules, part) {
-  const lines = rules.split("\n");
-  const numbered = typeof part === "number";
-  const from = lines.findIndex((l) => (numbered ? l.startsWith(`${part}. `) : l === `## ${part}`));
-  if (from === -1) return "";
-  const ends = (l) => l.startsWith("## ") || (numbered && l.startsWith(`${part + 1}. `));
-  const length = lines.slice(from + 1).findIndex(ends);
-  return lines
-    .slice(from, length === -1 ? undefined : from + 1 + length)
-    .join("\n")
-    .trim();
 }
 
 function readOrNull(file) {
@@ -1122,10 +1018,6 @@ function gitOutput(dir, gitArgs) {
   } catch {
     return "";
   }
-}
-
-function squash(text) {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 function refuse(reason) {

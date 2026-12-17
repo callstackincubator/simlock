@@ -9,7 +9,7 @@ Specification: `issue.md`, `feature.md`, `triage.md` and `spec/`, those
 that exist. Diff: `diff.patch`. Tests after red: `tests-after-red.patch`,
 every change made to a test file after a `test:` commit first wrote it
 failing, but the next cycle's added test. Assumptions: `assumptions.md`, each line a small gap the
-specification left open, closed by the implementer. `spec/always-in-scope.md`
+specification left open, closed by the implementer. `<inputs>/spec/always-in-scope.md`
 lists what every change includes without its specification asking; treat
 each item as asked for. For a bug, two more files: `hardware.md`, where
 the bug was seen, what the PR says of a hardware test and the hardware

@@ -32,7 +32,7 @@ Group the files so each group is about 3,000 lines, related files
 together. Start one Agent per group in one message: `model: "haiku"`,
 `subagent_type: "general-purpose"`, `run_in_background: false`, with the
 worktree, its files, an output path `<scratch>/scan-<n>.jsonl`, and the
-brief `.agents/briefs/audit-tests-scan.md`. Concatenate the outputs into
+brief `.claude/skills/audit-tests/references/scan.md`. Concatenate the outputs into
 `<scratch>/scan.jsonl`. Keep each scan coverage report. Zero candidates
 is not permission to skip the clean sample below.
 
@@ -42,7 +42,7 @@ Split `scan.jsonl` into at most 60 lines per verifier. Start one Agent per
 part: `model: "sonnet"`, `subagent_type: "general-purpose"`,
 `run_in_background: false`, with the worktree, its part, an output path
 `<scratch>/verdict-<n>.jsonl`, and the brief
-`.agents/briefs/audit-tests-verify.md`. Only the verdicts that change
+`.claude/skills/audit-tests/references/verify.md`. Only the verdicts that change
 something (`DELETE`, `MERGE`, `TABLE`, `FIX`) go on.
 
 ### Sample clean results
@@ -69,7 +69,7 @@ Give each test file to one applier: a verdict that moves a case between two
 files goes to the applier that owns both. Start one Agent per group of
 files with `model: "sonnet"`, `subagent_type: "general-purpose"`,
 `run_in_background: false`, its verdicts and files, and the brief
-`.agents/briefs/audit-tests-apply.md`. Appliers break source to verify deletions and new
+`.claude/skills/audit-tests/references/apply.md`. Appliers break source to verify deletions and new
 assertions, so start them one after another when two of them cover the
 same source file.
 
@@ -91,7 +91,7 @@ with its reason, the findings the verifiers rejected (count per sign), any
 
 ## 5. Review and merge
 
-As `toolchain.md` "Routines" says, tests only. A `bugs:` line from an
+Follow `.claude/skills/make-change/references/finish.md`, tests only. A `bugs:` line from an
 applier is a real defect: leave the PR open and report it.
 
 ## Lane mode
@@ -100,7 +100,7 @@ applier is a real defect: leave the PR open and report it.
 or the other `e2e/*.test.ts`, every file, not the week's changes.
 
 1. Scan: one Agent per 3,000 lines, `model: "sonnet"`, with the brief
-   `.agents/briefs/audit-tests-lanes.md`.
+   `.claude/skills/audit-tests/references/lanes.md`.
 2. Prove each `S`, `M` and `L` test with a twin, in a scratch worktree: make
    the `guard` change, rebuild, run the old test, run the twin (or the moved
    test), restore. Both fail on a named assertion: apply. Else it stays.
@@ -119,9 +119,3 @@ or the other `e2e/*.test.ts`, every file, not the week's changes.
 Routine: audit-tests  Base: <short sha>  Files: <read>/<changed>  Findings: <scan> scanned, <kept> verified
 PR: #M merged | #M open (<why>) | none
 ```
-
-Review follow-up uses `docs/internal/REVIEW.md`: pass the previous SHA and
-resolution ledger, classify actual impacts and recheck changed assertions
-with code/tests and changed claims with claims. Record all invocations and
-Assessment. The round cap parks unresolved blocking or incomplete work;
-tests/comments are not blanket exemptions from recheck.

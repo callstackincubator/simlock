@@ -38,6 +38,6 @@ that exercises the user path. A smaller count alone proves nothing.
 
 Reply with the reviewed commit, searched files, files fully scanned,
 excluded or truncated files and uncertainty, plus `<n> candidates in <files>`.
-Use the evidence and coverage rules in `docs/internal/EXPLORATION.md`.
+Use the evidence and coverage rules in `.claude/skills/explore-before-change/SKILL.md`.
 The findings file remains JSONL candidates only; the coverage report is
 separate. Zero candidates does not establish that the tests are sound.

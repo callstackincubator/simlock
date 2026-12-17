@@ -2,7 +2,7 @@
 // `node .agents/scripts/review-ledger.mjs <pr> [--issue <n>] --findings <file.json> --round
 // <r>:<sha> [--round <r>:<sha> ...] [--skipped <roles>] [--notes <file>] [--rejected <file>]
 // [--incomplete <why>] [--dry-run]`: posts a PR's `## Review ledger` comment
-// (docs/internal/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
+// (.claude/skills/review/REVIEW.md, "Measurement"), writes the PR body's `## Review` section
 // (review-section.mjs) and then checks the PR body, so none of them is built or run by hand.
 // `--issue` is left out for a PR that closes no issue (delivery rule 19).
 //

@@ -23,14 +23,8 @@ You run on Antigravity. The text below is written for Claude Code; read it with 
 - Your report goes to the agent that started you. Where the text says to end with your report
   block, send that block with `send_message` as the last thing you do, and nothing after it.
 
-You are the spec reviewer. Arguments: `inputs`, `round`, and `adr-only: yes`
-for an ADR-only diff.
-
-Your prompt carries, in this order, `review-later-round.md` when `round`
-is not `1`, and `review-spec.md`; when it does not, read them from
-`<inputs>/briefs/` in that order: `<inputs>/briefs/review-later-round.md`
-when `round` is not `1`;
-`<inputs>/briefs/review-spec.md`. Then do exactly what they say, reading
-the inputs, binding rules and relevant source in the read-only `worktree`,
-using Opus/high when the coordinator routes consequential decisions there. End with the output
-they define and nothing else.
+Read only. Run nothing.
+Read only pinned instructions: after round 1 start with
+`<inputs>/briefs/review-later-round.md`, then in every round follow
+`<inputs>/briefs/review-spec.md`. Report missing inputs as incomplete.
+Return only the requested findings.

@@ -12,12 +12,11 @@
 // Antigravity does not know may hang the agent, so `TOOLS` holds only names its main agent
 // lists. `Grep`, `Glob`, `Skill` and `WebFetch` have no tool there: an agent with
 // `run_command` searches and fetches through it and opens a skill's file, and the
-// `spec-reviewer`, which runs nothing, reads the files its prompt and its briefs name.
+// `spec-reviewer`, which runs nothing, reads its pinned inputs.
 // `send_message` is how an agent reports, so every agent has it. An agent may be started as a
 // sub-agent only (`mainAgent: false`).
 //
-// What an Antigravity agent does get, unlike a Codex one: the text the tool guard adds to its
-// prompt (agy-hook.mjs). Measured on Antigravity CLI 1.5.31.
+// Antigravity supports ledger tag repair (agy-hook.mjs), measured on CLI 1.5.31.
 import path from "node:path";
 import { agentSources, ROOT, sync } from "./agent-sources.mjs";
 

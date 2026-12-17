@@ -239,8 +239,7 @@ describe("agy-hook.mjs", () => {
     expect(run("echo high")).toEqual({});
   });
 
-  it("checks the agent an Antigravity call starts as the tool guard checks Claude Code's: a stage agent with a workspace of its own or a model is denied in Antigravity's words, an implementer's prompt gets its ledger tag and its brief, and a sub-agent's helper needs no foreground", () => {
-    const build = readFileSync(join(REPO, ".agents", "briefs", "implement-build.md"), "utf8");
+  it("denies a stage workspace or model, repairs only the implementer's ledger tag and lets a helper run without foreground on Antigravity", () => {
     const prompt = "issue: 966\nmode: build";
     const start = (args: Record<string, unknown>, ids: Record<string, string> = {}) =>
       tool("PreToolUse", "invoke_subagent", { Role: "Builder", Prompt: prompt, ...args }, ids);
@@ -259,7 +258,7 @@ describe("agy-hook.mjs", () => {
         { TypeName: "implementer", Model: "inherit", Workspace: "inherit" },
         { conversationId },
       ),
-    ).toEqual({ overwrite: { Prompt: `${tag}\n${prompt}\nbrief:\n${build}` } });
+    ).toEqual({ overwrite: { Prompt: `${tag}\n${prompt}` } });
     expect(told(conversationId)).toContain("The tool guard set this prompt's first line");
 
     expect(start({ TypeName: "research" }, subAgent("implementer"))).toEqual({});

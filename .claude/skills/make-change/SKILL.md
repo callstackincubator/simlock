@@ -53,7 +53,7 @@ with the title `chore(agents): ...`, and a cleanup titled
   vendored tree, the agent kit. Load it then.
 - **Everything always in scope**, which the same hook sends: the docs,
   manuals and printed text the change makes false, in this PR.
-- **Run** only what `docs/internal/agent-rules/toolchain.md` lists under
+- **Run** only what `write-tests` lists under
   "Tests agents run". The hooks and CI run every other check.
 - **Commit** as `<type>(<scope>): <what is true now>`.
 
@@ -103,13 +103,8 @@ For this path alone use `## Review` with `Editorial checked: <full HEAD>`
 and `Assessment: complete`, run the body check, mark ready and use the same
 merge gate below. Uncertain impact or a change in meaning takes review.
 
-End as a routine ends: the three numbered steps under "Routines" in
-`docs/internal/agent-rules/toolchain.md` (the `reviewer` agent on round
-1, each `Fix:` line fixed by you and checked again, the `## Review`
-section, then the gate). Three things differ here:
+Follow `references/finish.md`. Fix what the findings require. For direct work:
 
-- A fix may touch whatever the finding names; a routine's limit on its
-  kind of edit is not yours.
 - Run `.agents/scripts/merge-pr.sh <M>` in the background and go on to
   the report when it merges. Red CI: the `fix-red-ci` skill.
 - Anything else the gate refuses: leave the PR open and ready, and

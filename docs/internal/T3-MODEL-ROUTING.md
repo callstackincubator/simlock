@@ -2,7 +2,7 @@
 
 **Implemented for new T3 deliveries, 17 December 2026.** The
 [operator instructions](../../.claude/skills/deliver/t3.md) cover launch,
-handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](REVIEW.md)
+handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](../../.claude/skills/review/REVIEW.md)
 still govern native work. No comparison on real features has established
 a quality or cost improvement yet.
 
@@ -45,7 +45,7 @@ A refusal stops that route. No automatic substitution.
 Profiles apply to specialists. Native implementation and audit stay on
 Sonnet medium, triage on Opus high and hardware on the existing verifier.
 The router checks the native Claude defaults against policy. Review
-retains [risk routing](REVIEW.md#routing), its separate checkouts and
+retains [risk routing](../../.claude/skills/review/REVIEW.md#routing), its separate checkouts and
 base-commit inputs. A Codex session inherits its model for native agents.
 Use the dispatched Claude parent for routed delivery. Keep pre-existing
 runs on their original path and select profiles between runs.

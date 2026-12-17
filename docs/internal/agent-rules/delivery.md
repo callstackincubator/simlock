@@ -133,7 +133,7 @@ is open, done means closed as completed.
    each item. Only then does the session write the section it was started
    for. Before its first question, it maps what exists today (the code, the
    docs and ADRs, open work in the same area, other tools) with direct searches
-   or bounded read-only explorers under `docs/internal/EXPLORATION.md`. It
+   or bounded read-only explorers under `.claude/skills/explore-before-change/SKILL.md`. It
    checks the evidence and puts unresolved requirement contradictions and
    work conflicts to the maintainer first; intended changes are not conflicts. It ends by editing the body and leaving one short
    comment saying which sections moved, so a reader of the thread can see
@@ -264,7 +264,7 @@ is open, done means closed as completed.
 14. **Review before ready.** Every PR starts in draft. The bounded T3
     journey path uses a fresh verifier and a head-bound receipt instead of
     separate lenses. Editorial corrections can use the narrow author check
-    in `make-change`. Otherwise follow [the review protocol](../REVIEW.md): independent spec, code and
+    in `make-change`. Otherwise follow [the review protocol](../../../.claude/skills/review/REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as

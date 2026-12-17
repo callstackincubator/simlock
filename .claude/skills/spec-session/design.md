@@ -20,7 +20,7 @@ until this stage is done.
    each case's starting state. Run existing scenarios to verify reachability
    and today's answers. Use a temporary test only for missing observations,
    through the same seam. Use the matching lane from "Tests agents run"
-   in `toolchain.md`. Never commit the temporary test. The Seam cell then ends `reached: <n>/<n>`, and each
+   in `write-tests`. Never commit the temporary test. The Seam cell then ends `reached: <n>/<n>`, and each
    case says `(today: <result>)`. A case the run cannot reach gets another
    seam, or the helper becomes a row; a case whose answer today is already
    the proposed one proves nothing, so drop it or find the input that

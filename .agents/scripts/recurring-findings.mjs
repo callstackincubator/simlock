@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `node .agents/scripts/recurring-findings.mjs [--days <n>] [--min-prs <n>]`: which classes of review
 // finding were fixed in at least --min-prs (default 3) pull requests merged in the last --days
-// (default 28), read from each PR's `## Review ledger` comment (docs/internal/REVIEW.md,
+// (default 28), read from each PR's `## Review ledger` comment (.claude/skills/review/REVIEW.md,
 // "Measurement"): the findings file in its `json` code block.
 //
 // Prints one line for the window, then one per class that recurs, most PRs first:

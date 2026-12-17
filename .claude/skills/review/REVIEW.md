@@ -1,10 +1,10 @@
 # Review protocol
 
-For a bounded [T3 journey](../../.claude/skills/deliver/t3.md), one independent
+For a bounded [T3 journey](../deliver/t3.md), one independent
 verifier exercises the promise blind before inspecting code and claims.
 The planner escalates consequential risk to the full protocol below. A
 shadow result never replaces it. The only author-only path is the direct
-editorial correction in [make-change](../../.claude/skills/make-change/SKILL.md#5-review-and-merge).
+editorial correction in [make-change](../make-change/SKILL.md#5-review-and-merge).
 
 Delivery rule 14 delegates its review procedure to this document. Review
 one immutable PR snapshot. Use `.agents/scripts/review-inputs.sh <PR>` for
@@ -82,7 +82,7 @@ and failure mechanism, not line number. A site its fix missed keeps the
 finding's ID; a site of the same mechanism no check named before gets a new
 ID, and its Fix line ends `sibling of R<n>`: the fix run then makes the
 mechanism hold in one place instead of patching that site
-(`implement-fix.md`). Deduplicate across lenses before
+(`.claude/skills/implement/references/fix.md`). Deduplicate across lenses before
 verification. Verify each distinct defect once with source evidence or a
 focused reproducer. A candidate in a safety class (data a user owns
 deleted or overwritten, files Simlock did not write touched, a credential
@@ -98,13 +98,13 @@ Carry this history forward; reopening a disposition needs new evidence.
 
 Classify actual fix impact (multiple labels allowed):
 
-| Impact | Follow-up |
-| --- | --- |
-| behavior | code on changed behavior and affected contracts |
-| test-logic | code/tests on assertions, fixtures and their source seam |
+| Impact     | Follow-up                                                 |
+| ---------- | --------------------------------------------------------- |
+| behavior   | code on changed behavior and affected contracts           |
+| test-logic | code/tests on assertions, fixtures and their source seam  |
 | acceptance | spec on changed acceptance, including post-red assertions |
-| claims | claims on changed or newly invalidated statements |
-| mechanical | coordinator checks the exact diff has no semantic change |
+| claims     | claims on changed or newly invalidated statements         |
+| mechanical | coordinator checks the exact diff has no semantic change  |
 
 Test files are not automatically mechanical. Claims-only corrections need
 a focused claims check; unchanged claims need no repeat review. Use actual
@@ -188,5 +188,5 @@ comments, and records where each bug fixed that week escaped as an
 raised-minus-fixed a false-positive rate.
 
 How a cheaper reviewer model is evaluated and promoted, the replay harness
-and the sources of this design: [REVIEW-EVALUATION.md](REVIEW-EVALUATION.md).
+and the sources of this design: [REVIEW-EVALUATION.md](../../../docs/internal/REVIEW-EVALUATION.md).
 No reviewer needs it to run a review.

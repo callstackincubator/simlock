@@ -44,7 +44,9 @@ previous=$(read_sha previous)
 issue=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).issue??"-"))' "$snapshot")
 
 git -C "$root" fetch -q origin "+refs/replay/$pr/$round/*:refs/replay/$pr/$round/*"
-dir=$(cd "$root" && REVIEW_HEAD="$head" REVIEW_BASE="$base" REVIEW_RULES="$rules" .agents/scripts/review-inputs.sh "$pr" $previous | tail -n 1)
+inputs=$(cd "$root" && REVIEW_HEAD="$head" REVIEW_BASE="$base" REVIEW_RULES="$rules" .agents/scripts/review-inputs.sh "$pr" $previous)
+dir=$(printf '%s\n' "$inputs" | tail -n 1)
+[ -f "$dir/merge-base" ] && [ -f "$dir/review-protocol.md" ] || { echo "incomplete replay inputs: $dir" >&2; exit 65; }
 findings="$dir/replay-findings${REPLAY_LABEL:+-$REPLAY_LABEL}.json"
 if [ -n "$lens" ]; then
   wt="${TMPDIR:-/tmp}/replay-$pr-$round-$lens${REPLAY_LABEL:+-$REPLAY_LABEL}"

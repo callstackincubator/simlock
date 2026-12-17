@@ -277,8 +277,9 @@ describe("T3 delivery", () => {
     expect(d.step("--result", d.result(again.action)).data.action.type).toBe("finish");
   });
 
-  it("retains full checks for shadow trials and escalated journey risk", () => {
-    for (const flow of ["journey", "shadow"]) {
+  it.each(["journey", "shadow"])(
+    "retains full checks after %s verification escalates or runs in shadow",
+    (flow) => {
       const d = cli();
       const first = d.step("--route", "balanced", "--flow", flow).data;
       const built = d.native("build", first.revision, head, "", true).data;
@@ -292,8 +293,8 @@ describe("T3 delivery", () => {
       const reviewer = d.checked(acceptance).data;
       expect(reviewer.action.agent).toBe("reviewer");
       expect(d.review(reviewer.revision, reviewer.action.prompt).data.action.type).toBe("finish");
-    }
-  });
+    },
+  );
   it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
     const d = cli();
     expect(d.route("parent", d.caps).data).toEqual({

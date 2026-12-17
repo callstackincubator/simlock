@@ -16,10 +16,13 @@ const TOOLCHAIN = join(
   "toolchain.md",
 );
 
-// why: spec-lint reads its Done when commands from toolchain.md, taking the never-run list from
+// why: spec-lint reads the skill's commands alongside toolchain.md, taking the never-run list from
 // "## Checks agents never run" to its first `- **` bullet; a reworded section moves them.
-describe("the Done when commands spec-lint takes from toolchain.md", () => {
-  const known = toolchainCommands(readFileSync(TOOLCHAIN, "utf8"));
+describe("the Done when commands spec-lint takes from write-tests and toolchain.md", () => {
+  const known = toolchainCommands(
+    readFileSync(TOOLCHAIN, "utf8"),
+    readFileSync(new URL("../.claude/skills/write-tests/SKILL.md", import.meta.url), "utf8"),
+  );
 
   it.each([
     ["pnpm test:changed", null],
@@ -33,7 +36,7 @@ describe("the Done when commands spec-lint takes from toolchain.md", () => {
     ["pnpm test:console e2e/console/a.spec.ts", "is a check agents never run"],
     ["pnpm test src/stream", "is a check agents never run"],
     ["pnpm lint src/a.ts", "is a check agents never run"],
-    ["pnpm test:unit", "is no command of toolchain.md"],
+    ["pnpm test:unit", "is not listed in write-tests or toolchain.md"],
   ])("reads `%s` as %s", (command, fault) => {
     expect(commandFault(command, known)).toBe(fault);
   });

@@ -55,7 +55,7 @@ were deleted or prefixed, and `*Written by an agent.*`.
 
 ## 4. Review and merge
 
-As `toolchain.md` "Routines" says, comments only. The review's kind must be
+Follow `.claude/skills/make-change/references/finish.md`, comments only. The review's kind must be
 `comments-only`: any other kind means a code line changed, so undo it and
 push again.
 
@@ -65,9 +65,3 @@ push again.
 Routine: garden-comments  Base: <short sha>  Listed: <n>  Deleted: <d>  Prefixed: <p>  Left: <l>
 PR: #M merged | #M open (<why>) | none
 ```
-
-Review follow-up uses `docs/internal/REVIEW.md`: pass the previous SHA and
-resolution ledger, classify actual impacts and recheck changed assertions
-with code/tests and changed claims with claims. Record all invocations and
-Assessment. The round cap parks unresolved blocking or incomplete work;
-tests/comments are not blanket exemptions from recheck.

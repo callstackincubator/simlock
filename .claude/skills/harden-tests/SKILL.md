@@ -62,7 +62,7 @@ Extend the nearest fast integration scenario through the real entry
 point. Add a focused test only for a risk that scenario cannot catch
 (testing rules 1, 2, 3 and 7). The same assertion can kill several
 mutants. For each, temporarily apply it, run the file in the matching
-lane under "Tests agents run" in `toolchain.md`, see the assertion fail
+lane under "Tests agents run" in `write-tests`, see the assertion fail
 and restore the source. Leave no source edits. Answer one
 line per mutant and nothing else:
 `<file>:<line> killed by <test file>: "<title>"` or
@@ -86,7 +86,7 @@ its reason, the dead-code issue's link, and `*Written by an agent.*`.
 
 ## 4. Review and merge
 
-As `toolchain.md` "Routines" says, tests only. Red CI from a test this PR
+Follow `.claude/skills/make-change/references/finish.md`, tests only. Red CI from a test this PR
 changed: fix it once, run the applicable targeted fix-check, then the gate
 again.
 
@@ -96,9 +96,3 @@ again.
 Routine: harden-tests  Base: <short sha>  Alive: <n> (kill <k>, equivalent <e>, low value <l>, dead <d>)
 PR: #M merged | #M open (<why>) | none
 ```
-
-Review follow-up uses `docs/internal/REVIEW.md`: pass the previous SHA and
-resolution ledger, classify actual impacts and recheck changed assertions
-with code/tests and changed claims with claims. Record all invocations and
-Assessment. The round cap parks unresolved blocking or incomplete work;
-tests/comments are not blanket exemptions from recheck.

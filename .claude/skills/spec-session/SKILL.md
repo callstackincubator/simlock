@@ -18,13 +18,13 @@ the diagram, design tables, row skeletons and task-count checks below.
 
 Full design stages (read each file when its stage starts):
 
-| Stage        | Read                           | Done when                                                                                                   |
-| ------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| 1. Load      | below                          | the issue, its request and the comments after its last edit are read                                        |
-| 2. Explore   | `docs/internal/EXPLORATION.md` | today's flow is drawn from lines you opened                                                                 |
-| 3. Interview | `interview.md`                 | no decision is open, and every claim about today has a source                                               |
-| 4. Design    | `design.md`                    | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
-| 5. Tasks     | `tasks.md`                     | every task is `task:ready` and the feature `feature:planned`                                                |
+| Stage        | Read                                            | Done when                                                                                                   |
+| ------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1. Load      | below                                           | the issue, its request and the comments after its last edit are read                                        |
+| 2. Explore   | `.claude/skills/explore-before-change/SKILL.md` | today's flow is drawn from lines you opened                                                                 |
+| 3. Interview | `interview.md`                                  | no decision is open, and every claim about today has a source                                               |
+| 4. Design    | `design.md`                                     | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
+| 5. Tasks     | `tasks.md`                                      | every task is `task:ready` and the feature `feature:planned`                                                |
 
 Stage 5 may start in a new session: once the design is settled and
 posted, everything it needs is on the issue, and a new session does not

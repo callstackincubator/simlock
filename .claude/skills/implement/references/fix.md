@@ -1,13 +1,13 @@
 # Mode `fix`: apply verified findings
 
 Each finding has a stable ID, defect class and impacts from
-`docs/internal/REVIEW.md`: behavior, test-logic, acceptance, claims or
+`.claude/skills/review/REVIEW.md`: behavior, test-logic, acceptance, claims or
 mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
 `head`, plus the resolution ledger. Group instances of the same defect.
 
 1. **Find every instance.** The line is one instance of its class. Search
    the whole diff for others, and for a stale claim search the repo directly
-   or use bounded Haiku discovery under `docs/internal/EXPLORATION.md`. For an order, interleaving or conflict
+   or use bounded Haiku discovery under `.claude/skills/explore-before-change/SKILL.md`. For an order, interleaving or conflict
    between two components, list every path through the same code (each caller, flag,
    mode and order, including both at once) and check each.
 2. **Fix every instance:**
@@ -59,7 +59,7 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
    from any path: the commit and push hooks run them, and their errors show
    in the hook's output.
 4. One commit per finding or closely related group. Then the incremental audit
-   (`implement-audit.md`, `previous..new-head`, with the affected sweep) and the test check on every test
+   (`./audit.md`, `previous..new-head`, with the affected sweep) and the test check on every test
    the fix touched or added. Recheck affected assumptions and record actual impacts, fix commit and
    evidence against each stable ID, with the test that proves the fix
    (file and title): the close-out runs it. Never label assertion edits mechanical.

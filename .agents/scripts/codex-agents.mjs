@@ -8,9 +8,7 @@
 // has no source; codex-agents.test.ts runs it, so a stale file fails the push.
 //
 // What a Codex agent does not get, measured on Codex 0.177.1: the `tools` list (every Codex
-// agent has every tool), and the text the tool guard adds to a Claude Code agent's prompt
-// (Codex shows a hook the prompt encrypted, and takes no changed call from it). Each agent
-// file already says which file to open when its prompt does not carry that text.
+// agent has every tool), and ledger tag repair (the prompt reaches a hook encrypted).
 import path from "node:path";
 import { agentSources, ROOT, sync } from "./agent-sources.mjs";
 
@@ -20,8 +18,6 @@ const PREAMBLE = [
   '- Its `Agent` tool is `spawn_agent`: name the agent in `agent_type`, pass `fork_turns: "none"`',
   "  and put all the agent needs in `message`. `run_in_background` has no counterpart: wait for",
   "  each agent you start with `wait_agent`.",
-  "- No hook adds text to your prompt. Where the text says your prompt carries a brief, a",
-  "  protocol or a part of a rule file, open the file it names.",
 ];
 
 // why: Claude Code loads a `skills:` entry into the agent with its instructions; Codex does not.

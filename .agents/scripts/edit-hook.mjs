@@ -15,9 +15,7 @@
 //
 // A file in no checkout (a scratchpad, a temporary directory) sends nothing: the checkout is the
 // nearest folder above the file that holds the always-in-scope rule file. The agents that change
-// no file of the product get nothing either (`NO_SEND_AGENTS`). An agent whose definition holds
-// the short form of the rules gets the skill lines and not the rules (`RULES_IN_DEFINITION`): no
-// implementer run opened the file in the five weeks before this hook, by design. The line names
+// no file of the product get nothing either (`NO_SEND_AGENTS`). The line names
 // the skill's file too, for an agent that has no Skill tool.
 //
 // Claude Code moves a hook's text over 10,000 characters to a file and shows only a preview, so
@@ -44,8 +42,6 @@ const NO_SEND_AGENTS = new Set([
   "spec-explorer",
   "hardware-verifier",
 ]);
-
-const RULES_IN_DEFINITION = new Set(["implementer", "bug-triager"]);
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
 const named = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
@@ -86,7 +82,7 @@ for (const { skill, what } of skillsFor(relative)) {
       `context, load it with the Skill tool or read .claude/skills/${skill}/SKILL.md.`,
   );
 }
-if (!state.rules && !RULES_IN_DEFINITION.has(input.agent_type)) {
+if (!state.rules) {
   state.rules = true;
   pieces.push(
     `${RULES}, what any change includes without being asked:\n\n` +

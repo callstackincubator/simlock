@@ -5,14 +5,6 @@ description: Find out what the code does today before changing, specifying or re
 
 # Explore before a change
 
-`docs/internal/EXPLORATION.md` is the contract for every search of this
-repository, direct or delegated. The search commands are in "Code search"
-of `docs/internal/agent-rules/toolchain.md`. Print that section once:
-
-```
-sed -n '/^## Code search/,/^## /p' docs/internal/agent-rules/toolchain.md
-```
-
 A review does not require an exploration stage.
 
 ## 1. Search yourself, or delegate?
@@ -35,19 +27,16 @@ through several modules, the flow doc under `docs/internal/flows/`.
 
 ## 3. Search
 
-- A name or a text: `rg`.
-- A code shape: `pnpm exec ast-grep`. It is a dev dependency, not on
-  `PATH`. The "Code search" table has the command for a pattern, for a
-  rule a pattern cannot say, and for `ui/src`, which parses as another
-  language.
-- Before a new helper, list what the modules already export. Before
-  reading a file in full, outline it. Both are rows of that table.
-- A zero result proves nothing until the same pattern or rule matches a
-  sample file that holds the shape. A count is trusted only after a
-  broader search shows what it left out.
-- The traps under the table were each measured on this repo. Read them
-  before trusting a pattern with generics, `async`, an empty `catch` or
-  JSX.
+| What                                       | Command                                                                                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Find a code shape                          | `pnpm exec ast-grep run --lang ts -p '<pattern>' src`, again with `--lang tsx` for `ui/src` |
+| Find a shape a pattern cannot say          | `pnpm exec ast-grep scan --inline-rules '<YAML rule>' <paths>`                              |
+| What a module exports, before a new helper | `pnpm exec ast-grep outline <dir> --items exports`                                          |
+| A file's structure, before reading it      | `pnpm exec ast-grep outline <file>`                                                         |
+| How ast-grep read a pattern                | add `--debug-query=pattern`, or `=ast` for the code's tree                                  |
+
+Check a zero result against a known match and a count against a broader
+search. For generics, async, empty catches and JSX, see `references/patterns.md`.
 
 ## 4. Hand a search to a helper
 
@@ -82,8 +71,7 @@ A report, yours or a helper's, returns:
    truncation, budget limits and omitted scope.
 
 No matches proves only that this search found nothing, never that no
-implementation or caller exists. The fact budget EXPLORATION.md names is
-a limit on output, not proof of coverage: say what was left out.
+implementation or caller exists. Limit a discovery report to about 30 facts and say what was left out.
 
 ## 7. Tell a delta from a contradiction
 
