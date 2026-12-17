@@ -131,6 +131,13 @@ function assertProxyable(args: readonly string[]): void {
       `it changes a device's lifecycle behind Simlock's registry, which would report the device as drifted on the next reconcile. ${RECLAIM_INSTEAD}`,
     );
   }
+  // why: `upgrade` moves a shut-down device to another runtime, so the registry and doctor would go on showing the version the lease asked for (#2612).
+  if (verb === "upgrade") {
+    refuse(
+      "upgrade",
+      "it moves the simulator to another runtime, and Simlock would go on recording the old one. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.",
+    );
+  }
   if (verb === "shutdown" && operands.includes(SHUTDOWN_ALL_TARGET)) {
     refuse(
       `shutdown ${SHUTDOWN_ALL_TARGET}`,
