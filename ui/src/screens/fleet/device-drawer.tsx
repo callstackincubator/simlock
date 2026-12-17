@@ -1,6 +1,7 @@
 import "./fleet.css";
 
 import { ActionBar, ButtonLink, Drawer, Facts, Link, Loaded, Status } from "../../ds";
+import { useDeviceEnded } from "../../state/ended";
 import { useLeaseDrawerMenu } from "../../state/leases";
 import { streamPath } from "../../state/navigation";
 import {
@@ -17,6 +18,7 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
   const { deviceId, workerId } = props;
   const { close, view } = useDeviceDrawer(workerId, deviceId);
   const device = view.kind === "ready" ? view.data : undefined;
+  const ended = useDeviceEnded(workerId, deviceId);
   return (
     <Drawer
       title={device === undefined ? "Device" : `${device.model} ${device.runtime}`}
@@ -33,7 +35,9 @@ export function DeviceDrawer(props: { readonly workerId: string; readonly device
       finalFocus={() => focusAfterClosing(workerId, deviceId)}
     >
       {view.kind === "ready" && device === undefined ? (
-        <p className="muted device-drawer-body">This device is gone.</p>
+        <p className="muted device-drawer-body">
+          {ended === undefined ? null : `${ended} `}This device is gone.
+        </p>
       ) : (
         <Loaded view={view}>
           {(row) => (row === undefined ? null : <DeviceFacts device={row} />)}

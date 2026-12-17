@@ -201,7 +201,7 @@ The admin credential lets a program release every agent's lease and stop the dae
 | `FORBIDDEN` | The token's role may not do this, such as a worker join token. | Use an agent or operator token. |
 | `ADMIN_AUTHENTICATION_FAILED` | A missing or wrong admin `credential`. | Read `admin.token` again after a daemon restart. |
 | `DAEMON_CONNECTION_LOST` | The daemon stopped, the connection dropped, or the farm sent no ping for 45 seconds. Every call in progress fails. | Connect again. Your lease is still yours until its deadline. |
-| `CANCELLED` | You aborted `requestLease`. | — |
+| `CANCELLED` | The request was cancelled: you aborted it, or someone ended it. | — |
 | `REQUESTER_ALREADY_LEASED` | This `principal` or token already holds a lease. | Use it, release it, or give each process its own `principal`. |
 | `BAD_REQUEST` | A bad request field, such as a `principal` over 256 characters. | Fix the field the message names. |
 

@@ -866,4 +866,5 @@ export { IOS_PASSTHROUGH_TOOLS } from "./passthrough-rules.js";
 export { REFUSED_SIMCTL_VERBS } from "./passthrough-rules.js";
 export { CALLER_SUPPLIED_SCOPE_FLAGS } from "./passthrough-rules.js";
 export { SHUTDOWN_ALL_TARGET } from "./passthrough-rules.js";
+export { BOOTED_TARGET, BOOTED_REFUSED_VERBS } from "./passthrough-rules.js";
 export { REFUSED_RUNTIME_OPERATION } from "./passthrough-rules.js";

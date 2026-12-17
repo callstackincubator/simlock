@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { LoadView } from "../ds/loaded";
 import { type EventRow, eventRows } from "../model/event-list";
@@ -31,6 +31,9 @@ export interface StreamingPageView {
   // why: the clock time this page opened, which is when its capture started.
   readonly since: string;
   readonly stop: () => void;
+  // why: the worker stopped listing the device while the page was open; the page keeps what it last
+  // showed, so the reason a lease ended stays beside the words that the device is gone.
+  readonly gone: boolean;
 }
 
 // why: the page names a worker and a device by its address; a worker the fleet does not list, or a
@@ -43,14 +46,23 @@ export function useStreamingPage(
   const workers = useRouteQuery<WorkerList>("/v1/workers").data?.workers;
   const now = useNow();
   const [since] = useState(() => timeOfDay(now.server));
+  // why: written in render, as `state/drawer.ts` does, and keyed by the address so a page for another
+  // device never shows this one's last row.
+  const kept = useRef<{ readonly key: string; readonly view: StreamingPageView } | undefined>(
+    undefined,
+  );
+  const key = `${workerId}/${deviceId}`;
   return mapView(page, (shown) => {
     const device = shown?.overview.devices?.find((row) => row.id === deviceId);
-    if (shown === undefined || device === undefined) return undefined;
+    if (shown === undefined || device === undefined) {
+      return kept.current?.key === key ? { ...kept.current.view, gone: true } : undefined;
+    }
     const to = workerPath(workerId);
     const offer = streamOffer(workers?.find((worker) => worker.id === workerId));
-    return {
+    const view: StreamingPageView = {
       details: () => navigate(device.to),
       device,
+      gone: false,
       offer,
       since,
       streaming: streamsDevice(device.status.word, offer),
@@ -58,6 +70,8 @@ export function useStreamingPage(
       stop: () => navigate(to),
       worker: { name: shown.title, to },
     };
+    kept.current = { key, view };
+    return view;
   });
 }
 

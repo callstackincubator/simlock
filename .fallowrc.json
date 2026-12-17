@@ -46,6 +46,7 @@
     "vitest.mutate.config.ts",
     "vitest.unit.config.ts",
     ".agents/scripts/*.mjs",
+    ".opencode/plugins/simlock/index.js",
     ".dependency-cruiser.cycles.mjs",
     "vendor/screen-capture/scripts/*.mjs",
     "docs/internal/console-redesign/prototype/build.mjs",

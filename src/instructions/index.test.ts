@@ -12,6 +12,8 @@ import {
   REFUSED_RUNTIME_OPERATION,
   REFUSED_SIMCTL_VERBS,
   SHUTDOWN_ALL_TARGET,
+  BOOTED_REFUSED_VERBS,
+  BOOTED_TARGET,
 } from "../drivers/ios/index.js";
 import { AGENT_INSTRUCTIONS, MCP_SERVER_INSTRUCTIONS, renderSkill } from "./index.js";
 
@@ -97,6 +99,7 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`--gateway`",
     ...[...REFUSED_SIMCTL_VERBS].map((verb) => `\`simlock simctl ${verb}\``),
     `\`simlock simctl shutdown ${SHUTDOWN_ALL_TARGET}\``,
+    ...BOOTED_REFUSED_VERBS.map((verb) => `\`simlock simctl ${verb} ${BOOTED_TARGET}\``),
     `\`simlock simctl runtime ${REFUSED_RUNTIME_OPERATION}\``,
     `\`simlock simctl\` refuses any option before the subcommand, ${[...CALLER_SUPPLIED_SCOPE_FLAGS].map((flag) => `\`--${flag}\``).join(" and ")} included`,
     `\`simlock adb ${REFUSED_ADB_VERB}\``,

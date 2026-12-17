@@ -40,6 +40,7 @@ function night() {
     ...fakeCommandEnv(bin),
     SIMLOCK_SLOW_TOOLS: join(dir, "tools"),
     SIMLOCK_SLOW_LOCK: join(dir, "lane.lock"),
+    SIMLOCK_DEVICE_HOST: "spare",
     SIMLOCK_SLOW_TMP: join(dir, "lane"),
   };
   const run = (cwd: string, ...args: string[]) => {
@@ -124,6 +125,29 @@ function repo(dir: string, files: Record<string, string>): string {
 }
 
 describe("slow-lane-nightly.mjs", () => {
+  it("matches nightly journeys by stable identity after a rename and reports a lost pass", () => {
+    const { dir, run } = night();
+    const log = join(dir, "sample.log");
+    const state = join(dir, "night.json");
+    const record = (result: string, name: string) => {
+      writeFileSync(
+        log,
+        `2026-11-29T02:10:00.000Z SLOW END ${result} 1s ${SMOKE} > [journey:android-lease] ${name}\n`,
+      );
+      writeFileSync(
+        state,
+        JSON.stringify({
+          commit: "abc",
+          files: [{ file: SMOKE, log, status: "exit 0" }],
+          contract: { status: "passed", changed: [] },
+        }),
+      );
+    };
+    record("passed", "acquire");
+    expect(run(dir, "report", state, "--accept").status).toBe(0);
+    record("skipped", "acquire and release");
+    expect(run(dir, "report", state).stdout).toContain("lost: android-lease skipped");
+  });
   it("plan lists every slow file on origin/main but the phone ones, in name order, and that the driver contract is not run while its test is missing", () => {
     const { dir, run } = night();
     const root = repo(dir, {
@@ -228,11 +252,13 @@ describe("slow-lane-nightly.mjs", () => {
         "src/drivers/recordings/simctl.json": "{}\n",
       });
       const seen = join(dir, "pnpm-calls.txt");
+      const lane = join(dirname(SCRIPT), "../../scripts/slow-e2e.sh");
       writeFakeCommand(
         bin,
         "pnpm",
         [
           "#!/bin/sh",
+          `"${lane}" verify nightly || exit 1`,
           `echo "$SIMLOCK_RECORD_TOOLS $(cat "${env.SIMLOCK_SLOW_LOCK}/pid") $*" >> "${seen}"`,
           'echo "{\\"changed\\": true}" > src/drivers/recordings/simctl.json',
           "",
@@ -243,6 +269,7 @@ describe("slow-lane-nightly.mjs", () => {
 
       const result = run(root, "run", state);
 
+      expect(result.stdout).toContain("driver contract: passed");
       const pid = readFileSync(seen, "utf8").split(" ")[1];
       expect(readFileSync(seen, "utf8").replaceAll(` ${pid} `, " <pid> ")).toBe(
         [

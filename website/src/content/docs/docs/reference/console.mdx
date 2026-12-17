@@ -51,6 +51,8 @@ Fleet shows worker health, slot use and resource load. Filters narrow to issues 
 
 The streaming page is read-only. When the idle limit ends a lease, it says "The lease ended: its device was not used for the worker's idle limit." A stopped device says "The device is shut down. Its screen shows while it runs." When streaming is unavailable, it says "Streaming is off on" followed by the worker name.
 
+A worker removed, or a device deleted, while its page is open says why before "This worker is not in the fleet." or "This device is gone.", such as "An operator removed this worker." or "The device was deleted."
+
 ### Update a worker
 
 On a gateway, choose **Update…** from a worker's menu or search result. Simlock waits for active leases before updating; **Update now** can restart immediately while those leases continue. The worker page shows progress or an update error.

@@ -54,9 +54,10 @@ const SKILL_PATHS = [
     "change-agent-kit",
     "part of the agent kit",
     (p) =>
-      /^(?:\.claude\/(?:skills|agents)\/|\.agents\/(?:briefs|scripts)\/|docs\/internal\/agent-rules\/)/.test(
+      /^(?:\.claude\/skills\/|\.opencode\/plugins\/|\.agents\/(?:skills|scripts)\/|docs\/internal\/agent-rules\/)/.test(
         p,
-      ) || [".claude/settings.json", "docs/internal/REVIEW.md", ".github/labels.json"].includes(p),
+      ) ||
+      [".agents/model-routing.json", ".claude/settings.json", ".github/labels.json"].includes(p),
   ],
   ["remember", "a note for later sessions", (p) => /^\.agents\/memory\/.+\.md$/.test(p)],
   ["write-adr", "an architecture decision record", (p) => /^docs\/internal\/adr\/.+\.md$/.test(p)],

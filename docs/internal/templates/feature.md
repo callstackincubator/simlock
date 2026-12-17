@@ -86,10 +86,10 @@ event. Ids B1, B2, and so on; an id is never reused. The seam is the
 highest existing entry point that can see it (a command, a route, a tool
 call, a module's index.ts), with the platform faked, never a real device,
 and the helper or test (path:line) that reaches each case's starting state,
-then `reached: <n>/<n>`: how many of the row's cases a throwaway test run
+then `reached: <n>/<n>`: how many of the row's cases a test run
 now brought to their starting state, out of how many.
-Cases are the inputs that differ in outcome; they become one table in one
-test. Each says what today's code answers, `(today: <result>)`, or one
+Choose cases by distinct outcome or realistic failure. Group rows that
+share a user journey and identify the observation that proves each. Each says what today's code answers, `(today: <result>)`, or one
 `today:` for all that share it; a case whose answer does not change proves
 nothing. A row that prints or parses another tool's output holds
 `ran: <command> → <the line it printed>`. Every refusal, printed line and

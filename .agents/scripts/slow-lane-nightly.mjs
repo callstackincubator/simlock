@@ -3,7 +3,7 @@
 //
 //   node .agents/scripts/slow-lane-nightly.mjs plan            the files, in order, and the runs
 //   node .agents/scripts/slow-lane-nightly.mjs start [--apply] starts the night's run, detached
-//   node .agents/scripts/slow-lane-nightly.mjs report <state> [--apply]   the report of a run
+//   node .agents/scripts/slow-lane-nightly.mjs report <state> [--apply|--accept]   report; --accept reconciles the journey baseline
 //
 // `start` exits 75 when a slow-lane run holds the lane, before it makes anything. Else it makes
 // a detached worktree at origin/main, prints the state file's path and leaves a detached process
@@ -11,7 +11,7 @@
 // bail), in name order, so each file's minutes and failures are its own and the lane is free
 // between files. A delivery that takes the lane meanwhile stops the night: the files left are
 // `not run: the lane was busy`. Each file's wait ends after 120 min with `scripts/slow-e2e.sh
-// stop`. Then, holding the lane lock, it runs the driver contract and the tool recorder of
+// stop <that run's token>`. Then it reserves the machine for the driver contract and recorder of
 // CONTRACT below (skipped, with a `not run` line, where src/drivers/driver-contract-real.test.ts
 // is missing) and reports `recordings changed: <files>` when src/drivers/recordings differs. At
 // the end it runs `report`, then `scripts/slow-e2e.sh clean`, and removes the worktree.
@@ -19,7 +19,7 @@
 // `report` prints, per failed test, the issue it would open (title, body) or the comment it
 // would add to the open one for that test, then the `not run:` lines and the known list. With
 // `--apply` it files them with `gh` and writes the known list `scripts/slow-e2e.sh triage` reads
-// (`~/.cache/simlock-slow-lane/nightly/known.json`). Without it, nothing is written anywhere.
+// (`~/.cache/simlock-slow-lane/nightly/known.json`). Without --apply or --accept, nothing is written.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { failures, label, notRunLines, readLog } from "./slow-lane-log.mjs";
 import { knownPath, rerunCommand } from "./slow-lane-triage.mjs";
+import { compareJourneys, recordJourneys } from "./journey-results.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE_WAIT_MS = 120 * 60_000;
@@ -89,6 +90,11 @@ function stateDir() {
 }
 
 function start(root, apply) {
+  const eligible = reservation(root, "host");
+  if (eligible.status !== 0) {
+    console.error(eligible.stderr.trim());
+    process.exit(69);
+  }
   if (laneScript(root, ["status"]).stdout.startsWith("running")) {
     console.error("busy: a slow-lane run holds the lane; the nightly run does not start");
     process.exit(75);
@@ -118,13 +124,13 @@ function start(root, apply) {
   console.log(state);
 }
 
-async function waitForExit(log, root) {
+async function waitForExit(log, root, owner) {
   const deadline = Date.now() + FILE_WAIT_MS;
   while (!existsSync(`${log}.exit`) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   if (existsSync(`${log}.exit`)) return readFileSync(`${log}.exit`, "utf8").trim();
-  laneScript(root, ["stop"]);
+  if (owner) laneScript(root, ["stop", owner]);
   return "timeout";
 }
 
@@ -146,10 +152,11 @@ async function laneRuns(state, root, save) {
       continue;
     }
     const log = started.stdout.trim().split("\n").at(-1);
+    const owner = /^owner: ([a-f0-9]{32})$/m.exec(started.stderr)?.[1];
     state.files.push({ file, log, status: "running" });
     save();
     Object.assign(state.files.at(-1), {
-      status: `exit ${await waitForExit(log, root)}`,
+      status: `exit ${await waitForExit(log, root, owner)}`,
       minutes: Math.round((Date.now() - began) / 60_000),
     });
     save();
@@ -194,59 +201,24 @@ export function removeWorktree(state) {
   );
 }
 
-const laneLock = () => process.env.SIMLOCK_SLOW_LOCK ?? "/tmp/simlock-slow-e2e.lock";
-
-function alive(pid) {
-  try {
-    process.kill(Number(pid), 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** why: the contract runs real simulators and emulators, so it takes the lane's lock as a lane run does; a lock whose pid is gone is stale. */
-function takeLaneLock(log) {
-  const lock = laneLock();
-  try {
-    mkdirSync(lock);
-  } catch {
-    const pid = existsSync(join(lock, "pid")) ? readFileSync(join(lock, "pid"), "utf8").trim() : "";
-    if (pid === "" || alive(pid)) return false;
-    rmSync(lock, { recursive: true, force: true });
-    mkdirSync(lock);
-  }
-  writeFileSync(join(lock, "pid"), String(process.pid));
-  writeFileSync(join(lock, "log"), log);
-  return true;
-}
+// why: the contract has no detached test runner, so the nightly process owns the reservation.
+const reservation = (root, ...args) => run(join(HERE, "../../scripts/slow-e2e.sh"), args, root);
 
 export function contractStep(root, statePath) {
   if (!existsSync(join(root, CONTRACT_TEST)))
     return { status: `not run: driver contract: ${CONTRACT_TEST} is not on main yet` };
   const log = statePath.replace(/\.json$/, "-contract.log");
-  if (!takeLaneLock(log)) return { status: "not run: driver contract: the lane was busy" };
-  const env = { ...process.env, TMPDIR: `${process.env.SIMLOCK_SLOW_TMP ?? "/tmp/simlock-slow"}/` };
-  mkdirSync(env.TMPDIR, { recursive: true });
-  let status = "passed";
+  const claim = reservation(root, "reserve", "nightly", String(process.pid));
+  if (claim.status === 75) return { status: "not run: driver contract: the lane was busy" };
+  if (claim.status !== 0)
+    return { status: `not run: driver contract: ${claim.error?.message ?? claim.stderr.trim()}` };
+  const token = claim.stdout.trim();
+  let status;
   try {
-    for (const step of CONTRACT) {
-      const done = spawnSync("pnpm", step.args, {
-        cwd: root,
-        env: { ...env, ...step.env },
-        encoding: "utf8",
-        timeout: CONTRACT_WAIT_MS,
-      });
-      writeFileSync(log, `$ ${shown(step)}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`, {
-        flag: "a",
-      });
-      if (done.status !== 0) {
-        status = `failed: ${shown(step)} exited ${done.status ?? "on its timeout"}`;
-        break;
-      }
-    }
+    status = runContract(root, token, log);
   } finally {
-    rmSync(laneLock(), { recursive: true, force: true });
+    const released = reservation(root, "release", token);
+    if (released.status !== 0) console.error("contract release failed", released.stderr);
   }
   const changed = run("git", ["status", "--short", RECORDINGS], root)
     .stdout.split("\n")
@@ -254,6 +226,32 @@ export function contractStep(root, statePath) {
   if (changed.length > 0)
     writeFileSync(`${log}.diff`, run("git", ["diff", RECORDINGS], root).stdout);
   return { status, log, changed: changed.map((line) => line.slice(3)) };
+}
+
+function runContract(root, token, log) {
+  const env = {
+    ...process.env,
+    SIMLOCK_SLOW_RUNNER: String(process.pid),
+    TMPDIR: `${process.env.SIMLOCK_SLOW_TMP ?? "/tmp/simlock-slow"}/`,
+  };
+  mkdirSync(env.TMPDIR, { recursive: true });
+  for (const step of CONTRACT) {
+    if (reservation(root, "heartbeat", token).status !== 0) {
+      return "failed: driver contract lost its machine reservation";
+    }
+    const done = spawnSync("pnpm", step.args, {
+      cwd: root,
+      env: { ...env, ...step.env },
+      encoding: "utf8",
+      timeout: CONTRACT_WAIT_MS,
+    });
+    writeFileSync(log, `$ ${shown(step)}\n${done.stdout ?? ""}${done.stderr ?? ""}\n`, {
+      flag: "a",
+    });
+    if (done.status !== 0)
+      return `failed: ${shown(step)} exited ${done.status ?? "on its timeout"}`;
+  }
+  return "passed";
 }
 
 export function contractLines(contract) {
@@ -306,9 +304,17 @@ export function issueText(test, night) {
   return { title, body, comment, marker };
 }
 
+function finishedNight(state) {
+  return (
+    state.contract?.status === "passed" &&
+    state.files.every((entry) => entry.status === "exit 0" && existsSync(entry.log ?? ""))
+  );
+}
+
 function nightOf(statePath) {
   const state = JSON.parse(readFileSync(statePath, "utf8"));
   const tests = [];
+  const journeys = new Map();
   const notRun = [];
   for (const entry of state.files) {
     if (!entry.log || !existsSync(entry.log)) {
@@ -316,6 +322,7 @@ function nightOf(statePath) {
       continue;
     }
     const log = readLog(entry.log);
+    recordJourneys(journeys, log.tests);
     // why: each nightly run is one file, so a failure of the run is that file's, with its own issue.
     for (const test of failures(log))
       tests.push({ ...test, file: test.file || entry.file, log: entry.log, args: log.args });
@@ -327,6 +334,8 @@ function nightOf(statePath) {
     date,
     files: state.files,
     tests,
+    journeys,
+    complete: finishedNight(state) && tests.length === 0,
     notRun,
     contract: contractLines(state.contract),
   };
@@ -405,8 +414,9 @@ function searchIssues(errors) {
   }
 }
 
-export function report(statePath, apply) {
+export function report(statePath, apply, accept = false) {
   const night = nightOf(statePath);
+  compareJourneys("nightly", night.commit, night.journeys, night.complete, accept);
   for (const entry of night.files) {
     console.log(
       `${entry.file}: ${entry.status}${entry.minutes === undefined ? "" : `, ${entry.minutes} min`}`,
@@ -448,7 +458,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (command === "plan") plan(root);
   else if (command === "start") start(root, apply);
   else if (command === "run" && path) await runAll(path, apply);
-  else if (command === "report" && path) report(path, apply);
+  else if (command === "report" && path) report(path, apply, process.argv.includes("--accept"));
   else {
     console.error("usage: slow-lane-nightly.mjs plan | start [--apply] | report <state> [--apply]");
     process.exit(64);
