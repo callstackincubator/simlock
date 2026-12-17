@@ -46,6 +46,17 @@ export function noRedroidImage(model: string, newest: string | undefined): Runti
   return error;
 }
 
+/** why: an installed image the model's API range rules out is no remedy a download offers, so the refusal names the model's range and gives no command. */
+export function redroidImageOutOfRange(
+  model: string,
+  level: string,
+  reason: string,
+): RuntimeMissingError {
+  const error = new RuntimeMissingError("android", level, { downloadable: false });
+  error.message = `No Redroid image runs ${model} at Android ${level}: ${reason}`;
+  return error;
+}
+
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
 export function unknownRedroidComponent(component: string): BadDeviceRequestError {
   const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => COMPONENT_PREFIX + level);

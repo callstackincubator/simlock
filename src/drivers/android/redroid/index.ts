@@ -27,7 +27,8 @@ import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./image
 export { REDROID_IMAGE_TAGS };
 export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
 export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
-import { missingRedroidImage, noRedroidImage } from "./components.js";
+import { missingRedroidImage, noRedroidImage, redroidImageOutOfRange } from "./components.js";
+import { apiRangeMisfit } from "../image-fit.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -241,15 +242,23 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
       throw new UnknownModelError("android", request.model);
     }
     const levels = await installedLevels();
-    if (request.osVersion === undefined && levels.length === 0) {
+    const fitting = levelsInRange(profile, levels);
+    const level = request.osVersion ?? fitting.at(-1);
+    if (level === undefined) {
       throw noRedroidImage(
         request.model,
         levelsInRange(profile, Object.keys(REDROID_IMAGE_TAGS)).at(-1),
       );
     }
-    const level = request.osVersion ?? levels.at(-1);
-    if (level === undefined || !levels.includes(level)) {
+    if (!levels.includes(level)) {
       throw missingRedroidImage(level);
+    }
+    if (!fitting.includes(level)) {
+      throw redroidImageOutOfRange(
+        request.model,
+        level,
+        apiRangeMisfit(profile, level) ?? "it is outside its API range",
+      );
     }
     return {
       backend: "redroid",
