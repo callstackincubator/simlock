@@ -92,6 +92,8 @@ const REQUIRED: Readonly<Record<(typeof HEADINGS)[number], readonly string[]>> =
     "`device.address`",
     "`environment`",
     "`--export-env`",
+    "name your simulator by its `device.address` in every `simlock simctl` command",
+    "`booted` can pick another agent's simulator",
     "`simlock simctl --lease <lease-id>`",
     "`simlock adb -s <device.address>`",
     "`simlock adb --lease <lease-id>`",

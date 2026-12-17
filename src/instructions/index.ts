@@ -40,7 +40,7 @@ const SIMLOCK_CLI = `## simlock CLI
 - Add \`--physical\` to lease an enrolled phone.
 - The JSON line holds \`lease.id\`, \`lease.ttlDeadline\`, \`device.address\` and \`environment\`. \`--export-env\` prints \`environment\` as shell \`export\` lines.
 - Release with \`simlock release <lease-id>\`, or stop the background \`simlock lease\`.
-- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
+- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On a worker, name your simulator by its \`device.address\` in every \`simlock simctl\` command that targets it. \`booted\` can pick another agent's simulator. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
 - Turn an iOS simulator with \`simlock rotate <orientation>\` (\`portrait\`, \`portrait-upside-down\`, \`landscape-left\` or \`landscape-right\`); add \`--lease <lease-id>\` when you hold more than one lease.
 - If this machine runs a gateway and the operator says to use it, put \`--gateway\` right after \`simlock\`.
 
