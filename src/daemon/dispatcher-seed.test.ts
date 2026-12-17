@@ -15,6 +15,12 @@ function unfixable(message: string): RuntimeMissingError {
   error.message = message;
   return error;
 }
+/** why: the Android driver's refusal of a model with no level when no image fits: it names no component, and words its own message. */
+function androidDefault(message: string): RuntimeMissingError {
+  const error = new RuntimeMissingError("android", "default", { downloadable: false });
+  error.message = message;
+  return error;
+}
 type Built = Awaited<ReturnType<typeof buildDispatcher>>;
 
 describe("Dispatcher: seed.make", () => {
@@ -513,26 +519,29 @@ describe("Dispatcher: seed.make", () => {
     {
       code: "RUNTIME_MISSING",
       input: { model: "iPhone 17", platform: "ios" },
-      label: "a default runtime when none is installed",
+      label:
+        "a default runtime when none is installed, naming the model and the runtime the driver would install",
       message:
-        "no installed iOS runtime fits the default; install one with simlock component install ios and a version",
+        "no installed iOS runtime fits iPhone 17; install one with simlock component install ios latest",
       options: { driverOptions: { availableOsVersions: [] } },
     },
     {
       code: "RUNTIME_MISSING",
       input: { model: "iPhone 17", osVersion: ">=27", platform: "ios" },
-      label: "a range no installed runtime fits",
-      message:
-        "no installed iOS runtime fits >=27; install one with simlock component install ios and a version",
+      label:
+        "a range no installed runtime fits, in the lease's own words and with no half-written command",
+      message: "Runtime missing for ios >=27",
       options: { driverOptions: { knownModels: ["iPhone 17"] } },
     },
     {
       code: "RUNTIME_MISSING",
-      failure: new RuntimeMissingError("android", "default", { downloadable: false }),
+      failure: androidDefault(
+        "No installed system image fits Pixel 9: no system image is installed",
+      ),
       input: { model: "Pixel 9", platform: "android" },
-      label: "an Android default with no system image installed, as the Android driver refuses it",
-      message:
-        "no installed Android runtime fits the default; install one with simlock component install android and a version",
+      label:
+        "an Android default with no system image installed, in the driver's own words, which name no version the call did not name",
+      message: "No installed system image fits Pixel 9: no system image is installed",
       options: { driverOptions: { knownModels: ["Pixel 9"], platform: "android" as const } },
     },
     {
