@@ -106,15 +106,21 @@ describe("assess", () => {
     [
       "a class",
       { class: "phone" as const },
-      "No worker has an installed ios runtime that fits a phone",
+      "No worker has an installed ios runtime that fits class phone",
+    ],
+    [
+      "the class auto",
+      { class: "auto" as const },
+      "No worker has an installed ios runtime that fits class auto",
     ],
   ])(
     "row 4: names osVersion default in the details when the request named no runtime, and no version in the message, for %s",
     (_label, named, message) => {
       const unpaired = view("wrk_a", {
         ...IOS,
-        modelClasses: { "iPhone 17": "phone" },
-        modelRuntimes: { "iPhone 17": [] },
+        models: ["iPhone 17", "Car 1"],
+        modelClasses: { "iPhone 17": "phone", "Car 1": "auto" },
+        modelRuntimes: { "iPhone 17": [], "Car 1": [] },
       });
 
       expect(rejectionOf([unpaired], { physical: false, platform: "ios", ...named })).toMatchObject(

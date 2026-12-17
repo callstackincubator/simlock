@@ -243,7 +243,7 @@ function assessKnown(
 // why: a request that named no version is refused by what it did name: its model, else its class.
 function wanted(request: RoutableRequest): string {
   const deviceClass = requestedClass(request);
-  return deviceClass === undefined ? (request.model ?? "the request") : `a ${deviceClass}`;
+  return deviceClass === undefined ? (request.model ?? "the request") : `class ${deviceClass}`;
 }
 
 // why: a physical request is served by any known worker with an enrolled device that fits, whatever the catalog lists.

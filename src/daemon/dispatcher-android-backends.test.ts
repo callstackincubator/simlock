@@ -646,7 +646,7 @@ describe("Dispatcher: android backends", () => {
         request: { osVersion: "34", imageTag: "google_apis" },
         message: "Runtime missing for android 34",
       },
-      { request: {}, message: "No installed android runtime fits a phone" },
+      { request: {}, message: "No installed android runtime fits class phone" },
     ] as const;
 
     const refusals = [];

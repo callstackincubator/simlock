@@ -101,7 +101,7 @@ export function runtimeMissing(
   const error = new RuntimeMissingError(request.platform, os);
   if (request.osVersion === undefined && range === undefined) {
     // why: only a class request reaches here with no version (a model's refusal carries its range), so the class names what was asked.
-    error.message = `No installed ${request.platform} runtime fits a ${requestedClass({ class: request.class })}`;
+    error.message = `No installed ${request.platform} runtime fits class ${requestedClass({ class: request.class })}`;
   }
   const tagOnly =
     request.imageTag === undefined &&

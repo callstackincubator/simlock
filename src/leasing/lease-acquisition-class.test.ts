@@ -908,7 +908,7 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
         },
         {
           driver: pixel9({ modelRuntimes: { "Pixel 9": ["36"] } }),
-          message: `No installed android runtime fits a phone: ${tagOnlyMessage}`,
+          message: `No installed android runtime fits class phone: ${tagOnlyMessage}`,
           request: { class: "phone", platform: "android" },
         },
       ] as const;
@@ -1080,17 +1080,27 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
     });
 
     it.each([
-      ["names none", undefined, "default", "No installed ios runtime fits a phone"],
-      ["names a version", "18.4", "18.4", "Runtime missing for ios 18.4"],
-    ])(
+      ["names none", "phone", undefined, "default", "No installed ios runtime fits class phone"],
+      [
+        "names none, class auto",
+        "auto",
+        undefined,
+        "default",
+        "No installed ios runtime fits class auto",
+      ],
+      ["names a version", "phone", "18.4", "18.4", "Runtime missing for ios 18.4"],
+    ] as const)(
       "names the OS in the RuntimeMissingError of a class whose models pair with no runtime when the request %s, and words its message with no version the request did not name",
-      async (_label, osVersion, named, message) => {
-        const driver = iosDriver({ modelRuntimes: { "iPhone 16": [] } });
-        const harness = await classHarness(driver, { ios: { phone: ["iPhone 16"] } });
+      async (_label, deviceClass, osVersion, named, message) => {
+        const driver = iosDriver({
+          modelClasses: { ...iosClasses, "iPhone 16": deviceClass },
+          modelRuntimes: { "iPhone 16": [] },
+        });
+        const harness = await classHarness(driver, { ios: { [deviceClass]: ["iPhone 16"] } });
 
         await expect(
           harness.coordinator.request(
-            { ...phone, ...(osVersion === undefined ? {} : { osVersion }) },
+            { ...phone, class: deviceClass, ...(osVersion === undefined ? {} : { osVersion }) },
             owner("agent"),
           ),
         ).rejects.toMatchObject({ message, name: "RuntimeMissingError", osVersion: named });

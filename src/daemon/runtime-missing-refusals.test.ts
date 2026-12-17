@@ -262,6 +262,11 @@ const rows: readonly Row[] = [
     request: { ...avd, class: "phone" },
   },
   {
+    name: "emulator, class auto, no level, nothing installed",
+    installed: [],
+    request: { ...avd, class: "auto" },
+  },
+  {
     name: "emulator, class, exact level with an image tag not installed",
     installed: [GOOGLE_34],
     request: { ...avd, class: "phone", imageTag: "aosp_atd", osVersion: "34" },
@@ -320,6 +325,12 @@ const rows: readonly Row[] = [
     name: "gateway, class, no level, nothing installed",
     installed: [],
     request: { allowDownload: true, class: "phone" },
+    through: "gateway",
+  },
+  {
+    name: "gateway, class auto, no level, nothing installed",
+    installed: [],
+    request: { allowDownload: true, class: "auto" },
     through: "gateway",
   },
   {
@@ -439,6 +450,8 @@ function wordingBreaks(row: Row, message: string): string[] {
   const names = (word: string): boolean =>
     new RegExp(`(^|[^\\w.])${word.replace(".", "\\.")}($|[^\\w.])`, "i").test(message);
   const version = row.request["osVersion"];
+  if (/\ba (?=[aeiou])/i.test(message))
+    breaks.push(`the message has "a" before a vowel: "${message}"`);
   if (typeof version !== "string") {
     if (names("default")) breaks.push(`the message names the version "default": "${message}"`);
     return breaks;
