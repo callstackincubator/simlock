@@ -844,8 +844,9 @@ describe("a worker with update.auto on", () => {
       withinMs: DAY_MS,
       stepMs: 60_000,
     });
-    const holder = leaseIdOf(await failing.lease("next"));
-    await failing.client.request("lease.release", { leaseId: holder });
+    const granted = await failing.lease("next");
+    expect(granted, "each failed attempt gave its hold back").toMatchObject({ ok: true });
+    await failing.client.request("lease.release", { leaseId: leaseIdOf(granted) });
     full = false;
     await advanceUntil(failing.clock, () => failing.launcher.launches.length > 0, {
       withinMs: DAY_MS,
