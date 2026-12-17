@@ -34,7 +34,7 @@ const refused: readonly (readonly [readonly string[], string])[] = [
   [["launch", "--stdout", "/tmp/x", udid, "com.x"], refusal("launch", workerFile)],
   [["io", udid, "screenshot", "x.png"], refusal("io", screen)],
   [["keychain", udid, "add-root-cert", "x.pem"], refusal("keychain", workerFile)],
-  [["diagnose"], refusal("diagnose", workerFile)],
+  [["diagnose", `--udid=${udid}`], refusal("diagnose", workerFile)],
   [["push", udid, "com.x", "payload.json"], refusal("push", workerFile)],
   [["list", "--json-output=/tmp/x"], refusal("list", workerFile)],
   [["constructor", udid], refusal("constructor", workerFile)],

@@ -58,9 +58,10 @@ each tool's grammar and refusal list (drivers rule 6).
      `kill-server`, `reconnect offline`, and `forward --list`. `reconnect`
      alone and `reverse --list` act on a device and get it filled in.
 
-   A `simctl` verb not on its list (`list`, `runtime`, `help`, `pair`,
-   `pbsync`, `clone`, …) passes as today, with nothing filled in and
-   nothing checked. An emulator whose address is empty gets nothing filled
+   A `simctl` verb not on its list passes only when its arguments name
+   the lease's own device, and are refused when they name none or another
+   (`logverbose`, `diagnose`, `pbsync`, `clone`, `pair`, …); `list`,
+   `runtime` and `help` touch no device and pass. An emulator whose address is empty gets nothing filled
    in.
 
 2. **Naming another device is refused.** Where the table above fills a
