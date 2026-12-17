@@ -21,7 +21,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | 1 | `INTERNAL`, `PROVISION_FAILED`, `UNKNOWN_LEASE`, `UNKNOWN_FILE`, `NOT_A_FILE`, `NOT_A_FOLDER`, `UNKNOWN_APP`, `APP_FILES_UNSUPPORTED`, `APP_FILES_FAILED`, `STDIN_FILE_FAILED`, `FILE_TOO_LARGE`, `LEASE_FILES_FULL`, `FILE_BUSY`, `UPLOAD_STALLED`, `BASELINE_SAVE_FAILED`, `SEED_SETTLE_FAILED`, `FORBIDDEN`, `ADMIN_AUTHENTICATION_FAILED`, `SETUP_MCP_FAILED`, `DAEMON_STARTUP_FAILED`, `DAEMON_CONNECTION_LOST`, `REMOTE_UNREACHABLE`, `UNAUTHENTICATED`, `DAEMON_STOPPING`, `DAEMON_UPDATING`, `HANDSHAKE_REQUIRED`, `PROTOCOL_VERSION_UNSUPPORTED`, `WORKER_UNREACHABLE`, `RELAY_TARGET_MISSING`, `ALERT_SEND_FAILED`, `UPDATE_RESOLVE_FAILED`, `HISTORY_UNAVAILABLE`, `DOCTOR_UNAVAILABLE`, `INPUT_UNAVAILABLE`, `NUKE_UNAVAILABLE`, `UNKNOWN_DAEMON_ERROR`, `SERVICE_FAILED`, `CANCELLED`, `TUNNEL_UNSUPPORTED`, `TUNNEL_PORT_IN_USE`, `TUNNEL_PORT_NOT_ALLOWED`, `TUNNEL_BAD_PORT`, `TUNNEL_LIMIT`, `TUNNEL_FAILED`, `TUNNEL_UNAVAILABLE`, `TUNNEL_DISCONNECTED`, `TUNNEL_CALLER_PORT_IN_USE` | Command failed. |
 | 2 | `USAGE`, `BAD_REQUEST`, `BASELINE_MISMATCH`, `BAD_FRAME`, `UNKNOWN_REQUEST`, `IDEMPOTENCY_CONFLICT`, `PASSTHROUGH_REFUSED`, `UNKNOWN_PASSTHROUGH_TOOL`, `SETUP_REFUSED`, `GATEWAY_NOT_PRESENT`, `UPDATE_UNSUPPORTED_INSTALL`, `UPDATE_SHARED_INSTALL`, `UNSUPPORTED_IN_GATEWAY_MODE`, `UNSUPPORTED_IN_WORKER_MODE`, `WORKER_CONNECTED`, `WORKER_NOT_CONNECTED` | Invalid request or unsupported command. |
 | 10 | `QUEUE_TIMEOUT`, `EXEC_TIMEOUT`, `DOWNLOAD_TIMEOUT` | Timed out. |
-| 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY` | Busy; retry later. |
+| 11 | `NO_CAPACITY`, `DEVICE_BUSY`, `COMPONENT_BUSY`, `DOWNLOAD_FAILED` | Busy; retry later. |
 | 12 | `NO_DRIVER`, `CAPABILITY_MISSING`, `RUNTIME_MISSING`, `UNKNOWN_MODEL`, `MODE_UNAVAILABLE`, `ROTATION_UNSUPPORTED`, `INSUFFICIENT_DISK_SPACE`, `LICENSE_NOT_ACCEPTED`, `DOWNLOADS_DISABLED`, `COMPONENT_NOT_OWNED`, `COMPONENT_IN_USE`, `UNKNOWN_BASELINE`, `BASELINE_STALE`, `BASELINE_IN_USE`, `DEVICE_NOT_ENROLLABLE`, `UNKNOWN_DEVICE`, `HISTORY_NOT_KEPT`, `UNKNOWN_WORKER`, `UNKNOWN_ALERT_DESTINATION` | Resource, runtime, or driver unavailable. |
 | 13 | `REQUESTER_ALREADY_LEASED`, `LEASE_ID_TAKEN`, `LEASE_ENDED` | Lease or requester conflict. |
 | 14 | `TUNNEL_LEASE_ENDED` | Held lease ended by the daemon (expired, idle, killed, or device lost). |
@@ -46,18 +46,19 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `PROVISION_FAILED` | 1 | 500 | Creating or booting the device failed. | Check `simlock daemon logs` and run `simlock doctor`. |
 | `MODE_UNAVAILABLE` | 12 | 422 | Requested iOS mode is disabled or unsupported on this OS version. | Request a supported `--mode`. |
 | `UNKNOWN_MODEL` | 12 | 422 | Model is unknown or virtual devices are disabled for this platform. | Check `simlock catalog`. |
-| `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed. | Pass `--allow-download`, install it, or pick an installed OS. |
+| `RUNTIME_MISSING` | 12 | 422 | Requested OS version or Android image tag is not installed, or the Android SDK has no system image for the level. | Pass `--allow-download`, install it, or pick an installed OS. |
 | `NO_DRIVER` | 12 | 422 | Platform is unsupported on this host or prerequisites are missing. | Run `simlock doctor`, install missing tools, and restart. |
 | `LOCAL_LEASES_DENIED` | 16 | 403 | Worker only accepts leases through its gateway. | Point `SIMLOCK_URL` and `SIMLOCK_TOKEN` at the gateway. |
 | `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags. | Request fewer capabilities or enable/tag a worker. |
 | `UNKNOWN_LEASE` | 1 | 404 | Lease does not exist or has already ended. | Take a new lease. |
 | `BAD_REQUEST` | 2 | 400 | Invalid flag combination or parameter value. | Fix the value named in the error message. |
-| `CANCELLED` | 1 | 499 | Client aborted a waiting lease request. | None unless unintended. |
+| `CANCELLED` | 1 | 499 | A waiting lease request was cancelled, by you or by someone else. | None unless unintended. |
 
 ## Runtimes, images, and baselines
 
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
+| `DOWNLOAD_FAILED` | 11 | 502 | A download broke part way. | Run it again. |
 | `DOWNLOAD_TIMEOUT` | 10 | 504 | Component install exceeded `downloads.timeoutMs`. | Retry or raise `downloads.timeoutMs`. |
 | `DOWNLOADS_DISABLED` | 12 | 403 | `downloads.policy` is `never`. | Update `downloads.policy` or install manually. |
 | `INSUFFICIENT_DISK_SPACE` | 12 | 422 | Not enough free disk space for the component or file. | Free space or remove unused components. |

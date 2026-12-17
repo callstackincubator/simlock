@@ -354,6 +354,7 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     ...capacityLines,
     ...ramLines,
     ...warmPoolLines,
+    ...capabilityLines(status.capabilities),
     ...workerLines,
     ...deviceLines,
     ...leaseLines,
@@ -361,6 +362,14 @@ export function formatStatus(status: StatusGetOutput, now: number, cliVersion?: 
     `Queue depth: ${queueDepth}`,
     ...waitingLines,
   ].join("\n");
+}
+
+/** why: a worker's optional modules and tags, one line each with its state, as `configuration.mdx` says `simlock status` lists them. */
+function capabilityLines(capabilities: StatusGetOutput["capabilities"]): string[] {
+  return (capabilities ?? []).map(
+    (entry) =>
+      `Capability ${esc(entry.name)}: ${entry.state}${entry.state === "unavailable" ? ` (${esc(entry.reason ?? "unknown")})` : ""}`,
+  );
 }
 
 function stateLabel(device: NonNullable<StatusGetOutput["devices"]>[number]): string {

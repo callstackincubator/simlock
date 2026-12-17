@@ -15,7 +15,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
-import { CleanupReaper } from "../core/index.js";
+import { CleanupReaper, Nuke } from "../core/index.js";
 import { createLiveSettings, type Config } from "../core/config/index.js";
 import {
   type BackendRejection,
@@ -200,6 +200,7 @@ export async function createHarness(
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
+    readonly includeNuke?: boolean;
     readonly relayTargets?: RelayTargets;
     readonly update?: {
       readonly npm: FakeNpmCli;
@@ -333,6 +334,7 @@ export async function createHarness(
           }),
         }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
+    ...(options.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     instanceId: "instance-test",
     clock,
     components: wiring.components,

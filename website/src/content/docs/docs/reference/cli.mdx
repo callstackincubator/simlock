@@ -130,7 +130,7 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 
 - `--lease` and `--stdin` apply in gateway/remote mode and must appear before `<simctl-args...>`.
 - Exits with `simctl`'s own exit code.
-- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
+- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
 
 ## simlock adb
 
@@ -183,7 +183,7 @@ simlock tunnel reverse|forward <device-port>[:<caller-port>] | emulator adb[:<ca
 
 ## simlock catalog
 
-Show installed OS versions, models by class, and Android system images.
+Show installed OS versions, models by class, Android system images, and the tags every virtual device of a platform carries, such as `avd`.
 
 ```text
 simlock catalog [--platform <ios|android>] [--json]
@@ -273,6 +273,7 @@ simlock daemon uninstall [--json]
 
 - `stop` and `restart` keep active leases running.
 - `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon.
+- `logs` prints the last 100 lines of `daemon.log`. With no log yet it prints nothing (`{"logs":""}` with `--json`) and exits 0.
 
 ## simlock config
 

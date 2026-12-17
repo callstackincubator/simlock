@@ -28,7 +28,7 @@ import type { Logger } from "../../ports/logging/index.js";
 import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
-import { isRedroidComponent, unknownRedroidComponent } from "./redroid/index.js";
+import { isRedroidComponent, redroidLevelOf, unknownRedroidComponent } from "./redroid/index.js";
 import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
 import {
   routedDeviceTcp,
@@ -226,6 +226,12 @@ class AndroidPlatformDriver implements Driver {
 
   async findComponent(component: string) {
     return this.#componentsOf(component).findComponent(component);
+  }
+
+  componentServes(component: string) {
+    return isRedroidComponent(component)
+      ? { backend: "redroid", osVersion: redroidLevelOf(component) }
+      : { osVersion: component };
   }
 
   async installComponent(...args: Parameters<Driver["installComponent"]>) {
