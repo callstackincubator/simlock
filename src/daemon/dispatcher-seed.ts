@@ -68,8 +68,6 @@ export class SeedHandlers {
 /** why: the oldest iOS runtime `component install` supplies; the driver holds the floor (`drivers/ios/runtime-versions.ts`) and a daemon module may not import it. */
 const IOS_DOWNLOAD_FLOOR = "16.0";
 
-const DOWNLOADS_DISABLED = '(downloads are disabled by configuration: downloads.policy is "never")';
-
 /**
  * why: `seed.make` never downloads, so the lease's "pass --allow-download" is no advice here; it names the command that installs the runtime (ADR 0090 §4), or, on a worker whose downloads policy is `never`, which refuses that command, says downloads are disabled.
  * A refusal no download could fix (an Android default, an image tag, an exact version below iOS 16) keeps the lease's own words, because no command would fix it; a range wholly below iOS 16.0 adds that Xcode installs it.
@@ -126,11 +124,11 @@ function refusalMessage(
   if (fix === undefined) {
     // why: a range names no install under any policy, but under `never` the reason it cannot be supplied is the policy (the #2569 Decision: every `RUNTIME_MISSING` under `never` says so).
     return downloadsDisabled && asked.kind === "range"
-      ? `${error.message} ${DOWNLOADS_DISABLED}`
+      ? `${error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`
       : error.message;
   }
   return downloadsDisabled
-    ? `${fix.missing} ${DOWNLOADS_DISABLED}`
+    ? `${fix.missing} ${RuntimeMissingError.DOWNLOADS_DISABLED}`
     : `${fix.missing}; ${fix.advice}`;
 }
 

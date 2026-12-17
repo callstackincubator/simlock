@@ -575,7 +575,7 @@ const underNever: readonly { readonly row: string; readonly message: string }[] 
 ];
 
 describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy never", () => {
-  it("refuses every lease whose runtime is missing with RUNTIME_MISSING and a message that ends with the policy as its reason and names no component install, which the worker refuses", async () => {
+  it("refuses a lease whose runtime is missing, in each row of `underNever`, with RUNTIME_MISSING and a message that ends with the policy as its reason and names no component install, which the worker refuses", async () => {
     const verdicts = [];
     for (const { row: name } of underNever) {
       const row = rows.find((candidate) => candidate.name === name);
