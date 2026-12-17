@@ -3,6 +3,8 @@
 // rules 12, 14 and 15 for a PR body, so no prose has to repeat them. It fails (exit 1, one
 // `pr-body: ...` line per defect) when:
 //
+//   - routed quality checks are missing or stale on the candidate commit. The gate passes
+//     --merge-target on its target so a feature also needs integrated proof;
 //   - the last line is not `*Written by an agent.*` (rule 12);
 //   - there is no `## Review` section, or its first line is not the counts line
 //     `Spec review: <b> blocking, <m> fixed, <k> notes. Code review: ... Claims review: ...`
@@ -64,6 +66,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { qualityFailure } from "./delivery-quality.mjs";
 import { localPaths, withoutLocalPaths } from "./local-paths.mjs";
 
 const BUDGET = 200;
@@ -128,6 +131,8 @@ if (fileAt !== -1) {
 body = body.replace(/\r/g, "");
 
 const failures = [];
+const gap = qualityFailure(body, diffHead, args.includes("--merge-target"));
+if (gap) failures.push(gap);
 const warnings = [];
 const prose = withoutCodeBlocks(body);
 const lines = prose.split("\n");

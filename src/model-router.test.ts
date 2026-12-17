@@ -1,0 +1,365 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+const head = "1".repeat(40);
+const base = "b".repeat(40);
+const provider = (driverKind: string, models: string[]) => ({
+  driverKind,
+  providerInstanceId: driverKind,
+  canRunChildTask: true,
+  canRunCrossProviderChildTask: true,
+  constraints: [],
+  models: models.map((id) => ({
+    id,
+    options: [
+      {
+        id: driverKind === "codex" ? "reasoningEffort" : "effort",
+        values: ["low", "medium", "high"],
+      },
+    ],
+  })),
+});
+const capabilities = {
+  inheritedProviderInstanceId: "claudeAgent",
+  providers: [
+    provider("claudeAgent", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]),
+    provider("codex", ["gpt-6-luna", "gpt-6.2-sol"]),
+  ],
+};
+
+function cli() {
+  const dir = mkdtempSync(join(tmpdir(), "route-"));
+  function file(name: string, text: string) {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    return path;
+  }
+  const status = join(dir, "status");
+  const caps = file("caps", JSON.stringify(capabilities));
+  function run(script: string, ...args: string[]) {
+    const out = spawnSync(
+      process.execPath,
+      [`.agents/scripts/${script}.mjs`, ...args, "--state-dir", dir],
+      { encoding: "utf8" },
+    );
+    return {
+      code: out.status,
+      error: out.stderr,
+      data: out.status === 0 ? JSON.parse(out.stdout) : null,
+    };
+  }
+  const pins = (sha: string) =>
+    file("shas", `head ${sha}\nbase ${base}\nmerge-base ${base}\nbase-ref main`);
+  const shas = pins(head);
+  const step = (...args: string[]) =>
+    run(
+      "deliver-step",
+      "7",
+      "--branch",
+      "task/7",
+      "--status-file",
+      status,
+      "--shas-file",
+      shas,
+      "--triage-file",
+      file("triage", "none"),
+      "--json",
+      "--caps",
+      caps,
+      ...(existsSync(status) ? ["--pr", "9"] : []),
+      ...args,
+    );
+  const route = (...args: string[]) => run("model-router", ...args);
+  const native = (mode: string, revision: string, sha = head, extra = "") =>
+    step(
+      "--expect",
+      revision,
+      "--report",
+      file(
+        mode,
+        `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
+Assessment: complete
+tests: 2/2  cycles: 2/2
+audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+hardware: none
+run: pass  ci: unchecked
+${extra}`,
+      ),
+    );
+  const start = (profile = "balanced") => {
+    const first = step("--route", profile);
+    expect(first.error).toBe("");
+    const build = native("build", first.data.revision);
+    return native("audit", build.data.revision);
+  };
+  function result(
+    action: {
+      id: string;
+      stage: string;
+      request: {
+        target: { model: string; providerInstanceId: string; options: Record<string, string> };
+      };
+    },
+    verdict = "pass",
+    overrides = {},
+  ) {
+    const {
+      id,
+      stage,
+      request: { target },
+    } = action;
+    const taskId = "task-" + id;
+    const binding = route("bind", id, taskId);
+    expect(binding.error).toBe("");
+    const summary = JSON.stringify({
+      id,
+      stage,
+      issue: 7,
+      pr: stage === "owner" ? null : 9,
+      head,
+      verdict,
+      evidence: ["lease close returned exit 0", "status then showed no leased device"],
+      detail: "website/src/content/docs/docs/reference/cli.mdx says the lease remains",
+    });
+    return file(
+      id,
+      JSON.stringify({
+        taskId,
+        status: "completed",
+        workState: "result_available",
+        hasPendingQuestion: false,
+        hasPendingChildRuns: false,
+        pendingApproval: null,
+        waitTimedOut: false,
+        model: target.model,
+        executedModel: target.model,
+        providerInstanceId: target.providerInstanceId,
+        options: Object.entries(target.options).map(([id, value]) => ({ id, value })),
+        summary,
+        ...overrides,
+      }),
+    );
+  }
+  function review(revision: string, prompt: string[]) {
+    const findings = file("findings.json", "[]");
+    const text = `PR: #9  Round: 1  Commit: ${head}
+Assessment: complete
+Spec review: 0 findings (0 blocking)  Code review: 0 findings (0 blocking)  Claims review: 0 findings (0 blocking)
+Fix: none
+Ledger: none
+Spec needs: none
+Rerun: none
+Findings file: ${findings}`;
+    const calls = ["code", "spec", "claims"].map((role) => ({
+      type: "tool_use",
+      name: "Agent",
+      input: { subagent_type: role + "-reviewer" },
+    }));
+    const transcript = [
+      { type: "user", message: { content: prompt.join("\n") } },
+      { type: "assistant", message: { content: [...calls, { type: "text", text }] } },
+    ];
+    return step(
+      "--expect",
+      revision,
+      "--report",
+      file("native", transcript.map((item) => JSON.stringify(item)).join("\n")),
+    );
+  }
+  return {
+    route,
+    caps,
+    step,
+    start,
+    native,
+    result,
+    review,
+    file,
+    pins,
+    status: () => readFileSync(status, "utf8"),
+  };
+}
+
+describe("T3 delivery", () => {
+  it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
+    const d = cli();
+    expect(d.route("parent", d.caps).data).toEqual({
+      provider: "claudeAgent",
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-5-5",
+      options: { effort: "low" },
+    });
+    d.file("caps", JSON.stringify({ ...capabilities, providers: [] }));
+    expect(d.route("parent", d.caps).error).toContain("claude-sonnet-5-5");
+    d.file(
+      "caps",
+      JSON.stringify({
+        ...capabilities,
+        providers: capabilities.providers.map((p) => ({
+          ...p,
+          canRunCrossProviderChildTask: false,
+        })),
+      }),
+    );
+    expect(d.start().error).toContain("gpt-6.2-sol");
+  });
+
+  it("resumes one launch, requires independent journeys and documentation, then restores blind review", () => {
+    const d = cli();
+    const audit = d.start();
+    expect(audit.error).toBe("");
+    const acceptance = audit.data.action;
+    expect(acceptance.request.target.model).toBe("gpt-6.2-sol");
+    expect(acceptance.request.task).toContain("recovery");
+    expect(d.step().data.action).toMatchObject({ type: "resume", id: acceptance.id });
+    const result = d.result(acceptance);
+    const discovery = d.step("--result", result).data.action;
+    expect(discovery.request.target.model).toBe("gpt-6-luna");
+    expect(d.step("--result", result).code).not.toBe(0);
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    expect(docs.stage).toBe("docs");
+    expect(docs.request.task).toContain("cli.mdx");
+    const review = d.step("--result", d.result(docs));
+    expect(review.data.action).toMatchObject({ type: "spawn", agent: "reviewer" });
+    expect(review.data.action.prompt).toContain("round: 1");
+    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 3, tokens: null });
+    d.pins("2".repeat(40));
+    expect(d.step().data.action.stage).toBe("acceptance");
+  });
+
+  it("refuses an old revision, a running task, a mismatched model, an empty probe and a moved candidate", () => {
+    const d = cli();
+    const { action } = d.start("claude").data;
+    const before = d.status();
+    expect(d.step("--expect", "wrong").code).not.toBe(0);
+    for (const override of [
+      { hasPendingChildRuns: true },
+      { executedModel: "other" },
+      { summary: "{}" },
+      { pendingApproval: { requestId: "q" } },
+    ]) {
+      expect(d.step("--result", d.result(action, "pass", override)).code).not.toBe(0);
+    }
+    d.pins("2".repeat(40));
+    expect(d.step("--result", d.result(action)).error).toContain("stale");
+    expect(d.status()).toBe(before);
+  });
+
+  it("uses the owner plan in a milestone and keeps a consequential choice with the parent", () => {
+    const d = cli();
+    const owner = d.step("--route", "balanced", "--feature", "55", "--stacked").data.action;
+    expect(owner.request.target.model).toBe("claude-opus-5-5");
+    const planned = JSON.parse(readFileSync(d.result(owner, "plan"), "utf8"));
+    planned.summary = JSON.stringify({
+      ...JSON.parse(planned.summary),
+      pr: null,
+      detail: "check the lease across two commands",
+    });
+    const build = d.step("--result", d.file("plan", JSON.stringify(planned)));
+    expect(build.error).toBe("");
+    expect(build.data.action.prompt.join(" ")).toContain("across two commands");
+    const decision = d.native(
+      "build",
+      build.data.revision,
+      head,
+      "open:\n  spec needs: which status",
+    );
+    expect(decision.data.action.stage).toBe("decision");
+    const advice = d.step("--result", d.result(decision.data.action, "recommend"));
+    expect(advice.data.action.type).toBe("decide");
+    expect(advice.data.action.recommendation).toContain("lease remains");
+    const next = d.step("--decision", "status 2");
+    expect(next.data.action.prompt).toContain("decision: status 2");
+  });
+
+  it("parks missing proof and never accepts a summary as a native round", () => {
+    const d = cli();
+    const action = d.start().data.action;
+    const block = d.step("--result", d.result(action, "blocked"));
+    expect(block.data.action.type).toBe("park");
+    const retry = d.step("--restart").data.action;
+    expect(retry.id).not.toBe(action.id);
+    const discovery = d.step("--result", d.result(retry)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const review = d.step("--result", d.result(docs));
+    const fake = d.file("review", `PR: #9  Round: 1  Commit: ${head}\nAssessment: complete`);
+    expect(d.step("--expect", review.data.revision, "--report", fake).error).toContain(
+      "transcript",
+    );
+  });
+
+  it("rejects a wrong native head or a missing audit before preparing a delegate", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced");
+    expect(d.native("build", first.data.revision, "3".repeat(40)).error).toContain("head");
+    const build = d.native("build", first.data.revision);
+    const bad = d.file(
+      "bad",
+      "issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111\nAssessment: complete",
+    );
+    expect(d.step("--expect", build.data.revision, "--report", bad).error).toContain("audit");
+  });
+
+  it("keeps the approved milestone through native review and requires a separate integration run on the stack", () => {
+    const d = cli();
+    const owner = d.step("--route", "balanced", "--feature", "55", "--stacked").data.action;
+    const planned = d.step("--result", d.result(owner, "plan"));
+    const build = d.native("build", planned.data.revision);
+    const audit = d.native("audit", build.data.revision);
+    const discovery = d.step("--result", d.result(audit.data.action)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const review = d.step("--result", d.result(docs));
+    const finished = d.review(review.data.revision, review.data.action.prompt);
+    expect(finished.error).toBe("");
+    expect(finished.data.action.type).toBe("finish");
+    const top = d.step("--integrate").data.action;
+    expect(top.stage).toBe("integration");
+    expect(top.request.target.model).toBe("claude-opus-5-5");
+    expect(d.step("--result", d.result(top)).data.action.type).toBe("finish");
+  });
+
+  it("keeps rejected attempts, counts a transcript once and resumes only after retirement", () => {
+    const d = cli();
+    const action = d.start("claude").data.action;
+    expect(d.step("--result", d.result(action, "pass", { status: "failed" })).error).toContain(
+      "did not complete",
+    );
+    expect(d.route("bind", action.id, "replacement").code).not.toBe(0);
+    const log = d.file(
+      "usage.jsonl",
+      JSON.stringify({ type: "user", message: { content: action.request.task } }) +
+        "\n" +
+        JSON.stringify({
+          type: "assistant",
+          message: { id: "a", usage: { input_tokens: 23, output_tokens: 2 } },
+        }) +
+        "\n",
+    );
+    expect(d.route("usage", action.id, log).error).toBe("");
+    expect(d.route("usage", action.id, log).error).toBe("");
+    expect(d.route("metrics", "7").data).toMatchObject({
+      attempts: 1,
+      tokens: 33,
+      rows: [{ outcome: "rejected" }],
+    });
+    expect(d.step("--retire", "failed with no child left").data.action.type).toBe("park");
+    expect(d.step("--restart").data.action.id).not.toBe(action.id);
+    expect(d.route("metrics", "7").data).toMatchObject({ attempts: 2, tokens: null });
+  });
+
+  it("routes an incorrect example through the guarded fixer and checks the new head again", () => {
+    const d = cli();
+    const acceptance = d.start().data.action;
+    const discovery = d.step("--result", d.result(acceptance)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const fix = d.step("--result", d.result(docs, "edit"));
+    expect(fix.data.action.agent).toBe("implementer");
+    expect(fix.data.action.prompt.join("\n")).toContain("cli.mdx");
+    d.pins("2".repeat(40));
+    expect(d.native("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
+  });
+});

@@ -217,6 +217,21 @@ function clone() {
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
 describe("deliver-step.mjs", { timeout: 120_000 }, () => {
+  it("keeps the native prompt in JSON and refuses a late build after the audit", () => {
+    const d = command();
+    const build = d.file("build", BUILD);
+    const audit = d.file("audit", AUDIT);
+    const json = JSON.parse(d.run("7", "--report", build, "--json").stdout);
+    expect(json.action.agent).toBe("implementer");
+    expect(json.action.prompt.join("\n")).toBe(
+      d.run("7", "--report", build).stdout.split("prompt:\n")[1],
+    );
+    expect(d.run("7", "--report", audit).stdout).toContain("spawn: reviewer");
+    const status = d.status();
+    expect(d.run("7", "--report", build).stderr).toContain("already consumed");
+    expect(d.status()).toBe(status);
+  });
+
   it("prints, for every stage it starts, a prompt the tool guard accepts", () => {
     const guard = (stdout: string) => {
       const lines = stdout.split("\n");

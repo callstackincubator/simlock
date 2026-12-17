@@ -41,7 +41,7 @@ Any line printed: fix the brief in a `chore/` PR first. Do not run a stale brief
 A fix is proved where its bug was seen. Every bug an earlier run filed names its step (`Scenario:`, step 6). Those closed in the last 14 days:
 
 ```bash
-gh issue list --state closed --search "\"Scenario: e2e/release\" in:body closed:>$(date -v-14d +%F)" --json number,title,body
+gh issue list --state closed --limit 1000 --search "closed:>$(date -v-14d +%F)" --json number,title,body --jq '.[] | select((.body // "") | test("scenario: *e2e/release/|release scenario"; "i"))'
 ```
 
 For each, before its brief runs: start an agent as step 5 does, its last line `Re-check #<n>: run the commands of that issue's body and say whether the output it reports is gone. Report to $RUN/reports/recheck-<n>.md.` Still wrong, wrong in a new way, or advice that cannot be followed: a new bug (step 6) whose first line is `Follow-up to #<n>`.

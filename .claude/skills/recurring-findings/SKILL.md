@@ -18,7 +18,7 @@ node .agents/scripts/recurring-findings.mjs > <scratch>/recurring.txt; echo "exi
 ```
 
 Each line after the first is a class fixed in three or more merged PRs.
-None: report `Issues: none` and stop.
+With no classes, skip step 2 and still check escaped bugs in step 3.
 
 ## 2. One draft task per class
 

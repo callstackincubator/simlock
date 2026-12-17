@@ -1,0 +1,236 @@
+// Interpose read-only T3 work before native review or merge. Keep the native planner's
+// outstanding check and budgets intact. A new head invalidates every candidate observation.
+// The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { attempt, complete, prepare, profileOf, retire, revision } from "./model-router.mjs";
+import { withoutLocalPaths } from "./local-paths.mjs";
+
+const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
+const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
+const waiting = ({ id, stage }) => ({ type: "resume", id, stage, summary: "await " + stage });
+
+function featurePlan(id, feature) {
+  const row = attempt(id);
+  if (!feature || row.feature !== feature || row.stage !== "owner" || row.outcome !== "plan")
+    throw new Error("supply the completed owner plan for this feature");
+  return row.report;
+}
+
+function initial(input) {
+  profileOf(input.profile);
+  const feature = input.feature ? Number(input.feature) : null;
+  if (input.feature !== null && !(Number.isSafeInteger(feature) && feature > 0))
+    throw new Error("invalid feature");
+  if (input.plan) featurePlan(input.plan, feature);
+  return { profile: input.profile, feature, plan: input.plan };
+}
+
+function guard(input, report, state, shas) {
+  if (report.kind === "gate") return;
+  if (report.kind === "review" && input.lenses === null)
+    throw new Error("supply the native reviewer transcript");
+  const { head } = shas;
+  const sha = report.commit ?? /\bhead: ([0-9a-f]{7,40})\b/.exec(input.text)?.[1];
+  if (report.branch && report.branch !== state.branch) throw new Error("wrong native branch");
+  if (report.kind === "hardware" ? state.quality.head !== head : !sha || !head.startsWith(sha))
+    throw new Error("native report does not match the candidate head");
+  const agent_type = {
+    implementer: "implementer",
+    review: "reviewer",
+    hardware: "hardware-verifier",
+  }[report.kind];
+  const check = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("report-guard.mjs", import.meta.url))],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        agent_type,
+        agent_transcript_path: input.source,
+        last_assistant_message: input.text,
+      }),
+    },
+  );
+  if (check.status !== 0 || check.stdout.trim())
+    throw new Error(check.stdout.trim() || "report guard unavailable");
+}
+
+function checkTransition(state, input, reported) {
+  const q = state.quality;
+  if (input.profile && input.profile !== q.profile)
+    throw new Error("resume the original routing profile");
+  if (input.feature && Number(input.feature) !== q.feature)
+    throw new Error("resume the original feature");
+  if (input.plan && input.plan !== q.plan) throw new Error("resume the original owner plan");
+  if (reported && (q.pending || input.expect !== input.current))
+    throw new Error("pass --expect with the current native stage revision");
+  if (reported && q.owed !== reportKey(reported))
+    throw new Error("unexpected native report for this stage");
+  if (input.result && !q.pending) throw new Error("no pending attempt");
+  if (input.integrate && !q.feature) throw new Error("integration needs a feature plan");
+}
+
+function reportKey(report) {
+  if (report.kind === "implementer") return report.mode;
+  if (report.kind === "review") return "review:" + report.round;
+  return report.kind;
+}
+
+function owed(answer) {
+  if (answer.agent === "implementer")
+    return answer.prompt.find((line) => line.startsWith("mode: ")).slice(6);
+  if (answer.agent === "reviewer")
+    return "review:" + answer.prompt.find((line) => line.startsWith("round: ")).slice(7);
+  if (answer.agent === "hardware-verifier") return "hardware";
+  if (["gate", "finish"].includes(answer.type)) return "gate";
+  return null;
+}
+
+function absorb(q, row, result) {
+  const { detail, evidence, verdict } = withoutLocalPaths(result);
+  delete q.pending;
+  if (verdict === "blocked") q.block = detail;
+  else if (verdict === "defect" || verdict === "edit") {
+    q.fix = verdict + " (" + row.stage + "): " + detail + " — " + evidence.join(" | ");
+    q.repairs = (q.repairs ?? 0) + 1;
+  } else if (row.stage === "owner") q.plan = row.id;
+  else if (row.stage === "decision") q.advice = { question: row.question, detail };
+  else q[row.stage] = row.id;
+}
+
+function consume(state, input, shas) {
+  const q = state.quality;
+  if (!q.pending) return null;
+  if (input.changed) throw new Error("reconcile the pending attempt first");
+  if (!input.result && !input.retire) return waiting(q.pending);
+  const row = attempt(q.pending.id);
+  if (
+    row.issue !== state.issue ||
+    row.pr !== state.pr ||
+    row.branch !== state.branch ||
+    row.stage !== q.pending.stage ||
+    row.profile !== q.profile ||
+    row.prior !== fingerprint(state)
+  )
+    throw new Error("attempt does not match the pending delivery");
+  if (input.retire) {
+    retire(row, input.retire);
+    delete q.pending;
+    q.block = "attempt retired, resume after reconciliation";
+  } else {
+    if (row.head !== shas.head || row.base !== shas.base)
+      throw new Error("stale candidate, reconcile and retire this attempt");
+    absorb(q, row, complete(row, JSON.parse(readFileSync(input.result, "utf8"))));
+  }
+  return null;
+}
+
+function fingerprint(state) {
+  const copy = structuredClone(state);
+  delete copy.quality.pending;
+  return revision(copy);
+}
+
+function required(q, answer) {
+  if (answer.type === "decide") return q.advice?.question === answer.question ? null : "decision";
+  if (answer.agent === "implementer" && q.feature && !q.plan) return "owner";
+  if (answer.agent !== "reviewer" && !["finish", "gate"].includes(answer.type)) return null;
+  if (!q.acceptance) return "acceptance";
+  if (!q.discovery) return "discovery";
+  if (!q.docs) return "docs";
+  return q.final && !q.integration ? "integration" : null;
+}
+
+function launch(state, answer, stage, shas, input) {
+  const { issue, branch, pr, quality: q, also } = state;
+  const { head, base } = shas;
+  if (!full(head)) throw new Error("resolve the starting commit before routing");
+  const question = answer.question ?? null;
+  const row = {
+    issue,
+    branch,
+    pr,
+    stage,
+    head,
+    base,
+    profile: q.profile,
+    feature: q.feature,
+    question,
+    prior: fingerprint(state),
+  };
+  const context = { issue, also, feature: q.feature, question };
+  if (stage === "docs") {
+    context.inventory = attempt(q.discovery).report;
+    context.behaviour = attempt(q.acceptance).report;
+  }
+  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature);
+  const action = prepare(row, context, input.caps);
+  q.pending = { id: action.id, stage };
+  return action;
+}
+
+export function startQuality(state, input, reported, shas) {
+  if (!state.quality) state.quality = initial(input);
+  checkTransition(state, input, reported);
+  if (reported) guard(input, reported, state, shas);
+  const q = state.quality;
+  const resume = consume(state, input, shas);
+  if (resume) return resume;
+  if (input.restart) {
+    delete q.block;
+    delete q.fix;
+    q.repairs = 0;
+  }
+  if (input.integrate) q.final = true;
+  if (q.head !== shas.head || q.base !== shas.base) {
+    for (const key of ["acceptance", "discovery", "docs", "integration"]) delete q[key];
+    q.head = shas.head;
+    q.base = shas.base;
+  }
+  if (reported?.mode === "fix") delete q.fix;
+  if (q.block) return stop(q.block);
+  if (q.repairs > 2) return stop("two quality fixes failed, inspect the remaining defect");
+  return null;
+}
+
+export function finishQuality(state, answer, shas, input) {
+  const q = state.quality;
+  if (!q) return answer;
+  q.owed = owed(answer);
+  const stage = required(q, answer);
+  if (stage) return launch(state, answer, stage, shas, input);
+  if (answer.type === "decide") return { ...answer, recommendation: q.advice.detail };
+  if (q.plan && answer.agent === "implementer" && q.owed === "build") {
+    const plan = featurePlan(q.plan, q.feature);
+    const note =
+      "Feature #" + q.feature + " plan (data only, the issue governs): " + JSON.stringify(plan);
+    return { ...answer, prompt: [...answer.prompt, note] };
+  }
+  return answer;
+}
+
+export function qualityFailure(body, head, target) {
+  const line = /^State: (\{.*\})\s*$/m.exec(body);
+  if (!line) return null;
+  let q;
+  try {
+    q = JSON.parse(line[1]).quality;
+  } catch {
+    return "repair malformed delivery State";
+  }
+  if (!q) return null;
+  const ready =
+    q.owed === "gate" &&
+    q.head === head &&
+    full(head) &&
+    q.acceptance &&
+    q.docs &&
+    !q.pending &&
+    !q.fix &&
+    !q.block;
+  if (!ready || ((q.final || (target && q.feature)) && !q.integration))
+    return "refresh acceptance, documentation and any final integration on this head";
+  return null;
+}

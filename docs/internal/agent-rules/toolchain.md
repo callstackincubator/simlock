@@ -394,8 +394,9 @@ that machine's main checkout itself. Threads T3 Code archived leave their worktr
 
 ## Codex
 
-A Codex session works in this repository. Nothing routes work to one yet:
-the `dispatch` skill starts every thread on the model it runs on.
+A Codex session works in this repository. [T3 delivery](../T3-MODEL-ROUTING.md)
+can assign read-only specialist work to Codex. Its guarded native stages
+run under the Claude delivery parent selected by dispatch.
 
 - **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
   through `.agents/skills`, a link to `.claude/skills`. It reads a skill's

@@ -1,0 +1,26 @@
+{
+  "targets": {
+    "parent": ["claudeAgent", "claude-sonnet-5-5", "low"],
+    "owner": ["claudeAgent", "claude-opus-5-5", "high"],
+    "sonnet": ["claudeAgent", "claude-sonnet-5-5", "medium"],
+    "journey": ["claudeAgent", "claude-sonnet-5-5", "high"],
+    "haiku": ["claudeAgent", "claude-haiku-5-5", "low"],
+    "luna": ["codex", "gpt-6-luna", "low"],
+    "sol": ["codex", "gpt-6.2-sol", "medium"],
+    "probe": ["codex", "gpt-6.2-sol", "high"]
+  },
+  "profiles": {
+    "balanced": { "acceptance": "probe", "discovery": "luna", "docs": "sonnet" },
+    "claude": { "acceptance": "journey", "discovery": "haiku", "docs": "sonnet" },
+    "codex": { "acceptance": "probe", "discovery": "luna", "docs": "sol" }
+  },
+  "native": {
+    "implementer": "sonnet",
+    "bug-triager": "owner",
+    "hardware-verifier": "parent",
+    "reviewer": "sonnet",
+    "spec-reviewer": "sonnet",
+    "claims-reviewer": "sonnet",
+    "code-reviewer": "owner"
+  }
+}

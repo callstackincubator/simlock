@@ -3,6 +3,14 @@
 // decides a delivery's next stage, so the orchestrator walks no path by hand. Run it once to
 // start an issue and once after every stage report.
 //
+//   --json             emit one object with the action, original lines, identity and commit pins.
+//   --route <profile>  start T3 delivery (balanced, claude or codex). Keep --json and
+//                      --caps <capabilities.json> on every call. Native reports require
+//                      --expect <revision>. A delegate action goes to T3 once, resume
+//                      reconciles a previous launch. Bind via model-router.mjs, then use
+//                      --result <task_status.json> or --retire <reason> after cancellation.
+//   --feature <issue>  plan milestones once. Later tasks reuse --plan <owner attempt ID>.
+//   --integrate        require combined proof on the final synced feature head.
 //   --report <file>    the report of the stage that just ended: the agent's output file (the
 //                      `<output-file>` of its notification, a transcript), the gate's output
 //                      file, or a text file holding either. Without it: the first build of an
@@ -78,7 +86,7 @@
 // versions wrote it, is read the same way, and this run's write cleans it. A findings file that is
 // not on this machine is a `note:`, and no prompt names it.
 //
-// A report counts once per file: the same `--report` file again prints the same answer. The
+// A report counts once per file. The latest can be repeated, an older one is rejected. The
 // delivery is the one the command names, never the one a report claims: a report of another
 // issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
 // directory, under `deliver-step/<issue>.md` (`--state-dir <d>` moves it); it is deleted when the
@@ -105,6 +113,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { finishQuality, startQuality } from "./delivery-quality.mjs";
+import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
 import { parsed } from "./transcripts.mjs";
@@ -327,6 +337,7 @@ const EMPTY = {
   also: null,
   noHardware: false,
   last: null,
+  consumed: [],
   done: null,
   mode: null,
   built: 0,
@@ -964,7 +975,12 @@ function askedFixRun(state, env, fixes) {
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
 const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
-const isNew = (report, digest, before) => report !== null && digest !== before.last;
+function isNew(report, digest, before) {
+  if (report === null || digest === before.last) return false;
+  if (before.consumed.includes(digest))
+    throw new Error("report already consumed, resume without --report");
+  return true;
+}
 const digestOf = (source) =>
   createHash("sha1")
     .update(source ?? `${Date.now()}:${Math.random()}`)
@@ -1014,9 +1030,16 @@ export function step(before, input) {
   const digest = report === null ? null : digestOf(source);
   const fresh = isNew(report, digest, before);
   const state = fresh
-    ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
+    ? {
+        ...ABSORB[report.kind](start, report, lenses, env.shas),
+        last: digest,
+        consumed: [...start.consumed, ...[start.last].filter(Boolean)],
+        decisions,
+      }
     : { ...start, decisions: [...start.decisions, ...decisions] };
-  const answer = fixes.length > 0 ? askedFixRun(state, env, fixes) : planned(state, env, restart);
+  const requested = state.quality?.fix && report?.mode !== "fix" ? [state.quality.fix] : fixes;
+  const answer =
+    requested.length > 0 ? askedFixRun(state, env, requested) : planned(state, env, restart);
   const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
   const { state: patch = {}, ...rest } = withDecisions(answer, state.decisions);
   return {
@@ -1036,6 +1059,8 @@ function withDecisions(answer, decisions) {
 }
 
 export function render(answer) {
+  if (["delegate", "resume"].includes(answer.type))
+    return [answer.type + ": " + answer.stage + " " + answer.id];
   if (answer.type === "spawn")
     return [
       `spawn: ${answer.agent}`,
@@ -1169,20 +1194,31 @@ export function answerTo(input) {
   const triage = parseTriage(clean(input.triage ?? ""));
   const env = { shas: parseShas(input.shas ?? ""), triage, findingsAt: findings.at };
   readable(reported?.pr ?? stored.pr, env.shas);
-  const { state: after, answer } = step(stacking(clean(findings.state), env), {
-    report: clean(findings.report),
-    source,
-    lenses,
-    decisions: clean(decisions),
-    fixes: clean(fixes),
-    restart,
-    env,
-  });
+  const current = stacking(clean(findings.state), env);
+  const routing = input.routing
+    ? { ...input.routing, lenses, source, text: input.raw ? readReport(input.raw).text : "" }
+    : null;
+  const held = routing ? startQuality(current, routing, fresh ? reported : null, env.shas) : null;
+  const { state: after, answer: native } = held
+    ? { state: current, answer: held }
+    : step(current, {
+        report: clean(findings.report),
+        source,
+        lenses,
+        decisions: clean(decisions),
+        fixes: clean(fixes),
+        restart,
+        env,
+      });
   const { state, copy, lost } = findings.settled(after);
+  const answer = held ?? finishQuality(state, native, env.shas, routing);
   const merged = answer.type === "done";
   return {
     pr: state.pr,
     issue: state.issue,
+    action: answer,
+    branch: state.branch,
+    shas: env.shas,
     lines: [...lostNote(merged ? null : lost), ...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
     copy,
@@ -1293,6 +1329,7 @@ function read(n, raw) {
   const from = inputsFrom();
   const where = from.where(n);
   const issue = issueOf(where.branch) || Number(n);
+  lock(issue);
   const reported = raw === null ? null : parseReport(readReport(raw).text);
   const pending = existsSync(pendingFile(issue)) ? readFileSync(pendingFile(issue), "utf8") : "";
   const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
@@ -1348,6 +1385,53 @@ function writeStatus(pr, text) {
     fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
 }
 
+// why: two callbacks for one issue can arrive in different worktrees of the same clone.
+function lock(issue) {
+  const path = pendingFile(issue) + ".lock";
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, String(process.pid), { flag: "wx" });
+  process.once("exit", () => rmSync(path, { force: true }));
+}
+
+function routingFor(inputs, asked, raw) {
+  const stored = readState(inputs.status);
+  const current = revision(stored);
+  const expect = option("--expect");
+  if (expect && expect !== current) throw new Error("stale revision, resume without a report");
+  const profile = option("--route") ?? stored?.quality?.profile;
+  if (!profile && !option("--result") && !process.argv.includes("--route")) return null;
+  if (!process.argv.includes("--json")) throw new Error("use --json for T3 delivery");
+  if (inputs.pr === null) {
+    const sha =
+      inputsFrom() === SOURCES.offline
+        ? fromFile("--shas-file")
+        : "head " +
+          execFileSync(
+            "git",
+            [
+              "rev-parse",
+              "--verify",
+              "origin/" + (stored?.base ?? asked.flags.base ?? "main") + "^{commit}",
+            ],
+            { encoding: "utf8" },
+          ).trim();
+    inputs.shas = sha;
+  }
+  return {
+    current,
+    expect,
+    profile,
+    caps: option("--caps"),
+    feature: option("--feature"),
+    plan: option("--plan"),
+    integrate: process.argv.includes("--integrate"),
+    result: option("--result"),
+    retire: option("--retire"),
+    restart: asked.restart,
+    changed: raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0,
+  };
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
@@ -1367,7 +1451,8 @@ function main() {
   try {
     inputs = read(argv[0], raw);
     const store = dirname(pendingFile(argv[0]));
-    out = answerTo({ n: argv[0], raw, source, store, ...inputs, ...asked });
+    const routing = routingFor(inputs, asked, raw);
+    out = answerTo({ n: argv[0], raw, source, store, routing, ...inputs, ...asked });
   } catch (error) {
     fail(
       `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,
@@ -1375,7 +1460,21 @@ function main() {
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);
-  console.log([...notes, ...out.lines].join("\n"));
+  const lines = [...notes, ...out.lines];
+  const { issue, branch, pr, shas, action } = out;
+  console.log(
+    argv.includes("--json")
+      ? JSON.stringify({
+          issue,
+          branch,
+          pr,
+          shas,
+          action,
+          lines,
+          revision: revision(readState(out.status)),
+        })
+      : lines.join("\n"),
+  );
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

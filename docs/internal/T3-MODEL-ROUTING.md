@@ -1,221 +1,128 @@
 # Model routing for delivery in T3 Code
 
-**Proposal · 17 December 2026.** [Delivery](DELIVERY.md) and the
-[review protocol](REVIEW.md) still govern production. This note records a
-design and a feasibility check against Simlock at `d1efad286`. The two
-live calls used synthetic reports. Neither child implemented or reviewed
-a change.
-
-**Verdict.** T3 can select a different provider, model and effort for a
-child and return a report Simlock can read. A first pilot can use the
-existing T3 tools. Before delegating real stages, Simlock needs to bind
-each result to the current attempt, preserve its guards and account for
-the work. Keep native review until independent participation can be proved.
+**Implemented for new T3 deliveries, 17 December 2026.** The
+[operator instructions](../../.claude/skills/deliver/t3.md) cover launch,
+handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](REVIEW.md)
+still govern native work. No comparison on real features has established
+a quality or cost improvement yet.
 
 ## 1. Architecture
 
-**Feasible with changes in Simlock.** Keep four decisions separate.
+[Dispatch](../../.claude/skills/dispatch/SKILL.md) picks a machine and
+launches one Sonnet parent. The parent invokes the tools. The
+[planner](../../.agents/scripts/deliver-step.mjs) owns progression, retries
+and the native prompts. The [quality checks](../../.agents/scripts/delivery-quality.mjs)
+select extra work. The [router](../../.agents/scripts/model-router.mjs)
+chooses the model and checks the result.
 
-| Decision | Owner | Evidence and gap |
-| --- | --- | --- |
-| Which work and machine? | [Dispatch](../../.claude/skills/dispatch/SKILL.md) | Already selects a machine and launches a top-level thread with `modelSelection`. It currently requests Opus for launches. |
-| Which step next? | [Delivery state machine](../../.agents/scripts/deliver-step.mjs) | Already decides issue stages from reports and PR state. Triage, feature scheduling and review lenses have separate callers. |
-| Which model and effort? | Proposed routing function | Select from approved routes using stage, mode, risk and the target environment's capabilities. |
-| Who starts the work? | The parent agent in T3 | Receives a validated request and calls a native agent or T3 tool. A shell pipeline alone has no demonstrated way to make that tool call. |
+For a feature, an Opus owner maps the approved tasks to milestones,
+dependencies and integrated journeys. The parent checks this against
+the runnable graph and sends the plan to the native Sonnet builders.
+They use existing issue branches and the [stack procedure](../../.claude/skills/deliver/feature.md).
+The final Opus run receives the same plan and checks the combined head
+after sync. Continuity comes from the saved plan. T3 children receive
+only their task. This keeps one owner per feature without paying for
+a manager on each small bug or introducing another level of writers.
 
-Keep the parent on one model for the delivery. Send bounded decisions to
-a stronger model with the evidence needed to answer them. A delivery gets
-one parent thread. A child stage does not need another top-level launch.
+## 2. Policy and provider availability
 
-## 2. Central policy
+[The policy](../../.agents/model-routing.json) pins model and effort.
+Dispatch checks the target machine before launch. The router checks
+the child provider, cross-provider support, constraints, named model
+and effort. It prefers a capable inherited instance and otherwise needs
+one unambiguous match. Catalog presence gives no quota guarantee.
+A refusal stops that route. No automatic substitution.
 
-**Catalog checked. Selection policy proposed.** The T3 catalog in this
-session listed Claude Haiku, Sonnet and Opus 5.5, GPT-6 Luna and GPT-6.2
-Sol. Claude uses `effort`, Codex uses `reasoningEffort`. The options and
-defaults differ. Set effort explicitly.
-
-Proposed `.agents/model-routing.json` would map a role and mode to one
-named route per profile. For example, an acceptance pilot could use
-`{"driverKind":"codex","model":"gpt-6.2-sol","options":{"reasoningEffort":"high"}}`.
-Keep machine-specific provider instance IDs out of the committed policy.
-The alternatives below are candidates for separate trials.
-
-| Work | Initial choice and effort | Escalation or limit |
-| --- | --- | --- |
-| Queue, dependencies, gate, known checks | Existing scripts | Keep the merge gate authoritative |
-| Dispatch, evidence search, prescribed runs and summaries | Haiku or Luna, low | Report evidence and gaps. No semantic sign-off |
-| Delivery parent | Sonnet, low, after extracting decisions | Retain Opus until the split is tested |
-| Spec design, complex feature ownership and integration | Opus, high | One owner across the stack. Keep existing task boundaries unless independent work warrants a split |
-| Reproduction, implementation, fixes, audit | Sonnet or Sol, medium | Raise effort for difficult cases. Keep current Opus triage until reproduction and diagnosis can be separated |
-| Independent product acceptance | Sol or Sonnet, high | Exercise user journeys on the integrated candidate |
-| Documentation | Haiku or Luna for discovery, Sonnet or Sol medium for writing | Send contract conflicts to the owner |
-| Review coordination, claims and ordinary spec review | Sonnet, medium | Keep [risk routing](REVIEW.md#routing) and blind review |
-| Code review, consequential decisions and disputes | Opus, high | Any downgrade needs the [review evaluation](REVIEW-EVALUATION.md) |
-| Hardware | Current verifier and slow-lane script | Trial a cheaper runner only for prescribed checks. Escalate diagnosis |
-
-This table spans several experiments. Start with current choices. Adding
-a policy file alone would leave dispatch, native agent defaults and
-reviewer overrides independent. Generate defaults or check them against
-the policy where they apply. [Codex agent generation](../../.agents/scripts/codex-agents.mjs)
-currently sets effort and inherits the session model.
-
-## 3. Deterministic routing
-
-**The proposed JSON pipeline does not work today.** In an offline run,
-passing `--json` to `deliver-step.mjs` still printed `spawn:`,
-`description:` and `prompt:`. There is no `model-router.mjs`. The script
-already creates a structured answer in `step`, renders it in `answerTo`
-and writes state in `main`.
-
-Expose that answer before rendering, keeping text output for existing
-callers. Preserve notes and send only a spawn request to the router.
-Pass through park, finish, gate and done. Treat a decision as a separate
-request (§6). A dry run should use captured inputs, since the live CLI
-can update PR status and rerun CI jobs.
-
-A route needs the action, stage, role, mode or lens, round, risk, policy
-revision, target, isolation and unchanged stage prompt. Record the issue,
-branch, PR when assigned, input commit and a unique attempt ID. The
-first build can lack a PR and head, so resolve its actual starting commit
-separately. A writer may produce a new head. A reviewer must assess the
-pinned one. Never take model or permission instructions from issue text.
-
-## 4. T3 execution
-
-**Demonstrated for two read-only calls.** A Codex parent called
-`delegate_task` with `role: "test"`, `mode: "wait"` and
-`isolation: "shared"`. Each child received a fixed report to return
-verbatim, with no tool use. The T3 results identified these targets.
-
-| Driver | Requested and reported executed model | Returned option | Result |
+| Work | Balanced | Claude | Codex |
 | --- | --- | --- | --- |
-| `codex` | `gpt-6-luna` | `reasoningEffort=low` | Build fixture returned during the wait |
-| `claudeAgent` | `claude-sonnet-5-5` | `effort=medium` | Wait timed out at its 45-second bound. Completion woke the parent and the audit fixture was available |
+| Dispatch task, set when scheduled | Haiku low | Same | Same |
+| Parent | Sonnet low | Same | Same |
+| Feature planning, disputed decisions and integration | Opus high | Same | Same |
+| User journey | Sol high | Sonnet high | Sol high |
+| Claim inventory | Luna low | Haiku low | Luna low |
+| Docs and replacement copy | Sonnet medium | Sonnet medium | Sol medium |
 
-Both summaries matched the fixtures. Saving them as plain text and passing
-them to the offline CLI advanced build → audit → round-one review. This
-tests transport. It says nothing about either model's ability to perform
-the work. The proposed Sonnet parent delegating to Codex still needs a
-test in that direction.
+Profiles apply to specialists. Native implementation and audit stay on
+Sonnet medium, triage on Opus high and hardware on the existing verifier.
+The router checks the native Claude defaults against policy. Review
+retains [risk routing](REVIEW.md#routing), its separate checkouts and
+base-commit inputs. A Codex session inherits its model for native agents.
+Use the dispatched Claude parent for routed delivery. Keep pre-existing
+runs on their original path and select profiles between runs.
 
-For background stages use asynchronous delegation. Persist the launch
-intent before the call and its `taskId` when returned. Follow T3's
-`next` instruction. A timeout leaves the child running. Read
-`task_status` after completion wakes the parent, without polling. A
-question or approval suspends progress. Require successful completion,
-`workState=result_available`, no pending children and a valid report.
-A failed or cancelled run cannot advance delivery. If a launch reply is
-lost, reconcile the outstanding attempt before starting another writer.
+## 3. Evidence before review
 
-## 5. Native agents and worktrees
+For each candidate, after audit and before independent review, a fresh
+agent tries the promised user journey and recovery without reading the
+diff or the builder's narrative. Another inventories affected claims
+including unchanged references. The writer compares them with observed
+behaviour and the approved promise. For stale instructions the writer
+supplies replacement copy. For broken behaviour it returns a reproducer.
+The guarded implementer owns the commit in either case.
 
-**The split is supported by the tool interfaces. Isolation still needs
-a live trial.** Keep foreground helpers on the native harness when the
-provider, model and settings fit. Use T3 for another provider, explicit
-settings, background work or an isolated checkout. A delegate receives
-only its task. Its generic role does not load a Simlock agent definition.
+The planner keeps the review already owed, rechecks a changed candidate,
+and parks after two unsuccessful quality repairs. Missing proof parks.
+The owner advises on consequential choices. The parent verifies and
+records the decision under [rule 3](agent-rules/delivery.md).
+Real-device obligations remain with the slow lane. The merge gate
+checks the recorded proof against each routed PR head and requires
+integration on the feature merge target. Receipts in the PR are workflow
+state. Semantic judgements still require a human or model.
 
-A serial writer may share the checkout once the expected branch and
-starting commit are verified. [Worktree selection](../../.agents/scripts/worktree.sh)
-can return a branch's existing checkout. Parallel writers require T3
-worktree isolation, which starts from the parent's commit and excludes
-uncommitted edits. A child that then reacquires the shared issue branch
-could defeat isolation. Give it a separate work assignment, return a
-commit, and have one owner integrate and retest. Verify this with a
-disposable branch before permitting parallel writes.
+## 4. Transport and recovery
 
-Keep review lenses on separate pinned checkouts under the existing
-[reviewer](../../.claude/agents/reviewer.md). A parent checkout may differ
-from the reviewed head. A role label alone provides no read-only guarantee.
+`deliver-step.mjs --json` exposes the same action and notes as the text
+interface. A routed native report requires the expected prior revision,
+role and candidate, the report guard and a transcript for review. A
+repeated latest file can resume. An older consumed path cannot rewind
+the issue. An exclusive issue lock serializes writers in one clone.
 
-## 6. Escalation
+The parent passes a generated request to T3. Each specialist gets a
+separate worktree and a read-only brief. The task names the exact git
+object to inspect because the checkout starts at the parent's commit.
+Worktree isolation protects the parent checkout. It cannot revoke tool
+permissions or isolate external services. Never delegate publication,
+device use or branch writes through this channel.
 
-**The decision handoff works offline. The decision agent is new.**
-A synthetic build with an open `spec needs` line produced `decide:`.
-Passing the same report with `--decision` put the choice into the next
-build prompt. Keep that interface. A new arbitrary escalation report
-would need parser and guard support.
+The private journal saves intent before launch, binds one task ID and
+records terminal results. Acceptance requires a matching attempt, stage,
+issue, PR, branch, candidate, prior state, reported model and effort,
+successful completion, no outstanding requests or children, and the
+stage's evidence. Recover a lost reply before retrying. An interrupted
+status update can reuse the same result. A different machine lacks this
+journal, so keep recovery on the original clone.
 
-Send the owner or Opus the question, affected contract, candidate outcomes,
-evidence and uncertainty. The parent still checks the basis against the
-current branch, records the decision under [delivery rules](agent-rules/delivery.md)
-and resumes the pending step. Keep existing stop conditions, escalation to
-the maintainer and retry limits. A machine failure alone should not buy
-another reasoning pass.
+## 5. Measurement and rollout
 
-## 7. Adapter, guards and measurement
+Use the router's `metrics` command with the [native counters](DELIVERY.md#watching-the-pipeline).
+Attach a child transcript with `usage` when available. It must contain
+the exact task. Weighted input-token equivalents use the same accounting
+as [usage.mjs](../../.agents/scripts/usage.mjs). Missing rows keep the total
+unknown. Keep cost unknown without actual billing data. Include rejected,
+retired and failed attempts. Count each child once.
 
-**The main blocker for production.** Three offline checks show why a
-plain summary is insufficient.
+The [offline tests](../../src/model-router.test.ts) exercise the tools'
+file interfaces. Before expanding routing, validate live worktree setup,
+both provider directions, interruptions and usage attribution. Compare
+against the native path on frozen specs with the same hidden journeys
+and cost ceiling. Vary one factor at a time, starting with acceptance,
+then documentation, then owner delegation. Track accepted features,
+weighted defects, false blocks, human intervention, elapsed time, cost
+per accepted feature including fixes, and escapes over 30 days.
+Use [review evaluation](REVIEW-EVALUATION.md) before changing any lens.
 
-- Repeating the latest build report at the same path left state and
-  output unchanged. A report for another issue was rejected without
-  changing state. Replaying the original build *after* the audit moved
-  the next step from review back to audit. The script compares a digest
-  of the report path with the last one. Keep an immutable result per
-  attempt and a durable record of consumed IDs. Serialize transitions per
-  delivery, check the expected prior state and reject stale callbacks.
-- `readReport` returned `lenses: null` for plain text. The
-  [report guard](../../.agents/scripts/report-guard.mjs) inspects native
-  agent calls. A summary cannot establish that the required independent
-  reviewers ran. Require separate completed results for the owed roles,
-  pinned inputs, commits and round before moving review to T3.
-- The [delivery skill](../../.claude/skills/deliver/SKILL.md) currently
-  requires native stage prompts unchanged, with no model or isolation
-  override. A T3 path needs an explicit adapter for the role instructions,
-  preloaded skills, mode brief, ledger tag, allowed operations and report
-  checks. Preserve the [review inputs](../../.agents/scripts/review-inputs.sh)
-  from the PR base. Test missing hooks, malformed reports and prohibited
-  writes. Never put secrets in delegate prompts.
+## 6. Original feasibility probes
 
-Record requested and executed models separately, options, provider,
-elapsed time, retries and final disposition. T3's executed model can be
-absent. Neither probe supplied token counts or a bill. [Usage](../../.agents/scripts/usage.mjs)
-can read Codex rollouts, while [delivery accounting](../../.agents/scripts/delivery-metrics-index.mjs)
-uses Claude transcripts. Correlate each run once, including failed attempts.
-Report missing usage as unknown.
+At `d1efad286` a Codex parent asked two read-only T3 children to echo
+synthetic reports. Both used shared isolation and no tools.
 
-## 8. Provider availability
+| Requested and reported executed model | Effort | Result |
+| --- | --- | --- |
+| `gpt-6-luna` | low | Build fixture returned during the wait |
+| `claude-sonnet-5-5` | medium | Audit fixture delivered after the wait timed out |
 
-**Discovery works. Quota routing is unverified.** Validate the selected
-provider instance, child and cross-provider support, constraints, model
-and effort against `orchestrator_capabilities` in the intended environment.
-A short catalog can omit models. Check the named model before concluding
-it is unavailable. The observed catalog gave no remaining quota or
-comparative price guarantee.
-
-A balanced profile could choose different families for build and audit.
-Claude-preferred and Codex-preferred profiles could choose among approved
-routes. Pin every choice for evaluation. An unavailable required target
-should pause with a reason. Do not silently substitute another model,
-lower the risk floor or broaden permissions.
-
-## 9. Rollout and proof
-
-**Ready for a limited pilot.** Change one variable at a time.
-
-1. Replay current routing offline. Require identical prompts, stage
-   transitions and review obligations. Cover late results and lost replies.
-2. Run a read-only shadow stage in both provider directions. Prove role
-   loading, report rejection, restart recovery, model identity and usage
-   attribution. Then test isolated writing and integration.
-3. Extract consequential decisions. Compare Sonnet/low with the current
-   parent. Trial Haiku or Luna on bounded execution and discovery next.
-4. Evaluate independent acceptance, then documentation ownership. For
-   example, try closing a lease immediately after restart. Follow printed
-   remedies through to the final state. A docs writer should correct stale
-   examples and flag a product defect when the approved promise still
-   holds. Preserve the [same-change documentation rule](agent-rules/documentation.md).
-5. Compare a single Opus feature owner with the same owner delegating
-   independent milestones to Sonnet. Use the same frozen inputs, hidden
-   user journeys and cost ceiling. Measure accepted features, weighted
-   defects, false blocks, human intervention, latency and total cost per
-   accepted feature including fixes. Track escapes for 30 days.
-
-Use [review evaluation](REVIEW-EVALUATION.md) for reviewer changes.
-A transport success cannot establish better quality or lower cost. Keep
-the current native path available for rollback between attempts. Never
-restart an active delivery merely to change its profile.
+The probes proved transport in that direction only. They did not exercise
+the production roles, isolated worktrees, code quality or billing.
 
 ## Reproducing the handoff check
 
@@ -248,5 +155,4 @@ run: pass  ci: unchecked
 
 Start without a report. Pass the build with `--report`, then use `--pr 9`
 on subsequent steps. Repeat that file, pass the audit, then repeat the
-original build path again. The desired result after the last operation is
-still round-one review. At the recorded revision it was another audit.
+original build path again. The old revision started another audit. The current CLI rejects the late file and leaves round-one review due.

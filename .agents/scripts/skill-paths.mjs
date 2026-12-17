@@ -48,7 +48,13 @@ const SKILL_PATHS = [
     (p) =>
       /^(?:\.claude\/(?:skills|agents)\/|\.agents\/(?:briefs|scripts)\/|docs\/internal\/agent-rules\/)/.test(
         p,
-      ) || [".claude/settings.json", "docs/internal/REVIEW.md", ".github/labels.json"].includes(p),
+      ) ||
+      [
+        ".agents/model-routing.json",
+        ".claude/settings.json",
+        "docs/internal/REVIEW.md",
+        ".github/labels.json",
+      ].includes(p),
   ],
   ["remember", "a note for later sessions", (p) => /^\.agents\/memory\/.+\.md$/.test(p)],
   ["write-adr", "an architecture decision record", (p) => /^docs\/internal\/adr\/.+\.md$/.test(p)],

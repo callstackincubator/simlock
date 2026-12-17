@@ -1,8 +1,8 @@
 ---
 name: deliver
 description: 'Deliver a ready task, a bug (new or ready), a ready refactor or planned feature end to end, unattended — claim, delegate triage, implement, review and hardware stages to background agents, and merge through the gate. Use when the user says "deliver #N", "ship #N" or "pick up the next ready issue".'
-model: opus
-effort: medium
+model: sonnet
+effort: low
 ---
 
 # Deliver
@@ -11,6 +11,11 @@ You are the orchestrator. Never write code, run tests or review a diff
 yourself. Read issues, decide the next step, delegate it, and reason over
 the report block that comes back. Rules: `docs/internal/agent-rules/delivery.md`
 rules 1, 2, 3, 9, 14, 15, 16, 17 and 18.
+
+**On T3 Code**, read [T3 delivery](t3.md) before the first stage. It
+adds the routed steps to every command below and in the feature walk.
+The native path below also serves deliveries already in flight and
+sessions outside T3.
 
 **Delegating.** `node .agents/scripts/deliver-step.mjs` decides every
 stage; its header lists its answers and flags. Run it once to start an
@@ -22,7 +27,7 @@ file>`. Act on what it prints, and on nothing else:
   `description` as printed, the lines under `prompt:` as the prompt,
   unchanged. Add no line, pass no model or `isolation`, never paste a
   brief: a hook adds it.
-- `decide:`: decide, then tell (below); run it again with `--decision
+- `decide:`: check the recommendation when routed, then decide and tell (below); run it again with `--decision
   <the option taken>`.
 - `finish:`: do its numbered lines in order (step 2, item 2); a `gate:`
   line or its last line starts the gate in the background.

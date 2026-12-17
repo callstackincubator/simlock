@@ -14,6 +14,12 @@ the title's `Z`; no workflow promotes tasks. Each `depends-outside
 #<d>` line on an open issue is a `Waiting:` line of the run summary (step 4),
 and a `B` line (a missing number, a cycle) parks the feature.
 
+- **On T3**, give the first runnable task `--feature <N>`. Wait for the
+  single Opus plan before starting the other tasks. Reuse its attempt
+  ID with `--feature <N> --plan <id>` on every later task. Check the
+  milestone order against runnable and serialize shared writers. A plan
+  cannot change the approved tasks or bypass a dependency. ADR-only PRs
+  keep the native path.
 - **Before the first build**: the feature's ADR branches fork from an old
   `main`, so run `.agents/scripts/stack-sync.sh <the top ADR PR>` to merge
   `main` forward into them, then `deliver-step.mjs <each open ADR PR>`: it
@@ -49,8 +55,12 @@ flips them in one commit, checks it and pushes it; that commit gets no
 fix-check. Exit 1: `deliver-step.mjs <top> --fix "adr: <nnnn> to
 Accepted"`, then `adr-flip-check.mjs <commit>`. Then run
 `.agents/scripts/stack-sync.sh <top>` once more (another feature may have
-merged meanwhile), resolve a conflict as above, then the gate on the top
-PR: `merge-pr.sh <top>` gates every PR in the stack and merges them all,
+merged meanwhile), resolve a conflict as above. On T3, resume each routed
+task whose head changed, bottom to top. On the top task pass
+`--integrate` even if its head stayed still. Follow every resulting
+stage to finish, including the owner's cross-task probes. Sync again
+after a fix and repeat until the proofs cover the synced heads. Only
+then run the gate on the top PR. `merge-pr.sh <top>` gates every PR in the stack and merges them all,
 bottom to top. Red CI: `deliver-step.mjs <the lowest red PR> --report
 <the gate's output file>`, then the same sync carries the fix up. The feature closes itself: the issue-state
 workflow closes a `feature:planned` issue when its last sub-issue closes

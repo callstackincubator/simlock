@@ -1,7 +1,7 @@
 ---
 name: dispatch
 description: Hourly routine on the machine that holds the task — update the checkout, label unlabelled reports, start the work that may start on the least loaded machine as threads on worktrees of their own, have the missing Asks written, and post the open Asks to the maintainer; and act on their reply in that thread (an answer such as 1A, go, start, queue, list, now). Use when a routine or the user says "dispatch", "run the hourly dispatch" or "start the next ready work", and for a reply in the dispatch thread.
-model: sonnet
+model: haiku
 effort: low
 ---
 
@@ -94,9 +94,13 @@ One top-level thread per issue or stack, never the work itself.
    with no `start <i>:` line does not start: its issue waits for the next
    run. Never start on a machine the script did not name.
 3. **Launch** with `t3_thread_launch`: that machine's `environmentId` and
-   `projectId`, `modelSelection` `{ "provider": "claudeAgent", "model":
-   "claude-opus-5-5" }` (left out, the thread takes this thread's model,
-   which is chosen for dispatching), title `[Delivery #<n>] <issue title>` when the message
+   `projectId`. For a new `deliver` run, save the target environment's
+   `orchestrator_capabilities` structured result privately and use the exact
+   `modelSelection` printed by
+   `node .agents/scripts/model-router.mjs parent <capabilities.json>`.
+   On refusal report the missing route and leave the issue waiting. For
+   other launches retain `{"provider":"claudeAgent","model":"claude-opus-5-5"}`.
+   Use title `[Delivery #<n>] <issue title>` when the message
    runs `deliver` or `make-change` (step 1 counts those) and `#<n> <issue
    title>` otherwise, and a new worktree from `origin/main` with
    `startFromOrigin: true`. For a bug, a refactor and
@@ -187,7 +191,7 @@ hold them, so a change merges like any other. A second machine given the
 task by mistake stands down while the first is fresh
 (`dispatch-turn.mjs`).
 
-The thread's own model may be Sonnet at low effort: a run follows these
+Use Haiku at low effort for dispatch: a run follows these
 steps and writes no text of its own. Set it on the thread; a skill a run
 loads does not change the session's model, whatever its `model:` line
 says.
