@@ -16,9 +16,17 @@ export function refuseDownload(
   downloads: GatewayDownloads,
   workerId: string | undefined,
 ): DispatchError | undefined {
+  const platform = waiter.request.platform;
+  const classVersion = classRequestVersion(waiter);
+  if (classVersion !== undefined) {
+    return new DispatchError(
+      verdict.code,
+      `Runtime missing for ${platform} ${classVersion}: a request for a device class never installs; an operator can install it with: ${installCommand(platform, classVersion, workerId)}`,
+      verdict.details,
+    );
+  }
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined) return undefined;
-  const platform = waiter.request.platform;
   if (belowIosDownloadFloor(platform, osVersion)) {
     return new DispatchError(
       verdict.code,
@@ -40,7 +48,7 @@ export function refuseDownload(
         )
       : undefined;
   }
-  const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
+  const command = installCommand(platform, osVersion, workerId);
   const policy =
     downloads.policy === "never"
       ? "this gateway does not let lease requests start installs"
@@ -50,6 +58,20 @@ export function refuseDownload(
     `${missing}: ${policy}; an operator can install it with: ${command}`,
     details("gateway-policy"),
   );
+}
+
+function installCommand(platform: Platform, osVersion: string, workerId: string | undefined) {
+  return `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
+}
+
+/** why: ADR 0115 §2: the exact version of a request for a device class, which never installs: its refusal says so, and gives the command an operator runs. */
+function classRequestVersion(waiter: FleetWaiter): string | undefined {
+  const { request } = waiter;
+  return request.model === undefined &&
+    request.imageTag === undefined &&
+    request.baseline === undefined
+    ? exactVersion(request.platform, request.osVersion)
+    : undefined;
 }
 
 /**
