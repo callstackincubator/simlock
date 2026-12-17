@@ -395,7 +395,7 @@ describe("the fleet rollout's window", () => {
 });
 
 describe("the fleet rollout's pause", () => {
-  it("releases the hold of every connected, read worker on pause and holds and sends nothing more, also after a restart", async () => {
+  it("releases every hold on pause and holds and sends nothing more, also after a restart", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", "0.12.0");
     const sent = addWorker(fleet, "wrk_b", "0.11.0");
@@ -432,6 +432,9 @@ describe("a queued request that only the worker being rolled can serve", () => {
     "returns",
     "returns after a pause",
     "never returns",
+    "never returns after a pause",
+    "loses the uplink on the update call",
+    "returns while the only other worker cannot provision it",
     "is drained while away",
     "drops before its update",
   ] as const)(
@@ -440,6 +443,9 @@ describe("a queued request that only the worker being rolled can serve", () => {
       const fleet = buildFleet();
       const worker = addWorker(fleet, "wrk_a", "0.11.0", 1);
       worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+      if (ending === "loses the uplink on the update call") {
+        worker.updateFailWith = new SimlockError("DAEMON_CONNECTION_LOST", "transport", "gone", {});
+      }
       const rejected: unknown[] = [];
       fleet.eventBus.subscribe("lease.rejected", (event) => rejected.push(event.payload));
       const rollout = rolloutOver(fleet);
@@ -465,13 +471,26 @@ describe("a queued request that only the worker being rolled can serve", () => {
       }
       fleet.workers.refresh("wrk_a", { leases: [] });
       await tick(64);
-      expect(worker.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+      expect(worker.updateInputs).toContainEqual({ version: GATEWAY_VERSION });
 
       fleet.workers.disconnected("wrk_a");
       await tick(64);
-      if (ending === "returns after a pause") {
+      if (ending === "returns after a pause" || ending === "never returns after a pause") {
         await rollout.pause();
         await tick(64);
+        expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+      }
+
+      if (ending === "returns while the only other worker cannot provision it") {
+        const other = new ScriptedWorkerClient();
+        other.requestLeaseDefault = {
+          error: new SimlockError("PROVISION_FAILED", "domain", "no room on disk", {}),
+          kind: "error",
+        };
+        fleet.directory.add("wrk_b", other);
+        connectWorker(fleet.workers, "wrk_b");
+        await tick(64);
+        expect(other.calls).toContainEqual(expect.stringContaining("lease.request"));
       }
 
       expect(state.state).toBe("pending");
@@ -484,8 +503,10 @@ describe("a queued request that only the worker being rolled can serve", () => {
         await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
         return;
       }
-      if (ending === "never returns") {
+      if (ending === "never returns" || ending === "never returns after a pause") {
         fleet.clock.advance(30 * 60_000);
+        await tick(64);
+        await rollout.tick();
         await tick(64);
         expect(state.state).toBe("rejected");
         await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
@@ -495,12 +516,23 @@ describe("a queued request that only the worker being rolled can serve", () => {
       await tick(64);
       expect(state.state).toBe("pending");
       connectWorker(fleet.workers, "wrk_a", { refreshOnly: true });
+      if (ending === "returns while the only other worker cannot provision it") {
+        await expect(request).resolves.toBeDefined();
+        return;
+      }
       const grant = await request;
       await tick(64);
       expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
       await expect(fleet.coordinator.renew(grant.lease.id, undefined)).resolves.toMatchObject({
         id: grant.lease.id,
       });
+      // why: the restart is over, so the next absence is an ordinary one.
+      fleet.workers.disconnected("wrk_a");
+      const later = fleet.coordinator.request(REQUEST, requestOptions({ requesterId: "agent-2" }));
+      const laterState = promiseState(later);
+      await tick(64);
+      expect(laterState.state).toBe("rejected");
+      await expect(later).rejects.toMatchObject({ code: "NO_CAPACITY" });
     },
   );
 });
@@ -741,6 +773,24 @@ describe("the fleet rollout's refusals", () => {
       message: "worker wrk_a refused its update (INTERNAL): boom",
     });
     expect(broken.workers.view("wrk_a")?.held).not.toBe(true);
+
+    // why: a refused worker is not restarting, so its later absence keeps no request waiting.
+    for (const code of ["INTERNAL", "UPDATE_UNSUPPORTED_INSTALL"] as const) {
+      const refused = buildFleet();
+      addWorker(refused, "wrk_a", "0.11.0").updateFailWith = new SimlockError(
+        code,
+        "domain",
+        "no",
+        {},
+      );
+      await rolloutOver(refused).tick();
+      refused.workers.disconnected("wrk_a");
+      const later = refused.coordinator.request(REQUEST, requestOptions());
+      const laterState = promiseState(later);
+      await tick(64);
+      expect(laterState.state).toBe("rejected");
+      await expect(later).rejects.toMatchObject({ code: "NO_CAPACITY" });
+    }
 
     const verbose = buildFleet();
     addWorker(verbose, "wrk_a", "0.11.0").updateFailWith = new SimlockError(

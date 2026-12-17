@@ -14,7 +14,7 @@
  */
 import type { AnySimlockError } from "../contract/errors/index.js";
 import type { GatewayWorkerClient } from "./worker-client.js";
-import type { WorkerView } from "./worker-registry.js";
+import type { WorkerView, RoutingWorkerView } from "./worker-registry.js";
 
 /**
  * why: One worker, addressed for dispatch. `WorkerLink` satisfies this.
@@ -83,7 +83,7 @@ export interface WorkerDirectory {
  */
 export interface FleetViews {
   views(): readonly WorkerView[];
-  routingViews(): readonly WorkerView[];
+  routingViews(): readonly RoutingWorkerView[];
   view(workerId: string): WorkerView | undefined;
   /** why: ADR 0109 §3: true while the worker's link catches up on the events it missed. */
   isCatchingUp(workerId: string): boolean;

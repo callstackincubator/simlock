@@ -22,8 +22,8 @@ import {
 import type { FleetLeaseIndex } from "./lease-index.js";
 import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
-import type { Rejection, WorkerReason } from "./routing/index.js";
-import type { WorkerView } from "./worker-registry.js";
+import { awaitsRestart, type Rejection, type WorkerReason } from "./routing/index.js";
+import type { RoutingWorkerView, WorkerView } from "./worker-registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 /**
@@ -333,13 +333,19 @@ export class FleetDispatch {
   #rejectIfEveryWorkerFailedProvisioning(
     waiter: FleetWaiter,
     request: RoutableRequest,
-    views: readonly WorkerView[],
+    views: readonly RoutingWorkerView[],
   ): void {
     const refusals = this.#refusals.refusals(waiter);
     if (refusals === undefined) return;
+    const restarting = new Set(views.filter(awaitsRestart).map((view) => view.id));
     const open = this.options.routing
       .explain(request, views)
-      .filter((entry) => entry.filter === undefined || COULD_TAKE_LATER.has(entry.filter.reason))
+      .filter(
+        (entry) =>
+          entry.filter === undefined ||
+          COULD_TAKE_LATER.has(entry.filter.reason) ||
+          restarting.has(entry.workerId),
+      )
       .map((entry) => entry.workerId);
     const failed = [...refusals]
       .filter(([workerId]) => open.includes(workerId))

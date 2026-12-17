@@ -65,7 +65,7 @@ export interface FleetRolloutOptions {
   readonly step: () => FleetStep | null;
   readonly update: GatewayOwnUpdate;
   readonly version: string;
-  readonly workers: Pick<WorkerRegistry, "setHeld" | "view" | "views">;
+  readonly workers: Pick<WorkerRegistry, "setHeld" | "setRestarting" | "view" | "views">;
 }
 
 export interface FleetRolloutStatus {
@@ -131,12 +131,27 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   const sent = new Map<string, { readonly at: number; backAt?: number }>();
   const everSent = new Set<string>();
   let firstBackAt: number | undefined;
+  // why: since when each worker has been expected back from its restart; past its 30 minutes a request no longer waits for it, halted or paused too.
+  const restartingSince = new Map<string, number>();
+  const expectRestart = (id: string): void => {
+    restartingSince.set(id, clock.now());
+    workers.setRestarting(id, version);
+  };
+  const giveUpRestart = (id: string): void => {
+    if (restartingSince.delete(id)) workers.setRestarting(id, undefined);
+  };
+  const expireRestarts = (): void => {
+    for (const [id, since] of restartingSince) {
+      if (clock.now() - since >= HEALTH_MS) giveUpRestart(id);
+    }
+  };
   const sendFailed = async (view: WorkerView, error: unknown): Promise<void> => {
     sent.delete(view.id);
     everSent.delete(view.id);
     const code = isSimlockError(error) ? error.code : undefined;
     const reason = code === undefined ? undefined : SKIPPING_CODES[code];
     if (reason !== undefined) {
+      giveUpRestart(view.id);
       skipped.set(view.id, reason);
       held.delete(view.id);
       workers.setHeld(view.id, false);
@@ -159,6 +174,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     startedThisTick = true;
     sent.set(view.id, { at: clock.now() });
     everSent.add(view.id);
+    expectRestart(view.id);
     try {
       await within(UPDATE_BOUND_MS, client.updateDaemon({ version }));
     } catch (error: unknown) {
@@ -292,17 +308,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
   };
-  // why: a sent worker that is disconnected, or back and not yet read, is restarting and keeps its hold through a halt or a pause, or a request only it can serve would be refused; the tick its first read starts releases it.
-  const restarting = (id: string): boolean => {
-    const view = workers.view(id);
-    return sent.has(id) && (view?.connection === "disconnected" || view?.health === undefined);
-  };
   const releaseAll = (): void => {
-    for (const id of held.keys()) {
-      if (restarting(id)) continue;
-      held.delete(id);
-      workers.setHeld(id, false);
-    }
+    for (const id of held.keys()) workers.setHeld(id, false);
+    held.clear();
   };
   const halt = async (
     reason: FleetHalt["reason"],
@@ -310,8 +318,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     message: string,
     to: string = version,
   ): Promise<void> => {
-    // why: a halted worker is no longer watched, or the next tick after a resume would halt for it again; unwatched first, so its hold is released even while it is disconnected.
-    if (workerId !== null) sent.delete(workerId);
+    // why: a halted worker is no longer watched, or the next tick after a resume would halt for it again.
+    if (workerId !== null) {
+      sent.delete(workerId);
+      giveUpRestart(workerId);
+    }
     releaseAll();
     const current = await file.read();
     if (current.halted !== undefined) {
@@ -548,6 +559,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     },
     async tick() {
       endRefusal();
+      expireRestarts();
       if (!(await readRecord())) return;
       const open = openNow();
       await catchUpIncompatible();
