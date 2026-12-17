@@ -30,12 +30,13 @@ Leases:
 - A worker's failure before its first progress push sends the request to another worker or the queue; after one it ends `worker-failed`.
 - A granted lease id unlike the forwarded `leaseId` is released on the worker and the request tries again.
 - `lease.maxPerRequester` counts the index plus a pending request, not a lease past its last reported deadline on a disconnected worker.
+- `gateway.execTimeoutMs` is a backstop over the worker's `exec.timeoutMs`, not the limit.
 
-Fleet rollout (`fleet-rollout.ts`):
+Fleet rollout:
 
-- Its state is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
-- A tick starts nothing after a halt, pause or stop; a sent worker that disconnects stays in flight until back or 30 minutes pass.
-- From the gateway's own launch, a request that would queue fails `DAEMON_UPDATING` until its updater is ready.
+- State is S1 (`auto-update.json`), written only via `update.autoFile()`; a halt lasts until `resume`.
+- A tick starts nothing after a halt, pause or stop; a disconnected sent worker stays in flight until back or 30 minutes.
+- Until its updater is ready, a queuing request fails `DAEMON_UPDATING`.
 
 State and reads:
 
@@ -59,7 +60,7 @@ Relay:
 
 1. `FleetLeaseCoordinator` admits under its own `SerializedDecision`: replay, requester limit, taken lease id, ended lease id; then stores the request and emits `lease.requested`. With `gateway.admission.command` set it runs outside the lock; no decision refuses (ADR 0074 §1).
 2. It walks the open requests by priority, then oldest first, on admit, each view change and each settled attempt. [Routing](routing/AGENTS.md)'s `assess` ends a request no worker can serve, but a missing runtime the policy allows is first installed on one worker (ADR 0115); `select` picks among workers not claimed this pass or refused at their current view.
-3. No pick: a `noWait` request ends `NO_CAPACITY`, any other queues (`lease.queued`). A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without that worker.
+3. No pick: `noWait` ends `NO_CAPACITY`, else it queues (`lease.queued`). A pick: `lease.request` goes to that worker's [leasing](../leasing/AGENTS.md) over its uplink, as requester `gw:<id>:<requester>`, bounded by `gateway.leaseRequestTimeoutMs`. The first progress push emits `request.dispatched`; a refusal before it restarts the walk without it.
 
 ## Known gaps
 
