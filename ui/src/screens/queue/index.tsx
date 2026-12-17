@@ -53,7 +53,7 @@ export function QueueScreen() {
                   })
                 }
               >
-                <QueueDrawerBody page={page} />
+                <QueueDrawerContent page={page} />
               </Drawer>
             )}
           </>
@@ -124,10 +124,20 @@ function QueueDrawerActions({ row }: { readonly row: WaitingRow }) {
   return <ActionBar label={`Actions for ${row.requester}`} entries={entries} />;
 }
 
-export function QueueDrawerBody({ page }: { readonly page: WaitingPage }) {
+// why: only an open drawer reads the events that tell how its request ended; an id not yet known
+// while the list loads matches no event.
+function QueueDrawerContent({ page }: { readonly page: WaitingPage }) {
+  return <QueueDrawerBody page={page} ended={useRequestEnded(page.urlId ?? "")} />;
+}
+
+export function QueueDrawerBody({
+  ended,
+  page,
+}: {
+  readonly page: WaitingPage;
+  readonly ended?: string | undefined;
+}) {
   const { chosen, gone } = page;
-  // why: the id may be unknown while the list loads; an empty one matches no event.
-  const ended = useRequestEnded(page.urlId ?? "");
   if (gone || chosen === undefined)
     return <p className="muted queue-drawer">{ended ?? "Request not waiting."}</p>;
   return (

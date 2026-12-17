@@ -33,7 +33,6 @@ import {
   type WarmRow,
   type WorkerPageView,
 } from "../../state/workers";
-import { useWorkerEnded } from "../../state/ended";
 import { DeviceDrawer } from "./device-drawer";
 
 export function WorkerPageScreen(props: {
@@ -43,7 +42,7 @@ export function WorkerPageScreen(props: {
   const { deviceId, id } = props;
   const view = useWorkerPage(id);
   const log = useWorkerEvents(id);
-  const ended = useWorkerEnded(id);
+  const ended = log.kind === "ready" ? log.data.ended : undefined;
   return (
     <>
       <Loaded view={view}>

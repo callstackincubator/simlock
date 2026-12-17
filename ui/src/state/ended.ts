@@ -1,4 +1,4 @@
-import { deviceDeletedText, leaseEndText, requestEndText, workerRemovedText } from "../model/ended";
+import { deviceDeletedText, leaseEndText, requestEndText } from "../model/ended";
 import type { ConsoleEvent } from "../model/events";
 import { useRecentEvents } from "./events";
 
@@ -10,10 +10,6 @@ function useEndedText(
 ): string | undefined {
   const held = useRecentEvents().data;
   return held === undefined ? undefined : read(held);
-}
-
-export function useWorkerEnded(workerId: string): string | undefined {
-  return useEndedText((events) => workerRemovedText(events, workerId));
 }
 
 export function useDeviceEnded(workerId: string, deviceId: string): string | undefined {
