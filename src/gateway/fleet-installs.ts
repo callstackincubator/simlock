@@ -21,7 +21,10 @@ type WorkerResult = Awaited<ReturnType<typeof relayComponentInstall>>["results"]
 
 /** why: ADR 0115 §3: what the gateway remembers of one request's install, in memory for the request's life. */
 interface InstallRecord {
+  /** why: the level the request needs, which the messages and the catalog's runtimes name. */
   readonly version: string;
+  /** why: the id the worker's `component.install` takes: the level, or `redroid-<level>` for a Redroid request. */
+  readonly component: string;
   readonly platform: RoutableRequest["platform"];
   /** why: the model as the last worker asked names it, for the message of a request no worker pairs it for. */
   model: string | undefined;
@@ -73,20 +76,21 @@ export class FleetInstalls {
   /** why: `skip` holds workers that must not be asked, such as one an older release that refused this request as bad (ADR 0126 §4): installing there would not let the request route. */
   start(
     waiter: FleetWaiter,
-    version: string,
+    target: { readonly component: string; readonly osVersion: string },
     request: RoutableRequest,
     skip: ReadonlySet<string> = new Set(),
   ): boolean {
     const record: InstallRecord = {
       asked: new Set(skip),
       asking: undefined,
+      component: target.component,
       exhausted: false,
       finished: undefined,
       lastFailure: undefined,
       model: undefined,
       platform: request.platform,
       skipped: skip,
-      version,
+      version: target.osVersion,
     };
     // why: ADR 0126 §4: with a worker left out, no worker to ask means the request waits as it does without downloads, not that it ends.
     if (skip.size > 0 && this.#pick(request, record) === undefined) return false;
@@ -150,7 +154,7 @@ export class FleetInstalls {
       },
       {
         platform: request.platform,
-        version: record.version,
+        version: record.component,
         workers: [view.id],
         requesterId: `${this.options.requesterPrefix}${waiter.options.requesterId}`,
         ...(model === undefined ? {} : { model }),
@@ -312,7 +316,7 @@ export class FleetInstalls {
   #compare(left: WorkerView, right: WorkerView, record: InstallRecord): number {
     const installing = (view: WorkerView): number =>
       view.installs?.some(
-        (entry) => entry.platform === record.platform && entry.component === record.version,
+        (entry) => entry.platform === record.platform && entry.component === record.component,
       ) === true
         ? 0
         : 1;
@@ -335,9 +339,9 @@ export class FleetInstalls {
     this.options.queue.notifyProgress(
       waiter,
       progress.stage === "waiting"
-        ? { component: record.version, stage: "downloading", waiting: true }
+        ? { component: record.component, stage: "downloading", waiting: true }
         : {
-            component: record.version,
+            component: record.component,
             stage: "downloading",
             waiting: false,
             ...(progress.fraction === undefined

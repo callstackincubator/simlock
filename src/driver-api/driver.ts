@@ -321,6 +321,8 @@ export interface Driver {
   revalidateRoot(): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
+  /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
+  componentServes?(component: string): { readonly backend?: string; readonly osVersion: string };
   installComponent(
     component: string,
     options: {

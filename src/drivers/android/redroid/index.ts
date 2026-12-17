@@ -25,7 +25,7 @@ import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from 
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 export { REDROID_IMAGE_TAGS };
-export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
+export { isRedroidComponent, redroidLevelOf, unknownRedroidComponent } from "./components.js";
 export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
 import { missingRedroidImage } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";

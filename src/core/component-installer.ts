@@ -204,9 +204,12 @@ export class ComponentInstaller {
     model: string,
   ): Promise<ComponentInstallOutcome | undefined> {
     try {
-      const spec = await driver.resolveSpec({
-        model,
+      const serves = driver.componentServes?.(request.component) ?? {
         osVersion: request.component,
+      };
+      const spec = await driver.resolveSpec({
+        ...serves,
+        model,
         platform: request.platform,
       });
       return { outcome: "already-installed", version: spec.osVersion };

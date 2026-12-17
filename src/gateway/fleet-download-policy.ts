@@ -88,11 +88,13 @@ function classRequestVersion(waiter: FleetWaiter): string | undefined {
 export function installVersion(
   waiter: FleetWaiter,
   downloads: GatewayDownloads,
-): string | undefined {
+): { readonly component: string; readonly osVersion: string } | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined || waiter.options.noWait === true) return undefined;
   if (belowIosDownloadFloor(waiter.request.platform, osVersion)) return undefined;
-  return policyAllows(downloads, waiter.request.platform, osVersion) ? osVersion : undefined;
+  return policyAllows(downloads, waiter.request.platform, osVersion)
+    ? { component: componentOf(waiter, osVersion), osVersion }
+    : undefined;
 }
 
 // why: the worker's iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts, which this
