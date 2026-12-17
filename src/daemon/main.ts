@@ -641,6 +641,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           file: update.autoFile(),
           localMinuteOfDay,
           maxUnavailable: config.update.maxUnavailable,
+          startedAt: clock.now(),
           step: () => options.versionCheck.pick(),
           update: {
             ready: () => update.automaticReady(),

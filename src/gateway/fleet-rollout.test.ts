@@ -110,6 +110,81 @@ describe("the fleet rollout's canary after a restart", () => {
   });
 });
 
+describe("the fleet rollout just after a restart", () => {
+  it.each([
+    { name: "the canary first", order: ["wrk_a", "wrk_b", "wrk_c"] },
+    { name: "the canary last", order: ["wrk_c", "wrk_b", "wrk_a"] },
+  ])(
+    "holds, sends, announces and updates itself not at all for 10 minutes while workers reconnect, then goes on past the canary and announces the end once: $name",
+    async ({ order }) => {
+      const fleet = buildFleet();
+      const finished: unknown[] = [];
+      fleet.eventBus.subscribe("fleet.update-finished", (event) => finished.push(event.payload));
+      const own: string[] = [];
+      const rollout = rolloutOver(
+        fleet,
+        1,
+        memoryFile({ lastUpdate: { to: GATEWAY_VERSION } }),
+        undefined,
+        {
+          startedAt: fleet.clock.now(),
+          step: () => ({ ok: true, to: "0.13.0" }),
+          update: {
+            ready: () => true,
+            requireInstall: async () => {},
+            start: async (to) => own.push(to),
+          },
+        },
+      );
+      const workers = {
+        wrk_a: { version: GATEWAY_VERSION, leases: 0 },
+        wrk_b: { version: "0.11.0", leases: 1 },
+        wrk_c: { version: "0.11.0", leases: 2 },
+      };
+      const clients = new Map<string, ScriptedWorkerClient>();
+      const held = () => order.filter((id) => fleet.workers.view(id)?.held === true);
+      const sends = () => [...clients.values()].flatMap((client) => client.updateInputs);
+      for (const id of order as (keyof typeof workers)[]) {
+        clients.set(id, addWorker(fleet, id, workers[id].version, workers[id].leases));
+        await rollout.tick();
+      }
+      fleet.clock.advance(10 * 60_000 - 1);
+      await rollout.tick();
+
+      expect({ held: held(), sends: sends(), finished, own }).toEqual({
+        held: [],
+        sends: [],
+        finished: [],
+        own: [],
+      });
+
+      fleet.clock.advance(1);
+      await rollout.tick();
+
+      expect(held()).toEqual(["wrk_b"]);
+      expect(sends()).toEqual([]);
+
+      fleet.workers.refresh("wrk_b", { leases: [] });
+      await rollout.tick();
+      fleet.workers.refresh("wrk_b", { version: GATEWAY_VERSION });
+      await rollout.tick();
+
+      expect(held()).toEqual(["wrk_c"]);
+      expect(clients.get("wrk_c")?.updateInputs).toEqual([]);
+      expect(finished).toEqual([]);
+
+      fleet.workers.refresh("wrk_c", { leases: [] });
+      await rollout.tick();
+      fleet.workers.refresh("wrk_c", { version: GATEWAY_VERSION });
+      await rollout.tick();
+      await rollout.tick();
+
+      expect(sends()).toHaveLength(2);
+      expect(finished).toEqual([{ to: GATEWAY_VERSION, workers: 2 }]);
+    },
+  );
+});
+
 describe("the fleet rollout's health", () => {
   it.each([
     {

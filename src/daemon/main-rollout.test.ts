@@ -225,7 +225,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(workerNpm.calls.some((call) => call.path === "deprecated")).toBe(true);
   });
 
-  it("carries the rollout's last skip and the last automatic update in autoUpdate", async () => {
+  it("carries the rollout's last skip and the last automatic update in autoUpdate, taking no step in the 5 minutes after its start", async () => {
     const gateway = await startGateway({
       files: {
         "auto-update.json": JSON.stringify({ lastUpdate: { from: "0.2.0", to: "0.3.0", at: 500 } }),
@@ -234,9 +234,14 @@ describe("a gateway's rollout composed by startDaemon", () => {
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
     await joinWorker(gateway, "0.2.0");
+    gateway.clock.advance(TICK_MS);
+    await flush();
+    expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
     await expect
-      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip)
+      .poll(
+        async () => (gateway.clock.advance(TICK_MS), (await autoUpdateOf(gateway.daemon)).lastSkip),
+      )
       .toMatchObject({ reason: "workers-behind", to: "0.5.0" });
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({
       lastUpdate: { at: 500, from: "0.2.0", to: "0.3.0" },
@@ -276,8 +281,7 @@ describe("a gateway's rollout composed by startDaemon", () => {
     const npm = gateway.npm as ReleaseNpm;
     let release: () => void = () => undefined;
     npm.gate = new Promise<void>((resolve) => (release = resolve));
-    gateway.clock.advance(TICK_MS);
-    await expect.poll(() => npm.installChecks).toBeGreaterThan(0);
+    await expect.poll(() => (gateway.clock.advance(TICK_MS), npm.installChecks)).toBeGreaterThan(0);
 
     const stopped = gateway.daemon.stop("test");
     release();

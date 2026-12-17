@@ -56,6 +56,8 @@ export function rolloutOver(
     eventBus: fleet.eventBus,
     file,
     maxUnavailable,
+    // why: a gateway that has run past the 10 minutes a start holds the rollout back; a test of a restart passes its own start.
+    startedAt: fleet.clock.now() - 10 * 60_000,
     version: GATEWAY_VERSION,
     workers: fleet.workers,
     ...extra,

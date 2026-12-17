@@ -60,6 +60,8 @@ export interface FleetRolloutOptions {
   readonly localMinuteOfDay: (epochMs: number) => number;
   readonly window: () => string | undefined;
   readonly maxUnavailable: number;
+  /** why: when this gateway started; workers reconnect one by one, and the 10-minute soak restarts from here (ADR 0125 §7). */
+  readonly startedAt: number;
   readonly step: () => FleetStep | null;
   readonly update: GatewayOwnUpdate;
   readonly version: string;
@@ -545,6 +547,11 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       const counted = workers
         .views()
         .filter((view) => view.connection === "connected" && !view.drained);
+      // why: until then a fleet still reconnecting can look complete, or show no canary, so nothing is held, announced or started for the gateway; a worker already back counts as back since the start.
+      if (clock.now() - options.startedAt < SOAK_MS) {
+        if (counted.some(isBack)) firstBackAt = options.startedAt;
+        return;
+      }
       const lagging = counted.filter(isBehind);
       const behind = [...lagging, ...unsettledSent(lagging)];
       releaseSettled(behind);
