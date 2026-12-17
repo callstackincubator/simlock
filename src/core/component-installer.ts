@@ -204,15 +204,16 @@ export class ComponentInstaller {
     model: string,
   ): Promise<ComponentInstallOutcome | undefined> {
     try {
-      const serves = driver.componentServes?.(request.component) ?? {
-        osVersion: request.component,
-      };
+      const serves = driver.componentServes?.(request.component);
       const spec = await driver.resolveSpec({
-        ...serves,
+        ...(serves ?? { osVersion: request.component }),
         model,
         platform: request.platform,
       });
-      return { outcome: "already-installed", version: spec.osVersion };
+      return {
+        outcome: "already-installed",
+        version: serves === undefined ? spec.osVersion : request.component,
+      };
     } catch (error: unknown) {
       if (error instanceof RuntimeMissingError && error.component !== undefined) return undefined;
       throw error;
