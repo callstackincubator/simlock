@@ -94,7 +94,7 @@ A request in the fleet queue that only this worker could serve fails with `NO_CA
 simlock --gateway worker update 3f81a2c4
 ```
 
-The worker waits for its leases to end, installs the update and restarts, as `simlock update` does on one machine. Until it is back, it gets no new leases, `worker list` shows `updating`, and a request only it could serve waits in the queue.
+The worker waits for its leases to end, installs the update and restarts, as `simlock update` does on one machine. Until it is back, or the update has failed, it gets no new leases, `worker list` shows `updating`, and a request only it could serve waits in the queue.
 
 **Check:** the command ends with `mac-studio-2 (3f81a2c4) is running 0.4.0`.
 

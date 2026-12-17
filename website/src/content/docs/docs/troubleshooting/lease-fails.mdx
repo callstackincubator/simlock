@@ -29,7 +29,7 @@ A failed `simlock` command prints one JSON line on stderr and exits with a code 
 | (no error, still waiting) | | Every device that fits is in use, or one is booting for you. | Wait, or ask the worker's operator. They can see why with `simlock list --requests`: see [A lease waits and never starts](/simlock/docs/troubleshooting/worker#a-lease-waits-and-never-starts). |
 | `QUEUE_TIMEOUT` | 10 | The request waited longer than `--timeout` and got no device. | Retry later, with a longer `--timeout`, or ask for more kinds of device, such as `--class phone` or an `--os` range. |
 | `NO_CAPACITY` | 11 | Nothing is free and you passed `--no-wait`. Through a gateway: no worker takes requests at all, for example every worker is drained or disconnected. | Drop `--no-wait` to queue. Over HTTP, wait for the `Retry-After` seconds. Through a gateway, ask an operator which workers are up. |
-| `DAEMON_UPDATING` | 1 | The worker is updating Simlock and takes no new leases until it has restarted. | Retry after the update. |
+| `DAEMON_UPDATING` | 1 | The worker is updating Simlock and takes no new leases until it has restarted or the update has failed. | Retry after the update. |
 
 ## You already hold a lease
 
