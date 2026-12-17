@@ -315,7 +315,7 @@ describe("Dispatcher: baseline.remove while the warm pool copies the baseline", 
 });
 
 describe("Dispatcher: baseline.save while the warm pool copies the baseline", () => {
-  it("deletes the pool's copy of the replaced version once it is made, and keeps only copies of the newest", async () => {
+  it("deletes the pool's copy of the replaced version once it is made, and the baseline list holds only the newest", async () => {
     const clock = new FakeClock(1_000);
     const { dispatcher, engine, registry } = await buildDispatcher({
       clock,
