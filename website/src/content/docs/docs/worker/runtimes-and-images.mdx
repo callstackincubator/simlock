@@ -36,7 +36,7 @@ Platform: ios
       iPad Pro 11-inch (M4): 18.4, 26.0
 ```
 
-- The default runtime is the newest one installed.
+- The default runtime is the newest one installed. On Android, a lease with no `--os` and no image tag gets it only when that API level has an image other than an automated test device image (such as `aosp_atd`); otherwise it gets the newest level that has one.
 - Models are grouped by class. Each class shows the model a lease for that class gets.
 - A model works only with the runtimes on its own line. `(no paired runtime)` means no installed runtime works with it.
 - For Android, the output also lists each installed system image with its API level, tag and CPU type. A listed tag is what `simlock lease --image-tag` accepts. Models you made in Android Studio are marked `(custom)`.

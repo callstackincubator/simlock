@@ -20,7 +20,7 @@ The console mostly shows. With an operator token (or proxy sign-in), it also off
 | **Drain**, **Undrain** | A worker's row and page, on a gateway | As `simlock worker drain` and `undrain`. A drain offers **Undo**. |
 | **Update…**, **Update now** | A worker's page and the search, on a gateway | Updates the worker. See [Update a worker](#update-a-worker). |
 | **Enrol phone…** | A worker's page, its Fleet row and the search, on a worker | Opens a list of the phones plugged in with no record, with **Another id** for a platform and id you type. **Enrol** sends it, as `simlock device add`. |
-| **Remove phone** | An enrolled phone that is not leased, in its Devices row, its drawer and the search, on a worker | Unenrols the phone after a confirm, as `simlock device remove`. Nothing on the phone changes. |
+| **Remove phone** | An enrolled phone that is not leased and is `ready`, `absent` or `quarantined`, in its Devices row, its drawer and the search, on a worker | Unenrols the phone after a confirm, as `simlock device remove`. Nothing on the phone changes. |
 | **Remove worker** | A disconnected worker, on a gateway | Forgets the worker, after you type its name. It can join again with a worker token. |
 
 A gateway's console offers neither phone action: a gateway refuses device changes, which belong to the worker the phone is plugged into. The list in **Enrol phone…** is the one `simlock device attached` prints, read again every 5 seconds while the dialog is open, the tab is shown and the connection is up. Enrolling can take up to two minutes. A refusal, such as a locked phone, shows in an error toast with **Retry**.
@@ -66,13 +66,14 @@ The console opens here.
 
 ## Inbox
 
-Everything that needs you. Each row is the condition and the worker or device it is about. An item leaves the list as soon as the daemon reports it cleared, and its page then says "Resolved." Select an item to see the facts that matter for it, such as the RAM used of the budget, and the last hour's events about that device or worker. A lease with under 5 minutes left, by its TTL or by its idle limit, shows as an `ending` item under **Heads-up**, counting down to whichever comes first.
+Everything that needs you. Each row is the condition and the worker or device it is about. An item leaves the list as soon as the daemon reports it cleared, and its page then says "This is no longer in the Inbox." Select an item to see the facts that matter for it, such as the RAM used of the budget, and the last hour's events about that device or worker. A lease with under 5 minutes left, by its TTL or by its idle limit, shows as an `ending` item under **Heads-up**, counting down to whichever comes first.
 
 | Item | Means | What to do |
 | --- | --- | --- |
 | `over RAM budget` | The worker's devices use more RAM than its budget. `simlock status` shows `(over limit)`. | Release leases, or lower the device limits. See [Run more devices at once](/simlock/docs/worker/capacity). |
 | `quarantined` | Simlock could not clean up a device. **Cause** says what failed: `Purge failed`, `Shutdown failed`, `Delete failed`, or `Stalled while provisioning` or `reclaiming`. Simlock retries in the background and leases the device to no one meanwhile. | Wait for the retry, or see [A worker misbehaves](/simlock/docs/troubleshooting/worker). |
 | `stalled` | A device has been `provisioning` or `reclaiming` longer than it should, with nothing working on it. `simlock doctor` reports the same devices. | See [A worker misbehaves](/simlock/docs/troubleshooting/worker). |
+| `absent` | An enrolled phone can't be reached. The row reads `<model> is absent (<reason>)`, with `locked`, `untrusted` or `not-present`. Simlock leases it to no one until it is back. | See [An enrolled device shows as absent](/simlock/docs/worker/enrol-phones#an-enrolled-device-shows-as-absent). |
 
 A gateway adds worker items; see [On a gateway](#inbox-on-a-gateway).
 
@@ -127,7 +128,7 @@ On a gateway only. A worker behind the newest version shows `simlock 0.3.0 · 0.
 
 - The dialog says how many leases the worker holds. With none it installs at once; otherwise it takes no new leases, waits for them to end, and restarts.
 - **Update** shows a toast: `Updating <name> to <version>`, `<name> is already updating to <version>`, or `<name> already runs <version>`.
-- While it runs, the worker's state reads `updating` and its card shows the stage: `waiting for 2 leases`, `installing` or `restarting`.
+- While it runs, the worker's state reads `updating`, and a banner above its page shows the stage: `Updating to <version> · waiting for 2 leases. It takes no new leases.`, with `installing` or `restarting` for the later stages.
 - While it waits for leases, **Update now** asks `Install <version> on <name> now?`; **Install now** restarts it at once, and its leases keep running through the restart. A disconnected worker offers no **Update now**.
 - An `incompatible` worker offers **Update…** whatever the latest version.
 - A failed update shows a red banner, `Update to 0.4.0 failed (installing): <message>`, with **Update again**, and the Inbox lists it. The worker runs its old version.
@@ -221,7 +222,7 @@ The gateway's console has the same pages, with the whole fleet.
 - A disconnected worker's row has **View leases** first in **⋯**, a drained one's **Undrain**.
 - A disconnected worker's page shows "No reading while disconnected" instead of its load, and its devices and capacity as last reported.
 - An incompatible worker's page shows only **Protocol**, with the gateway's and the worker's version ranges, so you can tell which to update.
-- The status beside the title is the connection; a banner says `Drained` when drained.
+- The status beside the title is the worker's health: the same word as its Fleet row, the worst thing wrong with it, or `connected` when nothing is. A banner says `Drained` when drained.
 - A disconnected worker stays listed for 24 hours by default (`gateway.disconnectedRetentionMs`), and while it holds a lease made through the gateway.
 
 ### Leases and baselines on a gateway
@@ -248,6 +249,12 @@ A request's **Queue** field reads `the gateway's queue` while the gateway looks 
 | Mode not served | The request, or its baseline, names an iOS mode the worker's `ios.modes` doesn't list. |
 | Missing capability | It lacks an optional module the request needs. |
 | Cannot keep these slim categories | The request's `except` categories aren't all slimmed there, or it wouldn't give a slim device. |
+| Updating | The worker is updating and takes no new leases. |
+| On an older release; waits for an updated worker | The worker's Simlock is too old to read this request. The request waits for a worker that can. |
+| Baseline is for another device | The request names a platform, model, OS, mode or image tag that differs from the worker's copy of the baseline. |
+| Baseline is stale | The worker's copy of the baseline can't be used now, for example its runtime or image was removed. |
+| Does not hold the baseline | The worker has no copy of the baseline the request names. |
+| Every matching device is leased or absent | The request names phones that are all in use or unplugged. |
 
 How the gateway picks a worker: [Workers and gateways](/simlock/docs/concepts/workers-and-gateways).
 

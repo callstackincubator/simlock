@@ -79,9 +79,9 @@ For agents on other machines, the worker or gateway must be reachable over HTTPS
 
 On a Mac with iOS on, the worker builds agent-device's iOS runner in the background when it starts, so the first `open` on an iOS simulator does not wait for the build. This needs agent-device 0.22.4 or later. If it cannot, the worker's log says so and the first `open` builds the runner as before.
 
-agent-device stops an idle iOS simulator runner after 5 minutes, so a new session on the same lease starts it again. To keep a runner between sessions, set `capabilities.agent-device.iosRunnerIdleStopMs` to a longer time in milliseconds, or to `0` to never stop it while idle. The lease's end still stops it: its TTL (15 minutes by default), or, on a worker with `lease.idleAfterMs`, that long with no agent-device command.
+agent-device stops an idle iOS simulator runner after 5 minutes, so a new session on the same lease starts it again. To keep a runner between sessions, set `capabilities.agent-device.iosRunnerIdleStopMs` to a longer time in milliseconds, or to `0` to never stop it while idle. The lease's end still stops it: its TTL, the one agent-device asks for (5 minutes with agent-device 0.22) and renews while the session lives, or, on a worker with `lease.idleAfterMs`, that long with no agent-device command.
 
-**Check:** `simlock worker list` ends each worker's line with `agent-device available`. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
+**Check:** `simlock worker list` (with `--gateway` for a fleet) shows `agent-device available` on each worker's line, among the worker's optional modules. `agent-device off` or `agent-device unavailable:` with a reason means it does not work there; `simlock doctor` says how to fix it:
 
 ```text
 agent-device  fail  found 0.20.3, need 0.21.40 or later; install agent-device 0.21.40 or later, then restart the daemon (`simlock daemon stop`, then `simlock daemon start`)
@@ -135,7 +135,7 @@ Each agent-device session holds one device. For a second device, open a second s
 | --- | --- |
 | `--device "iPhone 16"` | That model. |
 | `--target mobile`, `tv` or `desktop` | A phone, a TV or a desktop device. |
-| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it. |
+| `--os` | An OS version or range: `26.0`, `>=18 <27`, `18 - 26`. A range gets the newest installed version inside it, on Android without an image tag, never an API level that has only automated test device images. |
 | `--image-tag` | On Android, a system image tag, such as `google_apis_playstore`. |
 | `--device-baseline` (`deviceBaseline` in an allocate) | A fresh copy of a saved baseline ([Lease a copy of a prepared device](/simlock/docs/using-devices/lease-a-prepared-device)). `--target` is ignored beside it, and `--physical` is refused with it. |
 | `--device-mode` (`deviceMode` in an allocate) | A `full` or `slim` iOS simulator. Without it, the worker's default. Below iOS 18.5 you get full. |
