@@ -140,7 +140,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `INTERNAL` | 1 | 500 | Unexpected internal error. | Check `simlock daemon logs`. |
 | `DOCTOR_UNAVAILABLE` | 1 | 503 | Daemon cannot run `doctor`. | Check `simlock daemon logs`. |
 | `NUKE_UNAVAILABLE` | 1 | 503 | Daemon cannot run `nuke`. | Check `simlock daemon logs`. |
-| `GATEWAY_NOT_PRESENT` | 2 | 404 | `--gateway` passed on a machine without a gateway, except to `daemon stop`, `restart` and `status`. | Start a gateway or drop `--gateway`. |
+| `GATEWAY_NOT_PRESENT` | 2 | 404 | `--gateway` passed on a machine without a gateway, except to the `daemon` subcommands `start`, `stop`, `restart`, `status`, `install` and `uninstall`, and to `config set`, `mcp`, `instructions` and `setup`. | Start a gateway or drop `--gateway`. |
 | `UNSUPPORTED_IN_GATEWAY_MODE` | 2 | 501 | Worker-only command sent to a gateway. | Run against a worker (or pass `--worker` for `component install`). |
 | `UNSUPPORTED_IN_WORKER_MODE` | 2 | 501 | Gateway-only command sent to a worker. | Run with `--gateway`. |
 | `WORKER_NOT_CONNECTED` | 2 | 409 | Named worker is offline. | Wait for it to reconnect (`simlock worker list`). |
