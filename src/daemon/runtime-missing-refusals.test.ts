@@ -318,6 +318,7 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     engine: [REDROID_31],
     request: { ...redroid, model: "Pixel 8" },
+    commandSupplies: REDROID_35,
   },
   {
     name: "redroid, class, exact level whose image is missing",
