@@ -6,6 +6,7 @@ import { connectDaemonClient } from "../connect.js";
 import { escapeControl } from "../escape.js";
 import { waitForTermination } from "../termination.js";
 import type { CommandContext } from "../tree.js";
+import { withStop } from "../../shared/error-message/index.js";
 
 const POLL_MS = 1_000;
 const COME_BACK_MS = 15 * 60_000;
@@ -193,13 +194,11 @@ function finish(
   if (json) {
     writeResult((value) => environment.stdout.write(value), answer);
   } else if (failed) {
-    const reason = escapeControl(failure.message).trimEnd();
-    // why: the daemon's failure text may end with its own full stop, which a second would double.
-    const stop = /[.!?]$/.test(reason) ? "" : ".";
+    const reason = escapeControl(failure.message);
     say(
       failure.stage === "installing"
         ? `Update failed (installing): ${escapeControl(failure.message)}\nsimlock ${escapeControl(failure.from)} is still running and takes leases again.`
-        : `Update failed (restarting): ${reason}${stop} Rolled back to ${escapeControl(failure.from)}.`,
+        : `Update failed (restarting): ${withStop(reason)} Rolled back to ${escapeControl(failure.from)}.`,
     );
   } else {
     say(`simlock ${escapeControl(answer.version)} is running`);

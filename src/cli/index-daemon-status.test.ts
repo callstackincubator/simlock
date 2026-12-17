@@ -528,6 +528,12 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         module: "other-mod",
         remedy: "install tmux",
       },
+      {
+        kind: "module-unavailable" as const,
+        message: "needs tmux.",
+        module: "stopped-mod",
+        remedy: "install tmux",
+      },
     ];
 
     await runCli(
@@ -539,6 +545,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     );
 
     expect(output.stderr.split("\n")).toContain("other-mod  fail  needs tmux; install tmux");
+    expect(output.stderr.split("\n")).toContain("stopped-mod  fail  needs tmux; install tmux");
     expect(output.stderr).not.toContain("agent-device");
   });
 

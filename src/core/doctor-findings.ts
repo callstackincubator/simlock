@@ -16,6 +16,7 @@ import { transitionEnteredAt } from "./domain/index.js";
 import type { DeviceOperationClaims } from "./device-operation-claims.js";
 import { type DoctorFinding, type DoctorOptions, key } from "./doctor-types.js";
 import type { WarmTargetFigures } from "./warm-pool/index.js";
+import { withStop } from "../shared/error-message/index.js";
 
 /**
  * why: A `reclaiming` record does not say which level started it -- every production path
@@ -142,11 +143,9 @@ export function driverUnavailableFindings(rejections: readonly DriverRejection[]
     const summary = boundDriverSummary(
       rejection.summary,
       DRIVER_DETAIL_MAX - DRIVER_RETRY_REMEDY.length - 2,
-    ).trimEnd();
-    // why: five iOS refusals end with their own full stop, which a second one would double.
-    const stop = /[.!?]$/.test(summary) ? "" : ".";
+    );
     return {
-      detail: `${summary}${stop} ${DRIVER_RETRY_REMEDY}`,
+      detail: `${withStop(summary)} ${DRIVER_RETRY_REMEDY}`,
       kind: "driver-unavailable" as const,
       platform: rejection.platform,
       reason: rejection.reason,

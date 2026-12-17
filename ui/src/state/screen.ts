@@ -20,6 +20,7 @@ import {
   streamsDevice,
 } from "../model/screen";
 import type { AcquireCapture } from "../model/screens";
+import { withStop } from "../model/with-stop";
 import { useApi } from "./services";
 
 export type { Readout, StreamOffer } from "../model/screen";
@@ -174,9 +175,7 @@ export function refusalOf(error: unknown): string {
   // `capabilities.stream.enabled` off does not mount the route at all and answers like any path it has not heard of.
   if (error.status === 404) {
     const reason = plainSentence(error.message);
-    // why: a daemon reason such as `Unknown device: dev_1` ends with no stop, and one that ends with its own must not get a second.
-    const stop = reason === "" || /[.!?]$/.test(reason) ? "" : ".";
-    return `${reason}${stop} A stream is only offered where capabilities.stream.enabled is on.`.trim();
+    return `${reason === "" ? "" : withStop(reason)} A stream is only offered where capabilities.stream.enabled is on.`.trim();
   }
   if (error.status === 415) {
     return "This device cannot be streamed.";

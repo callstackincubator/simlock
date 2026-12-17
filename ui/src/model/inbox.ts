@@ -12,6 +12,7 @@ import { eventsOfLease, leasePath } from "./leases";
 import { inboxPath, itemPath } from "./paths";
 import { formatAgo, formatDuration } from "./time";
 import type { Tone } from "./tones";
+import { withStop } from "./with-stop";
 import { type WorkerView, workerName, workerPath } from "./workers";
 
 // why: the item is the daemon's (`inbox.get`): the console decides nothing about what needs the operator.
@@ -203,10 +204,7 @@ const SAY: Say = {
   "update failed": (item) => {
     const failure = item.worker.lastUpdateFailure;
     if (failure === undefined || failure === null) return "";
-    const reason = failure.message.trimEnd();
-    // why: the daemon's failure text may end with its own full stop, which a second would double.
-    const stop = /[.!?]$/.test(reason) ? "" : ".";
-    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${reason}${stop} It runs ${failure.from} again.`;
+    return `The update of ${workerName(item.worker)} to ${failure.to} failed while ${failure.stage}: ${withStop(failure.message)} It runs ${failure.from} again.`;
   },
   waiting: (item, now) =>
     `${item.request.requesterId} has waited ${formatDuration(waitedMs(item, now))} for a device.`,

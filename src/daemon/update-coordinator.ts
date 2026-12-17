@@ -17,7 +17,7 @@ import type {
   NpmCli,
   UpdaterLauncher,
 } from "../ports/service/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import { errorMessage, withStop } from "../shared/error-message/index.js";
 
 export interface UpdateInput {
   readonly version?: string | undefined;
@@ -151,11 +151,9 @@ class Coordinator implements UpdateCoordinator {
     if (this.#restarting) return;
     const fileProblem = await this.options.settings.fileProblem();
     if (fileProblem !== undefined) {
-      // why: a config error such as MODE_KEY_REMOVED ends with its own full stop, which a second would double.
-      const stop = /[.!?]\s*$/.test(fileProblem) ? "" : ".";
       throw new DispatchError(
         "BAD_REQUEST",
-        `config.json does not load: ${fileProblem.trimEnd()}${stop} The daemon was not restarted.`,
+        `config.json does not load: ${withStop(fileProblem)} The daemon was not restarted.`,
       );
     }
     const { launcher, packageRoot, pid, role, simlockHome, logPath } = this.options;
