@@ -124,6 +124,46 @@ describe("SystemImages", () => {
       expect(error).toBeInstanceOf(AndroidLicenseNotAcceptedError);
     });
 
+    // why: #2596: no recording holds a failed `sdkmanager --install` or `--licenses`, so the output is typed, with the newline a tool's output ends with.
+    it("ends a failed sdkmanager install or license message at the tool's text, without its trailing newline", async () => {
+      const install = ["--install", "system-images;android-35;google_apis;arm64-v8a"];
+      const cases = [
+        {
+          accept: false,
+          expected: `${sdkmanager} --install system-images;android-35;google_apis;arm64-v8a failed: Warning: Failed to find package.`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "Warning: Failed to find package.\n", stdout: "" },
+            },
+          ],
+        },
+        {
+          accept: true,
+          expected: `${sdkmanager} --licenses failed: disk full`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: licenseNotAcceptedOutput },
+            },
+            {
+              match: { args: ["--licenses"], command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: "disk full\n" },
+            },
+          ],
+        },
+      ];
+      for (const { accept, expected, script } of cases) {
+        const part = createPart(await androidFilesystem(), new ScriptedProcessRunner(script), {
+          acceptAndroidLicenses: accept,
+        });
+
+        const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+        expect((error as Error).message).toBe(expected);
+      }
+    });
+
     it("still fails when the install is rejected again after accepting licenses", async () => {
       const filesystem = await androidFilesystem();
       const runner = new ScriptedProcessRunner([
