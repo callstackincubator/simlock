@@ -533,3 +533,66 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
     );
   });
 });
+
+/** why: what a seed refusal's words get wrong besides the lease's: a version the call never named. */
+function unnamedVersionBreaks(row: Row, message: string): string[] {
+  if (row.request["osVersion"] !== undefined) return [];
+  return /(^|\W)default($|\W)/i.test(message)
+    ? [`the message names the version "default": "${message}"`]
+    : [];
+}
+
+const seedRows: readonly Row[] = [
+  {
+    name: "seed, model, exact level not installed",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: "36" },
+    commandSupplies: ANDROID_36,
+  },
+  {
+    name: "seed, model, no level, nothing installed",
+    installed: [],
+    request: { model: "Pixel 9" },
+  },
+  {
+    name: "seed, model, range no installed image fits",
+    installed: [GOOGLE_34],
+    request: { model: "Pixel 9", osVersion: ">=35" },
+  },
+];
+
+// why: `simlock seed` builds its own RUNTIME_MISSING advice (`dispatcher-seed.ts`), since it never downloads; the docs promise it names the command to run, so the command is run as a user would type it.
+describe("RUNTIME_MISSING refusals of an Android seed", () => {
+  it("refuses every seed whose system image is missing with RUNTIME_MISSING, a message with no empty word that names the platform and the version asked for and no version the call did not name, and an install command only when whole, which the CLI runs to supply one offered package", async () => {
+    const verdicts = [];
+    for (const row of seedRows) {
+      const built = await worker(row.installed, []);
+      const refusal: unknown = await built.dispatcher
+        .dispatch("seed.make", { platform: "android", ...row.request }, admin)
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      if (!(refusal instanceof Error)) {
+        verdicts.push({ row: row.name, code: "granted", breaks: [] });
+        continue;
+      }
+      const { breaks, ...supplied } = await breaksOf(row, refusal, built, undefined);
+      verdicts.push({
+        row: row.name,
+        code: classifyError(refusal),
+        breaks: [...breaks, ...unnamedVersionBreaks(row, refusal.message)],
+        ...supplied,
+      });
+    }
+
+    expect(verdicts).toEqual(
+      seedRows.map((row) => ({
+        row: row.name,
+        code: "RUNTIME_MISSING",
+        breaks: [],
+        ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
+      })),
+    );
+  });
+});
