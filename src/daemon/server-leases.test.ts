@@ -290,13 +290,25 @@ describe("DaemonServer lease request mode", () => {
 
 describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => {
   it.each([
-    ["lease.release-run from another connection", "lease.release-run", { runId: "rc-run-05" }],
-    ["lease.cancel, as a held command's signal sends it", "lease.cancel", { requesterId: "rc-b" }],
+    [
+      "lease.release-run from another connection",
+      "lease.release-run",
+      { runId: "rc-run-05" },
+      /^Lease request cancelled: req_\S+$/,
+    ],
+    [
+      "lease.cancel, as a held command's signal sends it",
+      "lease.cancel",
+      { requesterId: "rc-b" },
+      /^Lease request cancelled: req_\S+$/,
+    ],
+    ["nuke.run (#2552)", "nuke.run", {}, /^Request cancelled by nuke$/],
   ] as const)(
     "answers a waiting lease.request cancelled by %s with CANCELLED, and logs no error for it",
-    async (_label, operation, input) => {
+    async (_label, operation, input, message) => {
       const sink = new MemoryLogSink();
       const harness = await createHarness({
+        includeNuke: true,
         logger: new JsonLinesLogger({ clock: new FakeClock(0), sink }),
       });
       const holder = await createClient(harness.socketPath);
@@ -328,7 +340,7 @@ describe("DaemonServer: a waiting lease request someone cancels (#2521)", () => 
       expect(answer.ok).toBe(false);
       expect(answer.error).toMatchObject({
         code: "CANCELLED",
-        message: expect.stringMatching(/^Lease request cancelled: req_\S+$/) as string,
+        message: expect.stringMatching(message) as string,
       });
       expect(
         sink.records.filter((record) => record.level === "error").map((record) => record.message),
