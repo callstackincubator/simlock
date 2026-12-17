@@ -421,6 +421,7 @@ export class AcquisitionWorkflow {
       spec: waiter.spec,
       requirement: waiter.requirement,
       classOf: waiter.classOf,
+      isSuperseded: (device) => this.isSuperseded(device),
       rebootReady: bootKeepsServices(waiter, this.options.drivers.get(waiter.spec.platform)),
       confirmReady: this.options.drivers.get(waiter.spec.platform).confirmReadyBeforeGrant === true,
       nameReady:

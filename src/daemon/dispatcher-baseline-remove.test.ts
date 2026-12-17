@@ -364,9 +364,9 @@ describe("Dispatcher: baseline.save while the warm pool copies the baseline", ()
 type Copier = "the warm pool" | "a lease request";
 
 /** why: a copy of a baseline is being made when the operator removes the baseline and saves one of the same name again; the states of every copy of the name afterwards, which the remove must neither refuse nor leave to be granted as the new version 1. */
-async function removeAndSaveAgainWhileACopyIsMade(copier: Copier) {
+async function removeAndSaveAgainWhileACopyIsMade(copier: Copier, failDelete = false) {
   const clock = new FakeClock(1_000);
-  const { dispatcher, engine, registry } = await buildDispatcher({
+  const { dispatcher, driver, engine, registry } = await buildDispatcher({
     clock,
     driverOptions: {
       knownModels: ["iPhone 17"],
@@ -416,6 +416,11 @@ async function removeAndSaveAgainWhileACopyIsMade(copier: Copier) {
     withinMs: 600_000,
   });
 
+  if (failDelete) {
+    // why: the next shutdown is the delete of the removed source's copy, which nothing retries for a lease request.
+    const shutdowns = driver.calls.filter((call) => call.operation === "shutdown").length;
+    driver.failOn("shutdown", shutdowns + 1, new Error("shutdown failed"));
+  }
   const removed = await settled(dispatcher.dispatch("baseline.remove", { name: "bl1" }, admin));
   await save(held);
   if (granted !== undefined) await settled(granted);
@@ -432,9 +437,18 @@ describe("Dispatcher: baseline.remove then baseline.save while a copy of the bas
   it("answers the remove, and deletes the copy of the removed source instead of keeping it for the new version 1, whether the warm pool or a lease request made it", async () => {
     expect({
       "a lease request": await removeAndSaveAgainWhileACopyIsMade("a lease request"),
+      "a lease request whose delete of the copy fails": await removeAndSaveAgainWhileACopyIsMade(
+        "a lease request",
+        true,
+      ),
       "the warm pool": await removeAndSaveAgainWhileACopyIsMade("the warm pool"),
     }).toEqual({
       "a lease request": { copies: ["deleted", "leased"], removed: [1] },
+      // why: the copy whose delete failed stays shut down and is never booted or granted, and the request is granted a copy made from the new source instead.
+      "a lease request whose delete of the copy fails": {
+        copies: ["leased", "shutdown"],
+        removed: [1],
+      },
       // why: the first copy, leased and released to teach the pool the kind, is the other deleted one.
       "the warm pool": { copies: ["deleted", "deleted"], removed: [1] },
     });
