@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.js";
+import { fromWireError } from "../contract/errors/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
 import { createAndroidPlatformDriver } from "../drivers/android/index.js";
 import { createRedroidBackend } from "../drivers/android/redroid/index.js";
+import { recorded } from "../drivers/test-recordings.js";
 import {
   ANDROID_SDK_ROOT,
   androidFilesystem,
@@ -27,6 +29,7 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeDaemonLauncher } from "../ports/service/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { classifyError } from "./error-code.js";
+import { errorCode } from "./server-hello.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 // why: the packages the real SDK lists for these levels: API 37 is `android-37.0`, and there is no `android-37`.
@@ -51,6 +54,8 @@ type Image = readonly [level: string, tag: string];
 /** why: the SDK and the Docker engine of one worker, answering by what is installed and what is offered, however often and in whatever order they are asked: an install supplies only a package that is offered, as `sdkmanager` and `docker pull` do. */
 class FakedHost implements ProcessRunner {
   readonly supplied: string[] = [];
+  /** why: packages whose download breaks part way, as `sdkmanager` answers when it cannot unpack one. */
+  readonly brokenDownloads = new Set<string>();
   readonly #engine: Set<string>;
 
   constructor(
@@ -91,7 +96,8 @@ class FakedHost implements ProcessRunner {
     const [verb, name = ""] = args;
     if (command === binaries.avdmanager && verb === "list") return ok("Available devices:\n");
     if (command !== binaries.sdkmanager || verb !== "--install") return undefined;
-    if (!SDK_OFFERS.includes(name)) return failed(`Warning: Failed to find package '${name}'\n`);
+    if (!SDK_OFFERS.includes(name)) return notFound(command, name);
+    if (this.brokenDownloads.has(name)) return brokenDownload(command, name);
     const [, level = "", tag = "", abi = ""] = name.split(";");
     void installedImage(
       this.filesystem,
@@ -125,6 +131,30 @@ class FakedHost implements ProcessRunner {
 
 const ok = (stdout = ""): ProcessResult => ({ code: 0, stderr: "", stdout });
 const failed = (stderr: string): ProcessResult => ({ code: 1, stderr, stdout: "" });
+
+// why: the one package the recordings hold an `--install` of that the SDK does not offer; its answer is the answer for every other.
+const RECORDED_ABSENT = "system-images;android-37;google_apis;arm64-v8a";
+
+/** why: what the real sdkmanager answers `--install` of a package it does not offer, with that package's name in it. */
+function notFound(sdkmanager: string, name: string): ProcessResult {
+  const answer = recorded(sdkmanager, ["--install", RECORDED_ABSENT]);
+  return {
+    ...answer,
+    stderr: answer.stderr.replaceAll(RECORDED_ABSENT, name),
+    stdout: answer.stdout.replaceAll(RECORDED_ABSENT, name),
+  };
+}
+
+function brokenDownload(sdkmanager: string, name: string): ProcessResult {
+  const answer = recorded(sdkmanager, [
+    "--install",
+    "system-images;android-35;google_apis;arm64-v8a",
+  ]);
+  return {
+    ...answer,
+    stderr: answer.stderr.replaceAll("system-images;android-35;google_apis;arm64-v8a", name),
+  };
+}
 
 function adbAnswer(args: readonly string[]): ProcessResult | undefined {
   const [verb, name = ""] = args;
@@ -403,7 +433,11 @@ async function runCommand(command: string, built: Worker, gateway: Gateway | und
   // why: `component install` calls nothing else on its client, so the CLI gets these three over the dispatchers and no connection.
   const client: Pick<CliClient, "close" | "installComponent" | "installComponentOnWorkers"> = {
     close: async () => undefined,
-    installComponent: async (input) => built.dispatcher.dispatch("component.install", input, admin),
+    // why: the code and message the daemon's socket answers with, as the CLI reads them from the wire.
+    installComponent: async (input) =>
+      built.dispatcher.dispatch("component.install", input, admin).catch((error: unknown) => {
+        throw fromWireError(errorCode(error), (error as Error).message);
+      }),
     installComponentOnWorkers: async (input) => {
       if (gateway === undefined) throw new Error("no gateway fronts this worker");
       return gateway.dispatch("worker.install-component", input, gatewaySession());
@@ -553,5 +587,101 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         ...(row.message === undefined ? {} : { message: row.message }),
       })),
     );
+  });
+});
+
+describe("component install of an Android level the SDK has no package of", () => {
+  it("installs an offered level, then answers 36.5 and 99, which no SDK package spells, with RUNTIME_MISSING and exit 12, a message naming the level and the package the SDK lacks, and installs nothing", async () => {
+    const built = await worker([GOOGLE_34], []);
+    const offered = await runCommand("simlock component install android 36", built, undefined);
+    expect({ exit: offered.exit, supplied: built.host.supplied }).toEqual({
+      exit: 0,
+      supplied: [ANDROID_36],
+    });
+
+    const answers = [];
+    for (const level of ["36.5", "99"]) {
+      const { exit, said = "" } = await runCommand(
+        `simlock component install android ${level}`,
+        built,
+        undefined,
+      );
+      answers.push({ level, exit, said: JSON.parse(said) as unknown });
+    }
+
+    expect({ answers, supplied: built.host.supplied }).toEqual({
+      answers: ["36.5", "99"].map((level) => ({
+        level,
+        exit: 12,
+        said: {
+          error: {
+            code: "RUNTIME_MISSING",
+            message: expect.stringMatching(
+              new RegExp(
+                `^Android ${level.replace(".", "\\.")} has no system image to install: the Android SDK offers no package system-images;android-${level.replace(".", "\\.")}(\\.0)?;google_apis;arm64-v8a$`,
+              ),
+            ),
+          },
+        },
+      })),
+      supplied: [ANDROID_36],
+    });
+  });
+});
+
+describe("lease with --allow-download whose install cannot supply the level", () => {
+  it("answers RUNTIME_MISSING naming the level and the package for 36.5 and 99, DOWNLOAD_FAILED for a download that breaks part way, and installs nothing", async () => {
+    const built = await worker([GOOGLE_34], []);
+    built.host.brokenDownloads.add(ANDROID_36);
+    const answers = [];
+    for (const osVersion of ["36.5", "99", "36"]) {
+      const refusal: unknown = await built.dispatcher
+        .dispatch(
+          "lease.request",
+          {
+            allowDownload: true,
+            model: "Pixel 9",
+            noWait: true,
+            osVersion,
+            platform: "android",
+            requesterId: "a",
+          },
+          session(),
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      answers.push({
+        osVersion,
+        code: refusal instanceof Error ? classifyError(refusal) : "granted",
+        message: refusal instanceof Error ? refusal.message : "",
+      });
+    }
+
+    expect({ answers, supplied: built.host.supplied }).toEqual({
+      answers: [
+        {
+          osVersion: "36.5",
+          code: "RUNTIME_MISSING",
+          message: expect.stringMatching(
+            /^Android 36\.5 has no system image to install: the Android SDK offers no package system-images;android-36\.5(\.0)?;google_apis;arm64-v8a$/,
+          ),
+        },
+        {
+          osVersion: "99",
+          code: "RUNTIME_MISSING",
+          message: expect.stringMatching(
+            /^Android 99 has no system image to install: the Android SDK offers no package system-images;android-99(\.0)?;google_apis;arm64-v8a$/,
+          ),
+        },
+        {
+          osVersion: "36",
+          code: "DOWNLOAD_FAILED",
+          message: expect.stringMatching(/Run the command again\.$/),
+        },
+      ],
+      supplied: [],
+    });
   });
 });

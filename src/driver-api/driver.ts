@@ -843,10 +843,16 @@ export class BootTimeoutError extends Error {
 export class DriverCrashError extends Error {
   /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
   readonly answered: boolean;
+  /** why: a download that broke part way: the wire answers `DOWNLOAD_FAILED`, since running the same command again may succeed. */
+  readonly downloadFailed: boolean;
 
-  constructor(message: string, options: { readonly answered?: boolean } = {}) {
+  constructor(
+    message: string,
+    options: { readonly answered?: boolean; readonly downloadFailed?: boolean } = {},
+  ) {
     super(message);
     this.answered = options.answered === true;
+    this.downloadFailed = options.downloadFailed === true;
     this.name = "DriverCrashError";
   }
 }

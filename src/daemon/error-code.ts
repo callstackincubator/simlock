@@ -21,6 +21,7 @@ import {
   ComponentNotOwnedError,
   InsufficientDiskSpaceError,
   BootTimeoutError,
+  DriverCrashError,
   LicenseNotAcceptedError,
   PassthroughRefusedError,
   RuntimeMissingError,
@@ -167,6 +168,9 @@ export function classifyError(error: unknown): SimlockErrorCode | undefined {
   }
   if (error instanceof LicenseNotAcceptedError) {
     return "LICENSE_NOT_ACCEPTED";
+  }
+  if (error instanceof DriverCrashError && error.downloadFailed) {
+    return "DOWNLOAD_FAILED";
   }
   if (error instanceof ComponentInstallTimeoutError) {
     return "DOWNLOAD_TIMEOUT";

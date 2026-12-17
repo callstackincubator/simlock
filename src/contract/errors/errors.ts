@@ -93,6 +93,8 @@ export interface ErrorDetailsMap {
     readonly availableBytes: number;
   };
   LICENSE_NOT_ACCEPTED: { readonly platform: Platform; readonly componentName: string };
+  /** why: a download that broke part way: the same request can pass when run again. */
+  DOWNLOAD_FAILED: Record<string, never>;
   DOWNLOAD_TIMEOUT: {
     readonly platform: Platform;
     readonly component: string;
@@ -546,6 +548,9 @@ export const ERROR_TABLE: { readonly [Code in SimlockErrorCode]: ErrorTableEntry
   },
   // why: the helper that takes the touch is down, like `DOCTOR_UNAVAILABLE`: 503 and 1.
   INPUT_UNAVAILABLE: { code: "INPUT_UNAVAILABLE", kind: "domain", cliExitCode: 1, httpStatus: 503 },
+  // why: a download that broke part way is busy-like: the same request can pass later, so 11, and
+  // 502 because the host's upstream, not the caller or the daemon, failed.
+  DOWNLOAD_FAILED: { code: "DOWNLOAD_FAILED", kind: "domain", cliExitCode: 11, httpStatus: 502 },
   DOWNLOAD_TIMEOUT: {
     code: "DOWNLOAD_TIMEOUT",
     kind: "domain",

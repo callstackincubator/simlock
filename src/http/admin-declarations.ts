@@ -325,6 +325,7 @@ export const componentInstallRoute = declareRoute({
     422: ["NO_DRIVER"],
     501: ["UNSUPPORTED_IN_GATEWAY_MODE", "UNSUPPORTED_IN_WORKER_MODE"],
     503: ["WORKER_UNREACHABLE"],
+    502: ["DOWNLOAD_FAILED"],
     504: ["DOWNLOAD_TIMEOUT"],
   },
 });

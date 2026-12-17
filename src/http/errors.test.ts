@@ -132,6 +132,7 @@ describe("mapError", () => {
         new LicenseNotAcceptedError("android", "system-images;android-35;google_apis"),
         "LICENSE_NOT_ACCEPTED",
       ],
+      [new DriverCrashError("x", { downloadFailed: true }), "DOWNLOAD_FAILED"],
       [new ComponentInstallTimeoutError("android", "35", 1_200_000), "DOWNLOAD_TIMEOUT"],
       [new StartupFailedError(), "DAEMON_STARTUP_FAILED"],
       [new DoctorUnavailableError(), "DOCTOR_UNAVAILABLE"],
