@@ -34,38 +34,43 @@ the error lines it printed and stop.
 Sort each line `mutate.txt` lists as alive into one bucket, from reading the
 code it changes and who reads its result:
 
-- **kill**: it changes what a caller, a user, a stored record or an event
-  sees;
+- **kill**: it breaks a user outcome, caller contract, stored record,
+  event or strict invariant (testing rule 3);
 - **equivalent**: it changes nothing observable;
 - **low value**: it changes only a detail nothing depends on (a log line's
   wording or module name, a guard on a value that is never missing);
 - **dead code**: the line can go with a green suite.
 
-Only `kill` gets a test. Never edit source code in this PR. Dead code goes
+For each `kill`, name the affected use case or strict invariant. Check
+whether an existing integration test outside the mutation run catches
+the break. Verify it by running the scenario with the mutation applied,
+then restore the source. Cite that proof and skip the duplicate. Group
+remaining mutants by the scenario that would expose them. Dead code goes
 in one `bug:new` issue listing each line and why, linked from the PR body.
+If no test change remains, report the evidence and `PR: none` and stop.
 
 ## 3. Kill
 
-Split the `kill` list by count, at most 25 mutants per helper, all of one
+Split the uncovered groups by scenario, at most 25 mutants per helper, all of one
 source file's mutants with one helper, and no two helpers on the same test
 file. Start them in one message, each an Agent call with
 `run_in_background: false` and `subagent_type: "general-purpose"`, with:
 the worktree, its mutant lines, the test files it owns, and this brief:
 
 ```markdown
-For each mutant: tighten the test in the files you own that already
-proves the behaviour next to it (a case, an assertion), or write one only
-when none does; its title states the behaviour the mutant breaks (testing
-rules 1, 2 and 7). Apply
-the mutant by hand, run the test file with
-`pnpm exec vitest run --project unit <file>`, see it fail on the assertion
-the title names, then restore the source. Edit no source file. Answer one
+Extend the nearest fast integration scenario through the real entry
+point. Add a focused test only for a risk that scenario cannot catch
+(testing rules 1, 2, 3 and 7). The same assertion can kill several
+mutants. For each, temporarily apply it, run the file in the matching
+lane under "Tests agents run" in `toolchain.md`, see the assertion fail
+and restore the source. Leave no source edits. Answer one
 line per mutant and nothing else:
 `<file>:<line> killed by <test file>: "<title>"` or
 `<file>:<line> not killed: <why, at most 15 words>`.
 ```
 
-Run each changed test file once more, then:
+If no tests changed, report the evidence and `PR: none` and stop.
+Otherwise run each changed test file once more, then:
 
 ```bash
 git add -A && git commit -m "test(harden): kill the mutants main's changes left alive since <short base>"

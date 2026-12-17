@@ -160,7 +160,8 @@ is open, done means closed as completed.
    delivers; its Technical spec names the parent's design rows it
    delivers and adds what a delivery agent needs to build them without
    asking: the facts no row holds, modules touched, which rules in this
-   directory are in play, and one test per Behaviours row. A task never
+   directory are in play, and one Tests line per Behaviours row. Several
+   lines may share a scenario (testing rule 7). A task never
    restates a row. A fact is what existing code,
    another tool or the machine does today; each cites the line or the
    command output it was read from, never a summary. It need not repeat

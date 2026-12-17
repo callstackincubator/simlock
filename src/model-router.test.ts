@@ -267,13 +267,27 @@ describe("T3 delivery", () => {
     expect(d.step().data.action.stage).toBe("acceptance");
   });
 
+  it("keeps the same task through pending work and a mismatched reply until it completes", () => {
+    const d = cli();
+    const { action } = d.start("claude").data;
+    const before = d.status();
+    for (const [override, reason] of [
+      [{ hasPendingChildRuns: true }, "still pending"],
+      [{ pendingApproval: { requestId: "q" } }, "still pending"],
+      [{ taskId: "old" }, "matching taskId"],
+    ] as const) {
+      expect(d.step("--result", d.result(action, "pass", override)).error).toContain(reason);
+      expect(d.status()).toBe(before);
+    }
+    const completed = d.step("--result", d.result(action));
+    expect(completed.error).toBe("");
+    expect(completed.data.action.stage).toBe("discovery");
+  });
+
   it.each([
-    [{ hasPendingChildRuns: true }, "still pending"],
-    [{ pendingApproval: { requestId: "q" } }, "still pending"],
     [{ executedModel: "other" }, "unverified model"],
     [{ executedModel: null }, "unverified model"],
     [{ summary: "{}" }, "wrong attempt"],
-    [{ taskId: "old" }, "matching taskId"],
   ] as const)("refuses %j without changing the pending delivery", (override, reason) => {
     const d = cli();
     const { action } = d.start("claude").data;

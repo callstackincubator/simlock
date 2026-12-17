@@ -15,33 +15,33 @@ case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/testing.md`.
 
 ## 1. Is a new test needed?
 
-- Name what it protects: a behaviour a caller, a user, a stored record or
-  an event can see, error paths and fallbacks included (rule 3). A change
-  that only wires, re-exports, delegates or changes a type gets none.
-- Search for the test that already proves the claim, or the behaviour next
-  to it, and extend that one with a case, a row or an assertion. Write a
-  new test only when none does (rule 7).
+- Name the user action, expected outcome and a realistic failure. Include
+  distinct errors, recovery and effects on later requests (rule 3).
+- Search across lanes. Run and cite an existing test that would catch
+  that failure. Otherwise extend the closest scenario. One journey may
+  prove several spec lines. Add a test only for a distinct risk it misses
+  (rule 7). Skip simple helpers and intermediate steps it already covers.
 - A property every instance shares (every event, every error body, every
   command) is one test over every instance, never one per instance (rule
   8). A log line is tested only when the user docs describe it.
-- A defect a review found in a PR is proved by extending the neighbouring
-  test. A bug that reached `main` keeps its reproduction as its regression
+- For a defect found in a PR, reuse or extend the nearest scenario. A bug that reached `main` keeps its reproduction as its regression
   test (rule 9).
 
 ## 2. Pick the level and the seam
 
-Prove the claim once, at the cheapest level that can prove it, and at no
-second level (rule 7). `vitest.config.ts` holds the projects, and
-`vitest.unit.config.ts` the `unit` project's two groups.
+Prefer fast integration through real collaborators. Fake external ports.
+An in-process route, tool or daemon test in the Vitest `unit` project can
+exercise a complete journey. Pick by what runs, regardless of lane name.
 
-| The claim                                                        | Level                                | File                                                    |
-| ---------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
-| Branches, errors, ordering, safety rules                         | the module's surface, ports faked    | `*.test.ts` beside the code                             |
-| What a console page does                                         | the whole `App` in a DOM             | `ui/**/*.dom.test.tsx`                                  |
-| Modules are wired together; a wire format; what a command prints | end to end, the platform faked       | `e2e/*.test.ts`                                         |
-| What an external tool prints, and how it is read                 | that tool's real output, recorded    | a unit test over the fixture                            |
-| A bound on real time                                             | the timing project                   | `*.timing.test.ts`                                      |
-| It works on a real device                                        | only where nothing cheaper proves it | `e2e/slow-*.test.ts`, through the `run-slow-lane` skill |
+| The claim                                                               | Level                            | File                                     |
+| ----------------------------------------------------------------------- | -------------------------------- | ---------------------------------------- |
+| API or tool request and its effect on the next action                   | in-process integration           | `*.test.ts`                              |
+| What a console user can do                                              | the whole `App` in a DOM         | `ui/**/*.dom.test.tsx`                   |
+| CLI output, wire format or process wiring                               | fast e2e with the platform faked | `e2e/*.test.ts`                          |
+| Distinct risks hard to reach above, such as parsing boundaries or races | focused module test              | `*.test.ts` beside the code              |
+| Reading external output                                                 | recording of the real tool       | fixture test                             |
+| A bound on real time                                                    | timing project                   | `*.timing.test.ts`                       |
+| Real device behaviour                                                   | slow lane                        | `e2e/slow-*.test.ts` via `run-slow-lane` |
 
 The seam is the highest one that can see the behaviour: a command, a
 route, a tool call, or the module's `index.ts` (rules 3 and 6). A test of
@@ -92,9 +92,10 @@ docs/internal/agent-rules/testing.md`.
 
 ## 4. Watch it fail, then run it
 
-Break the code the test covers, run its file, and watch it fail on a named
-assertion: not on a typo, a thrown stub or a timeout. Restore the code. A
-test that still passes is wired to nothing (rule 2).
+For a new or strengthened test, observe the missing behaviour or
+reproduce the fault on a named assertion. If already green, temporarily
+break the behaviour, check that assertion fails and restore the code.
+A typo, thrown stub or timeout proves nothing (rule 2).
 
 When the code you changed is imported by other modules, run
 `pnpm test:changed` once the change is complete: a caller's test may pin

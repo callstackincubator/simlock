@@ -23,29 +23,29 @@ when and assumptions; retain earlier evidence for unaffected claims.
   a test, a type for a runtime check, a new module for an old one), list the
   cases the old one caught and prove each against the new one before
   deleting the old. A case the new one misses is a gap.
-- **Accepted.** For every rule, pattern, filter or validator you add, try
-  other spellings, other paths, other import or call forms, empty and
-  boundary values. Each one it lets through gets a fixture or an `open`
-  line.
+- **Accepted.** Probe alternate spellings, empty values, boundaries and
+  other entry points for rules and validators. Keep exploratory probes
+  temporary. For a real missed refusal, name the distinct failure and
+  failing scenario or report it under `open`.
 - **Promised.** For every Scope and Done when line, name the hunk or test
   that delivers it. None: do it, or leave the line unticked and say why
   under `open`. Never tick a box on intent.
-- **Covered, in the strict test areas only** (`toolchain.md`, "Project
-  checks": `src/leasing/`, the named files of `src/core/`, the wire
-  validators in `src/contract/`). List every function the diff adds or
-  changes there, one line per file. For each: what a caller, a user, a
-  stored record or an event sees when it runs, and which test goes red
-  when its body, its new branch or its new argument is deleted (testing
-  rule 3). Delete it once and run that test's file to see. No test goes
-  red: write the one that does, through the module's surface (rule 6),
-  or put the line under `open`. Report `covered <c>/<f>` on the `audit:`
-  line: `f` functions listed, `c` with a red test; `0/0` when the diff
-  touches no strict area. Outside the strict areas the spec's Tests lines
-  set the tests, and you add none: a behaviour you find untested goes
-  under `open` as `spec needs: <behaviour> at <seam>`, and a test the
-  build added at a seam the Tests section does not name is folded into
-  the test at the named seam, or deleted when that test already proves
-  its claim (rule 7).
+- **Use cases.** Trace every Tests line to an assertion at the required
+  seam in the worktree, including unchanged tests. Several lines can
+  share one journey. Check its setup, action, result and relevant later
+  state. Run the existing proof you rely on. For a missing outcome
+  outside the spec, report `spec needs: <behaviour> at <seam>`.
+  For each added case ask which realistic failure escapes the others.
+  Remove duplicates only after verifying the retained test catches the
+  same fault. Preserve regressions and independent risks (testing 3, 7, 9).
+- **Covered, in strict test areas only** (use the full list under
+  "Project checks" in `toolchain.md`). List changed functions by file.
+  Remove each changed body, branch or argument in turn, run its test
+  and restore the code.
+  Reuse one scenario for several paths. If no assertion fails, extend
+  the nearest proof or add a focused test, or report the gap under
+  `open`. Report `covered <c>/<f>` for functions with all paths proven
+  out of functions listed, `0/0` outside strict areas.
 
 **Check every test you added or changed**, including setup or assertions
 edited after its `test:` commit:
@@ -63,7 +63,8 @@ edited after its `test:` commit:
   into that test. One that imports a module's internal file instead of its
   `index.ts` has the `why:` reason rule 6 asks for, or moves to the
   surface, even when `index.ts` exports the same name.
-- Break the code it covers once per claim in its title (flip the
+- Probe each distinct promise, including later effects in a shared
+  scenario. Reuse strict probes for the same fault. Break the code (flip the
   condition, drop the filter, delete the call, move the constant either
   way, return early, or swap a rule for a near one: sort by another key,
   drop the tie-break, take the first instead of the lowest, drop one side
@@ -72,8 +73,8 @@ edited after its `test:` commit:
   does not match fails loudly (a Python `str.replace` with an assert that
   the text was found, not `sed -i`): a break that never applied proves
   nothing. Restore the code. A test that stays green
-  is vacuous: fix it. Every test, no skipping: a probe the audit skips, a
-  reviewer does on a far costlier model. Report `probed <p>/<t>` on the
+  through the fault it claims to catch needs a better assertion.
+  Report `probed <p>/<t>` on the
   `audit:` line: `t` tests added or changed, `p` probed.
 - A test comparing two outputs also asserts one of them against a literal.
 

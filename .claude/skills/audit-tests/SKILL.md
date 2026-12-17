@@ -1,6 +1,6 @@
 ---
 name: audit-tests
-description: Weekly routine — find tests main changed that repeat a claim, test only a log line, should be a table, or cannot fail for their stated reason; verify, fix, and land one tests-only PR. Lane mode moves slow tests that read no device down and deletes E2E tests a unit twin proves. Use when a routine or the user says "audit tests", "audit tests slow" or "audit tests e2e".
+description: Weekly routine — find tests main changed that repeat a claim, test only a log line, should be a table, or cannot fail for their stated reason; verify, fix, and land one tests-only PR. Lane mode moves slow tests that read no device down and removes duplicate checks while keeping user journeys. Use when a routine or the user says "audit tests", "audit tests slow" or "audit tests e2e".
 model: sonnet
 effort: medium
 ---
@@ -69,10 +69,11 @@ Give each test file to one applier: a verdict that moves a case between two
 files goes to the applier that owns both. Start one Agent per group of
 files with `model: "sonnet"`, `subagent_type: "general-purpose"`,
 `run_in_background: false`, its verdicts and files, and the brief
-`.agents/briefs/audit-tests-apply.md`. Appliers break source to prove each
-new assertion, so start them one after another when two of them cover the
+`.agents/briefs/audit-tests-apply.md`. Appliers break source to verify deletions and new
+assertions, so start them one after another when two of them cover the
 same source file.
 
+If all changes were skipped, report the reasons and `PR: none` and stop.
 Then `git status`: only test files changed. Run each changed test file once
 more, then:
 
@@ -103,10 +104,12 @@ or the other `e2e/*.test.ts`, every file, not the week's changes.
 2. Prove each `S`, `M` and `L` test with a twin, in a scratch worktree: make
    the `guard` change, rebuild, run the old test, run the twin (or the moved
    test), restore. Both fail on a named assertion: apply. Else it stays.
-   A test that needs a device or a phone to run stays.
+   Keep the only proof of a user path even if a unit twin fails too.
+   For a shared assertion, check what happens if the entry point stops
+   forwarding the request. Preserve regression and device evidence.
 3. Apply: `M` goes into the module's unit test beside it (extend a test,
    testing rule 7), `S` into a fast `e2e/` file, `L` is deleted. Never a
-   `fix:true` test without its twin proven.
+   `fix:true` deletion. Preserve its reproduction when moving it.
 4. The PR body has one row per moved or deleted test: test, class, action,
    twin, mutation, both failed. List the rest by class for the next run.
 

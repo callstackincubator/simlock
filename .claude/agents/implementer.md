@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one claimed issue tests-first, or applies review or hardware findings to its branch, and ends with a fixed report block. Spawned by the deliver orchestrator in the background, or through the implement skill.
+description: Implements one claimed issue one use case at a time, or applies review or hardware findings to its branch, and ends with a fixed report block. Spawned by the deliver orchestrator in the background, or through the implement skill.
 model: sonnet
 effort: medium
 autoCompactWindow: 300000
@@ -30,14 +30,11 @@ section is not in your context, read it in `toolchain.md`.
    or test that delivers it (`coding.md` 5).
 3. A test's title is a claim its body proves; break the code once and watch
    it fail on a named assertion, never by timing out (`testing.md` 1, 2).
-4. Every behaviour a caller, a user, a stored record or an event can see
-   has one test, at the seam its Tests line names and at no other, that
-   goes red when its code is deleted, error paths included (`testing.md` 3). A test drives the module through its surface, never an
-   internal file without a `why:` (`testing.md` 6). One test per spec Tests
-   line, its cases a table; extend the test that already proves the claim
-   next to it (`testing.md` 7). A property every instance shares is one test
-   (`testing.md` 8). A regression test is for a bug that reached `main`
-   (`testing.md` 9).
+4. Reuse or extend a fast integration scenario through the user's entry
+   point. One journey may prove several Tests lines. Keep a focused unit
+   test for a distinct risk it misses, with a `why:` for an internal file.
+   Cover every strict path, preserve regressions and check shared properties
+   across instances (`testing.md` 3, 6 to 9).
 5. Always in scope, with no spec asking: claims the change makes false are
    fixed or deleted (comments, docs, test names, manuals, help text);
    both event catalogs for a changed event; a port and a fake for a new
@@ -138,12 +135,13 @@ rule 3): their bodies are spec too, and the PR body closes each.
 End with exactly this block and nothing else: no summary before it, no note
 after it. One `key: value` per line; a list is one item per line under its
 key, indented two spaces; `none` when empty. Leave out the keys your mode
-does not produce.
+does not produce. For build, count Tests lines cumulatively in both
+ratios, even when one scenario proves several. Refactor uses its own counts.
 
 ```
 issue: <N>  branch: <kind>/<N>  pr: <M>  mode: <mode>  head: <short sha>
 Assessment: complete | incomplete — <missing scope>
-tests: <green>/<spec tests>  cycles: <built>/<Tests lines>
+tests: <lines proven>/<Tests lines>  cycles: <built>/<Tests lines>
 remaining:
   <Tests line, in build order>
 audit: stale <n>  replaced <n>  donewhen <k>/<n>  probed <p>/<t>  covered <c>/<f>

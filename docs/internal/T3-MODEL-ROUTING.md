@@ -122,6 +122,21 @@ weighted defects, false blocks, human intervention, elapsed time, cost
 per accepted feature including fixes, and escapes over 30 days.
 Use [review evaluation](REVIEW-EVALUATION.md) before changing any lens.
 
+### Testing use cases
+
+Compare the previous build instructions with the [use-case approach](agent-rules/testing.md)
+on the same tasks with routing held fixed. Include a multi-step command,
+an error with recovery and a concurrency change. Before either run, choose
+the user actions, expected later state and realistic faults to inject.
+Run both suites against those faults and replay the same hidden journeys
+on each implementation. Treat a missed regression, lost strict protection
+or new journey failure as a failure of the trial.
+
+Compare executed cases, repeated setup, elapsed time on the same runner
+and later test fixes. The delivery counters count added test blocks.
+A table or loop can still execute every redundant case. Report the
+outcomes and costs together and never set a deletion quota.
+
 ## 6. Original feasibility probes
 
 At `d1efad286` a Codex parent asked two read-only T3 children to echo

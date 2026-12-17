@@ -42,12 +42,13 @@ Answer five questions, and only these:
 2. Does the diff do anything the specification did not ask for? Anything
    `always-in-scope.md` lists is asked for, and so is a site the triage
    report marks `in this fix`: never a finding.
-3. For every Tests line of the specification: the test in the diff that
-   proves it, by `file:line`, or `missing`. A line proven by more than one
-   new test, or a new test no Tests line asks for and no failure-mode or
-   always-in-scope item needs, is a finding [testing 7]. For every change in Tests after
-   red that deletes a test or removes or loosens an assertion: which line of
-   the specification is no longer proven? Whether a test's body proves its
+3. For every Tests line, cite the matching assertion in the reviewed
+   worktree by `file:line`, or `missing`. Search unchanged tests too.
+   Several lines may cite the same scenario. Check that every specified
+   case and seam is exercised. Flag duplicate proof or a new test with
+   no distinct obligation or credible failure [testing 7]. For each
+   change after red that deletes a test or weakens an assertion, identify
+   any requirement that lost proof. Whether a test's body proves its
    title, or can fail at all, is the code review's question, not yours; so
    is a defect in behaviour the specification does not name (a missing
    bound, a race). Do not report them.
@@ -79,7 +80,7 @@ Answer five questions, and only these:
    `hardware: <holds | does not hold: why, at most 15 words>`.
 
 Blocking: a line not delivered or delivered differently, a Tests line with
-no test or with several, a new test nothing asks for, a line of the
+no proof, duplicate proof, an unjustified new test, a line of the
 specification left unproven, a pinned case with no test, a site marked
 `in this fix` that the diff leaves, a case of the issue no line answers,
 an assumption that fails question 4, a hardware reason that fails question

@@ -9,17 +9,18 @@ until this stage is done.
 1. The business sections, from the interview. Push back on anything that
    names a mechanism where an outcome is meant.
 2. Behaviours: one row per thing an invoker does and sees, with its seam
-   and cases. Split the feature into tasks here: vertical slices, each a
+   and cases. Prefer fast integration through the user's entry point.
+   Select inputs by distinct outcome or credible failure, including what
+   happens on retry. Split the feature into tasks here: vertical slices, each a
    PR one agent can land, about ten Behaviours rows and twenty modules at
    most. A small feature is one task. Task cells hold `T1`, `T2`. A row
    that claims "every", "any", an order or one write names the cases that
    prove it; a claim an existing test already proves names that test. The
    seam names the helper or test (`path:line`) that brings the system to
-   each case's starting state. Prove it: write one scratch test file that
-   brings the system to every case's starting state through that seam and
-   prints what today's code answers there, and run it with
-   `pnpm exec vitest run --project unit <scratch test file>`. The file is
-   never committed. The Seam cell then ends `reached: <n>/<n>`, and each
+   each case's starting state. Run existing scenarios to verify reachability
+   and today's answers. Use a temporary test only for missing observations,
+   through the same seam. Use the matching lane from "Tests agents run"
+   in `toolchain.md`. Never commit the temporary test. The Seam cell then ends `reached: <n>/<n>`, and each
    case says `(today: <result>)`. A case the run cannot reach gets another
    seam, or the helper becomes a row; a case whose answer today is already
    the proposed one proves nothing, so drop it or find the input that

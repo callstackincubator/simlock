@@ -32,8 +32,9 @@ Output, one JSON object per line and nothing else:
 
 {"file":"<path>","line":<n>,"title":"<exact title>","sign":"<sign>","other":"<file:line or null>","action":"delete|merge|table|rewrite","why":"<at most 25 words>"}
 
-`BELOW-SEAM`, `DUP` and `SUBSUMED` are deletions: the weekly count of
-tests on `main` is the number they are judged by.
+`BELOW-SEAM`, `DUP` and `SUBSUMED` are deletion candidates only
+when the retained scenario catches the same faults. Prefer the test
+that exercises the user path. A smaller count alone proves nothing.
 
 Reply with the reviewed commit, searched files, files fully scanned,
 excluded or truncated files and uncertainty, plus `<n> candidates in <files>`.

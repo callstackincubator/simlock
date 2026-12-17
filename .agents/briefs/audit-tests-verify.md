@@ -19,6 +19,11 @@ covers, then decide:
 - `KEEP` — the finding is wrong: say what the test proves that nothing else
   does.
 
+Check the entry point, collaborators and later state. A helper test that
+expects the same value cannot replace the only proof of a user journey.
+For a deletion, put the surviving test in `into` and a realistic break
+it must catch in `fix`. Keep independent safety, concurrency and recovery cases.
+
 When unsure, `KEEP`. A test a `fix` commit added is a regression test
 (testing rule 9): never `DELETE` it. Check with
 `git log --format=%s -S'<title>' -- <file>`.

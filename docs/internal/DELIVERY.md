@@ -70,7 +70,7 @@ Issue `<n>` is built on branch `<kind>/<n>`.
    the accepted ADRs, and nothing a caller does today stops working.
    Adding a flag or a config key, or changing a default, breaks nothing.
 2. All four hold: `make-change` tells you the Done when lines it will
-   check, builds the change tests first in the session, and opens a PR
+   check, verifies the use case in the session, and opens a PR
    summarizing the change and how it was checked. It may ask you one
    question, once.
 3. The PR gets the blind reviews its diff's kind gets and merges through
@@ -183,10 +183,14 @@ what the routine landed.
 
 `deliver` writes no code. It hands each stage to a background agent in
 `.claude/agents/` (`implementer`, `reviewer`, `hardware-verifier`) and
-reasons only over the report each returns. The implementer works
-one test at a time, each committed failing before the code that passes
-it, one fresh agent per mode (build, audit), and runs only
-the tests its change reaches; hooks and CI run every other check
+reasons only over the report each returns. The implementer works one user journey at a time.
+A single integration test can prove several Tests lines. It runs existing
+proof, extends the closest scenario or adds a failing example for a gap
+before implementing the behaviour. A focused unit test earns its place
+when it catches a distinct fault the journey would miss. Strict areas
+still protect every path ([testing rules](agent-rules/testing.md)).
+Build and audit use fresh agents. The build report counts completed spec
+lines, even when they share one test. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
 
 What you will see:

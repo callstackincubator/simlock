@@ -11,12 +11,11 @@ mechanical. Inputs include immutable `base`, `merge-base`, `previous` and
    between two components, list every path through the same code (each caller, flag,
    mode and order, including both at once) and check each.
 2. **Fix every instance:**
-   - behaviour: make a test fail first, then fix. Open
-     `docs/internal/agent-rules/testing.md` rules 2, 7, 9 and 10 before
-     writing it. Extend the test that
-     proves the behaviour next to it; write a new one only when none does,
-     and list it under `fixes` with the test you could not extend and why
-     (testing rule 9);
+   - behaviour: open `docs/internal/agent-rules/testing.md` rules 2, 7,
+     9 and 10. Reproduce through the user or caller's entry point first.
+     Reuse a failing test or extend the nearest scenario, then fix.
+     One scenario can cover related findings. For a new test name the
+     one you could not extend and why under `fixes`;
    - a broken rule (`[architecture N]`, `[safety N]`, ...): change the code
      so it keeps the rule, never the doc that states the rule;
    - stale doc: fix it. Stale comment: delete it, or fix it if the comment

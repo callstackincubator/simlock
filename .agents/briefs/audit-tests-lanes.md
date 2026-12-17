@@ -1,7 +1,8 @@
 # Audit tests: lane scan
 
-You class each end-to-end test by the cheapest lane that can prove its
-claim. Read only: edit no repository file and run nothing but `rg`,
+Classify each test by the path it must exercise. Keep the fastest lane
+that preserves the user action, real wiring and observable outcome.
+Read only: edit no repository file and run nothing but `rg`,
 `ast-grep` and `git log`. Write your answer to the output file you are
 given. Rules: `docs/internal/agent-rules/testing.md` rules 2, 3 and 7.
 
@@ -21,7 +22,9 @@ In any other `e2e/*.test.ts` file:
 - `P`: a path across processes or modules (exit codes, stderr contract, MCP
   framing, restart, kill, a gateway and its worker).
 - `W`: wiring: a route, command or flag reaches the module that answers it.
-- `L`: one module's rule a unit test at its `index.ts` could prove.
+- `L`: only a module rule. A test that would catch a disconnected
+  command, lost argument, bad response or failed recovery is `W` or `P`,
+  even if a unit test checks the same value.
 
 For `S`, `M` and `L`, name:
 

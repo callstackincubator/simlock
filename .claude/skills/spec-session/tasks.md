@@ -14,6 +14,9 @@ One body per task, in dependency order, started from the task skeleton
 - Facts: only what no row of the parent holds. A command, flag, output
   shape or fixture a Tests line uses is run on `main`, or checked to
   exist, and cited.
+- Tests: keep every row id. Group related rows around a user action and
+  its consequences. Cite existing proof or name the missing assertion.
+  A helper or branch by itself earns no case (testing rules 3 and 7).
 - Modules touched: every file the PR will change, as a backticked path;
   the overlap check in Check step 1 reads them.
 - Depends on: add a task, of this feature or another, that changes the

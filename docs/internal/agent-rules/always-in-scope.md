@@ -28,14 +28,12 @@ unless the maintainer explicitly authorizes its amendment. See
    events reference (`website/src/content/docs/docs/reference/events.mdx`)
    and `docs/internal/EVENTS.md` in the same change (events rule 8,
    documentation rule 4).
-4. **A test for every new behaviour.** Every new behaviour a caller, a
-   user, a stored record or an event can see has a test that goes red when
-   its code is deleted, fallbacks and error paths included; in a strict
-   area [toolchain.md](toolchain.md) names, every new path does (testing
-   rule 3). The test fails on a named assertion for the right reason
-   (testing rule 2), drives the module through its surface (testing rule
-   6), and extends an existing test where one proves the claim next to it
-   (testing rule 7).
+4. **Proof for each changed use case.** Drive the user or caller's entry
+   point through real collaborators. Check the result and consequential
+   state, including distinct failures and recovery. Reuse or extend an
+   existing scenario across requirements. Add a focused test only for a
+   risk the scenario misses. Strict areas still cover every path
+   ([toolchain.md](toolchain.md), testing rules 2, 3, 6 and 7).
 5. **Tests that see their whole rule.** A test that enforces a boundary or
    invariant looks everywhere the rule covers, not only where the change
    happened to touch (testing rule 4).

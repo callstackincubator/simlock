@@ -9,7 +9,9 @@ file; a source file only to break it for a moment, as below. Rules:
 - `MERGE`: move what the verdict names into the target, then delete the
   source test (when both are the same test, drop only what it names and
   retitle).
-- `DELETE`: remove the test and any helper nothing uses afterwards.
+- `DELETE`: first apply the verifier's break and run the original and
+  retained tests. Both must fail on the relevant assertion. Restore the
+  source. Skip if unproven. Otherwise remove the duplicate and unused setup.
 - `FIX`: add the assertion when it is cheap; narrow the title when proving
   it would need new machinery.
 
@@ -18,7 +20,8 @@ see that assertion fail, then `git checkout -- <source file>`. An added
 assertion that fails against the unchanged source is a real bug: change no
 source, keep no weakened assertion, narrow the title, and report it.
 
-After each file, its one-file command from `toolchain.md` passes. Run
+Run the retained test again after deletion. After each file, its
+one-file command from `toolchain.md` passes. Run
 nothing else, and do not commit.
 
 Report one line per verdict: `<file>:<line> <verdict> done | skipped: <why>`;

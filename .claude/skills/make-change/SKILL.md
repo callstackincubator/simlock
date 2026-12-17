@@ -1,6 +1,6 @@
 ---
 name: make-change
-description: 'Build direct work with no spec session — a small change to the product, upkeep (docs only, tests only, a dependency, CI or build tooling), a lone ADR, or one PR of agent kit work — from the lane check through tests first, the PR body, the blind review and the merge gate, in the session that was asked for it or unattended on a request labelled fast-track. Use when `route-work` names this lane, when a spec brief or a sweep starts a fast-tracked request, or the user says "make this change", "just change it", "small change", "tweak", "bump" or "do this without a spec".'
+description: 'Build direct work with no spec session — a small change to the product, upkeep (docs only, tests only, a dependency, CI or build tooling), a lone ADR, or one PR of agent kit work — from the lane check through use-case testing, the PR body, the blind review and the merge gate, in the session that was asked for it or unattended on a request labelled fast-track. Use when `route-work` names this lane, when a spec brief or a sweep starts a fast-tracked request, or the user says "make this change", "just change it", "small change", "tweak", "bump" or "do this without a spec".'
 ---
 
 # Make a change
@@ -44,9 +44,10 @@ with the title `chore(agents): ...`, and a cleanup titled
 
 ## 3. Build
 
-- **A test first** for each Done when line that is behaviour: watch it
-  fail on its assertion, then write the code. The `write-tests` skill
-  holds the seam, the lane and the command.
+- **Prove the use case.** Run existing proof or extend a fast integration
+  scenario across related Done when lines. For a gap, see the missing
+  behaviour fail before implementing it. Add a focused test only for a
+  distinct risk. Follow `write-tests` for the seam, lane and command.
 - **The skill of each path.** A hook names it with your first edit of
   such a path: a public surface file, an event, a console screen, a
   vendored tree, the agent kit. Load it then.
