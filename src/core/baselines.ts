@@ -222,13 +222,15 @@ export class BaselineService {
   }
 
   /** why: a copy of a baseline version a save replaced, or of a source a remove deleted, is never granted and nothing else deletes it soon: its maker checks this when the copy is ready (#2607, #2611). */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
   isSuperseded(device: VirtualDevice): boolean {
     const made = device.spec.baseline;
     if (made === undefined) return false;
     return this.#doomed.has(device.id) || this.current(made.name)?.version !== made.version;
   }
 
-  /** why: the provisioner read a source that a remove deleted before the copy had a record, so the copy is of no baseline that exists now, whatever version a new save of the name has. */
+  /** why: a copy was made from a source that is no longer the name's current one, so it is of no baseline that exists now, whatever version a later save of the name has. */
+  // fallow-ignore-next-line unused-class-member -- reached through a `Pick` of the class, or a port type, that the provisioner holds.
   doom(deviceId: string): void {
     this.#doomed.add(deviceId);
   }
