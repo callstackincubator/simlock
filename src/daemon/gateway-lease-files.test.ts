@@ -117,6 +117,60 @@ describe("a gateway's lease files", () => {
       { answer: { status: 499 }, errorLines: [], method: "PUT", requestLines: [499] },
     ]);
   });
+
+  it("answers 499 when the caller leaves after the worker's 404 head and before its body, logs that request line and logs no error", async () => {
+    const caller = new AbortController();
+    let bodyRead = false;
+    const rig = buildHarness({
+      leaseFiles: () =>
+        createGatewayLeaseFiles({
+          relay: () =>
+            Promise.resolve(
+              new Response(
+                new ReadableStream<Uint8Array>(
+                  {
+                    pull(controller) {
+                      bodyRead = true;
+                      caller.signal.addEventListener("abort", () =>
+                        controller.error("Client connection prematurely closed."),
+                      );
+                      return new Promise(() => undefined);
+                    },
+                  },
+                  { highWaterMark: 0 },
+                ),
+                { status: 404 },
+              ),
+            ),
+          requesterPrefix: "gw:",
+        }),
+    });
+    rig.registry.leases = [
+      Object.assign(makeLease({ id: "lse_1", ownerId: "tok_agent" }), { workerId: "wrk_a" }),
+    ];
+    const answer = Promise.resolve(
+      rig.app.request("/v1/leases/lse_1/files/app.zip", {
+        headers: agentAuth,
+        signal: caller.signal,
+      }),
+    );
+    await vi.waitFor(() => expect(bodyRead).toBe(true));
+    caller.abort("Client connection prematurely closed.");
+    const settled = await answer.then(
+      (response) => ({ status: response.status }),
+      (error: unknown) => ({ thrown: String(error) }),
+    );
+
+    expect({
+      answer: settled,
+      errorLines: rig.logSink.records
+        .filter((record) => record.level === "error")
+        .map((record) => record.message),
+      requestLines: rig.logSink.records
+        .filter((record) => record.message === "request")
+        .map((record) => record.fields?.["status"]),
+    }).toEqual({ answer: { status: 499 }, errorLines: [], requestLines: [499] });
+  });
 });
 
 // why: a worker that opens the channel and takes the request but never answers, so the caller leaves before any head.
