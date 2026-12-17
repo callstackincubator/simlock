@@ -268,7 +268,9 @@ export class FleetInstalls {
   recheck(waiter: FleetWaiter): void {
     const record = this.#records.get(waiter);
     if (record?.finished === undefined) return;
-    const { version, workerId } = record.finished;
+    const { workerId } = record.finished;
+    // why: a Redroid worker answers its component id, `redroid-<level>`; the catalog lists the level.
+    const version = record.component === record.version ? record.finished.version : record.version;
     const entry = this.options.views
       .view(workerId)
       ?.catalog?.find((listed) => listed.platform === record.platform);
