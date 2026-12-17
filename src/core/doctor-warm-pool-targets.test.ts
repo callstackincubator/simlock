@@ -3,6 +3,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type Config } from "./config/index.js";
 import { Doctor, type DoctorFinding } from "./doctor.js";
+import { RuntimeMissingError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { SerializedDecision } from "./domain/index.js";
 import { config, loadRegistry } from "./test-doctor.js";
@@ -52,6 +53,7 @@ describe("Doctor: warm pool targets", () => {
     readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock">;
     readonly virtualDevices?: Partial<Record<"ios" | "android", boolean>>;
     readonly platforms?: readonly ("ios" | "android")[];
+    readonly refusals?: Partial<Record<"ios" | "android", RuntimeMissingError>>;
   }): Promise<DoctorFinding[]> {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
@@ -71,9 +73,12 @@ describe("Doctor: warm pool targets", () => {
           targets: options.targets ?? [],
         },
       },
-      drivers: (options.platforms ?? ["ios", "android"]).map(
-        (platform) => new FakeDriver({ clock, platform, ...options.driver }),
-      ),
+      drivers: (options.platforms ?? ["ios", "android"]).map((platform) => {
+        const driver = new FakeDriver({ clock, platform, ...options.driver });
+        const refusal = options.refusals?.[platform];
+        if (refusal !== undefined) driver.failOn("resolveSpec", 1, refusal);
+        return driver;
+      }),
       eventBus,
       registry,
       warmPool: {
@@ -444,6 +449,50 @@ describe("Doctor: warm pool targets", () => {
       expect.objectContaining({ target: "iPhone 99 / full" }),
     ]);
   });
+
+  it.each([
+    {
+      model: "iPhone 17",
+      platform: "ios",
+      refusal: new RuntimeMissingError("ios", "default", { component: "latest" }),
+      remedy: "run simlock component install ios latest",
+      runtime: "iOS runtime",
+    },
+    {
+      model: "iPhone 8",
+      platform: "ios",
+      refusal: new RuntimeMissingError("ios", "default", { component: "16" }),
+      remedy: "run simlock component install ios 16",
+      runtime: "iOS runtime",
+    },
+    {
+      model: "Pixel 8",
+      platform: "android",
+      refusal: new RuntimeMissingError("android", "default", { downloadable: false }),
+      remedy:
+        "give the target an osVersion in warmPool.targets, or remove the target from warmPool.targets",
+      runtime: "Android runtime",
+    },
+  ] as const)(
+    "for a missing $platform target that names no OS, names the component the driver's refusal names, and no command with a placeholder or a list of installed versions when it names none ($model)",
+    async ({ model, platform, refusal, remedy, runtime }) => {
+      const found = await findings({
+        figures: figuresOf([{ model, platform, short: "runtime-missing" }]),
+        refusals: { [platform]: refusal },
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${runtime} is not installed`,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / full`,
+        },
+      ]);
+    },
+  );
 
   it("takes both reserves off the machine's room, and reports nothing for targets that exactly fill what is left", async () => {
     const reserve = { android: 1, ios: 1 };
