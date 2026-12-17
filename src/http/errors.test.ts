@@ -17,6 +17,7 @@ import {
 import {
   LeaseIdTakenError,
   NoCapacityError,
+  RequestCancelledError,
   RequesterAlreadyLeasedError,
 } from "../leasing/errors/index.js";
 import { classifyError, StartupFailedError } from "../daemon/error-code.js";
@@ -40,6 +41,14 @@ describe("mapError", () => {
       extra: { requesterId: "req-1" },
       message: "nope",
       status: 403,
+    });
+  });
+
+  it("maps a cancelled lease request to 499 CANCELLED with its message unchanged (#2546)", () => {
+    expect(mapError(new RequestCancelledError("req_1"), classifyError)).toMatchObject({
+      code: "CANCELLED",
+      message: "Lease request cancelled: req_1",
+      status: 499,
     });
   });
 
@@ -123,6 +132,7 @@ describe("mapError", () => {
         new LicenseNotAcceptedError("android", "system-images;android-35;google_apis"),
         "LICENSE_NOT_ACCEPTED",
       ],
+      [new DriverCrashError("x", { downloadFailed: true }), "DOWNLOAD_FAILED"],
       [new ComponentInstallTimeoutError("android", "35", 1_200_000), "DOWNLOAD_TIMEOUT"],
       [new StartupFailedError(), "DAEMON_STARTUP_FAILED"],
       [new DoctorUnavailableError(), "DOCTOR_UNAVAILABLE"],

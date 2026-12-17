@@ -46,7 +46,7 @@ const SIMLOCK_CLI = `## simlock CLI
 
 Some commands are refused on purpose, because they break the device for Simlock or for other agents. Do not work around them; release the lease instead.
 
-- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\` and \`simlock simctl runtime delete\`.
+- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\`, \`simlock simctl shutdown booted\`, \`simlock simctl reboot booted\` and \`simlock simctl runtime delete\`.
 - \`simlock simctl\` refuses any option before the subcommand, \`--set\` and \`--profiles\` included.
 - \`simlock adb kill-server\`, \`simlock adb disconnect\`, \`simlock adb emu kill\`, \`simlock adb emu avd stop\` and every \`simlock adb emu avd snapshot\` subcommand except \`list\` are refused.
 - \`simlock adb\` refuses any option before the subcommand other than \`-s\`, \`-t\`, \`-d\` or \`-e\`.

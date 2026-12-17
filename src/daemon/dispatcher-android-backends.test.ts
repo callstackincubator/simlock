@@ -597,8 +597,8 @@ describe("Dispatcher: android backends", () => {
       stdout: "",
     }));
     const rows = [
-      { level: "34", model: "Pixel 8" },
-      { level: "31", model: "Pixel 8" },
+      { level: "34", model: "Pixel 6" },
+      { level: "31", model: "Pixel 6" },
       { level: "34", model: undefined },
       { level: "31", model: undefined },
     ] as const;
@@ -606,7 +606,7 @@ describe("Dispatcher: android backends", () => {
     const refusals = [];
     for (const row of rows) {
       const { dispatcher } = await buildDispatcher({
-        engine: { modelPreferences: { android: { phone: ["Pixel 8"] } } },
+        engine: { modelPreferences: { android: { phone: ["Pixel 6"] } } },
         extraDrivers: [redroidDriver(noImage)],
       });
       const refusal = await dispatcher
@@ -646,7 +646,7 @@ describe("Dispatcher: android backends", () => {
         request: { osVersion: "34", imageTag: "google_apis" },
         message: "Runtime missing for android 34",
       },
-      { request: {}, message: "Runtime missing for android default" },
+      { request: {}, message: "No installed android runtime fits class phone" },
     ] as const;
 
     const refusals = [];

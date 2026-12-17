@@ -442,6 +442,35 @@ describe("CLI: daemon logs (ADR 0003 §11 -- must work when the daemon is dead)"
     expect(connected).toBe(false);
     expect(JSON.parse(output.stdout)).toEqual({ logs: "only line" });
   });
+
+  it.each([
+    ["worker home", [], "worker", "/simlock", false, ""],
+    ["worker home", ["--json"], "worker", "/simlock", false, '{"logs":""}\n'],
+    ["gateway-only home", ["--json"], "gateway", "/simlock/gateway", true, '{"logs":""}\n'],
+    ["--gateway", ["--gateway"], "gateway", "/simlock/gateway", true, ""],
+  ] as const)(
+    "with no daemon.log yet, daemon logs (%s, %j) exits 0 with no lines, as --follow does",
+    async (_name, flags, role, dataDirectory, gatewayPresent, expectedStdout) => {
+      const filesystem = new MemoryFilesystem();
+      // why: a gateway is present once its config.json exists, as `simlock --gateway config set` leaves it with no gateway started.
+      if (gatewayPresent) {
+        await filesystem.mkdirp(dataDirectory);
+        await filesystem.writeFileAtomic(`${dataDirectory}/config.json`, "{}\n");
+      }
+      const output = outputCapture({
+        ...realCliEnvironmentPorts(filesystem),
+        daemonHome: { role, dataDirectory, gatewayPresent },
+      });
+
+      const exitCode = await runCli(["daemon", "logs", ...flags], output.environmentWith());
+
+      expect({ exitCode, stdout: output.stdout, stderr: output.stderr }).toEqual({
+        exitCode: 0,
+        stdout: expectedStdout,
+        stderr: "",
+      });
+    },
+  );
 });
 
 describe("CLI: daemon logs --follow", () => {
