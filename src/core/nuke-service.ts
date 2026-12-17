@@ -85,8 +85,8 @@ export interface NukeServiceOptions {
 
 /**
  * why: Coordinates the operator reset workflow without addressing driver devices directly, except
- * the set of a refused driver (`refusedDrivers`): it forwards current registry records to lifecycle operations, which perform their own final
- * ownership and claim checks. It asks a driver for its seeds (`listSources`, `destroySource`), never an orphan source, which only `doctor --purge-orphans` deletes, and for a refused driver also its simulators (`listManaged`, `destroy`), each after `revalidateRoot` of it.
+ * the sets of a refused driver (`refusedDrivers`): it forwards current registry records to lifecycle operations, which perform their own final
+ * ownership and claim checks. It asks a driver for its seeds (`listSources`, `destroySource`), never an orphan source, which only `doctor --purge-orphans` deletes, and for a refused driver also has it clear its interrupted makes (`cleanupInterruptedSources`) and destroys its simulators (`listManaged`, `destroy`), each after `revalidateRoot` of it.
  */
 export class NukeService implements NukeExecutor {
   #tail: Promise<void> = Promise.resolve();
