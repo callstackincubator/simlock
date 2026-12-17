@@ -1,5 +1,6 @@
 import "./queue.css";
 
+import { useRequestEnded } from "../../state/ended";
 import {
   type Column,
   DataTable,
@@ -125,8 +126,10 @@ function QueueDrawerActions({ row }: { readonly row: WaitingRow }) {
 
 export function QueueDrawerBody({ page }: { readonly page: WaitingPage }) {
   const { chosen, gone } = page;
+  // why: the id may be unknown while the list loads; an empty one matches no event.
+  const ended = useRequestEnded(page.urlId ?? "");
   if (gone || chosen === undefined)
-    return <p className="muted queue-drawer">Request not waiting.</p>;
+    return <p className="muted queue-drawer">{ended ?? "Request not waiting."}</p>;
   return (
     <div className="queue-drawer">
       <Facts
