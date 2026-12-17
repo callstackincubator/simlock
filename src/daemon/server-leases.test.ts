@@ -1,8 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { fakeAuth, tokenIdentity } from "../auth/testing.js";
+import { createHttpApp } from "../http/app.js";
+import { noLeaseFiles, sequenceIdGenerator } from "../http/test-fakes.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
-import { createClient, createHarness, hello, leaseIdOf, stopTestDaemons } from "./test-server.js";
+import { classifyError } from "./error-code.js";
+import {
+  createClient,
+  createHarness,
+  hello,
+  helloAs,
+  leaseIdOf,
+  stopTestDaemons,
+} from "./test-server.js";
 import { eventPayload } from "../test-support/events.js";
 
 afterEach(stopTestDaemons);
@@ -242,6 +254,97 @@ describe("DaemonServer lease liveness (ADR 0004)", () => {
       payload: [{ id: leaseId, lastRenewedAt: 1_010, ttlMs: 40 }],
     });
     await holder.close();
+  });
+});
+
+describe("DaemonServer: a lease request a restart ended (#2628)", () => {
+  it("answers a repeat of a lease request a restart ended with DAEMON_RESTARTED and its advice, over the socket and HTTP, and logs no error for it", async () => {
+    const advice =
+      "The daemon restarted before this lease request settled; send it again with a new key";
+    const ask = { model: "iPhone 16", osVersion: "26.5", platform: "ios" } as const;
+    const first = await createHarness();
+    const holder = await createClient(first.socketPath);
+    const waiter = await createClient(first.socketPath);
+    await hello(holder);
+    await helloAs(waiter, "tok_agent");
+    await expect(
+      holder.request("lease.request", { ...ask, requesterId: "holder" }),
+    ).resolves.toMatchObject({ ok: true });
+    void waiter.request("lease.request", { ...ask, idempotencyKey: "key-2628" });
+    await expect
+      .poll(() => first.registry.leaseRequests().find((record) => record.ownerId === "tok_agent"))
+      .toMatchObject({ state: "open" });
+
+    const sink = new MemoryLogSink();
+    const logger = new JsonLinesLogger({ clock: new FakeClock(2_000), sink });
+    const second = await createHarness({
+      clock: new FakeClock(2_000),
+      driver: first.driver,
+      logger,
+      state: first.state,
+    });
+    await second.engine.convergeRunningCapacity();
+
+    expect(
+      second.registry.leaseRequests().find((record) => record.ownerId === "tok_agent"),
+    ).toMatchObject({ failure: { code: "DAEMON_RESTARTED", message: advice }, state: "failed" });
+
+    const repeater = await createClient(second.socketPath);
+    await helloAs(repeater, "tok_agent");
+    const overSocket = await repeater.request("lease.request", {
+      ...ask,
+      idempotencyKey: "key-2628",
+    });
+    expect(overSocket).toMatchObject({
+      error: { code: "DAEMON_RESTARTED", message: advice },
+      ok: false,
+    });
+
+    const app = createHttpApp({
+      auth: fakeAuth(new Map([["slk_agent", tokenIdentity("tok_agent", "agent")]])),
+      classifyError,
+      clock: second.clock,
+      dispatch: (operation, input, session) => second.daemon.dispatch(operation, input, session),
+      eventBus: second.eventBus,
+      idGenerator: sequenceIdGenerator("http"),
+      leaseFiles: noLeaseFiles,
+      leaseRequests: second.engine.requests,
+      logger,
+      ownerRoutedFacts: second.daemon.ownerRoutedFacts,
+      registry: second.registry,
+    });
+    const overHttp = await app.request("/v1/lease-requests", {
+      body: JSON.stringify({ device: "iPhone 16", os: "26.5", platform: "ios" }),
+      headers: {
+        authorization: "Bearer slk_agent",
+        "content-type": "application/json",
+        "idempotency-key": "key-2628",
+      },
+      method: "POST",
+    });
+    expect({ body: (await overHttp.json()) as unknown, status: overHttp.status }).toMatchObject({
+      body: {
+        request: { error: { code: "DAEMON_RESTARTED", message: advice }, state: "failed" },
+      },
+      status: 201,
+    });
+
+    expect(
+      sink.records.filter((record) => record.level === "error").map((record) => record.message),
+    ).toEqual([]);
+    expect(
+      sink.records
+        .filter(
+          (record) =>
+            record.message === "operation" && record.fields?.["operation"] === "lease.request",
+        )
+        .map((record) => ({ code: record.fields?.["code"], level: record.level })),
+    ).toEqual([
+      { code: "DAEMON_RESTARTED", level: "info" },
+      { code: "DAEMON_RESTARTED", level: "info" },
+    ]);
+    app.dispose();
+    await Promise.all([holder.close(), waiter.close(), repeater.close()]);
   });
 });
 
