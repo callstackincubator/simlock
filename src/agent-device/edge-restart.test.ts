@@ -186,6 +186,39 @@ describe("the agent-device front, through the whole worker daemon: after agent-d
   );
 
   it.each([
+    ["a close", "close"],
+    ["a `session save-script`", "session"],
+  ] as const)(
+    "after agent-device restarts alone, %s sent first that agent-device refuses with a lease reason other than LEASE_NOT_FOUND is relayed as it is, and the simlock lease is kept",
+    async (_case, name) => {
+      const rig = await setUpWithPhone();
+      await granted(rig, 1, { platform: "android" });
+      rig.fake.restart();
+      // why: agent-device refuses a command naming a lease it does not hold before it runs it; the fake runs it, so the refusal is scripted with a reason the front does not treat as a lost lease.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_EXPIRED" },
+        message: "Lease expired",
+      });
+
+      const answer = await envelopeOf(
+        await runCommand(
+          rig,
+          name,
+          1,
+          name === "session" ? { positionals: ["save-script"], session: "rc-s3" } : {},
+        ),
+      );
+
+      expect(answer.error).toMatchObject({ message: expect.stringContaining("Lease expired") });
+      expect(JSON.stringify(answer)).not.toMatch(/endedLeases|run `open`/);
+      expect(rig.fake.leases.has(hex(1))).toBe(false);
+      expect(allocatesReceived(rig, 1)).toHaveLength(1);
+      expect(await listed(rig)).toEqual([hex(1)]);
+    },
+  );
+
+  it.each([
     ["a bare close", {}],
     ["a `close <app>`", { positionals: ["com.example"] }],
   ] as const)(
