@@ -229,7 +229,7 @@ function verified(row, result) {
   return report(row, result.summary);
 }
 
-export function complete(row, result) {
+function settled(row, result) {
   if (!result.taskId || taskFor(row.id) !== result.taskId)
     throw new Error("bind the matching taskId first");
   if (
@@ -240,6 +240,10 @@ export function complete(row, result) {
     result.workState !== "result_available"
   )
     throw new Error("task still pending, follow next");
+}
+
+export function complete(row, result) {
+  settled(row, result);
   if (row.outcome !== "prepared") {
     if (row.resultHash === revision(result) && row.report) return row.report;
     throw new Error("terminal attempt, retire it before retrying");

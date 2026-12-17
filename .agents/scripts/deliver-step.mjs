@@ -1195,10 +1195,12 @@ export function answerTo(input) {
   const env = { shas: parseShas(input.shas ?? ""), triage, findingsAt: findings.at };
   readable(reported?.pr ?? stored.pr, env.shas);
   const current = stacking(clean(findings.state), env);
-  const routing = input.routing
-    ? { ...input.routing, lenses, source, text: input.raw ? readReport(input.raw).text : "" }
-    : null;
-  const held = routing ? startQuality(current, routing, fresh ? reported : null, env.shas) : null;
+  const routing = input.routing;
+  const held = routedHold(current, routing, findings.report, env.shas, {
+    lenses,
+    source,
+    raw: input.raw,
+  });
   const { state: after, answer: native } = held
     ? { state: current, answer: held }
     : step(current, {
@@ -1224,6 +1226,13 @@ export function answerTo(input) {
     copy,
     merged,
   };
+}
+
+function routedHold(state, routing, report, shas, details) {
+  if (!routing) return null;
+  const { lenses, source, raw } = details;
+  const text = raw ? readReport(raw).text : "";
+  return startQuality(state, { ...routing, lenses, source, text }, report, shas);
 }
 
 const lostNote = (lost) =>
@@ -1393,6 +1402,21 @@ function lock(issue) {
   process.once("exit", () => rmSync(path, { force: true }));
 }
 
+function startingCommit(stored, asked) {
+  if (inputsFrom() === SOURCES.offline) return fromFile("--shas-file");
+  const base = stored?.base ?? asked.flags.base ?? "main";
+  return (
+    "head " +
+    execFileSync("git", ["rev-parse", "--verify", "origin/" + base + "^{commit}"], {
+      encoding: "utf8",
+    }).trim()
+  );
+}
+
+function changing(raw, asked) {
+  return raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0;
+}
+
 function routingFor(inputs, asked, raw) {
   const stored = readState(inputs.status);
   const current = revision(stored);
@@ -1401,22 +1425,7 @@ function routingFor(inputs, asked, raw) {
   const profile = option("--route") ?? stored?.quality?.profile;
   if (!profile && !option("--result") && !process.argv.includes("--route")) return null;
   if (!process.argv.includes("--json")) throw new Error("use --json for T3 delivery");
-  if (inputs.pr === null) {
-    const sha =
-      inputsFrom() === SOURCES.offline
-        ? fromFile("--shas-file")
-        : "head " +
-          execFileSync(
-            "git",
-            [
-              "rev-parse",
-              "--verify",
-              "origin/" + (stored?.base ?? asked.flags.base ?? "main") + "^{commit}",
-            ],
-            { encoding: "utf8" },
-          ).trim();
-    inputs.shas = sha;
-  }
+  if (inputs.pr === null) inputs.shas = startingCommit(stored, asked);
   return {
     current,
     expect,
@@ -1428,7 +1437,7 @@ function routingFor(inputs, asked, raw) {
     result: option("--result"),
     retire: option("--retire"),
     restart: asked.restart,
-    changed: raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0,
+    changed: changing(raw, asked),
   };
 }
 
@@ -1455,7 +1464,7 @@ function main() {
     out = answerTo({ n: argv[0], raw, source, store, routing, ...inputs, ...asked });
   } catch (error) {
     fail(
-      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,
+      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${option("--result") ? "delivery status unchanged" : "nothing was written"}`,
     );
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];

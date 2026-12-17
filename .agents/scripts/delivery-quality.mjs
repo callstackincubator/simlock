@@ -36,6 +36,10 @@ function guard(input, report, state, shas) {
   if (report.branch && report.branch !== state.branch) throw new Error("wrong native branch");
   if (report.kind === "hardware" ? state.quality.head !== head : !sha || !head.startsWith(sha))
     throw new Error("native report does not match the candidate head");
+  runGuard(input, report);
+}
+
+function runGuard(input, report) {
   const agent_type = {
     implementer: "implementer",
     review: "reviewer",
@@ -57,13 +61,17 @@ function guard(input, report, state, shas) {
     throw new Error(check.stdout.trim() || "report guard unavailable");
 }
 
-function checkTransition(state, input, reported) {
-  const q = state.quality;
+function sameDelivery(q, input) {
   if (input.profile && input.profile !== q.profile)
     throw new Error("resume the original routing profile");
   if (input.feature && Number(input.feature) !== q.feature)
     throw new Error("resume the original feature");
   if (input.plan && input.plan !== q.plan) throw new Error("resume the original owner plan");
+}
+
+function checkTransition(state, input, reported) {
+  const q = state.quality;
+  sameDelivery(q, input);
   if (reported && (q.pending || input.expect !== input.current))
     throw new Error("pass --expect with the current native stage revision");
   if (reported && q.owed !== reportKey(reported))
@@ -100,12 +108,7 @@ function absorb(q, row, result) {
   else q[row.stage] = row.id;
 }
 
-function consume(state, input, shas) {
-  const q = state.quality;
-  if (!q.pending) return null;
-  if (input.changed) throw new Error("reconcile the pending attempt first");
-  if (!input.result && !input.retire) return waiting(q.pending);
-  const row = attempt(q.pending.id);
+function checkAttempt(row, state, q) {
   if (
     row.issue !== state.issue ||
     row.pr !== state.pr ||
@@ -115,6 +118,15 @@ function consume(state, input, shas) {
     row.prior !== fingerprint(state)
   )
     throw new Error("attempt does not match the pending delivery");
+}
+
+function consume(state, input, shas) {
+  const q = state.quality;
+  if (!q.pending) return null;
+  if (input.changed) throw new Error("reconcile the pending attempt first");
+  if (!input.result && !input.retire) return waiting(q.pending);
+  const row = attempt(q.pending.id);
+  checkAttempt(row, state, q);
   if (input.retire) {
     retire(row, input.retire);
     delete q.pending;
@@ -137,10 +149,10 @@ function required(q, answer) {
   if (answer.type === "decide") return q.advice?.question === answer.question ? null : "decision";
   if (answer.agent === "implementer" && q.feature && !q.plan) return "owner";
   if (answer.agent !== "reviewer" && !["finish", "gate"].includes(answer.type)) return null;
-  if (!q.acceptance) return "acceptance";
-  if (!q.discovery) return "discovery";
-  if (!q.docs) return "docs";
-  return q.final && !q.integration ? "integration" : null;
+  const stages = q.final
+    ? ["acceptance", "discovery", "docs", "integration"]
+    : ["acceptance", "discovery", "docs"];
+  return stages.find((stage) => !q[stage]);
 }
 
 function launch(state, answer, stage, shas, input) {
@@ -171,6 +183,14 @@ function launch(state, answer, stage, shas, input) {
   return action;
 }
 
+function resetCandidate(q, shas) {
+  if (q.head !== shas.head || q.base !== shas.base) {
+    for (const key of ["acceptance", "discovery", "docs", "integration"]) delete q[key];
+    q.head = shas.head;
+    q.base = shas.base;
+  }
+}
+
 export function startQuality(state, input, reported, shas) {
   if (!state.quality) state.quality = initial(input);
   checkTransition(state, input, reported);
@@ -184,11 +204,7 @@ export function startQuality(state, input, reported, shas) {
     q.repairs = 0;
   }
   if (input.integrate) q.final = true;
-  if (q.head !== shas.head || q.base !== shas.base) {
-    for (const key of ["acceptance", "discovery", "docs", "integration"]) delete q[key];
-    q.head = shas.head;
-    q.base = shas.base;
-  }
+  resetCandidate(q, shas);
   if (reported?.mode === "fix") delete q.fix;
   if (q.block) return stop(q.block);
   if (q.repairs > 2) return stop("two quality fixes failed, inspect the remaining defect");
@@ -211,6 +227,19 @@ export function finishQuality(state, answer, shas, input) {
   return answer;
 }
 
+function readyToMerge(q, head) {
+  return (
+    q.owed === "gate" &&
+    q.head === head &&
+    full(head) &&
+    q.acceptance &&
+    q.docs &&
+    !q.pending &&
+    !q.fix &&
+    !q.block
+  );
+}
+
 export function qualityFailure(body, head, target) {
   const line = /^State: (\{.*\})\s*$/m.exec(body);
   if (!line) return null;
@@ -221,15 +250,7 @@ export function qualityFailure(body, head, target) {
     return "repair malformed delivery State";
   }
   if (!q) return null;
-  const ready =
-    q.owed === "gate" &&
-    q.head === head &&
-    full(head) &&
-    q.acceptance &&
-    q.docs &&
-    !q.pending &&
-    !q.fix &&
-    !q.block;
+  const ready = readyToMerge(q, head);
   if (!ready || ((q.final || (target && q.feature)) && !q.integration))
     return "refresh acceptance, documentation and any final integration on this head";
   return null;
