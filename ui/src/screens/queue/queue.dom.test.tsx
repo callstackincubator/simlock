@@ -252,11 +252,11 @@ describe("the Queue page", () => {
       expect(within(drawer).getByText("Request", { selector: "dt" })).toBeVisible();
 
       requests = [];
+      events.push(name, event(name, { requestId: "req_b", ...payload }));
       events.push(
         "lease.rejected",
         event("lease.rejected", { reason: "no-wait", requestId: "req_other", requester: "x" }),
       );
-      events.push(name, event(name, { requestId: "req_b", ...payload }));
       events.push("queue.changed", event("queue.changed", { depth: 0 }));
 
       expect(await screen.findByText("No requests are waiting.")).toBeVisible();

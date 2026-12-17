@@ -302,6 +302,40 @@ describe("the device's streaming page", () => {
     },
   );
 
+  it("keeps a device's last details with no Holder card when the worker stops listing it while it is leased", async () => {
+    let view = LEASED;
+    const { events } = renderConsole({
+      mode: "worker",
+      path: PAGE,
+      routes: {
+        ...routes(view),
+        "/v1/leases": () => ({ body: { leases: view.leases ?? [] } }),
+        "/v1/workers": () => ({ body: { workers: [view] } }),
+      },
+    });
+    expect(await screen.findByRole("region", { name: "Holder" })).toBeVisible();
+
+    view = worker({ capabilities: CAPABLE, devices: [] });
+    events.push("device.deleted", event("device.deleted", { deviceId: "dev_1" }));
+
+    expect(await screen.findByRole("link", { name: "Back to the worker" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: /iPhone 16/ })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Holder" })).toBeNull();
+  });
+
+  it("shows no last details of one device on the page of another device the worker does not list", async () => {
+    renderConsole({ mode: "worker", path: PAGE, routes: routes(host("ready")) });
+    expect(await screen.findByRole("heading", { level: 1, name: /iPhone 16/ })).toBeVisible();
+
+    act(() => {
+      window.history.pushState(null, "", "/fleet/wrk_1/devices/dev_9/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Device" })).toBeVisible();
+    expect(screen.queryByRole("heading", { level: 1, name: /iPhone 16/ })).toBeNull();
+  });
+
   it("shows the daemon's words for a refused stream in the picture's place, a 409 and any other refusal alike", async () => {
     const refused = (status: number, code: string, message: string) => ({
       body: { error: { code, message } },

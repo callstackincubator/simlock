@@ -273,9 +273,7 @@ describe("the Inbox view", () => {
       events.push("lease.released", event("lease.released", { ...common, ...decoy }));
 
       expect(await within(drawer).findByText(/This is no longer in the Inbox\./)).toBeVisible();
-      const reasonFirst = new RegExp(
-        `${says.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*This is no longer in the Inbox\\.`,
-      );
+      const reasonFirst = new RegExp(`${escapeRegExp(says)}\\s*This is no longer in the Inbox\\.`);
       await waitFor(() => expect(drawer).toHaveTextContent(reasonFirst));
     },
   );
@@ -363,11 +361,11 @@ describe("the Inbox view", () => {
       expect(within(drawer).getByRole("region", { name: "What happened" })).toBeVisible();
 
       items = [];
+      events.push(name, event(name, { requestId: "long-waiter", ...payload }));
       events.push(
         "lease.rejected",
         event("lease.rejected", { reason: "no-wait", requestId: "req_other", requester: "x" }),
       );
-      events.push(name, event(name, { requestId: "long-waiter", ...payload }));
       events.push("queue.changed", event("queue.changed", { depth: 0 }));
 
       expect(await within(drawer).findByText("This is no longer in the Inbox.")).toBeVisible();
@@ -376,9 +374,9 @@ describe("the Inbox view", () => {
   );
 
   // why: a gap (#2586): the cause before "This is no longer in the Inbox." is the triage's
-  // proposal, in the words #2550 gives the worker page and the device drawer. Each row pushes a
-  // decoy after the real end, one about another worker or device, so the newest event of the kind
-  // is not the one to read.
+  // proposal, in the words #2550 gives the worker page and the device drawer. Each row pushes an
+  // earlier end of the same subject, then the real one, then a decoy about another worker or device,
+  // so neither the newest event of the kind nor the first one for the subject is the one to read.
   it.each<{
     readonly mode: "gateway" | "worker";
     readonly open: InboxItem;
@@ -386,6 +384,7 @@ describe("the Inbox view", () => {
     readonly cause: string;
     readonly payload: Record<string, unknown>;
     readonly decoy: Record<string, unknown>;
+    readonly earlier: Record<string, unknown>;
     readonly says: string;
   }>([
     {
@@ -394,6 +393,7 @@ describe("the Inbox view", () => {
       mode: "gateway",
       name: "worker.removed",
       open: disconnected("wrk_a", "mac-a"),
+      earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
       payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
       says: "An operator removed this worker.",
     },
@@ -403,6 +403,7 @@ describe("the Inbox view", () => {
       mode: "gateway",
       name: "worker.removed",
       open: disconnected("wrk_a", "mac-a"),
+      earlier: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
       payload: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
       says: "The gateway forgot this worker after it was disconnected for too long.",
     },
@@ -411,6 +412,7 @@ describe("the Inbox view", () => {
       decoy: { label: "mac-b", reason: "retention", workerId: "wrk_b" },
       mode: "gateway",
       name: "worker.removed",
+      earlier: { label: "mac-a", reason: "retention", workerId: "wrk_a" },
       open: quarantinedDevice("wrk_a", "dev_1", false),
       payload: { label: "mac-a", reason: "operator", workerId: "wrk_a" },
       says: "An operator removed this worker.",
@@ -420,6 +422,7 @@ describe("the Inbox view", () => {
       decoy: { deviceId: "dev_1", initiator: "operator", physical: false, workerId: "wrk_b" },
       mode: "gateway",
       name: "device.deleted",
+      earlier: { deviceId: "dev_1", initiator: "operator", physical: false, workerId: "wrk_a" },
       open: quarantinedDevice("wrk_a", "dev_1", false),
       payload: {
         deviceId: "dev_1",
@@ -434,6 +437,7 @@ describe("the Inbox view", () => {
       decoy: { deviceId: "dev_other", initiator: "operator", physical: true },
       mode: "worker",
       name: "device.deleted",
+      earlier: { deviceId: "dev_p", initiator: "operator", physical: true },
       open: quarantinedDevice("wrk_1", "dev_p", true),
       payload: { deviceId: "dev_p", initiator: "quarantine", physical: true },
       says: "The device was unenrolled after its quarantine retries ran out.",
@@ -449,12 +453,13 @@ describe("the Inbox view", () => {
         group: "Needs a look",
         key: "wrk_1/dev_p/absent",
       },
+      earlier: { deviceId: "dev_p", initiator: "quarantine", physical: true },
       payload: { deviceId: "dev_p", initiator: "operator", physical: true },
       says: "An operator removed the device.",
     },
   ])(
     "says why an open $open.condition item left the Inbox ($name, $cause, $mode console) before This is no longer in the Inbox.",
-    async ({ decoy, mode, name, open, payload, says }) => {
+    async ({ decoy, earlier, mode, name, open, payload, says }) => {
       let items: InboxItem[] = [open];
       const { events } = renderConsole({
         mode,
@@ -467,6 +472,7 @@ describe("the Inbox view", () => {
       ).toHaveTextContent(open.condition);
 
       items = [];
+      events.push(name, event(name, earlier));
       events.push(name, event(name, payload));
       events.push(name, event(name, decoy));
 
