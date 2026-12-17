@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { DriverCrashError } from "../driver-api/index.js";
 import { type LeaseProgress } from "../core/domain/index.js";
+import type { ExactDeviceRequest, VirtualSpec } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
+import { IosDownloadFloorError, IosVersionOutOfRangeError } from "../drivers/ios/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import {
   request,
@@ -363,6 +365,80 @@ describe("createLeasing warm targets", () => {
     expect(eventsNamed(harness, "component.install-started")).toEqual([]);
     expect(driver.calls.filter((call) => call.operation === "installComponent")).toEqual([]);
     expect(harness.registry.snapshot.devices).toEqual([]);
+  });
+
+  it("doctor names a component install only for a warm target a download could meet, and gives the driver's refusal and no install for an iOS version outside its model's range or a model whose newest runtime is below iOS 16.0", async () => {
+    // why: the iOS driver's verdicts for two models of the recorded Xcode 27.2 catalog (`xcrun@27.2-27B52.json`): iPhone 8 pairs with iOS 11.0 to 16.9, iPhone 7 with iOS 15 at the newest.
+    const iPhone8 = {
+      identifier: "com.apple.CoreSimulator.SimDeviceType.iPhone-8",
+      maxRuntimeVersion: 1_050_880,
+      maxRuntimeVersionListed: true,
+      minRuntimeVersion: 720_896,
+      name: "iPhone 8",
+      productFamily: "iPhone",
+    };
+    const refusals: Readonly<Record<string, () => Error>> = {
+      "iPhone 7": () => new IosDownloadFloorError("15"),
+      "iPhone 8": () => new IosVersionOutOfRangeError("iPhone 8", "17.0", iPhone8),
+    };
+    class IosVerdicts extends FakeDriver {
+      override async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
+        const refusal = refusals[request.model];
+        if (refusal !== undefined) throw refusal();
+        return super.resolveSpec(request);
+      }
+    }
+    const harness = await createHarness({
+      driver: new IosVerdicts({
+        availableOsVersions: ["26.5"],
+        clock: new FakeClock(1_000),
+        knownModels: ["iPhone 7", "iPhone 8", "iPhone 16"],
+        platform: "ios",
+      }),
+      limits: roomy,
+      startPool: true,
+      warmPool: {
+        targets: [
+          { count: 1, model: "iPhone 8", osVersion: "17.0", platform: "ios" },
+          { count: 1, model: "iPhone 7", platform: "ios" },
+          { count: 1, model: "iPhone 16", osVersion: "27.0", platform: "ios" },
+        ],
+      },
+    });
+    await harness.engine.core.passWarmPool();
+    await harness.engine.settle();
+
+    const report = await harness.engine.core.doctor.reconcile();
+
+    expect(
+      report.findings.filter((finding) => finding.kind === "warm-pool-target-unreachable"),
+    ).toEqual([
+      {
+        kind: "warm-pool-target-unreachable",
+        message: "iPhone 8 supports iOS 11.0-16.9; iOS 17.0 is out of range",
+        platform: "ios",
+        reason: "runtime-missing",
+        remedy: "change or remove the target in warmPool.targets",
+        target: "iPhone 8 / 17.0 / full",
+      },
+      {
+        kind: "warm-pool-target-unreachable",
+        message:
+          "iOS 15 predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode",
+        platform: "ios",
+        reason: "runtime-missing",
+        remedy: "change or remove the target in warmPool.targets",
+        target: "iPhone 7 / full",
+      },
+      {
+        kind: "warm-pool-target-unreachable",
+        message: "iOS 27.0 is not installed",
+        platform: "ios",
+        reason: "runtime-missing",
+        remedy: "run simlock component install ios 27.0",
+        target: "iPhone 16 / 27.0 / full",
+      },
+    ]);
   });
 
   it("under fresh identity, creates a device before any lease, and after that lease ends and the spent device is deleted, creates the next", async () => {
