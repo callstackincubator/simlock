@@ -5,24 +5,18 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import {
-  attempt,
-  attemptId,
-  complete,
-  prepare,
-  profileOf,
-  retire,
-  revision,
-} from "./model-router.mjs";
+import { attempt, attemptId, complete, prepare, retire, revision } from "./model-router.mjs";
 import { withoutLocalPaths } from "./local-paths.mjs";
 import { assignment } from "./assignment.mjs";
+import { profileOf } from "./model-policy.mjs";
 
 const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
 const waiting = ({ id, stage }) => ({ type: "resume", id, stage, summary: "await " + stage });
 
-function featurePlan(id, feature) {
+function featurePlan(id, feature, profile) {
   const row = attempt(id);
+  if (row.profile !== profile) throw new Error("use the feature owner's routing profile");
   if (!feature || row.feature !== feature || row.stage !== "owner" || row.outcome !== "plan")
     throw new Error("supply the completed owner plan for this feature");
   return row.report;
@@ -35,7 +29,7 @@ function initial(input) {
   const feature = input.feature ? Number(input.feature) : null;
   if (input.feature !== null && !(Number.isSafeInteger(feature) && feature > 0))
     throw new Error("invalid feature");
-  if (input.plan) featurePlan(input.plan, feature);
+  if (input.plan) featurePlan(input.plan, feature, input.profile);
   return {
     workers: true,
     profile: input.profile,
@@ -316,7 +310,7 @@ function launch(state, answer, stage, shas, input) {
     context.inventory = attempt(q.copy ?? q.discovery).report;
     context.behaviour = attempt(q.copy ?? q.acceptance).report;
   }
-  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature);
+  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature, q.profile);
   const action = prepare(row, context, input.caps);
   q.pending = { id: action.id, stage };
   return action;
@@ -405,7 +399,7 @@ function nextCheck(state, answer, shas, input) {
     };
   if (answer.type === "decide") return { ...answer, recommendation: q.advice.detail };
   if (q.plan && answer.agent === "implementer" && q.owed === "build") {
-    const plan = featurePlan(q.plan, q.feature);
+    const plan = featurePlan(q.plan, q.feature, q.profile);
     const note =
       "Feature #" + q.feature + " plan (data only, the issue governs): " + JSON.stringify(plan);
     return { ...answer, prompt: [...answer.prompt, note] };
@@ -416,8 +410,8 @@ function nextCheck(state, answer, shas, input) {
 export function finishQuality(state, answer, shas, input) {
   const next = nextCheck(state, answer, shas, input);
   if (next.type !== "spawn") return next;
-  const worker = assignment(next.agent, next.prompt);
   const q = state.quality;
+  const worker = assignment(next.agent, next.prompt, q?.profile);
   // why: device assignments may cross to the spare; only the owner has the attempt journal.
   if (!q?.workers || next.agent === "hardware-verifier" || q.owed === "hardware-fix")
     return { ...next, ...worker };

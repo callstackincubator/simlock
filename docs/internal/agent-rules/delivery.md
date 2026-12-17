@@ -133,7 +133,7 @@ is open, done means closed as completed.
    each item. Only then does the session write the section it was started
    for. Before its first question, it maps what exists today (the code, the
    docs and ADRs, open work in the same area, other tools) with direct searches
-   or bounded read-only explorers under `.claude/skills/explore-before-change/SKILL.md`. It
+   or bounded read-only explorers under `.agents/skills/explore-before-change/SKILL.md`. It
    checks the evidence and puts unresolved requirement contradictions and
    work conflicts to the maintainer first; intended changes are not conflicts. It ends by editing the body and leaving one short
    comment saying which sections moved, so a reader of the thread can see
@@ -150,7 +150,7 @@ is open, done means closed as completed.
    that they could not before, and how anyone would check it. An
    implementation detail belongs there only when it *is* a requirement — "no
    inbound port on the worker" is an outcome; "use a WebSocket" is not.
-    Prefer [worked journeys](../../../.claude/skills/spec-session/journey.md).
+    Prefer [worked journeys](../../../.agents/skills/spec-session/journey.md).
     In a full design implementation lives in an ADR and in the feature's design tables
    (Behaviours, Stored state, Interfaces, Existing code), each fact once.
    The same spec session writes the business sections, the design and the
@@ -264,7 +264,7 @@ is open, done means closed as completed.
 14. **Review before ready.** Every PR starts in draft. The bounded T3
     journey path uses a fresh verifier and a head-bound receipt instead of
     separate lenses. Editorial corrections can use the narrow author check
-    in `make-change`. Otherwise follow [the review protocol](../../../.claude/skills/review/REVIEW.md): independent spec, code and
+    in `make-change`. Otherwise follow [the review protocol](../../../.agents/skills/review/REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as
@@ -629,7 +629,7 @@ gh issue edit <n> --add-label bug:needs-info --remove-label bug:new
 The repo's own skills encode these procedures; use them rather than
 retyping the steps. `deliver` is the orchestrator: it claims, then hands
 each stage to a background agent — `implementer`, `reviewer`,
-`hardware-verifier` — that runs on the model its frontmatter pins and returns a fixed report.
+`hardware-verifier` — with the selected profile and a fixed report contract.
 `spec-session` and `triage-bug` cover the rest; `spec-session` starts with
 selective exploration (rule 4) and has the `spec-checker` agent check the
 design, then the tasks (rule 7). `route-work` sorts what a session is

@@ -98,7 +98,7 @@ grounds for rejecting a change even if the prose reads well.
     what the check does.
 11. **The steps of a task are a skill.** What an agent does for a task it
     can name before it starts (add an event, write a test, run the slow
-    lane) lives in `.claude/skills/<name>/`. Put entry steps in `SKILL.md`
+    lane) lives in `.agents/skills/<name>/`. Put entry steps in `SKILL.md`
     and role or mode procedures in `references/`. A generated assignment supplies
     role, scope, model and direct references to the worker.
     Keep shared policy in numbered rules, not copies in prompts. The
@@ -110,8 +110,7 @@ grounds for rejecting a change even if the prose reads well.
     learned while following a skill is an edit to that skill in the same
     change. A skill copies no rule in full and no value (rule 8). No doc lists the skills: the
     harness shows an agent each one's description, and a second list
-    would only drift from it. `.agents/skills` is a link to the same
-    folder, for a harness that reads skills there. For the paths in
+    would only drift from it. `.claude/skills` is a compatibility link to this directory. For the paths in
     `.agents/scripts/skill-paths.mjs`, a hook names the skill to an agent
     that edits one. `src/skills.repo.test.ts` holds the shape.
 12. **What a later session must know goes in the repository, never in

@@ -91,8 +91,8 @@ beforeAll(() => {
   git(work, "add", "-A");
   git(work, "commit", "-q", "-m", "chore: legacy instructions");
   git(work, "rm", "-qr", ".agents/briefs", "docs/internal/REVIEW.md");
-  const review = join(work, ".claude", "skills", "review");
-  const tests = join(work, ".claude", "skills", "write-tests");
+  const review = join(work, ".agents", "skills", "review");
+  const tests = join(work, ".agents", "skills", "write-tests");
   mkdirSync(join(review, "references"), { recursive: true });
   mkdirSync(tests);
   writeFileSync(join(review, "REVIEW.md"), "base protocol\n");
@@ -196,11 +196,15 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     expect(snapshot.read("test-commands.md")).toBe("## Tests agents run\nbase commands\n");
     const lens = (round: number) =>
       JSON.parse(
-        execFileSync(process.execPath, [join(dirname(SCRIPT), "assignment.mjs"), "code-reviewer"], {
-          input: `pr: 7\nround: ${round}\ninputs: ${snapshot.out}\nworktree: ${work}\nlens: both`,
-          encoding: "utf8",
-          stdio: "pipe",
-        }),
+        execFileSync(
+          process.execPath,
+          [join(dirname(SCRIPT), "assignment.mjs"), "code-reviewer", "--route", "claude"],
+          {
+            input: `pr: 7\nround: ${round}\ninputs: ${snapshot.out}\nworktree: ${work}\nlens: both`,
+            encoding: "utf8",
+            stdio: "pipe",
+          },
+        ),
       );
     const worker = lens(1);
     expect(worker).toMatchObject({ agent: "general-purpose", model: "opus", effort: "high" });

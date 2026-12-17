@@ -1,25 +1,25 @@
 # Model routing for delivery in T3 Code
 
 **Implemented for new T3 deliveries, 17 December 2026.** The
-[operator instructions](../../.claude/skills/deliver/t3.md) cover launch,
-handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](../../.claude/skills/review/REVIEW.md)
+[operator instructions](../../.agents/skills/deliver/t3.md) cover launch,
+handoff and recovery. [Delivery](DELIVERY.md) and the [review protocol](../../.agents/skills/review/REVIEW.md)
 govern local work. No comparison on real features has established
 a quality or cost improvement yet.
 
 ## 1. Architecture
 
-[Dispatch](../../.claude/skills/dispatch/SKILL.md) picks a machine and
-launches one Sonnet parent. The parent invokes the tools. The
+[Dispatch](../../.agents/skills/dispatch/SKILL.md) picks a machine and
+launches one orchestrator under the selected profile. The parent invokes the tools. The
 [planner](../../.agents/scripts/deliver-step.mjs) owns progression, retries
 and the [assignments](../../.agents/scripts/assignment.mjs). The [quality checks](../../.agents/scripts/delivery-quality.mjs)
 select extra work. The [router](../../.agents/scripts/model-router.mjs)
 chooses the model and checks the result.
 
-For a feature, an Opus owner maps the approved tasks to milestones,
+For a feature, an advanced-tier owner maps the approved tasks to milestones,
 dependencies and integrated journeys. The parent checks this against
-the runnable graph and sends the plan to the Sonnet builders.
-They use existing issue branches and the [stack procedure](../../.claude/skills/deliver/feature.md).
-The final Opus run receives the same plan and checks the combined head
+the runnable graph and sends the plan to the builders.
+They use existing issue branches and the [stack procedure](../../.agents/skills/deliver/feature.md).
+The final integration worker receives the same plan and checks the combined head
 after sync. Continuity comes from the saved plan. T3 children receive
 only their task. This keeps one owner per feature without paying for
 a manager on each small bug or introducing another level of writers.
@@ -33,26 +33,40 @@ and effort. It prefers a capable inherited instance and otherwise needs
 one unambiguous match. Catalog presence gives no quota guarantee.
 A refusal stops that route. No automatic substitution.
 
-| Work | Balanced | Claude | Codex |
-| --- | --- | --- | --- |
-| Dispatch task, set when scheduled | Haiku low | Same | Same |
-| Parent | Sonnet low | Same | Same |
-| Feature planning, disputed decisions and integration | Opus high | Same | Same |
-| User journey | Sol high | Sonnet high | Sol high |
-| Claim inventory | Luna low | Haiku low | Luna low |
-| Docs and replacement copy | Sonnet medium | Sonnet medium | Sol medium |
+Choose a profile before starting the parent. For example, tell dispatch
+“Deliver this issue with the `openai` profile.” For new launches `--route`
+takes priority over `SIMLOCK_MODEL_PROFILE`, then the policy default
+(`balanced`). An existing thread's model is already set. Pass the profile
+name in the launch message; another host may have a different default.
+Resume with the saved profile. Review lenses inherit their coordinator's
+profile from the journal.
 
-Profiles apply to specialists. General workers get a role, scope, references
-and return contract at launch. Implementation and audit use Sonnet medium,
-triage Opus high and hardware Sonnet low. Review uses
-[risk routing](../../.claude/skills/review/REVIEW.md#routing), separate
-checkouts and pinned inputs. Standalone skills use the same assignment
-builder. Local harnesses can inherit a model; only T3 results attest to
-the actual provider, model and effort.
+| Profile | Provider selection |
+| --- | --- |
+| `openai` (`codex` alias) | OpenAI models through Codex for every tier |
+| `copilot` | GitHub Copilot through OpenCode for every tier |
+| `claude` | Claude Code for every tier |
+| `mixed` | Claude orchestration and implementation, OpenAI discovery, verification and advanced work |
+| `balanced` | Claude orchestration, implementation and advanced work, OpenAI discovery and verification |
+
+Use `model-router.mjs parent <caps> --route <profile>` for a thread's
+`modelSelection`. `--role dispatch` selects the scheduled worker. For a
+helper use `model-router.mjs target <caps> --role <tier> --route <profile>`;
+the target must also support delegation. The [resolver](../../.agents/scripts/model-policy.mjs)
+checks each provider's actual model ID and effort option. The policy maps
+economy to discovery, standard to implementation, advanced to planning
+and consequential review, orchestrator to the parent and verification to
+independent acceptance. Review uses [risk routing](../../.agents/skills/review/REVIEW.md#routing),
+separate checkouts and pinned inputs. Device work uses the same profile on
+the eligible spare. No profile grants hardware access.
+
+The canonical skill tree is `.agents/skills/`. `.claude/skills` is a
+compatibility link. [Harness adapters](../../.agents/skills/deliver/references/launch.md)
+describe inherited models and missing capabilities outside T3.
 
 ## 3. Evidence before review
 
-The [flow selection](../../.claude/skills/deliver/t3.md#select-the-flow-once)
+The [flow selection](../../.agents/skills/deliver/t3.md#select-the-flow-once)
 is saved independently of the model profile. Missing flow on an older run
 means full. Shadow compares one combined verifier (the profile's acceptance
 model) against the full path. Its journal is private; reconcile misses after
@@ -112,7 +126,9 @@ The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,
 issue, PR, branch, candidate, prior state, reported model and effort,
 successful completion, no outstanding requests or children, and the
-stage's evidence. Recover a lost reply before retrying. An interrupted
+stage's evidence. An explicit execution mismatch always fails. When OpenCode
+omits `executedModel`, the requested target must still match and the journal
+counts the execution model as unconfirmed. Recover a lost reply before retrying. An interrupted
 status update can reuse the same result. A different machine lacks this
 journal, so keep recovery on the original clone. A device handoff sends
 only the pinned verification work to the designated spare and returns the
@@ -120,7 +136,13 @@ original report to that clone. Silence never transfers ownership.
 
 ## 5. Measurement and rollout
 
-Use the router's `metrics` command with the [native counters](DELIVERY.md#watching-the-pipeline).
+Use `node .agents/scripts/model-router.mjs metrics <issue>` for T3 attempts.
+Routed PRs use `review-metrics.mjs --routed --pr <pr> --issue <issue>` to
+report journal entries without requiring a local provider transcript. The
+journal measures elapsed time from preparation through result processing,
+including scheduling and handoff time. T3 task status supplies task identity,
+not token totals or billing. Local [transcript counters](DELIVERY.md#watching-the-pipeline)
+are a separate source; never sum them with journal rows for the same tasks.
 Attach a child transcript with `usage` when available. It must contain
 the exact task. Weighted input-token equivalents use the same accounting
 as [usage.mjs](../../.agents/scripts/usage.mjs). Missing rows keep the total

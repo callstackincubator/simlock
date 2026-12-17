@@ -21,7 +21,7 @@ const TOOLCHAIN = join(
 describe("the Done when commands spec-lint takes from write-tests and toolchain.md", () => {
   const known = toolchainCommands(
     readFileSync(TOOLCHAIN, "utf8"),
-    readFileSync(new URL("../.claude/skills/write-tests/SKILL.md", import.meta.url), "utf8"),
+    readFileSync(new URL("../.agents/skills/write-tests/SKILL.md", import.meta.url), "utf8"),
   );
 
   it.each([

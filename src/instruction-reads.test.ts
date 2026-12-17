@@ -79,7 +79,7 @@ describe("instruction-reads.mjs", () => {
         "",
         "| File | Runs that opened it |",
         "| --- | --: |",
-        "| .claude/skills/implement/references/build.md | 1/2 |",
+        "| .agents/skills/implement/references/build.md | 1/2 |",
         "| docs/internal/agent-rules/testing.md | 1/2 |",
         "",
         "| Skill | Runs that loaded it | Runs that edited its paths | Of those, without it |",

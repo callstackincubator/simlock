@@ -73,12 +73,13 @@
 // place of naming a timeout. The other repairs are made. Of the `prompt` row, three things
 // differ: every agent there starts in the background and wakes its parent with a message, so a
 // sub-agent's helper is not refused; a stage agent's file pins no model, so any `Model` but
-// `inherit` is refused; and no model there is Opus, so a strict area routes no code review.
+// `inherit` is refused. Use a capable target for strict review when the model cannot be selected.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promptRole, workerRole } from "./worker-role.mjs";
+import { defaultProfile, resolveRole } from "./model-policy.mjs";
 import { blanked, fileReads } from "./file-reads.mjs";
 import { flagValues as ghFlagValues, ghArgs } from "./gh-argv.mjs";
 import { commandWords, parseShell } from "./shell-words.mjs";
@@ -265,15 +266,17 @@ function readOrNull(file) {
 
 function strictAreaCheck(prompt) {
   const model = typeof args.model === "string" ? args.model : "";
-  if (/opus/i.test(model) || /\bstage=replay\b/.test(prompt)) return;
+  if (/\bstage=replay\b/.test(prompt)) return;
+  const profile = /^Routing: (\S+)/m.exec(prompt)?.[1] ?? defaultProfile();
+  const target = resolveRole(profile, "code-reviewer");
+  if (model === target.model || model === target.localModel) return;
   const hit = [...inputsPatch(prompt).matchAll(/^diff --git a\/(\S+) b\/(\S+)/gm)]
     .flatMap((m) => [m[1], m[2]])
     .find((p) => STRICT_AREAS.some((re) => re.test(p)));
   if (hit !== undefined) {
     refuse(
       `Refused: the diff touches a strict area (\`${hit}\`, toolchain.md "Project checks"), and ` +
-        'its code review runs on Opus (REVIEW.md, "Routing"). Start the code-reviewer again ' +
-        "with `model: opus`.",
+        `its code review requires ${profile}'s advanced tier. Use ${target.model} at ${target.effort} effort.`,
     );
   }
 }

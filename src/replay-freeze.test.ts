@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -164,6 +165,61 @@ describe("replay-freeze.mjs", () => {
       lenses: [],
       runs: 0,
       seconds: null,
+    });
+  });
+
+  it("freezes a routed review from the issuing clone, excluding another revision and a later round", () => {
+    const at = checkout();
+    const kit = join(at.work, ".agents");
+    for (const file of [
+      "model-router.mjs",
+      "model-policy.mjs",
+      "usage.mjs",
+      "agy-transcript.mjs",
+      "delivery-reports.mjs",
+    ])
+      copyFileSync(join(SCRIPTS, file), join(kit, "scripts", file));
+    copyFileSync(join(SCRIPTS, "..", "model-routing.json"), join(kit, "model-routing.json"));
+    const dir = join(at.work, ".git", "deliver-step", "attempts");
+    mkdirSync(dir, { recursive: true });
+    const review = {
+      id: randomUUID(),
+      issue: 3,
+      pr: 7,
+      base: at.base,
+      head: at.head,
+      round: "1",
+      stage: "review",
+      worker: "reviewer",
+      executedModel: "gpt-6.2-sol",
+      started: 1000,
+      ended: 3000,
+    };
+    const code = {
+      ...review,
+      id: randomUUID(),
+      review: review.id,
+      stage: "code",
+      worker: "code-reviewer",
+      lens: "both",
+      executedModel: "gpt-6.3-astra",
+      started: 1500,
+    };
+    for (const row of [
+      review,
+      code,
+      { ...code, id: randomUUID(), head: at.later },
+      { ...review, id: randomUUID(), round: "2" },
+    ])
+      writeFileSync(join(dir, `${row.id}.json`), JSON.stringify(row));
+    const result = freeze(at, "1", at.head, ["--routed", "--issue", "3"]);
+    expect(result.code, result.err).toBe(0);
+    const snapshot = JSON.parse(readFileSync(join(kit, "replay", "7.json"), "utf8"));
+    expect(snapshot.rounds["1"].baseline).toEqual({
+      runs: 2,
+      seconds: 3.5,
+      costUsd: null,
+      lenses: ["reviewer/-:gpt-6.2-sol", "code/both:gpt-6.3-astra"],
     });
   });
 

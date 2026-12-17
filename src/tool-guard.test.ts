@@ -1016,7 +1016,7 @@ describe("tool-guard.mjs", () => {
     expect(agent({ subagent_type: "general-purpose", prompt: LEDGER }).status).toBe(2);
   });
 
-  it("refuses a code review off Opus on a diff that touches a strict area, outside a replay", () => {
+  it("requires the selected profile's advanced model on a strict diff outside replay", () => {
     const inputs = mkdtempSync(join(tmpdir(), "tool-guard-inputs-"));
     const plain = join(inputs, "plain");
     const strict = join(inputs, "strict");
@@ -1029,13 +1029,13 @@ describe("tool-guard.mjs", () => {
       mkdirSync(dir);
       writeFileSync(join(dir, patch), `diff --git a/${path} b/${path}\n+x\n`);
     }
-    const lens = (dir: string, model?: string, stage = "review") =>
+    const lens = (dir: string, model?: string, stage = "review", profile = "balanced") =>
       agent(
         {
           subagent_type: "general-purpose",
           ...(model !== undefined && { model }),
           run_in_background: false,
-          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\nassignment: code-reviewer\ninputs: ${dir}`,
+          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\nassignment: code-reviewer\nRouting: ${profile} (advanced)\ninputs: ${dir}`,
         },
         "a1",
       );
@@ -1043,6 +1043,8 @@ describe("tool-guard.mjs", () => {
     expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
     expect(lens(strict, "opus")).toEqual(OK);
+    expect(lens(strict, "gpt-6.3-astra", "review", "openai")).toEqual(OK);
+    expect(lens(strict, "opus", "review", "openai").status).toBe(2);
     expect(lens(strict).status).toBe(2);
     expect(lens(strict, "sonnet", "replay")).toEqual(OK);
     expect(lens(plain, "sonnet")).toEqual(OK);

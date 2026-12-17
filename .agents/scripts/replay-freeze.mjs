@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `node .agents/scripts/replay-freeze.mjs --pr <M> --round <1|2|fix-check> --head <sha> --base <sha>
-// [--previous <sha>] [--issue <N>] [--escaped <file.json>] [--replace-truth]`: freezes one review snapshot of a PR so review-replay.sh can
+// [--previous <sha>] [--issue <N>] [--routed] [--escaped <file.json>] [--replace-truth]`: freezes one review snapshot of a PR so review-replay.sh can
 // review it again later, with today's or tomorrow's agents, and review-score.mjs can score the
 // result against what the real review found.
 //
@@ -84,9 +84,11 @@ const comments = JSON.parse(
   gh("api", "-X", "GET", `repos/${nwo}/issues/${pr}/comments`, "-f", "per_page=100"),
 );
 let findings = null;
+let routed = process.argv.includes("--routed");
 const recordedRounds = {};
 for (const c of comments) {
   if (!/^## Review ledger/m.test(c.body ?? "")) continue;
+  if (/^T3 attempts: /m.test(c.body)) routed = true;
   const m = c.body.match(/```json\s*(\{[\s\S]*?\})\s*```/);
   if (m) findings = JSON.parse(m[1]).findings;
   for (const [, r, sha] of c.body.matchAll(/^Round (\S+): ([0-9a-f]{7,40})/gm))
@@ -117,15 +119,16 @@ try {
         "--pr",
         pr,
         ...(issue ? ["--issue", issue] : []),
+        ...(routed ? ["--routed"] : []),
         "--json",
       ],
-      { encoding: "utf8" },
+      { cwd: root, encoding: "utf8" },
     ),
   );
   // why: --issue also brings the runs of a closed PR that held the same issue before this one.
-  const runs = metrics.runs.filter(
-    (r) => r.stage === "review" && r.round === round && (r.pr === pr || r.pr === "-"),
-  );
+  const runs = metrics.runs
+    .filter((r) => r.stage === "review" && r.round === round && (r.pr === pr || r.pr === "-"))
+    .filter((r) => !routed || (r.head === full.head && r.base === full.base));
   // why: a PR whose review left no transcript on this machine has an unknown baseline, not a free one.
   const sum = (k) =>
     runs.length === 0 || runs.some((r) => r[k] === null)

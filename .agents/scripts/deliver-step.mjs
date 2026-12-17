@@ -6,7 +6,7 @@
 // --flow shadow compares a combined verifier with full checks. --flow journey uses that
 // verifier for bounded changes, escalating consequential work. Omit for the full path.
 //   --json             emit one object with the action, original lines, identity and commit pins.
-//   --route <profile>  start T3 delivery (balanced, claude or codex). Keep --json and
+//   --route <profile>  start T3 delivery with a profile from model-routing.json. Keep --json and
 //                      --caps <capabilities.json> on every call. Local reports require
 //                      --expect <revision>. A delegate action goes to T3 once, resume
 //                      reconciles a previous launch. Bind via model-router.mjs, then use
@@ -573,7 +573,8 @@ function ledgerLine(state, env) {
     : state.branch?.startsWith("refactor/")
       ? " --skipped spec"
       : "";
-  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}`;
+  const routed = state.quality?.workers ? " --routed" : "";
+  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}${routed}`;
 }
 
 function finish(state, env, hold) {
@@ -935,6 +936,8 @@ export function render(answer) {
       `spawn: ${answer.agent}`,
       `description: ${answer.description}`,
       `role: ${answer.role}`,
+      `profile: ${answer.profile}`,
+      `provider: ${answer.driverKind}`,
       `model: ${answer.model}`,
       `effort: ${answer.effort}`,
       "prompt:",

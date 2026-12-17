@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `node .agents/scripts/review-metrics.mjs --pr <M> [--issue <N>] [--findings <file.json>] [--json]`:
-// what each agent run of a PR's delivery used, read from Claude Code's own transcripts, so no
-// agent writes a number by hand.
+// --routed reads T3's journal for this PR (and pre-PR work with --issue) instead of local Claude Code transcripts. Never
+// add the two sources: the very same worker can appear in both.
 //
 // A run belongs to the PR when its prompt's first line is the ledger tag the deliver and review
 // skills write, `ledger: pr=<M> issue=<N> stage=<stage> round=<round> role=<role> lens=<lens>`
@@ -50,15 +50,21 @@ if (pr === null || !/^\d+$/.test(pr) || (issue !== null && !/^\d+$/.test(issue))
   process.exit(64);
 }
 
-const root = projectsRoot();
-const runs = transcripts(root)
-  .map((file) => ({ file, tag: tagOf(file) }))
-  .filter(({ tag }) => tag !== null && (tag.pr === pr || (issue !== null && tag.issue === issue)))
-  // why: a replay (stage=replay, review-replay.sh) re-reviews a frozen snapshot of a merged PR;
-  // it must never count as that PR's delivery work. --replay reports the replays alone.
-  .filter(({ tag }) => (tag.stage === "replay") === args.includes("--replay"))
-  .map(({ file, tag }) => run(file, tag))
-  .sort((a, b) => Date.parse(a.startedAt ?? "") - Date.parse(b.startedAt ?? ""));
+const journal = args.includes("--routed")
+  ? (await import("./model-router.mjs")).metrics(issue, pr)
+  : null;
+const runs = journal
+  ? journal.rows.map(taskRun)
+  : transcripts(projectsRoot())
+      .map((file) => ({ file, tag: tagOf(file) }))
+      .filter(
+        ({ tag }) => tag !== null && (tag.pr === pr || (issue !== null && tag.issue === issue)),
+      )
+      // why: a replay (stage=replay, review-replay.sh) re-reviews a frozen snapshot of a merged PR;
+      // it must never count as that PR's delivery work. --replay reports the replays alone.
+      .filter(({ tag }) => (tag.stage === "replay") === args.includes("--replay"))
+      .map(({ file, tag }) => run(file, tag))
+      .sort((a, b) => Date.parse(a.startedAt ?? "") - Date.parse(b.startedAt ?? ""));
 const findings = findingsFile === null ? null : normalised(findingsFile);
 
 const total = (values) =>
@@ -78,13 +84,23 @@ const totals = {
 };
 
 if (args.includes("--json")) {
-  console.log(JSON.stringify({ pr: Number(pr), runs, totals, findings }, null, 2));
+  console.log(
+    JSON.stringify(
+      { pr: Number(pr), runs, totals, findings, weightedTokens: journal?.tokens },
+      null,
+      2,
+    ),
+  );
   process.exit(0);
 }
 const show = (value) => (value === null ? "unknown" : String(value));
 console.log(
   `Runs: ${totals.runs}. Cost USD: ${show(totals.costUsd)}. Agent seconds: ${show(totals.seconds)}.`,
 );
+if (journal)
+  console.log(
+    `T3 attempts: ${journal.attempts}, unconfirmed models: ${journal.unconfirmedModels}, weighted tokens=${journal.tokens === null ? "unknown" : (journal.tokens / 1e6).toFixed(6) + "M"}`,
+  );
 console.log(
   `Tokens input ${show(totals.tokens.input)}, output ${show(totals.tokens.output)}, cache read ${show(totals.tokens.cacheRead)}, cache write ${show(totals.tokens.cacheWrite)}.`,
 );
@@ -102,6 +118,28 @@ if (findings !== null) {
       ),
     );
   console.log(`Finding outcomes: ${count("outcome")}. Classes: ${count("class")}.`);
+}
+
+function taskRun(row) {
+  return {
+    pr: String(row.pr ?? "-"),
+    issue: String(row.issue),
+    head: row.head,
+    base: row.base,
+    stage: row.review ? "review" : row.stage,
+    role: row.review ? row.stage : (row.worker ?? "-"),
+    round: row.round ?? "-",
+    lens: row.lens ?? "-",
+    models: [row.executedModel ?? `${row.target.model} (requested)`],
+    seconds: row.elapsedMs === null ? null : row.elapsedMs / 1000,
+    costUsd: null,
+    tokens: { input: null, output: null, cacheRead: null, cacheWrite: null },
+    weightedTokens: row.tokens,
+    profile: row.profile,
+    outcome: row.outcome,
+    startedAt: new Date(row.started).toISOString(),
+    finishedAt: row.ended ? new Date(row.ended).toISOString() : null,
+  };
 }
 
 function run(file, tag) {

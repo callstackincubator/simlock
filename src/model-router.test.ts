@@ -17,7 +17,12 @@ const provider = (driverKind: string, models: string[]) => ({
     id,
     options: [
       {
-        id: driverKind === "codex" ? "reasoningEffort" : "effort",
+        id:
+          driverKind === "codex"
+            ? "reasoningEffort"
+            : driverKind === "opencode"
+              ? "variant"
+              : "effort",
         values: ["low", "medium", "high"],
       },
     ],
@@ -27,11 +32,11 @@ const capabilities = {
   inheritedProviderInstanceId: "claudeAgent",
   providers: [
     provider("claudeAgent", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]),
-    provider("codex", ["gpt-6-luna", "gpt-6.2-sol"]),
+    provider("codex", ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]),
   ],
 };
 
-function cli() {
+function cli(profileDefault = "balanced") {
   const dir = mkdtempSync(join(tmpdir(), "route-"));
   function file(name: string, text: string) {
     const path = join(dir, name);
@@ -44,7 +49,7 @@ function cli() {
     const out = spawnSync(
       process.execPath,
       [`.agents/scripts/${script}.mjs`, ...args, "--state-dir", dir],
-      { encoding: "utf8" },
+      { encoding: "utf8", env: { ...process.env, SIMLOCK_MODEL_PROFILE: profileDefault } },
     );
     return {
       code: out.status,
@@ -163,7 +168,7 @@ ${extra}`,
         pendingApproval: null,
         waitTimedOut: false,
         model: target.model,
-        executedModel: target.model,
+        executedModel: target.providerInstanceId === "opencode" ? null : target.model,
         providerInstanceId: target.providerInstanceId,
         options: Object.entries(target.options).map(([id, value]) => ({ id, value })),
         summary,
@@ -193,7 +198,7 @@ ${extra}`,
       ],
       {
         encoding: "utf8",
-        input: `pr: 9\nissue: 7\nround: ${round}\ninputs: ${dir}\nworktree: ${dir}`,
+        input: `pr: 9\nissue: 7\nround: ${round}\nlens: ${name === "code" ? "both" : "-"}\ninputs: ${dir}\nworktree: ${dir}`,
       },
     );
     expect(launched.stderr).toBe("");
@@ -237,6 +242,7 @@ Findings file: ${findings}`;
     );
   }
   return {
+    run,
     checked,
     hardware,
     route,
@@ -254,6 +260,29 @@ Findings file: ${findings}`;
 }
 
 describe("T3 delivery", () => {
+  it("recovers an omitted Copilot parent by exact lookup without losing the review model or reviving a disabled instance", () => {
+    const d = cli("copilot");
+    const instance = (id: string, constraints: string[] = []) => ({
+      inheritedProviderInstanceId: "opencode",
+      providers: [
+        { ...provider("opencode", ["github-copilot/" + id]), omittedModels: 19, constraints },
+      ],
+    });
+    const short = instance("gpt-6.3-astra");
+    const exact = instance("gpt-6.2-sol");
+    const parent = (data: unknown) => d.route("parent", d.file("short", JSON.stringify(data)));
+    expect(parent(short).error).toContain("search=github-copilot/gpt-6.2-sol");
+    expect(parent([short, exact]).data).toMatchObject({
+      provider: "opencode",
+      model: "github-copilot/gpt-6.2-sol",
+    });
+    expect(
+      d.route("target", d.file("merged", JSON.stringify([short, exact])), "--role", "advanced").data
+        .model,
+    ).toBe("github-copilot/gpt-6.3-astra");
+    expect(parent([short, instance("gpt-6.2-sol", ["disabled"])]).code).not.toBe(0);
+    expect(d.route("parent", d.caps, "--route", "openai").data.provider).toBe("codex");
+  });
   it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
     const d = cli();
     const first = d.step("--route", "balanced", "--flow", "journey").data;
@@ -266,7 +295,7 @@ describe("T3 delivery", () => {
         target: { model: "claude-sonnet-5-5", options: { effort: "medium" } },
       },
     });
-    expect(first.action.request.task).toContain(".claude/skills/implement/references/build.md");
+    expect(first.action.request.task).toContain(".agents/skills/implement/references/build.md");
     expect(first.action.request.task).not.toContain("/audit.md");
     expect(d.step().data.action).toMatchObject({ type: "resume", id: first.action.id });
     const built = d.worker("build", first.revision, head, "", true).data;
@@ -347,6 +376,19 @@ describe("T3 delivery", () => {
   );
   it("pins the parent and fails closed on an unavailable model or cross-provider constraint", () => {
     const d = cli();
+    expect(
+      d.route("target", d.caps, "--route", "mixed", "--role", "code-reviewer").data,
+    ).toMatchObject({ model: "gpt-6.3-astra", options: { reasoningEffort: "high" } });
+    expect(d.route("parent", d.caps, "--route", "codex", "--role", "dispatch").data).toMatchObject({
+      provider: "codex",
+      model: "gpt-6-luna",
+    });
+    expect(
+      d.route("target", d.caps, "--route", "openai", "--role", "hardware-verifier").data,
+    ).toMatchObject({ model: "gpt-6.2-sol", options: { reasoningEffort: "low" } });
+    expect(
+      d.route("target", d.caps, "--route", "copilot", "--role", "hardware-verifier").error,
+    ).toContain("github-copilot/");
     expect(d.route("parent", d.caps).data).toEqual({
       provider: "claudeAgent",
       instanceId: "claudeAgent",
@@ -561,23 +603,89 @@ describe("T3 delivery", () => {
     expect(d.submit(build.data.revision, readFileSync(bad, "utf8")).error).toContain("audit");
   });
 
-  it("keeps the approved milestone through independent review and requires a separate integration run on the stack", () => {
-    const d = cli();
-    const owner = d.step("--route", "balanced", "--feature", "55", "--stacked").data.action;
-    const planned = d.step("--result", d.result(owner, "plan"));
-    const build = d.worker("build", planned.data.revision);
-    const audit = d.worker("audit", build.data.revision);
-    const discovery = d.step("--result", d.result(audit.data.action)).data.action;
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    const review = d.step("--result", d.result(docs));
-    const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
-    expect(finished.error).toBe("");
-    expect(finished.data.action.type).toBe("finish");
-    const top = d.step("--integrate").data.action;
-    expect(top.stage).toBe("integration");
-    expect(top.request.target.model).toBe("claude-opus-5-5");
-    expect(d.step("--result", d.result(top)).data.action.type).toBe("finish");
-  });
+  it.each([
+    ["openai", "codex", "", "reasoningEffort"],
+    ["copilot", "opencode", "github-copilot/", "variant"],
+  ])(
+    "delivers a full %s milestone with no other provider, including nested review and final integration",
+    (profile, driver, prefix, effortKey) => {
+      const d = cli();
+      d.file(
+        "caps",
+        JSON.stringify({
+          inheritedProviderInstanceId: driver,
+          providers: [
+            provider(
+              driver,
+              ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m),
+            ),
+          ],
+        }),
+      );
+      expect(d.route("parent", d.caps, "--route", profile).data).toMatchObject({
+        provider: driver,
+        model: prefix + "gpt-6.2-sol",
+        options: { [effortKey]: "low" },
+      });
+      const owner = d.step("--route", profile, "--feature", "55", "--stacked").data.action;
+      expect(owner.request.target.model).toBe(prefix + "gpt-6.3-astra");
+      const planned = d.step("--result", d.result(owner, "plan"));
+      const build = d.worker("build", planned.data.revision);
+      const audit = d.worker("audit", build.data.revision);
+      const discovery = d.step("--result", d.result(audit.data.action)).data.action;
+      const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+      const review = d.step("--result", d.result(docs));
+      const finished = d.review(review.data.revision, review.data.action.request.task.split("\n"));
+      expect(finished.error).toBe("");
+      expect(finished.data.action.type).toBe("finish");
+      const top = d.step("--integrate").data.action;
+      expect(top.stage).toBe("integration");
+      expect(top.request.target.model).toBe(prefix + "gpt-6.3-astra");
+      expect(d.step("--result", d.result(top)).data.action.type).toBe("finish");
+      const metrics = d.route("metrics", "7").data;
+      expect(
+        metrics.rows.map(
+          (r: { target: { providerInstanceId: string } }) => r.target.providerInstanceId,
+        ),
+      ).toEqual(Array(metrics.attempts).fill(driver));
+      expect(metrics.rows).toContainEqual(
+        expect.objectContaining({
+          stage: "code",
+          target: expect.objectContaining({
+            model: prefix + "gpt-6.3-astra",
+            options: { [effortKey]: "high" },
+          }),
+        }),
+      );
+      expect(metrics.unconfirmedModels).toBe(driver === "opencode" ? metrics.attempts : 0);
+      const reviewUsage = d.run(
+        "review-metrics",
+        "--pr",
+        "9",
+        "--issue",
+        "7",
+        "--routed",
+        "--json",
+      ).data;
+      expect(reviewUsage.totals).toMatchObject({
+        runs: metrics.attempts,
+        costUsd: null,
+        tokens: { input: null },
+      });
+      expect(reviewUsage.runs).toContainEqual(
+        expect.objectContaining({
+          stage: "review",
+          role: "code",
+          pr: "9",
+          round: "1",
+          lens: "both",
+          head,
+          base,
+          models: [expect.stringContaining(prefix + "gpt-6.3-astra")],
+        }),
+      );
+    },
+  );
 
   it("keeps rejected attempts, counts a transcript once and resumes only after retirement", () => {
     const d = cli();

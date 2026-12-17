@@ -139,7 +139,7 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
    takes the small ones itself and lists them. It never asks you a fact:
    background explorers read the source for each one. Decisions that bind
    more than one task become ADRs.
-3. It first tries a [worked journey](../../.claude/skills/spec-session/journey.md):
+3. It first tries a [worked journey](../../.agents/skills/spec-session/journey.md):
    what happens today, the next action, recovery and completion conditions.
    Shared contracts or migrations that need a full design get tables of the behaviours, the
    stored state, the interfaces between tasks and the existing code they
@@ -185,14 +185,14 @@ what the routine landed.
 ## What `deliver` does, and when it stops
 
 `deliver` writes no code. It hands each stage to a fresh general worker with a
-[generated assignment](../../.claude/skills/deliver/references/launch.md) and
+[generated assignment](../../.agents/skills/deliver/references/launch.md) and
 reasons only over the report each returns. The implementer works one user journey at a time.
 A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
 still protect every path ([testing rules](agent-rules/testing.md)).
-In [T3 journey mode](../../.claude/skills/deliver/t3.md) the builder
+In [T3 journey mode](../../.agents/skills/deliver/t3.md) the builder
 self-audits and records the observed outcome instead of counting spec lines.
 Full and shadow runs keep a separate audit. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
@@ -219,7 +219,7 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** [REVIEW.md](../../.claude/skills/review/REVIEW.md) distinguishes direct editorial checks,
+- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes direct editorial checks,
   the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through
@@ -399,7 +399,7 @@ issue-state workflow and labels. Adapt the `write-tests` commands,
 | ------------------------- | ------------------------------------------------------------------------ |
 | Rules                     | [agent-rules/](agent-rules/)                                             |
 | Spec templates            | [templates/](templates/)                                                 |
-| Skills (what you run)     | `.claude/skills/`                                                        |
+| Skills (what you run)     | `.agents/skills/`                                                        |
 | Worker assignments | `.agents/scripts/assignment.mjs` and `.agents/model-routing.json`                                                        |
 | Stage procedures and briefs | `references/` in the owning skill                                                        |
 | Scripts and hooks         | `.agents/scripts/` (hooks wired in `.claude/settings.json`), `scripts/` |

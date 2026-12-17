@@ -80,7 +80,7 @@ for (const { skill, what } of skillsFor(relative)) {
   state.skills.push(skill);
   pieces.push(
     `${relative} is ${what}. The steps for it are the \`${skill}\` skill. If it is not in your ` +
-      `context, load it with the Skill tool or read .claude/skills/${skill}/SKILL.md.`,
+      `context, load it with the Skill tool or read .agents/skills/${skill}/SKILL.md.`,
   );
 }
 if (!state.rules) {

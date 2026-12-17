@@ -1,11 +1,11 @@
 # Agent rules: toolchain
 
-For permitted test commands see [Tests agents run](../../../.claude/skills/write-tests/SKILL.md#tests-agents-run).
+For permitted test commands see [Tests agents run](../../../.agents/skills/write-tests/SKILL.md#tests-agents-run).
 A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Code search
 
-Use [explore-before-change](../../../.claude/skills/explore-before-change/SKILL.md#3-search)
+Use [explore-before-change](../../../.agents/skills/explore-before-change/SKILL.md#3-search)
 for the `pnpm exec ast-grep` commands and pattern traps.
 
 ## Checks agents never run
@@ -93,7 +93,7 @@ mutant those leave alive gets a second run with every related test file.
 
 ## Routines
 
-Claude Code routines run these skills on a schedule. All but the four
+Scheduled routines run these skills on a schedule. All but the four
 named below the table open one PR that goes through the reviews its diff's
 kind gets and the merge gate:
 
@@ -109,7 +109,7 @@ kind gets and the merge gate:
 | Release scenarios  | `release-e2e`       | weekly |
 
 `recurring-findings` opens draft task issues instead of a PR, and skips
-the shared [PR ending](../../../.claude/skills/make-change/references/finish.md).
+the shared [PR ending](../../../.agents/skills/make-change/references/finish.md).
 `release-e2e` runs on the spare and files bugs. `check-upstream` comments
 on issues. `refactor` files an issue and uses `deliver` when eligible.
 All other routines follow that shared ending.
@@ -209,7 +209,7 @@ with `SIMLOCK_ATTENDED_DEVICE_RUN=1`; never persist or infer that grant.
 Routine work never uses the daily driver for devices, even when the spare
 is busy. Existing owners can still stop and release if host settings change.
 
-Use [run-slow-lane](../../../.claude/skills/run-slow-lane/SKILL.md) for the
+Use [run-slow-lane](../../../.agents/skills/run-slow-lane/SKILL.md) for the
 runner, machine checks, results and cleanup; `verify-hardware` for PR proof.
 The script header lists commands and exit codes. All worktrees share one
 reservation. A selected slow suite checks its runner in E2E setup.
@@ -271,15 +271,23 @@ maintainer: the `dispatch` skill, "The task on a machine". Its run pulls
 that machine's main checkout itself. Threads T3 Code archived leave their worktrees on disk;
 `.agents/scripts/worktree-gc.mjs` removes them with delivery's own.
 
+## Providers and harnesses
+
+[T3 delivery](../T3-MODEL-ROUTING.md) selects a profile for dispatch,
+implementation, independent checks and integration. Use the assignment
+and [launch adapter](../../../.agents/skills/deliver/references/launch.md)
+for the active harness. T3 validates bound task results at the planner
+boundary. Hooks supply earlier feedback where available. `.agents/skills/`
+owns all procedures; `.claude/skills` is a compatibility link.
+
 ## Codex
 
-A Codex session works in this repository. [T3 delivery](../T3-MODEL-ROUTING.md)
-can assign read-only specialist work to Codex. Dispatch selects a Claude delivery parent.
+The `openai` profile can use Codex for the parent and every child.
 
 - **Instructions.** Codex reads the root `AGENTS.md` and finds the skills
-  through `.agents/skills`, a link to `.claude/skills`. It reads a skill's
+  in `.agents/skills`. It reads a skill's
   `name` and `description`; `model` and `effort` mean nothing to it.
-- **Tool names.** The skills name Claude Code's tools. On Codex,
+- **Tool names.** On Codex,
   `AskUserQuestion` is a question in the chat with the recommendation
   first; loading a skill is opening its `SKILL.md`; the `Agent` tool is
   `spawn_agent` with the default worker and `fork_turns: "none"`. Pass the
@@ -300,7 +308,7 @@ can assign read-only specialist work to Codex. Dispatch selects a Claude deliver
   once `main` has it.
 - **Not on Codex.** Codex shows a hook an agent's prompt encrypted, and
   writes it encrypted in the session's rollout. So the tool guard checks
-  no stage agent's prompt there (the ledger tag, the `mode:` line). And the review ledger, `instruction-reads.mjs`
+  no stage agent's prompt there. `instruction-reads.mjs`
   and `delivery-counters.mjs`, which find a run by its prompt's tag,
   count Claude Code's runs only; `node .agents/scripts/usage.mjs
   <rollout>` does print what a Codex session used. The `gh` shim and
@@ -319,7 +327,7 @@ in this repository. Nothing routes work to one yet.
   `description`; `model` and `effort` mean nothing to it. It never reads
   a module's `AGENTS.md` on its own: the manual hook sends it, after a
   read with the file tool too.
-- **Tool names.** The skills name Claude Code's tools. On Antigravity
+- **Tool names.** On Antigravity
   `Bash` is `run_command`, `Read` is `read_file`, `Write` and `Edit` are
   `write_file` and `edit_file`, `AskUserQuestion` is `ask_question`, and
   the `Agent` tool is `invoke_subagent`, whose agent always runs in the
@@ -346,14 +354,14 @@ in this repository. Nothing routes work to one yet.
   any Antigravity session opens its branch (`screen-pr.mjs` lists a
   change under `.agents/`). A hook that fails lets the call through: a
   guard there refuses mistakes, and the merge gate is what holds.
-- **Not on Antigravity.** `ensure-pnpm.sh` is not started. The review
-  ledger, `instruction-reads.mjs` and `delivery-counters.mjs` read
+- **Not on Antigravity.** `ensure-pnpm.sh` is not started.
+  `instruction-reads.mjs` and `delivery-counters.mjs` read
   Claude Code's transcripts and count no Antigravity run;
   `node .agents/scripts/usage.mjs <log>` does print what an Antigravity
   session used, from the log of any of its conversations and without
   thinking tokens, which no log holds. The budget guard's hard limit
-  blocks and kills nothing. No model there is Opus, so a strict area
-  requires another harness for code review. A main session that runs `deliver` gets the module
+  blocks and kills nothing. Strict review requires an available advanced-tier model.
+  A main session that runs `deliver` gets the module
   manuals it would not get on Claude Code.
 - **Not tried.** A whole delivery on Antigravity. Each piece above was
   measured alone, on Antigravity CLI 1.5.31.
@@ -410,7 +418,7 @@ ledger: pr=<M> issue=<N> stage=<build|audit|fix|hardware-fix|review|hardware> ro
 `node .agents/scripts/review-metrics.mjs --pr <M> --issue <N> [--findings
 <file>]` reads the runs so tagged from Claude Code's transcripts on this
 machine and prints their models, seconds, tokens and cost, and with
-`--findings` the outcome and class counts; [REVIEW.md](../../../.claude/skills/review/REVIEW.md) says
+`--findings` the outcome and class counts; [REVIEW.md](../../../.agents/skills/review/REVIEW.md) says
 what goes in the findings file and where the result is posted. With
 `--findings` it also checks the findings file and writes a class that
 starts with a rule and its number back as that rule plus `detail`; the

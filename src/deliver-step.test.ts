@@ -176,7 +176,7 @@ function command(branch = "task/7", pr = "9", opened = false, cwd = process.cwd(
     const out = spawnSync(
       process.execPath,
       [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
-      { cwd, encoding: "utf8" },
+      { cwd, encoding: "utf8", env: { ...process.env, SIMLOCK_MODEL_PROFILE: "balanced" } },
     );
     return {
       status: out.status,

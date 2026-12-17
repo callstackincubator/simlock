@@ -200,11 +200,17 @@ echo "$base" >"$out/base"
 echo "$fork" >"$out/merge-base"
 [ -z "$previous" ] || echo "$previous" >"$out/previous"
 [ -z "${mapped_from:-}" ] || echo "$mapped_from" >"$out/previous-mapped-from"
-review=.claude/skills/review
+skills=.agents/skills
+# why: git show does not follow symlinks. Select the real tree in the pinned revision,
+# including reviews and replays from before the compatibility link was reversed.
+if [ "$(git cat-file -t "$rules_ref:$skills" 2>/dev/null || true)" != tree ]; then
+  skills=.claude/skills
+fi
+review=$skills/review
 if git cat-file -e "$rules_ref:$review/REVIEW.md" 2>/dev/null; then
   git show "$rules_ref:$review/REVIEW.md" >"$out/review-protocol.md"
   briefs=$review/references
-  git show "$rules_ref:.claude/skills/write-tests/SKILL.md" | awk '
+  git show "$rules_ref:$skills/write-tests/SKILL.md" | awk '
     /^## / { selected = ($0 == "## Tests agents run") }
     selected { print }
   ' >"$out/test-commands.md"

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// model-router.mjs parent <capabilities.json> prints dispatch's modelSelection.
+// model-router.mjs parent <capabilities.json> [--route <profile>] [--role <role or tier>]
+// prints dispatch's modelSelection. profile prints the effective profile for new runs.
+// target <capabilities.json> --role <role or tier> [--route <profile>] prints a child target.
 // bind <attempt> <taskId> saves a T3 launch reply. status <attempt> recovers it.
 // finish-lens <attempt> <task_status.json> verifies a bound independent result and returns its receipt.
 // usage <attempt> <child.jsonl> attaches usage.mjs weighted tokens by exact task text.
@@ -23,49 +25,18 @@ import { fileURLToPath } from "node:url";
 import { emptyState, scan } from "./usage.mjs";
 import { option } from "./cli-args.mjs";
 import { reviewWorkers } from "./delivery-reports.mjs";
+import {
+  catalog,
+  defaultProfile,
+  policy,
+  profileOf,
+  resolveRole,
+  select,
+} from "./model-policy.mjs";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-export const policy = read(new URL("../model-routing.json", import.meta.url));
 export const revision = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const version = revision(policy);
-
-export function profileOf(name) {
-  if (!Object.hasOwn(policy.profiles, name)) throw new Error("choose balanced, claude or codex");
-  return policy.profiles[name];
-}
-
-export function select(key, caps) {
-  const [driverKind, model, effort] = policy.targets[key];
-  const id = driverKind === "codex" ? "reasoningEffort" : "effort";
-  const choices = caps.providers.filter((provider) => {
-    if (provider.driverKind !== driverKind || provider.constraints.length) return false;
-    const cross = provider.providerInstanceId !== caps.inheritedProviderInstanceId;
-    if (
-      key !== "parent" &&
-      (!provider.canRunChildTask || (cross && !provider.canRunCrossProviderChildTask))
-    )
-      return false;
-    const entry = provider.models.find((item) => item.id === model);
-    return entry?.options?.some((o) => o.id === id && o.values.includes(effort));
-  });
-  const selected =
-    choices.find((p) => p.providerInstanceId === caps.inheritedProviderInstanceId) ??
-    (choices.length === 1 ? choices[0] : null);
-  if (!selected)
-    throw new Error(
-      "check provider, constraints and catalog for " +
-        model +
-        " at " +
-        effort +
-        " before continuing",
-    );
-  return {
-    driverKind,
-    providerInstanceId: selected.providerInstanceId,
-    model,
-    options: { [id]: effort },
-  };
-}
 
 function directory() {
   const dir =
@@ -114,7 +85,7 @@ const taskFor = (id) =>
 function taskText(row, context) {
   const { id, stage, issue, pr, head, branch, base } = row;
   const brief = readFileSync(
-    new URL("../../.claude/skills/deliver/references/" + stage + ".md", import.meta.url),
+    new URL("../../.agents/skills/deliver/references/" + stage + ".md", import.meta.url),
     "utf8",
   );
   const contract = {
@@ -160,11 +131,18 @@ function taskText(row, context) {
 export function prepare(input, context, caps, worker) {
   const { stage, profile } = input;
   if (!worker && !Object.hasOwn(verdicts, stage)) throw new Error("unknown delivery specialist");
-  const key =
-    worker?.key ?? profileOf(profile)[stage === "verify" ? "acceptance" : stage] ?? "owner";
-  const target = select(key, read(caps));
+  const route = resolveRole(profile, worker?.role ?? stage, worker?.override);
+  const target = select(route, catalog(caps));
   const id = randomUUID();
-  const row = { ...input, id, target, version, started: Date.now(), outcome: "prepared" };
+  const row = {
+    ...input,
+    id,
+    target,
+    tier: route.tier,
+    version,
+    started: Date.now(),
+    outcome: "prepared",
+  };
   const task = worker ? workerTask(worker, row) : taskText(row, context);
   save({ ...row, promptHash: revision(task) });
   const request = {
@@ -251,13 +229,18 @@ function verified(row, result) {
   );
   if (
     wrong ||
-    result.executedModel !== target.model ||
+    !matchesExecution(target, result) ||
     result.model !== target.model ||
     result.providerInstanceId !== target.providerInstanceId
   )
     throw new Error("unverified model, effort or provider");
   if (!row.worker) return report(row, result.summary);
   return workerReport(row, result.summary);
+}
+
+function matchesExecution(target, result) {
+  if (result.executedModel != null) return result.executedModel === target.model;
+  return policy.adapters[target.driverKind]?.executionIdentityOptional === true;
 }
 
 function workerReport(row, summary) {
@@ -339,6 +322,8 @@ export function complete(row, result) {
     ended: Date.now(),
     resultHash: revision(result),
     executedModel: result.executedModel ?? null,
+    childRunId: result.childRunId ?? null,
+    childThreadId: result.childThreadId ?? null,
     actualOptions: result.options ?? null,
     status: result.status,
   };
@@ -400,16 +385,21 @@ function tokensOf(rows) {
   return rows.reduce((sum, row) => sum + row.tokens, 0);
 }
 
-function metrics(issue) {
+export function metrics(issue, pr) {
   const rows = readdirSync(directory())
     .filter((name) => name.endsWith(".json"))
     .map((name) => read(join(directory(), name)))
-    .filter((row) => String(row.issue) === issue)
+    .filter((row) =>
+      issue
+        ? String(row.issue) === issue && (!pr || row.pr === null || String(row.pr) === pr)
+        : String(row.pr) === pr,
+    )
     .sort((a, b) => a.started - b.started);
   const attempts = rows.map(measured);
   const shadow = attempts.filter((row) => row.flow === "shadow" && row.stage === "verify");
   return {
     attempts: rows.length,
+    unconfirmedModels: attempts.filter((row) => row.ended && !row.executedModel).length,
     tokens: tokensOf(attempts),
     cost: null,
     rows: attempts,
@@ -418,11 +408,21 @@ function metrics(issue) {
   };
 }
 
-function main([command, arg, value]) {
-  if (command === "parent") {
-    const { driverKind, providerInstanceId, model, options } = select("parent", read(arg));
-    return { provider: driverKind, instanceId: providerInstanceId, model, options };
+function launchTarget(command, file) {
+  const profile = option("--route") ?? defaultProfile();
+  if (command === "profile") {
+    profileOf(profile);
+    return { profile };
   }
+  const route = resolveRole(profile, option("--role") ?? "parent");
+  const target = select(route, catalog(file), command === "parent");
+  if (command === "target") return target;
+  const { driverKind, providerInstanceId, model, options } = target;
+  return { provider: driverKind, instanceId: providerInstanceId, model, options };
+}
+
+function main([command, arg, value]) {
+  if (["profile", "parent", "target"].includes(command)) return launchTarget(command, arg);
   if (command === "bind") return bind(arg, value);
   if (command === "finish-lens") {
     const row = attempt(arg);
@@ -433,7 +433,7 @@ function main([command, arg, value]) {
   if (command === "status") return { ...attempt(arg), taskId: taskFor(arg) };
   if (command === "usage") return usage(arg, value);
   if (command === "metrics") return metrics(arg);
-  throw new Error("choose parent, bind, finish-lens, status, usage or metrics");
+  throw new Error("choose profile, parent, target, bind, finish-lens, status, usage or metrics");
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

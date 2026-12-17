@@ -92,16 +92,16 @@ if (!shape.test(message)) {
   if (audit === null) {
     block(
       "Your report is an audit's but has no `audit:` line, so the audit did not run. Do the " +
-        "audit in .claude/skills/implement/references/audit.md for the assigned range, then report again with its `audit:` line.",
+        "audit in .agents/skills/implement/references/audit.md for the assigned range, then report again with its `audit:` line.",
     );
   } else if (probed === null) {
     block(
       "Your `audit:` line has no `probed` count. Probe every test you added or changed as " +
-        ".claude/skills/implement/references/audit.md says, then report again with `probed <probed>/<tests>`.",
+        ".agents/skills/implement/references/audit.md says, then report again with `probed <probed>/<tests>`.",
     );
   } else if (Number(probed[1]) < Number(probed[2])) {
     block(
-      `You probed ${probed[1]} of ${probed[2]} tests. Probe the rest as .claude/skills/implement/references/audit.md ` +
+      `You probed ${probed[1]} of ${probed[2]} tests. Probe the rest as .agents/skills/implement/references/audit.md ` +
         "says: break the code each covers, run its file, see it fail on its assertion, restore.",
     );
   }

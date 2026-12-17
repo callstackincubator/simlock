@@ -143,12 +143,12 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/adr/README.md", ["write-adr"]],
     [".agents/memory/a-fact.md", ["remember"]],
     [".claude/skills/add-event/SKILL.md", ["change-agent-kit"]],
-    [".claude/skills/review/references/reviewer.md", ["change-agent-kit"]],
+    [".agents/skills/review/references/reviewer.md", ["change-agent-kit"]],
     [".claude/settings.json", ["change-agent-kit"]],
-    [".claude/skills/review/references/review-code.md", ["change-agent-kit"]],
+    [".agents/skills/review/references/review-code.md", ["change-agent-kit"]],
     [".agents/scripts/claim.mjs", ["change-agent-kit"]],
     ["docs/internal/agent-rules/testing.md", ["change-agent-kit"]],
-    [".claude/skills/review/REVIEW.md", ["change-agent-kit"]],
+    [".agents/skills/review/REVIEW.md", ["change-agent-kit"]],
     [".github/labels.json", ["change-agent-kit"]],
     [".github/workflows/ci.yml", []],
     ["src/core/lease.ts", []],
@@ -162,7 +162,7 @@ describe("edit-hook.mjs", () => {
     expect(skillsNamed(said)).toEqual(skills);
     for (const skill of skills) {
       expect(said).toContain(`${file} is `);
-      expect(said).toContain(`or read .claude/skills/${skill}/SKILL.md.`);
+      expect(said).toContain(`or read .agents/skills/${skill}/SKILL.md.`);
     }
   });
 
@@ -299,7 +299,7 @@ describe("edit-hook.mjs", () => {
       "change-agent-kit",
     ]);
     expect(
-      named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
+      named.filter((skill) => !existsSync(join(REPO_ROOT, ".agents/skills", skill, "SKILL.md"))),
     ).toEqual([]);
   });
 });

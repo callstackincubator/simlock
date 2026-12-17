@@ -1,30 +1,85 @@
 {
-  "targets": {
-    "parent": ["claudeAgent", "claude-sonnet-5-5", "low"],
-    "owner": ["claudeAgent", "claude-opus-5-5", "high"],
-    "sonnet": ["claudeAgent", "claude-sonnet-5-5", "medium"],
-    "journey": ["claudeAgent", "claude-sonnet-5-5", "high"],
-    "haiku": ["claudeAgent", "claude-haiku-5-5", "low"],
-    "explore": ["claudeAgent", "claude-haiku-5-5", "medium"],
-    "hardware": ["claudeAgent", "claude-sonnet-5-5", "low"],
-    "luna": ["codex", "gpt-6-luna", "low"],
-    "sol": ["codex", "gpt-6.2-sol", "medium"],
-    "probe": ["codex", "gpt-6.2-sol", "high"]
+  "defaultProfile": "balanced",
+  "aliases": { "codex": "openai" },
+  "adapters": {
+    "claudeAgent": { "effortOption": "effort" },
+    "codex": { "effortOption": "reasoningEffort" },
+    "opencode": { "effortOption": "variant", "executionIdentityOptional": true }
+  },
+  "models": {
+    "haiku": ["claudeAgent", "claude-haiku-5-5", "haiku"],
+    "sonnet": ["claudeAgent", "claude-sonnet-5-5", "sonnet"],
+    "opus": ["claudeAgent", "claude-opus-5-5", "opus"],
+    "luna": ["codex", "gpt-6-luna"],
+    "sol": ["codex", "gpt-6.2-sol"],
+    "astra": ["codex", "gpt-6.3-astra"],
+    "copilot-sol": ["opencode", "github-copilot/gpt-6.2-sol"],
+    "copilot-astra": ["opencode", "github-copilot/gpt-6.3-astra"]
   },
   "profiles": {
-    "balanced": { "acceptance": "probe", "discovery": "luna", "docs": "sonnet" },
-    "claude": { "acceptance": "journey", "discovery": "haiku", "docs": "sonnet" },
-    "codex": { "acceptance": "probe", "discovery": "luna", "docs": "sol" }
+    "balanced": {
+      "orchestrator": "sonnet",
+      "economy": "luna",
+      "standard": "sonnet",
+      "advanced": "opus",
+      "verification": "sol"
+    },
+    "mixed": {
+      "orchestrator": "sonnet",
+      "economy": "luna",
+      "standard": "sonnet",
+      "advanced": "astra",
+      "verification": "sol"
+    },
+    "claude": {
+      "orchestrator": "sonnet",
+      "economy": "haiku",
+      "standard": "sonnet",
+      "advanced": "opus",
+      "verification": "sonnet"
+    },
+    "openai": {
+      "orchestrator": "sol",
+      "economy": "luna",
+      "standard": "sol",
+      "advanced": "astra",
+      "verification": "sol"
+    },
+    "copilot": {
+      "orchestrator": "copilot-sol",
+      "economy": "copilot-sol",
+      "standard": "copilot-sol",
+      "advanced": "copilot-astra",
+      "verification": "copilot-sol"
+    }
   },
-  "workers": {
-    "implementer": "sonnet",
-    "bug-triager": "owner",
-    "hardware-verifier": "hardware",
-    "spec-explorer": "explore",
-    "spec-checker": "owner",
-    "reviewer": "sonnet",
-    "spec-reviewer": "sonnet",
-    "claims-reviewer": "sonnet",
-    "code-reviewer": "owner"
-  }
+  "tiers": {
+    "orchestrator": "low",
+    "economy": "low",
+    "standard": "medium",
+    "advanced": "high",
+    "verification": "high"
+  },
+  "roles": {
+    "dispatch": "economy",
+    "parent": "orchestrator",
+    "planning": "advanced",
+    "owner": "advanced",
+    "decision": "advanced",
+    "integration": "advanced",
+    "acceptance": "verification",
+    "verify": "verification",
+    "discovery": "economy",
+    "docs": "standard",
+    "implementer": "standard",
+    "bug-triager": "advanced",
+    "hardware-verifier": "standard",
+    "spec-explorer": "economy",
+    "spec-checker": "advanced",
+    "reviewer": "standard",
+    "spec-reviewer": "standard",
+    "claims-reviewer": "standard",
+    "code-reviewer": "advanced"
+  },
+  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" }
 }

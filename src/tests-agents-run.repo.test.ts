@@ -13,7 +13,7 @@ function read(file: string): string {
 describe("the tests agents run", () => {
   it("are the commands the root guide names, and it names no other", () => {
     const rules =
-      read(".claude/skills/write-tests/SKILL.md")
+      read(".agents/skills/write-tests/SKILL.md")
         .split("## Tests agents run")[1]
         ?.split("\n## ")[0] ?? "";
     const bullet = /^- Run only the tests[\s\S]*?(?=^- |^## )/m.exec(read("AGENTS.md"))?.[0] ?? "";
