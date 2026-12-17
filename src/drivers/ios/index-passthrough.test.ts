@@ -217,6 +217,23 @@ describe("IosSimctlDriver", () => {
     }
   });
 
+  it("refuses on a worker a reboot of `booted`, which can restart another agent's simulator, and proxies one by udid", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+
+    expect((await simctlPassthrough(driver, ["reboot", "ABCD"])).args).toEqual([
+      "simctl",
+      "--set",
+      deviceRoot,
+      "reboot",
+      "ABCD",
+    ]);
+    await expect(simctlPassthrough(driver, ["reboot", "booted"])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Refusing `simlock simctl reboot booted`: .*\bby its udid\b/),
+      name: "PassthroughRefusedError",
+      tool: "simctl",
+    });
+  });
+
   it("refuses to delete a runtime shared with Xcode and other tools", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
