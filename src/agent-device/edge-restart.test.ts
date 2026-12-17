@@ -6,6 +6,7 @@ import {
   advance,
   listed,
   devices,
+  phoneSerial,
   release,
   tapDispatch,
   track,
@@ -116,6 +117,184 @@ describe("the agent-device front, through the whole worker daemon: after agent-d
         expect(await listed(rig)).toEqual([hex(1)]);
         expect(rig.fake.rpcRequests("agent_device.lease.release")).toEqual([]);
       }
+    },
+  );
+
+  it.each([
+    ["an iOS lease", "ios"],
+    ["an Android lease", "android"],
+  ] as const)(
+    "after a standalone worker restarts, a close sent as the session's first call, which agent-device answers `Lease is not active`, answers ok and ends the simlock lease and its device: %s",
+    async (_case, platform) => {
+      const first = platform === "ios" ? await setUp() : await setUpWithPhone();
+      await granted(first, 1, { platform });
+      const leased = (await devices(first)).find((device) => device.address !== phoneSerial);
+      expect(leased?.state).toBe("leased");
+      const rig = await first.restart(() => {
+        first.fake.restart();
+      });
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`assertLeaseAdmission`, `Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const closed = await envelopeOf(await runCommand(rig, "close", 1));
+
+      expect(rig.fake.rpcRequests("agent_device.lease.heartbeat")).toEqual([]);
+      expect(closed.error).toBeUndefined();
+      expect(closed.result).toMatchObject({ ok: true });
+      await expect.poll(async () => listed(rig)).toEqual([]);
+      await expect
+        .poll(async () => (await devices(rig)).find((device) => device.id === leased?.id)?.state)
+        .toBe("deleted");
+    },
+  );
+
+  it.each([
+    ["an iOS lease", "ios"],
+    ["an Android lease", "android"],
+  ] as const)(
+    "after agent-device restarts alone, a close sent as the session's first call, which agent-device answers `Lease is not active`, answers ok with the lease in `endedLeases` and ends the simlock lease and its device: %s",
+    async (_case, platform) => {
+      const rig = platform === "ios" ? await setUp() : await setUpWithPhone();
+      await granted(rig, 1, { platform });
+      const leased = (await devices(rig)).find((device) => device.address !== phoneSerial);
+      expect(leased?.state).toBe("leased");
+      rig.fake.restart();
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`assertLeaseAdmission`, `Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const closed = await envelopeOf(await runCommand(rig, "close", 1, { session: "rc-s3" }));
+
+      expect(rig.fake.rpcRequests("agent_device.lease.heartbeat")).toEqual([]);
+      expect(closed.error).toBeUndefined();
+      expect(closed.result).toMatchObject({
+        data: { endedLeases: [{ leaseId: hex(1), outcome: "released" }], session: "rc-s3" },
+        ok: true,
+      });
+      await expect.poll(async () => listed(rig)).toEqual([]);
+      await expect
+        .poll(async () => (await devices(rig)).find((device) => device.id === leased?.id)?.state)
+        .toBe("deleted");
+    },
+  );
+
+  it.each([
+    ["a close", "close"],
+    ["a `session save-script`", "session"],
+  ] as const)(
+    "after agent-device restarts alone, %s sent first that agent-device refuses with a lease reason other than LEASE_NOT_FOUND is relayed as it is, and the simlock lease is kept",
+    async (_case, name) => {
+      const rig = await setUpWithPhone();
+      await granted(rig, 1, { platform: "android" });
+      rig.fake.restart();
+      // why: agent-device refuses a command naming a lease it does not hold before it runs it; the fake runs it, so the refusal is scripted with a reason the front does not treat as a lost lease.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_EXPIRED" },
+        message: "Lease expired",
+      });
+
+      const answer = await envelopeOf(
+        await runCommand(
+          rig,
+          name,
+          1,
+          name === "session" ? { positionals: ["save-script"], session: "rc-s3" } : {},
+        ),
+      );
+
+      expect(answer.error).toMatchObject({ message: expect.stringContaining("Lease expired") });
+      expect(JSON.stringify(answer)).not.toMatch(/endedLeases|run `open`/);
+      expect(rig.fake.leases.has(hex(1))).toBe(false);
+      expect(allocatesReceived(rig, 1)).toHaveLength(1);
+      expect(await listed(rig)).toEqual([hex(1)]);
+    },
+  );
+
+  it.each([
+    ["a bare close", {}],
+    ["a `close <app>`", { positionals: ["com.example"] }],
+  ] as const)(
+    "after agent-device restarts alone, a close sent as the session's first call on a lease allocated with retainOnClose answers ok, each time, and simlock and agent-device both keep the lease with retainOnClose: %s",
+    async (_case, fields) => {
+      const rig = await setUpWithPhone();
+      await granted(rig, 1, { platform: "android", retainOnClose: true });
+      const leased = (await devices(rig)).filter((device) => device.state === "leased");
+      expect(leased).toHaveLength(1);
+      rig.fake.restart();
+      const refuseUnheld = (): void => {
+        // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js), and the CLI sends no heartbeat before `close` (set `L` in dist/src/c00m.js); the fake runs it, so the refusal is scripted while the fake holds no lease.
+        if (!rig.fake.leases.has(hex(1))) {
+          rig.fake.failNextCommand({
+            code: "UNAUTHORIZED",
+            details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+            message: "Lease is not active",
+          });
+        }
+      };
+      expect(rig.fake.leases.has(hex(1))).toBe(false);
+
+      refuseUnheld();
+      const closed = await envelopeOf(await runCommand(rig, "close", 1, fields));
+      refuseUnheld();
+      const retried = await envelopeOf(await runCommand(rig, "close", 1, fields));
+
+      for (const answer of [closed, retried]) {
+        expect(answer.error).toBeUndefined();
+        expect(answer.result).toMatchObject({ ok: true });
+        expect(JSON.stringify(answer)).not.toContain("endedLeases");
+      }
+      expect(rig.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
+      // why: the front ends a lease from a close's reply in the background, with no event to wait for, so proving it sends no release lets that work run first.
+      await sleep(50);
+      expect(await listed(rig)).toEqual([hex(1)]);
+      expect((await devices(rig)).find((device) => device.id === leased[0]?.id)?.state).toBe(
+        "leased",
+      );
+      expect(rig.fake.rpcRequests("agent_device.lease.release")).toEqual([]);
+      expect((await envelopeOf(await heartbeat(rig, 1))).error).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["agent-device restarts alone", "agent-device"],
+    ["the standalone worker restarts", "worker"],
+  ] as const)(
+    "after %s, `session save-script` sent as the session's first call is answered with the advice to run `open`, which works, and the lease stays",
+    async (_case, restarted) => {
+      const first = await setUpWithPhone();
+      await granted(first, 1, { platform: "android" });
+      const rig =
+        restarted === "worker"
+          ? await first.restart(() => {
+              first.fake.restart();
+            })
+          : (first.fake.restart(), first);
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js), and the CLI sends no heartbeat before `session` (set `L` in dist/src/c00m.js); the fake runs it, so the refusal is scripted.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const saved = await envelopeOf(
+        await runCommand(rig, "session", 1, { positionals: ["save-script"], session: "rc-s3" }),
+      );
+
+      expect(saved.error?.message).toContain("run `open`");
+      expect(JSON.stringify(saved)).not.toMatch(/Lease is not active|Refresh daemon metadata/);
+      expect((await envelopeOf(await heartbeat(rig, 1))).error).toBeUndefined();
+      expect((await envelopeOf(await runCommand(rig, "open", 1))).result).toMatchObject({
+        ok: true,
+      });
+      expect(await listed(rig)).toEqual([hex(1)]);
     },
   );
 
