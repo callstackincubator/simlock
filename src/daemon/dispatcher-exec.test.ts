@@ -1156,18 +1156,69 @@ describe("Dispatcher: device.add and device.remove", () => {
     });
   });
 
-  it("passes a driver that throws on as the error it is, and answers INTERNAL on a daemon with no enrollment", async () => {
-    const { dispatcher, driver } = await withEnrollment();
-    driver.failOn("inspectPhysical", 1, new Error("usbmuxd went away"));
+  it("answers a first or second read that throws, and a second read that names another phone, as DEVICE_NOT_ENROLLABLE unreadable with the read's message, not INTERNAL", async () => {
+    const rows = [
+      {
+        details: { id: UDID, platform: "ios", reason: "unreadable" },
+        enrolFirst: false,
+        message: `Reading ${UDID} failed: usbmuxd went away`,
+        second: undefined,
+        typed: UDID,
+      },
+      {
+        details: { canonicalId: UDID, id: "ALIAS", platform: "ios", reason: "unreadable" },
+        enrolFirst: true,
+        message: "Reading ALIAS failed: usbmuxd went away",
+        second: "throw",
+        typed: "ALIAS",
+      },
+      {
+        details: { canonicalId: UDID, id: "ALIAS", platform: "ios", reason: "unreadable" },
+        enrolFirst: true,
+        message: `${UDID} was read again as SOMEONE-ELSE`,
+        second: "other-phone",
+        typed: "ALIAS",
+      },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher, driver } = await withEnrollment();
+      if (row.enrolFirst) {
+        await expect(
+          dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin()),
+        ).resolves.toMatchObject({ driverDeviceId: UDID, reenrolled: false });
+      }
+      const original = driver.inspectPhysical.bind(driver);
+      let calls = 0;
+      vi.spyOn(driver, "inspectPhysical").mockImplementation(async (id) => {
+        calls += 1;
+        const failing = row.second === undefined ? 1 : 2;
+        if (calls !== failing) return original(id);
+        if (row.second === "other-phone") {
+          const read = await original(id);
+          return read.enrollable ? { ...read, driverDeviceId: "SOMEONE-ELSE" } : read;
+        }
+        throw new Error("usbmuxd went away");
+      });
+
+      const failure: unknown = await dispatcher
+        .dispatch("device.add", { id: row.typed, platform: "ios" }, admin())
+        .catch((error: unknown) => error);
+
+      expect.soft(failure, row.message).toMatchObject({
+        code: "DEVICE_NOT_ENROLLABLE",
+        details: row.details,
+        message: row.message,
+      });
+      if (!("canonicalId" in row.details)) {
+        expect.soft(failure, row.message).not.toHaveProperty("details.canonicalId");
+      }
+    }
+  });
+
+  it("answers INTERNAL on a daemon with no enrollment", async () => {
     const without = await buildDispatcher();
 
-    const failure: unknown = await dispatcher
-      .dispatch("device.add", { id: UDID, platform: "ios" }, admin())
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      message: `Reading ${UDID} failed: usbmuxd went away`,
-      name: "PhysicalInspectionError",
-    });
     await expect(
       without.dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin()),
     ).rejects.toMatchObject({ code: "INTERNAL", message: "Device enrollment is unavailable" });
