@@ -130,7 +130,7 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 
 - `--lease` and `--stdin` apply in gateway/remote mode and must appear before `<simctl-args...>`.
 - Exits with `simctl`'s own exit code.
-- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
+- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
 
 ## simlock adb
 
