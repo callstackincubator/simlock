@@ -19,6 +19,13 @@ export function refuseDownload(
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined) return undefined;
   const platform = waiter.request.platform;
+  if (belowIosDownloadFloor(platform, osVersion)) {
+    return new DispatchError(
+      verdict.code,
+      `Runtime missing for ${platform} ${osVersion}: iOS ${osVersion} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+      verdict.details,
+    );
+  }
   const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
   const allowed = policyAllows(downloads, platform, osVersion);
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
@@ -55,7 +62,14 @@ export function installVersion(
 ): string | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined || waiter.options.noWait === true) return undefined;
+  if (belowIosDownloadFloor(waiter.request.platform, osVersion)) return undefined;
   return policyAllows(downloads, waiter.request.platform, osVersion) ? osVersion : undefined;
+}
+
+// why: the worker's iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts, which this
+// copies: the gateway may not import a driver), so a command or an install attempt for such a version can only fail.
+function belowIosDownloadFloor(platform: Platform, version: string): boolean {
+  return platform === "ios" && allows("<16.0", version);
 }
 
 function policyAllows(downloads: GatewayDownloads, platform: Platform, osVersion: string): boolean {
