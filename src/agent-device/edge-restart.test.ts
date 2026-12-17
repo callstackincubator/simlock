@@ -231,6 +231,41 @@ describe("the agent-device front, through the whole worker daemon: after agent-d
   );
 
   it.each([
+    ["agent-device restarts alone", "agent-device"],
+    ["the standalone worker restarts", "worker"],
+  ] as const)(
+    "after %s, `session save-script` sent as the session's first call is answered with the advice to run `open`, which works, and the lease stays",
+    async (_case, restarted) => {
+      const first = await setUpWithPhone();
+      await granted(first, 1, { platform: "android" });
+      const rig =
+        restarted === "worker"
+          ? await first.restart(() => {
+              first.fake.restart();
+            })
+          : (first.fake.restart(), first);
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js), and the CLI sends no heartbeat before `session` (set `L` in dist/src/c00m.js); the fake runs it, so the refusal is scripted.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const saved = await envelopeOf(
+        await runCommand(rig, "session", 1, { positionals: ["save-script"], session: "rc-s3" }),
+      );
+
+      expect(saved.error?.message).toContain("run `open`");
+      expect(JSON.stringify(saved)).not.toMatch(/Lease is not active|Refresh daemon metadata/);
+      expect((await envelopeOf(await heartbeat(rig, 1))).error).toBeUndefined();
+      expect((await envelopeOf(await runCommand(rig, "open", 1))).result).toMatchObject({
+        ok: true,
+      });
+      expect(await listed(rig)).toEqual([hex(1)]);
+    },
+  );
+
+  it.each([
     ["a batch whose steps end with a close ends it", "batch", true],
     ["a close agent-device answers with an error keeps it", "failed", false],
     ["a `close <app>` with no session open closes the app only and keeps it", "app", false],
