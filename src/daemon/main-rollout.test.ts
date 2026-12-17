@@ -242,11 +242,10 @@ describe("a gateway's rollout composed by startDaemon", () => {
     await flush();
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({ lastSkip: null });
 
+    // why: the tick bounds its call to the worker by 90 s on the fake clock, and the worker's refusal crosses a real socket; a clock advanced on every poll fires that bound first where the socket is slow (Windows), the update counts as sent, the worker is never skipped and no skip shows. One advance to the first tick past the soak, then a wait with the clock still, leaves the refusal the only way the call ends.
+    gateway.clock.advance(TICK_MS);
     await expect
-      .poll(
-        async () => (gateway.clock.advance(TICK_MS), (await autoUpdateOf(gateway.daemon)).lastSkip),
-        POLL,
-      )
+      .poll(async () => (await autoUpdateOf(gateway.daemon)).lastSkip, POLL)
       .toMatchObject({ reason: "workers-behind", to: "0.5.0" });
     expect(await autoUpdateOf(gateway.daemon)).toMatchObject({
       lastUpdate: { at: 500, from: "0.2.0", to: "0.3.0" },
