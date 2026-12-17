@@ -144,7 +144,7 @@ describe("NukeService", () => {
     expect((await driver.listSources()).map((source) => source.id)).toEqual(["base-1", "orphan-1"]);
   });
 
-  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, retries interrupted sources, and logs and continues when a registry write fails", async () => {
+  it("deletes the seeds and simulators of a refused driver's set with --delete-devices, for its own platform or all, retries interrupted sources, marks only the live record of a deleted simulator on its platform, and logs and continues when a registry write fails", async () => {
     const seed = { id: "seed-1", kind: "seed", model: "iPhone", osVersion: "27.0" } as const;
     const orphan = { ...seed, id: "orphan-1", orphan: true } as const;
     const simulator = {

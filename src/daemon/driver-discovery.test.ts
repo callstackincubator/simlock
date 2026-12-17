@@ -647,16 +647,7 @@ describe("discoverDrivers", () => {
         ["simctl", "shutdown", marked],
         ["simctl", "delete", marked],
       ];
-      const sources = await cleanup.listSources().finally(() => {
-        expect(simulatorActions()).toEqual(initialActions);
-      });
       const idOf = (udid: string) => `planted-${udid}-${sourceSpec.runtimeId}`;
-      expect(sources).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ id: idOf(seed), kind: "seed" }),
-          expect.objectContaining({ id: idOf(baselineUdid), kind: "baseline" }),
-        ]),
-      );
       await expect(cleanup.destroySource(idOf(seed))).rejects.toThrow("marker");
       assert(cleanup.cleanupInterruptedSources !== undefined);
       await cleanup.cleanupInterruptedSources();
@@ -677,6 +668,15 @@ describe("discoverDrivers", () => {
         "belongs to Simlock instance",
       );
       await markSourcesSet(INSTANCE_ID);
+      const sources = await cleanup.listSources().finally(() => {
+        expect(simulatorActions()).toEqual(initialActions);
+      });
+      expect(sources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: idOf(seed), kind: "seed" }),
+          expect.objectContaining({ id: idOf(baselineUdid), kind: "baseline" }),
+        ]),
+      );
       await expect(cleanup.destroySource(idOf(wrongSet))).rejects.toThrow("different sources set");
       await cleanup.cleanupInterruptedSources();
       const interruptedActions = [
@@ -719,6 +719,64 @@ describe("discoverDrivers", () => {
       );
     },
   );
+
+  it("the cleanup driver over Simlock's own set deletes a recorded seed only while the root is this instance's and its sources set is a real directory, and creates neither", async () => {
+    const seed = "00000000-0000-0000-0000-0000000000aa";
+    const sourcesSet = join(IOS_ROOT, "sources");
+    const markerPath = join(IOS_ROOT, OWNED_ROOT_MARKER_FILE);
+    const marker = (instanceId: string) =>
+      JSON.stringify({ instanceId, owner: "simlock", platform: "ios", schemaVersion: 1 });
+    const filesystem = new MemoryFilesystem();
+    const plantRoot = async () => {
+      await filesystem.mkdirp(IOS_ROOT);
+      await filesystem.writeFileAtomic(markerPath, marker(INSTANCE_ID));
+    };
+    await plantRoot();
+    const spec = {
+      deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+      runtimeId: "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+    };
+    const processRunner = new ScriptedProcessRunner(
+      ["shutdown", "delete"].map((verb) => ({
+        match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, verb, seed] },
+      })),
+    );
+    const { cleanupDrivers } = await discoverIos({
+      database: plantReadySeed(await memorySourceDatabase(), {
+        ...spec,
+        setPath: sourcesSet,
+        udid: seed,
+      }),
+      filesystem,
+      iosConfig: {
+        ...iosDriverConfig.defaults,
+        simulator: { ...iosDriverConfig.defaults.simulator, headless: false },
+      },
+      processRunner,
+    });
+    const [cleanup] = cleanupDrivers;
+    assert(cleanup !== undefined);
+    const destroy = () => cleanup.destroySource(`planted-${seed}-${spec.runtimeId}`);
+
+    await filesystem.rm(IOS_ROOT);
+    await expect(destroy()).rejects.toThrow("it does not exist");
+    expect(await filesystem.exists(IOS_ROOT)).toBe(false);
+
+    await plantRoot();
+    await filesystem.writeFileAtomic(markerPath, marker("someone-else"));
+    await expect(destroy()).rejects.toThrow("belongs to Simlock instance");
+
+    await filesystem.writeFileAtomic(markerPath, marker(INSTANCE_ID));
+    await filesystem.mkdirp(join(SIMLOCK_HOME, "elsewhere"));
+    await filesystem.symlink(join(SIMLOCK_HOME, "elsewhere"), sourcesSet);
+    await expect(destroy()).rejects.toThrow("expected a directory");
+    expect(processRunner.calls).toEqual([]);
+
+    await filesystem.rm(sourcesSet);
+    await filesystem.mkdirp(sourcesSet);
+    await destroy();
+    expect(processRunner.calls.map((call) => call.args[3])).toEqual(["shutdown", "delete"]);
+  });
 
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
     // why: Anything that is not an `OwnedRootError` is a bug rather than a fail-closed
