@@ -518,30 +518,9 @@ describe("discoverDrivers", () => {
           ),
         },
       });
-      // why: with the sandbox on, the refusal this test cleans up after is reached only on a Mac the sandbox was checked on, with its files built.
-      const jailDirectory = fileURLToPath(new URL("../jail", import.meta.url));
-      if (sandbox !== undefined) {
-        await filesystem.mkdirp(jailDirectory);
-        for (const file of ["simlock-jail", "libsimlock-jail.dylib", "profile.sb"]) {
-          await filesystem.writeFileAtomic(join(jailDirectory, file), "");
-        }
-      }
-      const sandboxChecks = [
-        {
-          match: { command: "sysctl", args: ["-n", "hw.optional.arm64"] },
-          result: { code: 0, stderr: "", stdout: "1\n" },
-        },
-        {
-          match: { command: "sw_vers", args: ["-productVersion"] },
-          result: { code: 0, stderr: "", stdout: "27.0\n" },
-        },
-        {
-          match: { command: "xcodebuild", args: ["-version"] },
-          result: { code: 0, stderr: "", stdout: "Xcode 27.0\n" },
-        },
-      ];
+      const sandboxChecks = await passedSandboxChecks(filesystem, sandbox !== undefined);
       const processRunner = new ScriptedProcessRunner([
-        ...(sandbox === undefined ? [] : sandboxChecks),
+        ...sandboxChecks,
         {
           match: { command: "xcrun", args: ["simctl", "list", "-j", "devices"] },
           result: { code: 0, stderr: "", stdout: listing },
@@ -584,14 +563,10 @@ describe("discoverDrivers", () => {
         driversConfig: { ios: { deviceSet: "simlock", ...iosSettings } },
         filesystem,
         processRunner,
-        ...(sandbox === undefined
-          ? {}
-          : {
-              iosConfig: {
-                ...iosDriverConfig.defaults,
-                sandbox: { ...iosDriverConfig.defaults.sandbox, ...sandbox },
-              },
-            }),
+        iosConfig: {
+          ...iosDriverConfig.defaults,
+          sandbox: { ...iosDriverConfig.defaults.sandbox, ...sandbox },
+        },
       });
 
       expect(rejections.find((rejection) => rejection.platform === "ios")?.reason).toBe(
@@ -1603,6 +1578,24 @@ async function refusedRoot(filesystem: MemoryFilesystem): Promise<OwnedRootError
 
 function databaseOf(overrides: { readonly database?: SqliteDatabase }) {
   return overrides.database ?? memorySourceDatabase();
+}
+
+/** why: with the sandbox on, the refusal a cleanup test starts from is reached only on a Mac the sandbox was checked on, with its files built. */
+async function passedSandboxChecks(filesystem: MemoryFilesystem, enabled: boolean) {
+  if (!enabled) return [];
+  const jailDirectory = fileURLToPath(new URL("../jail", import.meta.url));
+  await filesystem.mkdirp(jailDirectory);
+  for (const file of ["simlock-jail", "libsimlock-jail.dylib", "profile.sb"]) {
+    await filesystem.writeFileAtomic(join(jailDirectory, file), "");
+  }
+  return [
+    { command: "sysctl", args: ["-n", "hw.optional.arm64"], stdout: "1\n" },
+    { command: "sw_vers", args: ["-productVersion"], stdout: "27.0\n" },
+    { command: "xcodebuild", args: ["-version"], stdout: "Xcode 27.0\n" },
+  ].map(({ command, args, stdout }) => ({
+    match: { command, args },
+    result: { code: 0, stderr: "", stdout },
+  }));
 }
 
 async function discoverIos(
