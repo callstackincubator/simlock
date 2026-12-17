@@ -318,7 +318,8 @@ export interface Driver {
    * `doctor --purge-orphans` would destroy them. Only the driver can re-run the check,
    * because only it knows how its root was built (architecture rule 2).
    */
-  revalidateRoot(): Promise<void>;
+  /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
+  revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
   installComponent(

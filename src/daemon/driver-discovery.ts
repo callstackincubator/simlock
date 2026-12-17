@@ -306,9 +306,9 @@ async function iosCleanupDriver(
           ...options,
           driversConfig: {
             ...options.driversConfig,
-            ios: { ...options.driversConfig["ios"], deviceSet },
+            ios: cleanupDriverSection(options.driversConfig["ios"], deviceSet),
           },
-          iosConfig: cleanupConfig(options.iosConfig),
+          iosConfig: cleanupConfig(options.iosConfig, deviceSet),
         },
         logger,
       ),
@@ -340,9 +340,25 @@ async function cleanupDeviceSet(
   return (await options.filesystem.exists(root)) ? "simlock" : undefined;
 }
 
-function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
+/** why: the `default` driver has no owned root and no sandbox (ADR 0048 §2), and the driver refuses `deviceRoot` or `ios.sandbox` beside it; the refusal being cleaned up came from the `simlock` settings, which may hold both. */
+function cleanupDriverSection(
+  section: Readonly<Record<string, string | number | boolean>> | undefined,
+  deviceSet: "default" | "simlock",
+): Record<string, string | number | boolean> {
+  const copy: Record<string, string | number | boolean> = { ...section, deviceSet };
+  if (deviceSet === "default") delete copy["deviceRoot"];
+  return copy;
+}
+
+function cleanupConfig(
+  config: IosDriverConfig | undefined,
+  deviceSet: "default" | "simlock",
+): IosDriverConfig {
   const base = config ?? iosDriverConfig.defaults;
-  return { ...base, simulator: { ...base.simulator, headless: true } };
+  const simulator = { ...base.simulator, headless: true };
+  return deviceSet === "default"
+    ? { ...base, sandbox: { ...base.sandbox, enabled: false }, simulator }
+    : { ...base, simulator };
 }
 
 function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {

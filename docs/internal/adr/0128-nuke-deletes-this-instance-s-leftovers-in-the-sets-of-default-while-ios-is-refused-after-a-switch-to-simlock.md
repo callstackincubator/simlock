@@ -38,8 +38,9 @@ alone, and deleted nothing (#2527).
 
 - A switch to `simlock` needs one command, not a switch back, a nuke, a doctor run and
   a second switch.
-- The proof for a destroy under Xcode's set is the mark read when the set was listed;
-  there is no `revalidateRoot` for a set with no owned root.
+- The proof for a destroy under Xcode's set is the durable mark, read again by
+  `revalidateRoot(device)` immediately before it; a set with no owned root has no
+  root to prove, and a simulator whose mark does not name this instance is skipped.
 
 ## Alternatives
 

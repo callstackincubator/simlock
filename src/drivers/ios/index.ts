@@ -416,8 +416,19 @@ export class IosSimctlDriver implements Driver {
    * inside this set, since between then and startup the path can have become a symlink, or
    * a `mv` can have left the user's own device set standing where this one was.
    */
-  async revalidateRoot(): Promise<void> {
-    if (this.#rootOptions === undefined) return;
+  async revalidateRoot(device?: DriverDevice): Promise<void> {
+    if (this.#rootOptions === undefined) {
+      // why: Xcode's set has no owned root (ADR 0048 §2): the proof for one of its simulators is its durable mark, read again here and never trusted from the listing.
+      if (
+        device !== undefined &&
+        !(await this.#marks.isMarkedByThisInstance(iosDriverData(device).udid))
+      ) {
+        throw new Error(
+          `Refusing to delete ${iosDriverData(device).udid}: its durable mark does not name this instance`,
+        );
+      }
+      return;
+    }
     await ensureOwnedRoot(this.#rootOptions);
   }
 

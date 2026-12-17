@@ -628,6 +628,41 @@ describe("IosSimctlDriver device set", () => {
     expect(removal.residue).toContain("2 never-used simulators");
   });
 
+  it("under deviceSet default revalidateRoot of a device reads its durable mark again and refuses one the mark no longer names this instance for", async () => {
+    const udid = "0000000A-0000-0000-0000-000000000000";
+    const markPath = join(coreSimulatorRoot, "Devices", udid, "simlock-mark.json");
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp(join(coreSimulatorRoot, "Devices", udid));
+    const writeMark = (owner: string) =>
+      filesystem.writeFileAtomic(markPath, JSON.stringify({ instanceId: owner, token: "t" }));
+    await writeMark(instanceId);
+    const driver = await IosSimctlDriver.create({
+      database: await memorySourceDatabase(),
+      clock: new FakeClock(),
+      coreSimulatorRoot,
+      driverConfig: { deviceSet: "default" },
+      filesystem,
+      idGenerator: { generate: () => "device-1" },
+      instanceId,
+      processRunner: new ScriptedProcessRunner([]),
+      simlockHome: "/home/.simlock",
+    });
+    const device = {
+      address: udid,
+      deviceId: udid,
+      driverData: { deviceTypeId: "", name: "d", runtimeId: "", udid },
+      physical: false,
+    } as const;
+
+    await expect(driver.revalidateRoot(device)).resolves.toBeUndefined();
+
+    await writeMark("someone-else");
+    await expect(driver.revalidateRoot(device)).rejects.toThrow(/mark does not name this instance/);
+    await filesystem.rm(markPath);
+    await expect(driver.revalidateRoot(device)).rejects.toThrow(/mark does not name this instance/);
+    await expect(driver.revalidateRoot()).resolves.toBeUndefined();
+  });
+
   it.each([
     ["simlock", { deviceRoot, deviceSet: "simlock" }, { SIMLOCK_IOS_DEVICE_SET: deviceRoot }],
     ["default", { deviceSet: "default" }, {}],

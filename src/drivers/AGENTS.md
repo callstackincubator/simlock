@@ -31,7 +31,7 @@ What both drivers keep:
   (`ios.sandbox`, ADR 0103) narrows this for iOS only, and is weaker than a VM: its gaps are on
   the website's "What the iOS sandbox covers".
 - **Ownership is proven at startup and trusted for the daemon's life.** A root swapped by `mv` or a
-  symlink is not noticed by reports. `doctor --purge-orphans` and `nuke --delete-devices` over a refused iOS driver's set re-prove (`revalidateRoot`)
+  symlink is not noticed by reports. `doctor --purge-orphans` and `nuke --delete-devices` over a refused iOS driver's set re-prove (`revalidateRoot`, or a default-set simulator's mark)
   before destroying. A restart re-proves everything.
 - **Physical devices have no accident boundary.** Any host tool sees them; an app another agent
   installs is uninstalled on reclaim. Re-enrol (`simlock device add`) after a deliberate install.

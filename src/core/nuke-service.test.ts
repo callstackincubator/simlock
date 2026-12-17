@@ -177,6 +177,11 @@ describe("NukeService", () => {
     const all = refuse("ios");
     await createHarness([], () => undefined, [], undefined, [all]).service.nuke(true);
     expect(await left(all)).toEqual([["orphan-1"], []]);
+    expect(
+      all.calls
+        .filter((call) => call.operation === "revalidateRoot")
+        .map((call) => (call.arguments[0] as { deviceId?: string } | undefined)?.deviceId),
+    ).toContain("udid-1");
   });
 
   it("goes on deleting the other seeds and the other drivers' seeds when one seed will not delete or one driver's sources cannot be read, and a refused driver's other simulators and seeds when one simulator will not delete or its simulators cannot be listed, and keeps a refused driver's simulators and seeds when its root no longer proves ours", async () => {
