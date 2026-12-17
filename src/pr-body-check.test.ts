@@ -186,19 +186,27 @@ function seenOnRepo() {
 // why: a case starts the script and git many times; its longest takes 10 s alone on a Windows PC
 // and more than 20 s under a full run there, where it is 1 s elsewhere.
 describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
+  const quality = {
+    acceptance: "10000000-0000-4000-8000-000000000001",
+    discovery: "10000000-0000-4000-8000-000000000002",
+    docs: "10000000-0000-4000-8000-000000000003",
+    owed: "gate",
+  };
   it("holds routed deliveries without acceptance and docs on the PR head", () => {
     const head = "a".repeat(40);
-    const checkAt = (sha: string) =>
+    const checkAt = (sha: string, docs = quality.docs) =>
       check(
         valid.replace(
           "Implement: done",
-          `State: ${JSON.stringify({ quality: { head: sha, acceptance: "proof", docs: "proof", owed: "gate" } })}`,
+          `State: ${JSON.stringify({ quality: { ...quality, head: sha, docs } })}`,
         ),
         "--head",
         head,
       );
     expect(checkAt("b".repeat(40)).lines.join(" ")).toContain("acceptance");
     expect(checkAt(head).status).toBe(0);
+    expect(checkAt(head, "pass").status).toBe(1);
+    expect(checkAt(head, quality.acceptance).status).toBe(1);
   });
 
   it("requires integration on a routed feature merge target even when every task passed", () => {
@@ -206,11 +214,14 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     const candidate = (integration: string | null) =>
       valid.replace(
         "Implement: done",
-        `State: ${JSON.stringify({ quality: { head, acceptance: "proof", docs: "proof", owed: "gate", feature: 15, integration } })}`,
+        `State: ${JSON.stringify({ quality: { ...quality, head, plan: "10000000-0000-4000-8000-000000000004", feature: 15, integration } })}`,
       );
     expect(check(candidate(null), "--head", head).status).toBe(0);
     expect(check(candidate(null), "--head", head, "--merge-target").status).toBe(1);
-    expect(check(candidate("proof"), "--head", head, "--merge-target").status).toBe(0);
+    expect(
+      check(candidate("10000000-0000-4000-8000-000000000005"), "--head", head, "--merge-target")
+        .status,
+    ).toBe(0);
   });
 
   it("refuses incomplete assessment even with zero findings and allows a completed assessment", () => {

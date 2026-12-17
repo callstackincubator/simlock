@@ -95,8 +95,12 @@ function directory() {
   return path;
 }
 
+export const attemptId = (id) =>
+  typeof id === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
+
 function pathOf(id) {
-  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("use the printed attempt ID");
+  if (!attemptId(id)) throw new Error("use the printed attempt ID");
   return join(directory(), id + ".json");
 }
 
@@ -139,6 +143,14 @@ function taskText(row, context) {
     evidence: ["concrete observation"],
     detail: "specific conclusion or correction",
   };
+  if (stage === "docs")
+    contract.edits = [
+      {
+        path: "repository-relative file",
+        before: "original wording or insertion anchor",
+        after: "replacement copy",
+      },
+    ];
   return [
     "ledger: pr=" +
       (pr ?? "-") +
@@ -195,6 +207,23 @@ const line = (value) =>
   value.length <= 2000 &&
   !/[\r\n]/.test(value);
 
+function replacement(edit) {
+  const { path, before, after } = edit ?? {};
+  if (
+    ![path, before, after].every(line) ||
+    before === after ||
+    /^(?:[a-z]:|[/\\])|(?:^|[/\\])\.\.(?:[/\\]|$)/i.test(path)
+  )
+    throw new Error("give a relative path, original wording and replacement copy");
+  return { path, before, after };
+}
+
+function corrections(edits) {
+  if (!Array.isArray(edits) || edits.length === 0 || edits.length > 12)
+    throw new Error("give replacement copy for each incorrect claim");
+  return edits.map(replacement);
+}
+
 function report(row, summary) {
   const result = JSON.parse(summary);
   const { verdict, evidence, detail } = result;
@@ -210,7 +239,7 @@ function report(row, summary) {
     new Set(evidence).size < (probes ? 2 : 1)
   )
     throw new Error("missing observations or invalid detail");
-  return { verdict, evidence, detail };
+  return { verdict, evidence, detail, edits: verdict === "edit" ? corrections(result.edits) : [] };
 }
 
 function verified(row, result) {
@@ -245,7 +274,8 @@ function settled(row, result) {
 export function complete(row, result) {
   settled(row, result);
   if (row.outcome !== "prepared") {
-    if (row.resultHash === revision(result) && row.report) return row.report;
+    if (row.outcome !== "retired" && row.resultHash === revision(result) && row.report)
+      return row.report;
     throw new Error("terminal attempt, retire it before retrying");
   }
   const done = {

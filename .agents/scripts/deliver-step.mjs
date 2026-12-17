@@ -8,7 +8,7 @@
 //                      --caps <capabilities.json> on every call. Native reports require
 //                      --expect <revision>. A delegate action goes to T3 once, resume
 //                      reconciles a previous launch. Bind via model-router.mjs, then use
-//                      --result <task_status.json> or --retire <reason> after cancellation.
+//                      --result <task_status.json> or --retire <id> --reason <text> after cancellation.
 //   --feature <issue>  plan milestones once. Later tasks reuse --plan <owner attempt ID>.
 //   --integrate        require combined proof on the final synced feature head.
 //   --report <file>    the report of the stage that just ended: the agent's output file (the
@@ -113,7 +113,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
-import { finishQuality, startQuality } from "./delivery-quality.mjs";
+import { finishQuality, qualityFix, startQuality } from "./delivery-quality.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
@@ -868,7 +868,7 @@ export function step(before, input) {
         decisions,
       }
     : { ...start, decisions: [...start.decisions, ...decisions] };
-  const requested = state.quality?.fix && report?.mode !== "fix" ? [state.quality.fix] : fixes;
+  const requested = state.quality?.fix ? qualityFix(state.quality.fix) : fixes;
   const answer =
     requested.length > 0 ? askedFixRun(state, env, requested) : planned(state, env, restart);
   const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
@@ -1254,7 +1254,11 @@ function routingFor(inputs, asked, raw) {
   const expect = option("--expect");
   if (expect && expect !== current) throw new Error("stale revision, resume without a report");
   const profile = option("--route") ?? stored?.quality?.profile;
-  if (!profile && !option("--result") && !process.argv.includes("--route")) return null;
+  const requested = ["--result", "--retire", "--route", "--integrate", "--feature", "--plan"].some(
+    (flag) => process.argv.includes(flag),
+  );
+  if (!profile && !requested) return null;
+  if (!profile) throw new Error("use --route on the first step of a new delivery");
   if (!process.argv.includes("--json")) throw new Error("use --json for T3 delivery");
   if (inputs.pr === null) inputs.shas = startingCommit(stored, asked);
   return {
@@ -1267,6 +1271,7 @@ function routingFor(inputs, asked, raw) {
     integrate: process.argv.includes("--integrate"),
     result: option("--result"),
     retire: option("--retire"),
+    reason: option("--reason"),
     restart: asked.restart,
     changed: changing(raw, asked),
   };

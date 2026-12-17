@@ -122,6 +122,16 @@ ${extra}`,
       pr: stage === "owner" ? null : 9,
       head,
       verdict,
+      edits:
+        verdict === "edit"
+          ? [
+              {
+                path: "website/src/content/docs/docs/reference/cli.mdx",
+                before: "The lease remains.",
+                after: "Closing releases the lease.",
+              },
+            ]
+          : [],
       evidence: ["lease close returned exit 0", "status then showed no leased device"],
       detail: "website/src/content/docs/docs/reference/cli.mdx says the lease remains",
     });
@@ -231,22 +241,45 @@ describe("T3 delivery", () => {
     expect(d.step().data.action.stage).toBe("acceptance");
   });
 
-  it("refuses an old revision, a running task, a mismatched model, an empty probe and a moved candidate", () => {
+  it.each([
+    [{ hasPendingChildRuns: true }, "still pending"],
+    [{ pendingApproval: { requestId: "q" } }, "still pending"],
+    [{ executedModel: "other" }, "unverified model"],
+    [{ executedModel: null }, "unverified model"],
+    [{ summary: "{}" }, "wrong attempt"],
+    [{ taskId: "old" }, "matching taskId"],
+  ] as const)("refuses %j without changing the pending delivery", (override, reason) => {
     const d = cli();
     const { action } = d.start("claude").data;
     const before = d.status();
-    expect(d.step("--expect", "wrong").code).not.toBe(0);
-    for (const override of [
-      { hasPendingChildRuns: true },
-      { executedModel: "other" },
-      { summary: "{}" },
-      { pendingApproval: { requestId: "q" } },
-    ]) {
-      expect(d.step("--result", d.result(action, "pass", override)).code).not.toBe(0);
-    }
-    d.pins("2".repeat(40));
-    expect(d.step("--result", d.result(action)).error).toContain("stale");
+    expect(d.step("--result", d.result(action, "pass", override)).error).toContain(reason);
     expect(d.status()).toBe(before);
+  });
+
+  it("refuses an old revision and a moved candidate", () => {
+    const d = cli();
+    const { action } = d.start("claude").data;
+    const before = d.status();
+    expect(d.step("--expect", "wrong").error).toContain("stale revision");
+    d.pins("2".repeat(40));
+    expect(d.step("--result", d.result(action)).error).toContain("stale candidate");
+    expect(d.status()).toBe(before);
+  });
+
+  it("retains a completed receipt when the next model is unavailable and replays only the original result", () => {
+    const d = cli();
+    const { action } = d.start().data;
+    const result = d.result(action);
+    d.file("caps", JSON.stringify({ ...capabilities, providers: [] }));
+    expect(d.step("--result", result).error).toContain("gpt-6-luna");
+    expect(d.route("status", action.id).data.outcome).toBe("pass");
+    d.file("caps", JSON.stringify(capabilities));
+    const other = d.file(
+      "modified",
+      JSON.stringify({ ...JSON.parse(readFileSync(result, "utf8")), summary: "{}" }),
+    );
+    expect(d.step("--result", other).error).toContain("terminal attempt");
+    expect(d.step("--result", result).data.action.stage).toBe("discovery");
   });
 
   it("uses the owner plan in a milestone and keeps a consequential choice with the parent", () => {
@@ -346,9 +379,25 @@ describe("T3 delivery", () => {
       tokens: 33,
       rows: [{ outcome: "rejected" }],
     });
-    expect(d.step("--retire", "failed with no child left").data.action.type).toBe("park");
+    expect(d.step("--retire", "old", "--reason", "cancelled earlier").error).toContain(
+      "pending attempt",
+    );
+    expect(
+      d.step("--retire", action.id, "--reason", "failed with no child left").data.action.type,
+    ).toBe("park");
     expect(d.step("--restart").data.action.id).not.toBe(action.id);
     expect(d.route("metrics", "7").data).toMatchObject({ attempts: 2, tokens: null });
+  });
+
+  it("rejects a docs edit without replacement copy", () => {
+    const d = cli();
+    const acceptance = d.start().data.action;
+    const discovery = d.step("--result", d.result(acceptance)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const raw = JSON.parse(readFileSync(d.result(docs, "edit"), "utf8"));
+    raw.summary = JSON.stringify({ ...JSON.parse(raw.summary), edits: [] });
+    const result = d.step("--result", d.file("vague", JSON.stringify(raw)));
+    expect(result.error).toContain("replacement copy");
   });
 
   it("routes an incorrect example through the guarded fixer and checks the new head again", () => {
@@ -359,6 +408,7 @@ describe("T3 delivery", () => {
     const fix = d.step("--result", d.result(docs, "edit"));
     expect(fix.data.action.agent).toBe("implementer");
     expect(fix.data.action.prompt.join("\n")).toContain("cli.mdx");
+    expect(fix.data.action.prompt.join("\n")).toContain("Closing releases the lease.");
     d.pins("2".repeat(40));
     expect(d.native("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
   });

@@ -4,7 +4,15 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { attempt, complete, prepare, profileOf, retire, revision } from "./model-router.mjs";
+import {
+  attempt,
+  attemptId,
+  complete,
+  prepare,
+  profileOf,
+  retire,
+  revision,
+} from "./model-router.mjs";
 import { withoutLocalPaths } from "./local-paths.mjs";
 
 const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
@@ -76,7 +84,7 @@ function checkTransition(state, input, reported) {
     throw new Error("pass --expect with the current native stage revision");
   if (reported && q.owed !== reportKey(reported))
     throw new Error("unexpected native report for this stage");
-  if (input.result && !q.pending) throw new Error("no pending attempt");
+  if ((input.result || input.retire) && !q.pending) throw new Error("no pending attempt");
   if (input.integrate && !q.feature) throw new Error("integration needs a feature plan");
 }
 
@@ -96,12 +104,22 @@ function owed(answer) {
   return null;
 }
 
+// why: replacement copy can be long and contain examples. Keep only the receipt on the PR.
+export function qualityFix(id) {
+  const row = attempt(id);
+  const { detail, evidence, verdict, edits } = withoutLocalPaths(row.report);
+  return [
+    verdict + " (" + row.stage + "): " + detail + " — " + evidence.join(" | "),
+    ...edits.map((edit) => "docs: " + JSON.stringify(edit)),
+  ];
+}
+
 function absorb(q, row, result) {
-  const { detail, evidence, verdict } = withoutLocalPaths(result);
+  const { detail, verdict } = withoutLocalPaths(result);
   delete q.pending;
   if (verdict === "blocked") q.block = detail;
   else if (verdict === "defect" || verdict === "edit") {
-    q.fix = verdict + " (" + row.stage + "): " + detail + " — " + evidence.join(" | ");
+    q.fix = row.id;
     q.repairs = (q.repairs ?? 0) + 1;
   } else if (row.stage === "owner") q.plan = row.id;
   else if (row.stage === "decision") q.advice = { question: row.question, detail };
@@ -128,7 +146,9 @@ function consume(state, input, shas) {
   const row = attempt(q.pending.id);
   checkAttempt(row, state, q);
   if (input.retire) {
-    retire(row, input.retire);
+    if (input.retire !== row.id || input.result)
+      throw new Error("retire only the pending attempt by ID");
+    retire(row, input.reason);
     delete q.pending;
     q.block = "attempt retired, resume after reconciliation";
   } else {
@@ -228,16 +248,14 @@ export function finishQuality(state, answer, shas, input) {
 }
 
 function readyToMerge(q, head) {
-  return (
-    q.owed === "gate" &&
-    q.head === head &&
-    full(head) &&
-    q.acceptance &&
-    q.docs &&
-    !q.pending &&
-    !q.fix &&
-    !q.block
-  );
+  return q.owed === "gate" && q.head === head && full(head) && !q.pending && !q.fix && !q.block;
+}
+
+function receipts(q, target) {
+  const ids = [q.acceptance, q.discovery, q.docs];
+  if (q.feature) ids.push(q.plan);
+  if (q.final || (target && q.feature)) ids.push(q.integration);
+  return ids.every(attemptId) && new Set(ids).size === ids.length;
 }
 
 export function qualityFailure(body, head, target) {
@@ -251,7 +269,7 @@ export function qualityFailure(body, head, target) {
   }
   if (!q) return null;
   const ready = readyToMerge(q, head);
-  if (!ready || ((q.final || (target && q.feature)) && !q.integration))
+  if (!ready || !receipts(q, target))
     return "refresh acceptance, documentation and any final integration on this head";
   return null;
 }
