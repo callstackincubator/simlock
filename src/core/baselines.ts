@@ -109,6 +109,8 @@ export class BaselineService {
   #staleQueue: Promise<unknown> = Promise.resolve();
   /** why: a provision reads a version's source in one gate section and registers its copy in a later one; the count keeps a replace from deleting the source in between. */
   readonly #holds = new Map<string, number>();
+  /** why: a name whose remove is running counts as gone, so no pass or lease starts a copy of it before its rows go. */
+  readonly #removing = new Set<string>();
 
   constructor(private readonly options: BaselineServiceOptions) {}
 
@@ -219,6 +221,7 @@ export class BaselineService {
 
   /** why: the newest version of a name, with the source a copy is made from; the coordinator and the provisioner read it, each in their own step, so a save between them is seen. */
   current(name: string): CurrentBaseline | undefined {
+    if (this.#removing.has(name)) return undefined;
     const row = this.options.state.database
       .prepare("SELECT * FROM baselines WHERE name = ? ORDER BY version DESC LIMIT 1")
       .get(name);
@@ -364,6 +367,18 @@ export class BaselineService {
       )
       .all(request.name);
     if (rows.length === 0) throw new UnknownBaselineError(request.name);
+    this.#removing.add(request.name);
+    try {
+      return await this.#removeRows(request, rows);
+    } finally {
+      this.#removing.delete(request.name);
+    }
+  }
+
+  async #removeRows(
+    request: { readonly name: string; readonly requesterId: string },
+    rows: readonly Record<string, unknown>[],
+  ): Promise<BaselineRemoveResult> {
     const claimed = await this.options.decisions.run(() => this.#claimIdleDevices(request.name));
     const deletedDevices: string[] = [];
     let failure: unknown;

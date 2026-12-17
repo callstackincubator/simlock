@@ -91,7 +91,7 @@ export interface WarmPoolOptions {
     DriverCatalog,
     "backendTakesImageTags" | "backends" | "listCatalog" | "virtualDevices"
   >;
-  readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "shutdown">;
+  readonly lifecycle: Pick<ManagedDeviceLifecycle, "bootWarm" | "dispose" | "shutdown">;
   readonly logger?: Logger;
   /** why: ADR 0068 §3: the pool starts nothing at `warming-paused` and sheds one idle device per reading. */
   readonly memoryPressure: MemoryPressureReader;
@@ -914,6 +914,7 @@ export class WarmPool {
       });
       await this.options.decisions.run(() => handoff.claim.release());
       this.#schedule.succeeded(target);
+      if (this.#superseded(handoff.device)) await this.#discardSuperseded(handoff.device);
     } catch (error: unknown) {
       if (error === this.#cancelCreations.signal.reason) {
         this.#logger.info("warm pool creation of a device was cancelled by the stop", {
@@ -931,6 +932,26 @@ export class WarmPool {
     }
     this.options.acquisition.kick();
     return true;
+  }
+
+  #superseded(device: VirtualDevice): boolean {
+    const made = device.spec.baseline;
+    return (
+      made !== undefined && this.options.baselines.current(made.name)?.version !== made.version
+    );
+  }
+
+  /** why: a copy of a baseline version a save replaced or a remove deleted while it was being made is never granted, and nothing else deletes it soon (#2607, #2611). */
+  async #discardSuperseded(device: VirtualDevice): Promise<void> {
+    try {
+      await this.options.lifecycle.dispose(device, "baseline-replaced", "cleanup");
+    } catch (error: unknown) {
+      this.#logger.warn("deleting a warm pool copy of a gone baseline version failed", {
+        deviceId: device.id,
+        step: "delete",
+        error: stableError(error),
+      });
+    }
   }
 
   #failed(target: VirtualSpec): void {

@@ -375,6 +375,7 @@ export function harness(
         if (options.boot !== undefined) return options.boot(target);
         return setState(target.id, "ready");
       },
+      dispose: async (target) => setState(target.id, "deleted"),
       shutdown: async (target, ...rest) => {
         shutdownCalls.push(target.id);
         shutdownArgs.push(rest);
