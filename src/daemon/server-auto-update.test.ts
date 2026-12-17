@@ -479,7 +479,14 @@ describe("a worker with update.auto on", () => {
     const gate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    const overlapped = await rigFor({ npm: new GatedNpm(gate) });
+    // why: a failed updater gives the hold back, so only the running attempt keeps a second one from launching.
+    const overlapped = await rigFor({
+      npm: new GatedNpm(gate),
+      launcher: new FakeUpdaterLauncher({
+        lines: [JSON.stringify({ failed: { stage: "installing", message: "npm failed" } })],
+        exit: 1,
+      }),
+    });
     overlapped.clock.advance(5 * 60_000);
     await flush();
     const granted = leaseIdOf(await overlapped.lease("holder"));
