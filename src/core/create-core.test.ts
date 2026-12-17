@@ -30,7 +30,7 @@ async function build(
     readonly overrides?: ConfigOverrides;
     readonly sink?: MemoryLogSink;
     readonly withAndroid?: boolean;
-    readonly refuseIos?: boolean;
+    readonly refusedDrivers?: Parameters<typeof createCore>[0]["refusedDrivers"];
     /** why: a host with no iOS driver at all, as a Windows or Linux worker (#1689). */
     readonly androidOnly?: boolean;
     readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
@@ -49,7 +49,7 @@ async function build(
   });
   const androidDriver = new FakeDriver({ clock, platform: "android" });
   const drivers =
-    options.androidOnly === true || options.refuseIos === true
+    options.androidOnly === true
       ? [androidDriver]
       : options.withAndroid === true
         ? [driver, androidDriver]
@@ -77,7 +77,7 @@ async function build(
     ),
     drivers,
     driverRejections: options.driverRejections,
-    ...(options.refuseIos === true ? { refusedDrivers: [driver] } : {}),
+    refusedDrivers: options.refusedDrivers,
     eventBus,
     logger,
     prerequisiteChecks: options.prerequisiteChecks,
@@ -163,9 +163,11 @@ function ports(order: string[] = []): Parameters<Core["connect"]>[0] {
 
 describe("createCore", () => {
   it("nuke for refused iOS deletes the reclaiming simulator record and its saved baseline source", async () => {
-    const harness = await build({ refuseIos: true });
-    const { core, driver, registry } = harness;
-    const { device } = await releasedLease(harness);
+    const clock = new FakeClock(1_000);
+    const driver = new FakeDriver({ availableOsVersions: ["1"], clock, platform: "ios" });
+    const harness = await build({ androidOnly: true, refusedDrivers: [driver] });
+    const { core, registry } = harness;
+    const { device } = await releasedLease({ ...harness, driver });
     const baseline = {
       id: "src-checkout",
       kind: "baseline",
