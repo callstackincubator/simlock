@@ -1,4 +1,4 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
@@ -472,6 +472,68 @@ describe("discoverDrivers", () => {
       // why: a refused start that finds no set must not leave one behind.
       if (name.includes("no set")) expect(await filesystem.exists(IOS_ROOT), name).toBe(false);
     }
+  });
+
+  it("offers a cleanup driver over Xcode's set when the driver refuses under deviceSet simlock for this instance's simulators left there, and what nuke asks of it deletes the marked simulators only", async () => {
+    const xcodeDevices = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
+    const marked = "00000000-0000-0000-0000-000000000002";
+    const unmarked = "00000000-0000-0000-0000-000000000003";
+    const foreign = "00000000-0000-0000-0000-000000000004";
+    const filesystem = new MemoryFilesystem();
+    const plantMark = async (udid: string, owner: string) => {
+      await filesystem.mkdirp(join(xcodeDevices, udid));
+      await filesystem.writeFileAtomic(
+        join(xcodeDevices, udid, "simlock-mark.json"),
+        JSON.stringify({ instanceId: owner, token: "t", udid }),
+      );
+    };
+    await plantMark(marked, INSTANCE_ID);
+    await plantMark(foreign, "someone-else");
+    await filesystem.mkdirp(join(xcodeDevices, unmarked));
+    const listing = JSON.stringify({
+      devices: {
+        "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [marked, unmarked, foreign].map((udid) => ({
+          name: `sim-${udid}`,
+          state: "Shutdown",
+          udid,
+        })),
+      },
+    });
+    const processRunner = new ScriptedProcessRunner([
+      {
+        match: { command: "xcrun", args: ["simctl", "list", "-j", "devices"] },
+        result: { code: 0, stderr: "", stdout: listing },
+      },
+      {
+        match: { command: "xcrun", args: ["simctl", "shutdown", marked] },
+        result: { code: 0, stderr: "", stdout: "" },
+      },
+      {
+        match: { command: "xcrun", args: ["simctl", "delete", marked] },
+        result: { code: 0, stderr: "", stdout: "" },
+      },
+    ]);
+
+    const { cleanupDrivers, rejections } = await discoverIos({
+      driversConfig: { ios: { deviceSet: "simlock" } },
+      filesystem,
+      processRunner,
+    });
+
+    expect(rejections.find((rejection) => rejection.platform === "ios")?.reason).toBe(
+      "device-set-changed",
+    );
+    const [cleanup] = cleanupDrivers;
+    expect(cleanupDrivers).toHaveLength(1);
+    // why: nuke --delete-devices asks a refused driver for `listManaged` and destroys what it lists (`NukeService`, tested in core); this proves what that driver lists and so reaches.
+    const listed = (await cleanup?.listManaged())?.devices ?? [];
+    expect(listed.map((device) => device.deviceId)).toEqual([marked]);
+    for (const device of listed) {
+      await cleanup?.destroy({ ...device, physical: false });
+    }
+    expect(
+      processRunner.calls.filter((call) => call.args.includes("delete")).map((call) => call.args),
+    ).toEqual([["simctl", "delete", marked]]);
   });
 
   it("still fails startup when the iOS driver fails for a reason that is not a refusal", async () => {
