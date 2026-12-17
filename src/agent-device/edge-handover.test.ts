@@ -740,6 +740,29 @@ describe("the agent-device front under a handover credential", () => {
     }
   });
 
+  it("B12: after agent-device restarts alone, a close sent first, which agent-device answers `Lease is not active`, answers ok and ends the simlock lease and the secret", async () => {
+    const rig = await setUp();
+    const { secret } = await handedOver(rig);
+    const agent = { token: secret };
+    await rpc(rig, "agent_device.lease.allocate", allocateParams(1), agent);
+    const id = openId(rig, 1);
+    await runCommand(rig, "open", id, {}, agent);
+    rig.fake.restart();
+    // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+    rig.fake.failNextCommand({
+      code: "UNAUTHORIZED",
+      details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+      message: "Lease is not active",
+    });
+
+    const closed = await envelopeOf(await runCommand(rig, "close", id, {}, agent));
+
+    expect(closed.error).toBeUndefined();
+    expect(closed.result).toMatchObject({ ok: true });
+    await expect.poll(async () => await leases(rig)).toEqual([]);
+    expect((await runCommand(rig, "snapshot", id, {}, agent)).status).toBe(401);
+  });
+
   it("B12: a reply naming another lease in endedLeases leaves the handed-over lease, and one naming the attached agent-device lease ends it", async () => {
     const rig = await setUp();
     const { secret } = await handedOver(rig);
