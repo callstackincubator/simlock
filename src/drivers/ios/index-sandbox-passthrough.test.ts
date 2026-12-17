@@ -12,6 +12,8 @@ const outside = "it runs a program outside the simulator's sandbox.";
 const screen =
   "it writes a file of the worker. Use the console's Screen tab or agent-device's screenshot instead.";
 const workerFile = "it reads or writes a file of the worker.";
+const upgrade =
+  "it needs the simulator shut down, which would let it come back without its sandbox. Release the lease for a fresh device instead.";
 
 const refusal = (verb: string, reason: string) =>
   `Refusing \`simctl ${verb}\` on a sandboxed worker: ${reason}`;
@@ -20,6 +22,8 @@ const refusal = (verb: string, reason: string) =>
 const refused: readonly (readonly [readonly string[], string])[] = [
   [["boot", udid], refusal("boot", comeBack)],
   [["shutdown", udid], refusal("shutdown", comeBack)],
+  [["reboot", udid], refusal("reboot", comeBack)],
+  [["upgrade", udid, "com.apple.CoreSimulator.SimRuntime.iOS-27-2"], refusal("upgrade", upgrade)],
   [["bootstatus", udid, "-b"], refusal("bootstatus", comeBack)],
   [["bootstatus", "-b", udid], refusal("bootstatus", comeBack)],
   [["bootstatus", udid, "-cb"], refusal("bootstatus", comeBack)],
