@@ -450,6 +450,116 @@ describe("createWorkerStream", () => {
     expect(relays.map((relay) => relay.workerId)).toEqual(["w1", "w_busy", "w_missing", "w_gone"]);
   });
 
+  it("refuses a viewer that leaves a gateway before the worker answers with 503 STREAM_UNAVAILABLE, as a worker refuses one, on either route: waiting for the shared relay, waiting for a relay of its own, or gone when it asks", async () => {
+    // why: the reason `@hono/node-server` (2.1.11) aborts a request with when its client leaves: a bare string.
+    const LEFT = "Client connection prematurely closed.";
+    const WENT_AWAY = {
+      error: {
+        code: "STREAM_UNAVAILABLE",
+        message: "The viewer went away before the picture started",
+      },
+    };
+    const NO_PROMISE = Object.fromEntries(
+      Object.entries(STREAM_HEADERS).filter(([name]) => name !== "simlock-stream-keyframe-ms"),
+    );
+    const routes = {
+      device: (gateway: ReturnType<typeof createGatewayStream>, signal: AbortSignal) =>
+        gateway.mount.handle(
+          new Request("http://daemon/v1/stream/workers/w1/devices/dev_9", { signal }),
+          OPERATOR,
+        ),
+      lease: (gateway: ReturnType<typeof createGatewayStream>, signal: AbortSignal) =>
+        gateway.leaseRoute(
+          new Request("http://daemon/v1/leases/w1.lse_7/stream", { signal }),
+          OPERATOR,
+          {
+            deviceId: "dev_9",
+            id: "w1.lse_7",
+            workerId: "w1",
+            workerLeaseId: "lse_7",
+          },
+        ),
+    };
+    const rows = [
+      { headers: STREAM_HEADERS, waits: "for the shared relay" },
+      { headers: NO_PROMISE, waits: "for a relay of its own" },
+    ] as const;
+    const answered: Record<string, unknown> = {};
+    for (const [route, ask] of Object.entries(routes)) {
+      for (const { headers, waits } of rows) {
+        const label = `${route} route, a viewer waiting ${waits}`;
+        let release = () => undefined as void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const relays: AbortSignal[] = [];
+        const gateway = createGatewayStream({
+          clock: new FakeClock(),
+          fleet: {
+            knowsWorker: () => true,
+            // why: the first relay answers when the test opens its gate, every later one never; each
+            // rejects with its caller's abort reason when that caller leaves, as the gateway's relay does.
+            relay: (_workerId, call) => {
+              const { signal } = call.request;
+              relays.push(signal);
+              const left = new Promise<never>((_resolve, reject) => {
+                if (signal.aborted) reject(signal.reason);
+                else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              });
+              const answer =
+                relays.length === 1
+                  ? gate.then(() => new Response(new ReadableStream(), { headers }))
+                  : new Promise<never>(() => undefined);
+              return Promise.race([answer, left]);
+            },
+            requesterPrefix: "gw:inst:",
+          },
+          logger: new NoopLogger(),
+        });
+        const stays = ask(gateway, new AbortController().signal);
+        const leaving = new AbortController();
+        const leaves = ask(gateway, leaving.signal);
+        await flush();
+        if (headers === STREAM_HEADERS) leaving.abort(LEFT);
+        release();
+        const staying = await stays;
+        expect(staying.status, label).toBe(200);
+        await staying.body?.cancel();
+        if (headers === NO_PROMISE) {
+          await flush();
+          expect(relays.length, `${label}: its own relay was asked`).toBe(2);
+          leaving.abort(LEFT);
+        }
+        const left = await leaves;
+        answered[label] = { body: await left.json(), status: left.status };
+      }
+
+      const gone = new AbortController();
+      gone.abort(LEFT);
+      const never = createGatewayStream({
+        clock: new FakeClock(),
+        fleet: {
+          knowsWorker: () => true,
+          relay: () => new Promise<never>(() => undefined),
+          requesterPrefix: "gw:inst:",
+        },
+        logger: new NoopLogger(),
+      });
+      const refused = await ask(never, gone.signal);
+      answered[`${route} route, a viewer gone when it asks`] = {
+        body: await refused.json(),
+        status: refused.status,
+      };
+    }
+    const refusal = { body: WENT_AWAY, status: 503 };
+    expect(answered).toEqual({
+      "device route, a viewer gone when it asks": refusal,
+      "device route, a viewer waiting for a relay of its own": refusal,
+      "device route, a viewer waiting for the shared relay": refusal,
+      "lease route, a viewer gone when it asks": refusal,
+      "lease route, a viewer waiting for a relay of its own": refusal,
+      "lease route, a viewer waiting for the shared relay": refusal,
+    });
+  });
+
   // why: the walk to a deadline 30 days ahead is about 89,000 steps of the fake clock on each route,
   // seconds of work that a busy machine stretches past the lane's 20 s (#2141). It reads no real
   // time, so a longer limit changes nothing it proves.
