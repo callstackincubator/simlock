@@ -328,7 +328,16 @@ export class FleetDispatch {
   ): void {
     const refusals = this.#refusals.refusals(waiter);
     if (refusals === undefined) return;
-    const restarting = new Set(views.filter(awaitsRestart).map((view) => view.id));
+    // why: a restart gives a worker back, not a driver, runtime or model it lacks, so it is open only when the request is not unservable on it.
+    const restarting = new Set(
+      views
+        .filter(
+          (view) =>
+            awaitsRestart(view) &&
+            this.options.routing.assess(request, [view]).kind === "route-or-wait",
+        )
+        .map((view) => view.id),
+    );
     const open = this.options.routing
       .explain(request, views)
       .filter(

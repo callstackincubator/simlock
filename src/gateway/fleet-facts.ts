@@ -55,17 +55,18 @@ export class FleetOutcomes {
   readonly #held = new WeakSet<FleetWaiter>();
 
   /**
-   * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does.
+   * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does. While the gateway updates it is refused first, so false means no install starts.
    */
   holdQueued(waiter: FleetWaiter): boolean {
     // why: a request already queued was announced, so it is not held back again; its state still returns to `queued`, which the walk, the announcement and the timer read.
+    if (this.refuseQueuing(waiter)) return false;
     const alreadyQueued = this.options.queue.isQueued(waiter);
     const held = this.options.queue.enqueue(waiter, { announce: false });
     if (held && !alreadyQueued) this.#held.add(waiter);
     return held;
   }
 
-  /** why: every way a request comes to wait (the admission, a worker's stale refusal, an install's end) goes through `enqueue`, so the refusal lives here and no path misses it. */
+  /** why: every way a request comes to wait (the admission, a worker's stale refusal, an install's start or end) goes through `enqueue` or `holdQueued`, so the refusal lives here and no path misses it. */
   refuseQueuing(waiter: FleetWaiter): boolean {
     if (!this.options.refusingQueuing()) return false;
     this.reject(

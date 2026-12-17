@@ -240,6 +240,25 @@ describe("the fleet rollout's health", () => {
     },
   );
 
+  it("halts worker-unhealthy when a sent worker is first seen healthy on the new version after its 30 minutes", async () => {
+    const fleet = buildFleet();
+    const client = addWorker(fleet, "wrk_a", "0.11.0");
+    const file = memoryFile();
+    const rollout = rolloutOver(fleet, 1, file);
+    await rollout.tick();
+    expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+    fleet.clock.advance(31 * 60_000);
+    fleet.workers.refresh("wrk_a", { version: GATEWAY_VERSION });
+
+    await rollout.tick();
+
+    expect(file.record.halted).toMatchObject({
+      reason: "worker-unhealthy",
+      workerId: "wrk_a",
+      message: `worker wrk_a was not back on ${GATEWAY_VERSION} within 30 minutes`,
+    });
+  });
+
   it("halts worker-unhealthy once when the canary is not back within 30 minutes, announcing it once", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", "0.11.0");
@@ -908,7 +927,7 @@ describe("the fleet rollout's sends", () => {
   });
 
   it.each(["a refused update", "pause", "a drain", "the window closing", "a stop"] as const)(
-    "starts no call and holds no worker after %s ended the rollout in the middle of a tick",
+    "starts no call to the next worker and holds none beyond those already held after %s ended the rollout in the middle of a tick",
     async (ending) => {
       const fleet = buildFleet();
       addWorker(fleet, "wrk_x", GATEWAY_VERSION);
@@ -1038,6 +1057,19 @@ describe("the fleet rollout's catch-up", () => {
     expect(clients.get("wrk_a")?.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(clients.get("wrk_b")?.updateInputs).toEqual([]);
     expect(level.updateInputs).toEqual([]);
+  });
+
+  it("updates an incompatible worker behind the gateway that still lists the leases of its earlier session", async () => {
+    const fleet = buildFleet();
+    const protocol = { gateway: { max: 9, min: 9 }, worker: { max: 8, min: 8 } };
+    const client = addWorker(fleet, "wrk_a", "0.10.0", 1);
+    expect(fleet.workers.view("wrk_a")?.leases).toHaveLength(1);
+    fleet.workers.incompatible("wrk_a", undefined, protocol, "0.10.0");
+    const rollout = rolloutOver(fleet);
+
+    await rollout.tick();
+
+    expect(client.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
   });
 
   it.each([

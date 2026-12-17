@@ -94,9 +94,9 @@ export class FleetInstalls {
     };
     // why: ADR 0126 §4: with a worker left out, no worker to ask means the request waits as it does without downloads, not that it ends.
     if (skip.size > 0 && this.#pick(request, record) === undefined) return false;
+    // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity. A request refused because the gateway updates is ended there and starts no install.
+    if (!this.options.outcomes.holdQueued(waiter)) return true;
     this.#records.set(waiter, record);
-    // why: the request waits in the queue so its timeout and cancel end it as today; `outcomes.enqueue` announces it once it truly waits for capacity.
-    this.options.outcomes.holdQueued(waiter);
     this.#askNext(waiter, record, request);
     return true;
   }

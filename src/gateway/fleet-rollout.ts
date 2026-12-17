@@ -181,7 +181,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
   };
   const send = async (stale: WorkerView): Promise<void> => {
     const view = startable(stale.id);
-    if (view === undefined || sent.has(view.id) || leaseCount(view) > 0) return;
+    if (view === undefined || sent.has(view.id)) return;
+    // why: an incompatible view keeps the leases of its earlier session and serves none, so only a connected worker's leases keep its update waiting.
+    if (view.connection !== "incompatible" && leaseCount(view) > 0) return;
     const client = directory.target(view.id)?.client();
     if (client === undefined) return;
     startedThisTick = true;
@@ -307,7 +309,7 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     workers
       .views()
       .some((view) => view.connection === "connected" && !view.drained && isBehind(view));
-  // why: "waiting" is a skip a later tick may lift (a queued request, a busy updater, a stop, a closed window, a worker that fell behind meanwhile), so S1's `now` stays; "skipped" is the step's own refusal for this round.
+  // why: "waiting" is a skip a later tick may lift (a queued request, a busy updater, a closed window, a worker that fell behind meanwhile), so S1's `now` stays; "skipped" is the step's own refusal for this round.
   const ownStep = (): { readonly to: string } | OwnUpdate => {
     const kept = options.step();
     if (launching !== undefined || !options.update.ready()) return "waiting";
@@ -328,9 +330,10 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
       skipFor(step.to, error);
       return "skipped";
     }
-    // why: the install check awaited a worker-side call, so the window, the fleet and the updater are read again before the launch.
-    const unchanged = live() && isOpen() && !anyBehind() && options.update.ready();
-    return unchanged ? launchOwn(step.to) : "waiting";
+    // why: the install check awaited a worker-side call, so the window, the fleet, the updater and the step (a worker may have joined that the chosen release serves no more) are read again before the launch.
+    if (!live() || !isOpen() || anyBehind()) return "waiting";
+    const again = ownStep();
+    return typeof again === "string" ? again : launchOwn(again.to);
   };
   const hold = (view: WorkerView): void => {
     held.set(view.id, clock.now());
@@ -406,12 +409,14 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     const now = clock.now();
     const failure = updateFailure(id, view, entry.at);
     if (failure !== undefined) return { reason: "worker-failed", message: failure };
-    if (isBack(view)) entry.backAt ??= now;
+    // why: the 30 minutes end the wait for the return, so a worker first seen healthy past them is not back in time.
+    if (isBack(view) && entry.backAt === undefined && now - entry.at < HEALTH_MS)
+      entry.backAt = now;
     if (soaked(entry, now)) {
       sent.delete(id);
       return undefined;
     }
-    if (isBack(view)) return undefined;
+    if (isBack(view) && entry.backAt !== undefined) return undefined;
     if (entry.backAt !== undefined) {
       return { reason: "worker-unhealthy", message: soakMessage(id, view) };
     }

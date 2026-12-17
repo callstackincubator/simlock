@@ -621,3 +621,46 @@ describe("the gateway's status.get (ADR 0125, I6)", () => {
     });
   });
 });
+
+describe("the gateway's own update and a worker that joins during its install check (ADR 0125 §6)", () => {
+  it.each([
+    {
+      name: "the nearer release serves it",
+      releases: { "0.12.0": { oldestWorker: "0.11.0" }, "0.13.0": { oldestWorker: "0.12.0" } },
+      started: ["0.12.0"],
+      skip: undefined,
+    },
+    {
+      name: "no release serves it",
+      releases: { "0.13.0": { oldestWorker: "0.12.0" } },
+      started: [],
+      skip: "fleet-window",
+    },
+  ] as const)(
+    "a worker on the gateway's release that connects while the install is checked is served by the step it needs: $name",
+    async ({ releases, started: expected, skip }) => {
+      const fleet = buildFleet();
+      const check = await dailyCheck(fleet, "0.11.0", releases);
+      const started: string[] = [];
+      const rollout = rolloutOver(fleet, 1, memoryFile(), undefined, {
+        version: "0.11.0",
+        step: () => check.pick(),
+        update: {
+          ready: () => true,
+          requireInstall: async () => {
+            addWorker(fleet, "wrk_late", "0.11.0");
+          },
+          start: async (to) => {
+            started.push(to);
+            return new Promise<boolean>(() => {});
+          },
+        },
+      });
+
+      await rollout.tick();
+
+      expect(started).toEqual(expected);
+      expect(rollout.status().lastSkip?.reason).toBe(skip);
+    },
+  );
+});
