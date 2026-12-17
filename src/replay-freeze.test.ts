@@ -62,7 +62,14 @@ function checkout(): Checkout {
   mkdirSync(join(root, "bin"));
   mkdirSync(join(root, "config"));
   writeFakeCommand(join(root, "bin"), "gh", FAKE_GH);
-  for (const name of ["replay-freeze.mjs", "review-metrics.mjs", "transcripts.mjs", "cli-args.mjs"])
+  for (const name of [
+    "replay-freeze.mjs",
+    "review-metrics.mjs",
+    "transcripts.mjs",
+    "cli-args.mjs",
+    "journal.mjs",
+    "token-prices.mjs",
+  ])
     copyFileSync(join(SCRIPTS, name), join(work, ".agents", "scripts", name));
   git(work, "init", "-q", "-b", "main");
   git(work, "remote", "add", "origin", origin);
@@ -171,15 +178,6 @@ describe("replay-freeze.mjs", () => {
   it("freezes a routed review from the issuing clone, excluding another revision and a later round", () => {
     const at = checkout();
     const kit = join(at.work, ".agents");
-    for (const file of [
-      "model-router.mjs",
-      "model-policy.mjs",
-      "usage.mjs",
-      "agy-transcript.mjs",
-      "delivery-reports.mjs",
-    ])
-      copyFileSync(join(SCRIPTS, file), join(kit, "scripts", file));
-    copyFileSync(join(SCRIPTS, "..", "model-routing.json"), join(kit, "model-routing.json"));
     const dir = join(at.work, ".git", "deliver-step", "attempts");
     mkdirSync(dir, { recursive: true });
     const review = {

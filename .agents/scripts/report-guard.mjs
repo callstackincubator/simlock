@@ -194,6 +194,12 @@ function assignmentDefect() {
     )
       return `Missing ${name} worker ID`;
   }
+  return assignmentScope(lenses);
+}
+
+function assignmentScope(lenses) {
+  if (input.assignment.refresh)
+    return lenses.length ? null : "changed base requires independent review";
   const prompt = input.assignment.closeOut
     ? "close-out: true"
     : `previous: ${input.assignment.previous}`;

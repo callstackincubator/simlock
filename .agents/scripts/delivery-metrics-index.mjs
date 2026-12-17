@@ -287,7 +287,7 @@ function lineKey(text, name) {
 }
 
 // why: a delivery prompt starts with `key: value` lines, and its `brief:` ends them.
-function headerOf(text) {
+export function headerOf(text) {
   const cut = text.indexOf("\nbrief:");
   const head = cut === -1 ? text.slice(0, 6000) : text.slice(0, cut);
   const base = /^merge-base:[ \t]*(\S.*)$/m.exec(head);

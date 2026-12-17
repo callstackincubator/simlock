@@ -97,8 +97,8 @@ after (`docs/internal/DELIVERY.md`, "Watching the pipeline"):
 - `node .agents/scripts/delivery-counters.mjs --since <date>`: the per-PR
   counters a delivery change is judged by.
 
-Both read local Claude Code transcripts. For T3 use `node .agents/scripts/model-router.mjs metrics <issue>`
-on the issuing clone. Do not count an attempt twice across these sources.
+Both prefer the issuing clone's journal. `--routed` excludes legacy transcripts.
+Inspect coverage with `node .agents/scripts/model-router.mjs metrics <issue>`.
 
 ## 6. Run
 

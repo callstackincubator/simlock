@@ -34,6 +34,15 @@ For a T3 baseline run the freeze on the issuing clone. The ledger's
 the comment is missing. Only reviews at the requested base, head and round
 count. A requested model without execution identity is marked as such.
 
+For a T3 replay set `REPLAY_CAPS` to the capability file and
+`SIMLOCK_MODEL_PROFILE` to the candidate profile before `review-replay.sh`.
+Delegate its `request`, bind the returned task ID, and pass the final task
+status to `node .agents/scripts/model-router.mjs finish-replay <id> <file>`.
+Score with `review-score.mjs --attempt <id>` and the usual PR, round and
+findings arguments. A single lens uses `--role` and its returned report
+text. Scores check the pinned commits and the exact completed findings.
+Without `--attempt` the scorer reads local transcripts only.
+
 `replay-freeze.mjs --escaped <file>` adds the bugs a round's review let
 through to the pinned truth: the bug's issue, its fix commit, and the file
 and lines of the reviewed head that held the defect. Record one only after

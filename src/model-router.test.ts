@@ -36,7 +36,16 @@ const capabilities = {
   ],
 };
 
-function cli(profileDefault = "balanced") {
+function profileCatalog(profile: string, driver: string, prefix: string) {
+  if (["mixed", "balanced"].includes(profile)) return capabilities;
+  const models = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
+  return {
+    inheritedProviderInstanceId: driver,
+    providers: driver === "claudeAgent" ? [capabilities.providers[0]] : [provider(driver, models)],
+  };
+}
+
+function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "route-"));
   function file(name: string, text: string) {
     const path = join(dir, name);
@@ -45,11 +54,20 @@ function cli(profileDefault = "balanced") {
   }
   const status = join(dir, "status");
   const caps = file("caps", JSON.stringify(capabilities));
-  function run(script: string, ...args: string[]) {
+  function call(input: string, script: string, ...args: string[]) {
     const out = spawnSync(
       process.execPath,
       [`.agents/scripts/${script}.mjs`, ...args, "--state-dir", dir],
-      { encoding: "utf8", env: { ...process.env, SIMLOCK_MODEL_PROFILE: profileDefault } },
+      {
+        input,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          CLAUDE_CONFIG_DIR: join(dir, "absent"),
+          SIMLOCK_MODEL_PROFILE: profileDefault,
+          ...limits,
+        },
+      },
     );
     return {
       code: out.status,
@@ -57,11 +75,14 @@ function cli(profileDefault = "balanced") {
       data: out.status === 0 ? JSON.parse(out.stdout) : null,
     };
   }
+  const run = (script: string, ...args: string[]) => call("", script, ...args);
   let candidate = head;
   let reports = 0;
-  const pins = (sha: string) => {
+  let candidateBase = base;
+  const pins = (sha: string, at = base) => {
     candidate = sha;
-    return file("shas", `head ${sha}\nbase ${base}\nmerge-base ${base}\nbase-ref main`);
+    candidateBase = at;
+    return file("shas", `head ${sha}\nbase ${at}\nmerge-base ${at}\nbase-ref main`);
   };
   const shas = pins(head);
   let assigned: {
@@ -179,7 +200,8 @@ ${extra}`,
   function lens(name: string, round: string) {
     mkdirSync(join(dir, "briefs"), { recursive: true });
     file("commit", candidate);
-    file("base", base);
+    file("base", candidateBase);
+    file("diff.patch", "whole diff");
     file("kind", "full");
     file("briefs/review-" + name + ".md", "pinned lens");
     file("briefs/review-later-round.md", "delta only");
@@ -243,6 +265,7 @@ Findings file: ${findings}`;
   }
   return {
     run,
+    call,
     checked,
     hardware,
     route,
@@ -530,15 +553,18 @@ describe("T3 delivery", () => {
 
   it("requires a fresh review and device pass after a push to an approved PR", () => {
     const d = cli();
-    const first = d.step("--route", "balanced", "--flow", "journey", "--hardware", "3");
+    const first = d.step("--route", "openai", "--flow", "journey", "--hardware", "3");
     const build = d.worker("build", first.data.revision, head, "", true);
     const review = d.checked(d.worker("audit", build.data.revision));
     const device = d.review(review.data.revision, review.data.action.request.task.split("\n"));
     expect(device.data.action.role).toBe("hardware-verifier");
+    expect(device.data.action.prompt.join("\n")).toContain(
+      `worker-role.mjs enter ${device.data.action.id}`,
+    );
     expect(d.hardware(device.data.revision, base).error).toContain("candidate head");
     expect(d.hardware(device.data.revision).data.action.type).toBe("finish");
     expect(d.step().data.action.type).toBe("finish");
-    expect(d.status()).toContain("Routing: balanced");
+    expect(d.status()).toContain("Routing: openai");
     const moved = "2".repeat(40);
     d.pins(moved);
     const check = d.checked(d.step());
@@ -549,6 +575,25 @@ describe("T3 delivery", () => {
     const rerun = d.review(check.data.revision, check.data.action.request.task.split("\n"));
     expect(rerun.data.action.role).toBe("hardware-verifier");
     expect(d.hardware(rerun.data.revision).data.action.type).toBe("finish");
+    expect(
+      d
+        .route("metrics", "7")
+        .data.rows.filter((row: { stage: string }) => row.stage === "hardware"),
+    ).toMatchObject([{ hardware: "pass" }, { hardware: "pass" }]);
+  });
+
+  it("recovers a merge refusal on retarget by checking the entire newly exposed diff with independent workers", () => {
+    const d = cli();
+    const review = d.checked(d.start());
+    const approved = d.review(review.data.revision, review.data.action.request.task.split("\n"));
+    d.pins(head, "c".repeat(40));
+    const gate = d.file("gate", "not merged: PR #9 body fails pr-body-check.mjs (above)");
+    const next = d.step("--report", gate, "--expect", approved.data.revision);
+    expect(next.data?.action.stage, next.error).toBe("acceptance");
+    const again = d.checked(next).data;
+    const prompt = again.action.request.task.split("\n");
+    expect(prompt).not.toContain("previous: " + head);
+    expect(d.review(again.revision, prompt).data.action.type).toBe("finish");
   });
 
   it("retains a requested fix across resume and restart until the fixer reports", () => {
@@ -604,33 +649,79 @@ describe("T3 delivery", () => {
   });
 
   it.each([
-    ["openai", "codex", "", "reasoningEffort"],
-    ["copilot", "opencode", "github-copilot/", "variant"],
+    ["openai", "codex", "", "reasoningEffort", "gpt-6.3-astra"],
+    ["copilot", "opencode", "github-copilot/", "variant", "github-copilot/gpt-6.3-astra"],
+    ["claude", "claudeAgent", "", "effort", "claude-opus-5-5"],
+    ["mixed", "claudeAgent", "", "effort", "gpt-6.3-astra"],
+    ["balanced", "claudeAgent", "", "effort", "claude-opus-5-5"],
   ])(
-    "delivers a full %s milestone with no other provider, including nested review and final integration",
-    (profile, driver, prefix, effortKey) => {
+    "delivers a full %s milestone with only its providers, then measures it without transcripts or replay contamination",
+    (profile, driver, prefix, effortKey, advanced) => {
       const d = cli();
-      d.file(
-        "caps",
-        JSON.stringify({
-          inheritedProviderInstanceId: driver,
-          providers: [
-            provider(
-              driver,
-              ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m),
-            ),
-          ],
-        }),
-      );
+      const cross = ["mixed", "balanced"].includes(profile);
+      d.file("caps", JSON.stringify(profileCatalog(profile, driver, prefix)));
       expect(d.route("parent", d.caps, "--route", profile).data).toMatchObject({
         provider: driver,
-        model: prefix + "gpt-6.2-sol",
+        model: driver === "claudeAgent" ? "claude-sonnet-5-5" : prefix + "gpt-6.2-sol",
         options: { [effortKey]: "low" },
       });
       const owner = d.step("--route", profile, "--feature", "55", "--stacked").data.action;
-      expect(owner.request.target.model).toBe(prefix + "gpt-6.3-astra");
+      expect(owner.request.target.model).toBe(advanced);
       const planned = d.step("--result", d.result(owner, "plan"));
+      if (profile === "copilot") {
+        const hook = (event: object) => d.call(JSON.stringify(event), "opencode-hook");
+        const text = planned.data.action.request.task;
+        const worker = hook({ prompt: text }).data;
+        expect(worker).toMatchObject({ id: planned.data.action.id, role: "implementer" });
+        const sessionID = `session-${worker.id}`;
+        const command = "echo example";
+        const shell = () => hook({ sessionID, worker, tool: "shell", input: { command } });
+        expect(shell().data.command).toContain("SIMLOCK_GH_AGENT=implementer");
+        for (let i = 0; i < 2; i++) expect(hook({ sessionID, command, hash: "same" }).code).toBe(0);
+        expect(shell().error).toContain("Stall");
+        const messages = [
+          { type: "user", text },
+          {
+            type: "assistant",
+            id: "a",
+            tokens: { input: 50, output: 10, reasoning: 5, cache: { read: 10, write: 0 } },
+            cost: 0,
+            content: [
+              {
+                type: "tool",
+                name: "read",
+                state: { input: { path: ".agents/skills/implement/SKILL.md" } },
+              },
+            ],
+          },
+        ];
+        expect(hook({ worker, messages }).code).toBe(0);
+        expect(d.route("metrics", "7").data.rows[1]).toMatchObject({
+          tokens: 126,
+          cost: null,
+          estimatedUsd: null,
+          activity: { opened: [".agents/skills/implement/SKILL.md"] },
+        });
+      }
       const build = d.worker("build", planned.data.revision);
+      if (profile === "copilot") {
+        const {
+          id,
+          request: { target },
+        } = planned.data.action;
+        const invoice = {
+          attemptId: id,
+          taskId: `task-${id}`,
+          providerInstanceId: driver,
+          model: target.model,
+          costUsd: 0.4,
+          source: "invoice",
+        };
+        const attach = (data: object) => d.route("usage", id, d.file("bill", JSON.stringify(data)));
+        expect(attach({ ...invoice, tokens: { input: 1234 } }).code).not.toBe(0);
+        expect(attach(invoice).code).toBe(0);
+        expect(d.route("metrics", "7").data.rows[1]).toMatchObject({ cost: 0.4, tokens: 126 });
+      }
       const audit = d.worker("audit", build.data.revision);
       const discovery = d.step("--result", d.result(audit.data.action)).data.action;
       const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
@@ -640,20 +731,22 @@ describe("T3 delivery", () => {
       expect(finished.data.action.type).toBe("finish");
       const top = d.step("--integrate").data.action;
       expect(top.stage).toBe("integration");
-      expect(top.request.target.model).toBe(prefix + "gpt-6.3-astra");
+      expect(top.request.target.model).toBe(advanced);
       expect(d.step("--result", d.result(top)).data.action.type).toBe("finish");
       const metrics = d.route("metrics", "7").data;
       expect(
-        metrics.rows.map(
-          (r: { target: { providerInstanceId: string } }) => r.target.providerInstanceId,
+        new Set(
+          metrics.rows.map(
+            (r: { target: { providerInstanceId: string } }) => r.target.providerInstanceId,
+          ),
         ),
-      ).toEqual(Array(metrics.attempts).fill(driver));
+      ).toEqual(new Set(cross ? ["claudeAgent", "codex"] : [driver]));
       expect(metrics.rows).toContainEqual(
         expect.objectContaining({
           stage: "code",
           target: expect.objectContaining({
-            model: prefix + "gpt-6.3-astra",
-            options: { [effortKey]: "high" },
+            model: advanced,
+            options: { [profile === "mixed" ? "reasoningEffort" : effortKey]: "high" },
           }),
         }),
       );
@@ -681,11 +774,96 @@ describe("T3 delivery", () => {
           lens: "both",
           head,
           base,
-          models: [expect.stringContaining(prefix + "gpt-6.3-astra")],
+          models: [expect.stringContaining(advanced)],
         }),
       );
+      expect(
+        d.run("review-metrics", "--pr", "9", "--routed", "--replay", "--json").data.totals.runs,
+      ).toBe(0);
+      const report = d.run(
+        "delivery-metrics",
+        "--input",
+        d.file(
+          "github",
+          JSON.stringify({
+            prs: [
+              {
+                number: 9,
+                headRefName: "task/7",
+                closes: [7],
+                mergedAt: new Date().toISOString(),
+                additions: 2,
+                deletions: 1,
+              },
+            ],
+          }),
+        ),
+        "--prs",
+        "9",
+        "--json",
+      );
+      expect(report.error).toBe("");
+      expect(report.data.prs).toMatchObject([
+        {
+          runsTotal: metrics.attempts,
+          reviewPasses: 1,
+          usdTotal: null,
+          tokens: { input: null },
+          coverage: { billed: profile === "copilot" ? 1 : 0 },
+        },
+      ]);
+      const body = `### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nSpec review: 0 blocking, 0 fixed, 0 notes. Code review: 0 blocking, 0 fixed, 0 notes. Claims review: 0 blocking, 0 fixed, 0 notes.\nRounds: 1. Tokens: n/a.\nAssessment: complete\n\n*Written by an agent.*`;
+      const gate = (at: string) =>
+        spawnSync(process.execPath, [
+          ".agents/scripts/pr-body-check.mjs",
+          "--body-file",
+          d.file("body", body),
+          "--kind",
+          "full",
+          "--branch",
+          "task/7",
+          "--merge-target",
+          "--head",
+          head,
+          "--base",
+          at,
+        ]);
+      expect(gate(base).status).toBe(0);
+      expect(gate("c".repeat(40)).status).toBe(1);
     },
   );
+
+  it("counts only bound receipts, and stops new work across resume even when some token data is missing", () => {
+    const d = cli("openai", { SIMLOCK_BUDGET_ATTEMPTS: "2" });
+    const build = d.step("--route", "openai", "--flow", "journey").data;
+    const verify = d.worker("build", build.revision, head, "", true).data;
+    const receipt = {
+      attemptId: build.action.id,
+      taskId: `task-${build.action.id}`,
+      providerInstanceId: "codex",
+      model: "gpt-6.2-sol",
+      source: "provider",
+      tokens: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0, reasoning: 10 },
+      costUsd: 0.15,
+      estimatedUsd: 0.3,
+      units: { credits: 1 },
+    };
+    const attach = (taskId: string) =>
+      d.route("usage", build.action.id, d.file("receipt", JSON.stringify({ ...receipt, taskId })));
+    expect(attach(receipt.taskId).code).toBe(0);
+    expect(attach("wrong").code).not.toBe(0);
+    expect(attach(receipt.taskId).code).toBe(0);
+    expect(d.step().data.action.id).toBe(verify.action.id);
+    const blocked = d.step("--result", d.result(verify.action, "defect"));
+    expect(blocked.error).toContain("budget");
+    expect(d.route("metrics", "7").data).toMatchObject({
+      attempts: 2,
+      cost: null,
+      tokens: null,
+      coverage: { billed: 1, tokens: 1 },
+      rows: [{ cost: 0.15, estimatedUsd: 0.3, tokens: 205 }, { tokens: null }],
+    });
+  });
 
   it("keeps rejected attempts, counts a transcript once and resumes only after retirement", () => {
     const d = cli();
@@ -705,6 +883,12 @@ describe("T3 delivery", () => {
         "\n",
     );
     expect(d.route("usage", action.id, log).error).toBe("");
+    const partial = d.file(
+      "partial.jsonl",
+      readFileSync(log, "utf8") +
+        JSON.stringify({ type: "assistant", message: { id: "b", usage: {} } }),
+    );
+    expect(d.route("usage", action.id, partial).error).toContain("incomplete transcript usage");
     expect(d.route("usage", action.id, log).error).toBe("");
     expect(d.route("metrics", "7").data).toMatchObject({
       attempts: 3,

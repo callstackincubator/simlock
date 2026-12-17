@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option } from "./cli-args.mjs";
 import { attempt, prepare } from "./model-router.mjs";
+import { standalone } from "./worker-role.mjs";
 import { catalog, defaultProfile, resolveRole, select } from "./model-policy.mjs";
 
 const skills = {
@@ -29,7 +30,8 @@ function lensReferences(role, lines) {
   const round = field(lines, "round");
   if (!inputs || !field(lines, "worktree") || !["1", "2", "fix-check"].includes(round))
     throw new Error("supply pinned inputs, worktree and round for the lens");
-  const names = round === "1" ? [] : ["review-later-round.md"];
+  const names =
+    round === "1" || field(lines, "base-refresh") === "true" ? [] : ["review-later-round.md"];
   names.push(`review-${role.split("-")[0]}.md`);
   const paths = names.map((name) => `${inputs}/briefs/${name}`);
   if (role === "code-reviewer")
@@ -134,10 +136,13 @@ function lensRequest(parent, worker, lines, caps) {
   const read = (name) => readFileSync(join(inputs, name), "utf8").trim();
   if (read("commit") !== parent.head || read("base") !== parent.base)
     throw new Error("lens inputs do not match the assigned candidate");
+  if (parent.refresh && !existsSync(join(inputs, "diff.patch")))
+    throw new Error("changed base requires the full pinned diff");
   const { issue, pr, head, base, profile, flow, branch } = parent;
   return prepare(
     {
       review: parent.id,
+      replay: parent.replay,
       issue,
       pr,
       head,
@@ -157,17 +162,55 @@ function lensRequest(parent, worker, lines, caps) {
   );
 }
 
+function replayRequest(worker, lines, caps) {
+  const read = (name) => readFileSync(join(field(lines, "inputs"), name), "utf8").trim();
+  const pr = Number(field(lines, "pr"));
+  const head = read("commit"),
+    base = read("base");
+  if (!pr || head !== field(lines, "commit") || !worker.role.endsWith("reviewer"))
+    throw new Error("use the pinned replay assignment");
+  return prepare(
+    {
+      pr,
+      issue: Number(field(lines, "issue")) || null,
+      profile: worker.profile,
+      head,
+      base,
+      branch: field(lines, "branch") ?? "",
+      replay: true,
+      stage: "replay",
+      worker: worker.role,
+      round: field(lines, "round"),
+      lens: field(lines, "lens") ?? "-",
+      findings: field(lines, "findings"),
+    },
+    null,
+    caps,
+    worker,
+  );
+}
+
 function request() {
   const lines = readFileSync(0, "utf8").trim().split(/\r?\n/);
   const caps = option("--caps");
   const review = option("--review");
   const parent = review ? attempt(review) : null;
+  if (parent?.refresh) lines.unshift("base-refresh: true");
   const profile = option("--route") ?? parent?.profile ?? localProfile(caps);
   if (parent && profile !== parent.profile) throw new Error("resume the original review profile");
   const worker = assignment(process.argv[2], lines, profile, process.argv.includes("--high"));
   if (parent) return lensRequest(parent, worker, lines, caps);
-  if (!caps) return worker;
-  const target = select(resolveRole(profile, worker.role, worker.override), catalog(caps));
+  return standaloneRequest(worker, lines, caps);
+}
+
+function standaloneRequest(worker, lines, caps) {
+  if (!caps) {
+    standalone(worker);
+    return worker;
+  }
+  if (field(lines, "replay") === "true") return replayRequest(worker, lines, caps);
+  const target = select(resolveRole(worker.profile, worker.role, worker.override), catalog(caps));
+  standalone(worker);
   return {
     role: "general",
     target,
@@ -181,6 +224,7 @@ function localProfile(caps) {
   if (caps || process.env.SIMLOCK_MODEL_PROFILE) return defaultProfile();
   if (process.env.CLAUDECODE === "1") return "claude";
   if (process.env.CODEX_THREAD_ID) return "openai";
+  if (process.env.OPENCODE_SESSION_ID) return "copilot";
   return defaultProfile();
 }
 

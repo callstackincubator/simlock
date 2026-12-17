@@ -196,6 +196,7 @@ mkdir "$out/spec" "$out/rules"
 
 [ -n "$previous" ] || git diff "$fork" "$head" >"$out/diff.patch"
 echo "$head" >"$out/commit"
+echo "$head_ref" >"$out/head-ref"
 echo "$base" >"$out/base"
 echo "$fork" >"$out/merge-base"
 [ -z "$previous" ] || echo "$previous" >"$out/previous"

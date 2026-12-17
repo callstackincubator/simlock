@@ -119,13 +119,14 @@ import { option, repository } from "./cli-args.mjs";
 import {
   compact,
   finishQuality,
+  needsRefresh,
   qualityFix,
   startQuality,
   workerReply,
 } from "./delivery-quality.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
-import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
+import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
 import { parseReport, readReport } from "./delivery-reports.mjs";
 export { parseReport, readReport };
 
@@ -507,17 +508,8 @@ function fixRun(state, env, fixes, next) {
   return { ...answer, state: { next } };
 }
 
-// why: only the part a check left out runs again, and only on the commit the rest was covered at;
-// after a fix run or a merge the whole round is owed.
-function missing(state, env) {
-  const { partial } = state;
-  if (state.done !== "review" || !partial?.commit) return [];
-  return env.shas.head.startsWith(partial.commit) ? [`missing: ${partial.missing}`] : [];
-}
-
 function reviewer(state, env, round, trigger) {
   const later = round !== "1";
-  const moved = later && state.checkedBase !== null && state.checkedBase !== env.shas.base;
   const carries = later || state.partial !== null;
   return {
     type: "spawn",
@@ -528,10 +520,7 @@ function reviewer(state, env, round, trigger) {
       ...identity(state),
       `round: ${round}`,
       ...shaLines(env.shas),
-      ...(later ? optional("previous", state.commit) : []),
-      ...kindOf(state, round, trigger),
-      ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
-      ...missing(state, env),
+      ...reviewScope(state, env, round, trigger),
       ...(carries ? optional("findings", env.findingsAt(state.findings)) : []),
       ...(carries ? list("resolution-ledger", state.ledger) : []),
     ],
@@ -887,9 +876,7 @@ function nextAction(state, env, restart) {
   requested.push(...state.requestedFixes);
   if (requested.length) return askedFixRun(state, env, requested);
   const answer = planned(state, env, restart);
-  if (!state.quality || state.commit === env.shas.head) return answer;
-  const beforeLane = answer.agent === "hardware-verifier" && state.done !== "hardware-fix";
-  if (!beforeLane && !["finish", "gate"].includes(answer.type)) return answer;
+  if (!needsRefresh(answer, state, env.shas)) return answer;
   return reviewer(state, env, state.commit ? "fix-check" : "1", "merge");
 }
 

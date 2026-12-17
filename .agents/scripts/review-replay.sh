@@ -6,6 +6,7 @@
 #   .agents/scripts/review-replay.sh --lens <spec|code|claims> <pr> <round> [<rules commit>]
 #   REPLAY_LABEL=<label>   names the findings file, so repeated replays of one snapshot keep apart
 #   REPLAY_LENS_SCOPE=<behaviour|tests|both>   the code lens's scope (default both)
+#   REPLAY_CAPS=<file> with SIMLOCK_MODEL_PROFILE selects a journaled T3 replay.
 #
 # --lens replays one lens alone, the way the 2026-10-19 experiment did: it prints the prompt the
 # coordinator would send that lens (a code lens also gets a prepared detached worktree at the
@@ -48,6 +49,8 @@ inputs=$(cd "$root" && REVIEW_HEAD="$head" REVIEW_BASE="$base" REVIEW_RULES="$ru
 dir=$(printf '%s\n' "$inputs" | tail -n 1)
 [ -f "$dir/merge-base" ] && [ -f "$dir/review-protocol.md" ] || { echo "incomplete replay inputs: $dir" >&2; exit 65; }
 findings="$dir/replay-findings${REPLAY_LABEL:+-$REPLAY_LABEL}.json"
+set --
+if [ -n "${REPLAY_CAPS:-}" ]; then set -- --caps "$REPLAY_CAPS"; fi
 if [ -n "$lens" ]; then
   wt="${TMPDIR:-/tmp}/replay-$pr-$round-$lens${REPLAY_LABEL:+-$REPLAY_LABEL}"
   rm -rf "$wt"
@@ -57,7 +60,7 @@ if [ -n "$lens" ]; then
     "$here/worktree.sh" --prepare "$wt" >/dev/null
     scope=${REPLAY_LENS_SCOPE:-both}
   fi
-  node "$here/assignment.mjs" "$lens-reviewer" <<PROMPT
+  node "$here/assignment.mjs" "$lens-reviewer" "$@" <<PROMPT
 pr: $pr
 issue: $issue
 inputs: $dir
@@ -70,8 +73,9 @@ started: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 PROMPT
   exit 0
 fi
-node "$here/assignment.mjs" reviewer <<PROMPT
+node "$here/assignment.mjs" reviewer "$@" <<PROMPT
 pr: $pr
+branch: $(cat "$dir/head-ref")
 issue: $issue
 round: $round
 replay: true

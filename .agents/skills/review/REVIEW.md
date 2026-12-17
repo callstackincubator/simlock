@@ -39,7 +39,9 @@ claims the PR makes false, including affected untouched documentation. Read
 manuals and flows for context, not as a request to repair unrelated debt.
 Unchanged lines can contain PR regressions; demonstrate the causal link.
 
-Every later check gets only the code changed since `previous`: its inputs
+After a base change a routed `scope: full` check repeats round-one coverage:
+retargeting alone can expose code without a new commit. Other later
+checks get only the code changed since `previous`: their inputs
 hold `fix.patch` and no `diff.patch`, and neither the coordinator nor a lens
 builds the PR's whole diff, pastes it into a prompt or asks for it. Inspect
 those changes, verify prior resolutions, and explore only the neighbourhood

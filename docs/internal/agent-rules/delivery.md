@@ -541,7 +541,9 @@ is open, done means closed as completed.
     shell with no terminal, but nothing stops an agent determined to get
     past it; this rule does. An agent never grants
     an exemption, to itself or to another session, never writes the
-    exemption file, and never changes a `CLAUDE_BUDGET_*` limit. An agent
+    exemption file, and never changes a `CLAUDE_BUDGET_*` or `SIMLOCK_BUDGET_*`
+    limit. The [T3 journal](../T3-MODEL-ROUTING.md#5-measurement-and-rollout)
+    checks the issue's budget across worker launches and resumes. An agent
     that reaches its limit posts its handoff and stops, as the block
     message says.
 

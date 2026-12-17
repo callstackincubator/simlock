@@ -128,7 +128,7 @@ try {
   // why: --issue also brings the runs of a closed PR that held the same issue before this one.
   const runs = metrics.runs
     .filter((r) => r.stage === "review" && r.round === round && (r.pr === pr || r.pr === "-"))
-    .filter((r) => !routed || (r.head === full.head && r.base === full.base));
+    .filter((r) => !r.id || (r.head === full.head && r.base === full.base));
   // why: a PR whose review left no transcript on this machine has an unknown baseline, not a free one.
   const sum = (k) =>
     runs.length === 0 || runs.some((r) => r[k] === null)

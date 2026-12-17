@@ -41,8 +41,9 @@ required capabilities: report the gap, never substitute a self-check.
   where supported. Launch stages in the background and helpers in the
   foreground. No extra worktree or inherited conversation.
 - **Codex:** `spawn_agent` with the default worker, `fork_turns: "none"`,
-  assignment in `message`. Wait with `wait_agent`. Codex hides the role
-  from hooks; use the returned report and keep devices on the spare.
+  assignment in `message`. Preserve the printed `worker-role.mjs enter`
+  command: its first call binds this worker to its opaque session.
+  Wait with `wait_agent`. Keep devices on the spare.
 - **OpenCode:** in T3 use the T3 request above, including the full model
   ID and `variant`. Outside T3 use a general worker with the printed full
   model ID only when model and required effort can be selected.

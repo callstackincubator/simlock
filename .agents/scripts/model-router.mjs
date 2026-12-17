@@ -4,25 +4,30 @@
 // target <capabilities.json> --role <role or tier> [--route <profile>] prints a child target.
 // bind <attempt> <taskId> saves a T3 launch reply. status <attempt> recovers it.
 // finish-lens <attempt> <task_status.json> verifies a bound independent result and returns its receipt.
-// usage <attempt> <child.jsonl> attaches usage.mjs weighted tokens by exact task text.
+// usage <attempt> <file> attaches a matching transcript or task-bound provider receipt.
+// finish-replay <attempt> <task_status.json> validates a journaled replay and its lens receipts.
 // metrics <issue> includes unbound and rejected work. Separate shadow cost from authoritative
 // work and journaled stages. Local workers without a T3 attempt are excluded.
 // --state-dir <dir> selects an offline journal. Live worktrees share the git directory.
 // deliver-step creates the request under its issue lock and accepts only its own result.
-import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
-import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { emptyState, scan } from "./usage.mjs";
+import {
+  attach,
+  attempt,
+  bind,
+  reserve,
+  metrics,
+  revision,
+  save,
+  taskFor,
+  meter,
+} from "./journal.mjs";
+import { measurement } from "./journal-usage.mjs";
+import { entry } from "./worker-role.mjs";
+import { headerOf } from "./delivery-metrics-index.mjs";
+export { attempt, attemptId, revision } from "./journal.mjs";
 import { option } from "./cli-args.mjs";
 import { reviewWorkers } from "./delivery-reports.mjs";
 import {
@@ -35,52 +40,7 @@ import {
 } from "./model-policy.mjs";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-export const revision = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const version = revision(policy);
-
-function directory() {
-  const dir =
-    option("--state-dir") ??
-    resolve(
-      execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim(),
-      "deliver-step",
-    );
-  const path = join(dir, "attempts");
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  return path;
-}
-
-export const attemptId = (id) =>
-  typeof id === "string" &&
-  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
-
-function pathOf(id) {
-  if (!attemptId(id)) throw new Error("use the printed attempt ID");
-  return join(directory(), id + ".json");
-}
-
-function save(record) {
-  const path = pathOf(record.id);
-  const temp = path + "." + randomUUID();
-  writeFileSync(temp, JSON.stringify(record), { flag: "wx", mode: 0o600 });
-  renameSync(temp, path);
-}
-
-export function attempt(id) {
-  return read(pathOf(id));
-}
-
-function bind(id, taskId) {
-  if (!taskId || taskId.startsWith("--")) throw new Error("supply the T3 taskId");
-  const row = attempt(id);
-  const file = pathOf(id) + ".task";
-  if (!existsSync(file)) writeFileSync(file, taskId, { flag: "wx", mode: 0o600 });
-  if (readFileSync(file, "utf8") !== taskId) throw new Error("attempt already bound");
-  return { id: row.id, taskId };
-}
-
-const taskFor = (id) =>
-  existsSync(pathOf(id) + ".task") ? readFileSync(pathOf(id) + ".task", "utf8") : null;
 
 function taskText(row, context) {
   const { id, stage, issue, pr, head, branch, base } = row;
@@ -143,8 +103,15 @@ export function prepare(input, context, caps, worker) {
     started: Date.now(),
     outcome: "prepared",
   };
-  const task = worker ? workerTask(worker, row) : taskText(row, context);
-  save({ ...row, promptHash: revision(task) });
+  let task = worker ? workerTask(worker, row) : taskText(row, context);
+  if (target.driverKind === "codex") task += "\n" + entry(id);
+  reserve({
+    ...row,
+    ...headerOf(task),
+    promptHash: revision(task),
+    ciLines: (task.match(/^\s*-?\s*ci:/gm) ?? []).length,
+    sync: /gh stack sync|merge (?:the |its )?base|stack: /i.test(task),
+  });
   const request = {
     task,
     clientRequestId: id,
@@ -248,13 +215,17 @@ function workerReport(row, summary) {
   if (identity !== `attempt: ${row.id}` || !block.length)
     throw new Error("wrong worker attempt or missing report");
   const text = block.join("\n");
-  if (row.review) {
-    if (!/^Assessment: complete\s*$/m.test(text) || !/^F(?:0\s*$|\d+ [BN] )/m.test(text))
-      throw new Error("missing complete lens evidence");
-    return { verdict: "checked", text };
-  }
+  if (row.replay && !/^Assessment: complete\s*$/m.test(text)) throw new Error("incomplete replay");
+  if (row.worker.endsWith("-reviewer")) return lensReport(text);
   if (row.worker === "reviewer" && /^Assessment: complete\b/m.test(text)) verifyLenses(row, text);
+  if (row.replay) return { verdict: "reported", text, findingsHash: revision(read(row.findings)) };
   return { verdict: "reported", text };
+}
+
+function lensReport(text) {
+  if (!/^Assessment: complete\s*$/m.test(text) || !/^F(?:0\s*$|\d+ [BN] )/m.test(text))
+    throw new Error("missing complete lens evidence");
+  return { verdict: "checked", text };
 }
 
 function verifyLenses(row, text) {
@@ -270,7 +241,8 @@ function verifyLenses(row, text) {
     lenses.add(lens);
     kinds.add(receipt.kind);
   }
-  if (row.round !== "1" || row.partial) return;
+  if (row.replay && !lenses.size) throw new Error("missing independent replay receipt");
+  if (!row.refresh && (row.round !== "1" || row.partial)) return;
   if (kinds.size !== 1) throw new Error("expected one pinned diff kind across completed lenses");
   const [kind] = kinds;
   requiredLenses(row.branch, kind, lenses);
@@ -342,70 +314,13 @@ export function retire(row, reason) {
   save({ ...row, ended: row.ended ?? Date.now(), outcome: "retired", reason });
 }
 
-function matchesTask(line, hash) {
-  if (!line.trim()) return false;
-  const item = JSON.parse(line);
-  const message =
-    item.type === "user" ? item.message : item.payload?.role === "user" ? item.payload : null;
-  const content = message?.content;
-  const parts = Array.isArray(content) ? content.map((b) => b.text) : [content];
-  return parts.some((text) => typeof text === "string" && revision(text) === hash);
-}
-
 function usage(id, file) {
   const row = attempt(id);
   if (!row.ended) throw new Error("wait for completion before accounting");
-  const matches = readFileSync(file, "utf8")
-    .split("\n")
-    .some((line) => matchesTask(line, row.promptHash));
-  const { total, turns } = scan(file, emptyState());
-  if (!matches || !turns) throw new Error("use this attempt's child transcript with usage records");
-  const path = pathOf(id) + ".usage";
-  const record = { tokens: total, turns };
-  if (!existsSync(path)) writeFileSync(path, JSON.stringify(record), { flag: "wx", mode: 0o600 });
-  if (revision(read(path)) !== revision(record)) throw new Error("usage already attached");
-  return record;
-}
-
-function measured(row) {
-  const { report, ...metadata } = row;
-  const file = pathOf(row.id) + ".usage";
-  return {
-    ...metadata,
-    taskId: taskFor(row.id),
-    verdict: report?.verdict ?? null,
-    elapsedMs: row.ended ? row.ended - row.started : null,
-    tokens: existsSync(file) ? read(file).tokens : null,
-    cost: null,
-  };
-}
-
-function tokensOf(rows) {
-  if (!rows.length || rows.some((row) => row.tokens === null)) return null;
-  return rows.reduce((sum, row) => sum + row.tokens, 0);
-}
-
-export function metrics(issue, pr) {
-  const rows = readdirSync(directory())
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => read(join(directory(), name)))
-    .filter((row) =>
-      issue
-        ? String(row.issue) === issue && (!pr || row.pr === null || String(row.pr) === pr)
-        : String(row.pr) === pr,
-    )
-    .sort((a, b) => a.started - b.started);
-  const attempts = rows.map(measured);
-  const shadow = attempts.filter((row) => row.flow === "shadow" && row.stage === "verify");
-  return {
-    attempts: rows.length,
-    unconfirmedModels: attempts.filter((row) => row.ended && !row.executedModel).length,
-    tokens: tokensOf(attempts),
-    cost: null,
-    rows: attempts,
-    shadow: { attempts: shadow.length, tokens: tokensOf(shadow) },
-    authoritativeTokens: tokensOf(attempts.filter((row) => !shadow.includes(row))),
-  };
+  const value = measurement(row, taskFor(id), file);
+  if (value.receipt) return attach(id, value.receipt);
+  meter(row, value.meter, true);
+  return value.meter;
 }
 
 function launchTarget(command, file) {
@@ -424,6 +339,11 @@ function launchTarget(command, file) {
 function main([command, arg, value]) {
   if (["profile", "parent", "target"].includes(command)) return launchTarget(command, arg);
   if (command === "bind") return bind(arg, value);
+  if (command === "finish-replay") {
+    const row = attempt(arg);
+    if (!row.replay || row.review) throw new Error("supply the root replay attempt");
+    return complete(row, read(value));
+  }
   if (command === "finish-lens") {
     const row = attempt(arg);
     if (!row.review) throw new Error("supply the lens attempt ID");
@@ -433,7 +353,9 @@ function main([command, arg, value]) {
   if (command === "status") return { ...attempt(arg), taskId: taskFor(arg) };
   if (command === "usage") return usage(arg, value);
   if (command === "metrics") return metrics(arg);
-  throw new Error("choose profile, parent, target, bind, finish-lens, status, usage or metrics");
+  throw new Error(
+    "choose profile, parent, target, bind, finish-lens, finish-replay, status, usage or metrics",
+  );
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -13,6 +13,7 @@
 //   PostToolUse  Bash         clock.mjs, manual-hook.mjs
 //   PostToolUse  apply_patch  manual-hook.mjs                   the module manuals of the paths
 //   SubagentStop              report-guard.mjs                  its answer goes to Codex as it is
+//   Stop and SubagentStop      meter-stop.mjs                    usage for the bound attempt
 //
 // Codex edits files with `apply_patch`, whose input is the patch text; each file it names
 // (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`) is handed to
@@ -43,6 +44,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { sessionRole } from "./worker-role.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = {
@@ -53,14 +55,15 @@ const SCRIPTS = {
     collaborationspawn_agent: ["budget-guard.mjs"],
   },
   PostToolUse: { Bash: ["clock.mjs", "manual-hook.mjs"], apply_patch: ["manual-hook.mjs"] },
-  SubagentStop: { "": ["report-guard.mjs"] },
+  SubagentStop: { "": ["report-guard.mjs", "meter-stop.mjs"] },
+  Stop: { "": ["meter-stop.mjs"] },
 };
 const STOP_REFUSALS = 8;
 // why: edit-hook.mjs reads one `file_path`; manual-hook.mjs finds paths in any text, the patch's too.
 const PER_FILE = new Set(["edit-hook.mjs"]);
 const PATCHED = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
 
-const raw = fs.readFileSync(0, "utf8") || "{}";
+let raw = fs.readFileSync(0, "utf8") || "{}";
 let input = {};
 try {
   input = JSON.parse(raw);
@@ -68,6 +71,18 @@ try {
 const event = input.hook_event_name;
 const tool = input.tool_name ?? "";
 const scripts = SCRIPTS[event]?.[tool] ?? [];
+if (input.cwd && fs.existsSync(input.cwd)) process.chdir(input.cwd);
+try {
+  const identity = sessionRole(input);
+  if (identity) {
+    input.assignedRole = identity.role;
+    input.assignment = identity.assignment;
+    raw = JSON.stringify(input);
+  }
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
 
 if (event === "PreToolUse" && tool === "collaborationspawn_agent") spawnRule();
 

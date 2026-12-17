@@ -71,6 +71,35 @@ const edit = (cwd: string, ...files: string[]) =>
   });
 
 describe("codex-hook.mjs", () => {
+  it("keeps a verifier's role across opaque Codex calls without granting it to another worker", () => {
+    const request = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(REPO, ".agents/scripts/assignment.mjs"), "hardware-verifier", "--route", "openai"],
+        { cwd: worktree, encoding: "utf8", input: "pr: 9" },
+      ),
+    );
+    const enter = request.prompt
+      .join("\n")
+      .match(/node \.agents\/scripts\/worker-role\.mjs enter [\w-]+/)?.[0];
+    expect(enter).toBeDefined();
+    const event = { cwd: worktree, session_id: "opaque", agent_type: "default", agent_id: "child" };
+    const before = (command: string, agent_id = "child") =>
+      hook({
+        ...event,
+        agent_id,
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command },
+      });
+    expect(before(enter!).status).toBe(0);
+    const lane = "scripts/slow-e2e.sh fixture";
+    expect(before(lane).status).toBe(0);
+    expect(before(lane, "other").status).toBe(2);
+    expect(
+      hook({ ...event, hook_event_name: "SubagentStop", last_assistant_message: "done" }).context,
+    ).toContain("without your report");
+  });
   it("refuses a Codex patch of a tracked file in a main checkout that worktrees share, and lets the same patch through in a worktree with the rules of the path", () => {
     const allowed = edit(worktree, "src/core/a.ts");
     expect(allowed.status).toBe(0);

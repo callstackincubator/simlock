@@ -141,7 +141,9 @@ const comment = [
   `\`\`\`json\n${JSON.stringify(findings)}\n\`\`\``,
   "*Written by an agent.*",
 ].join("\n\n");
-const usage = routed ? metrics : spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" });
+const usage = /^T3 attempts:/m.test(metrics.stdout)
+  ? metrics
+  : spawnSync("node", [join(here, "usage.mjs")], { encoding: "utf8" });
 const fileText = (name) => (option(name) === null ? "" : readFileSync(option(name), "utf8"));
 let section;
 try {

@@ -141,13 +141,43 @@ Routed PRs use `review-metrics.mjs --routed --pr <pr> --issue <issue>` to
 report journal entries without requiring a local provider transcript. The
 journal measures elapsed time from preparation through result processing,
 including scheduling and handoff time. T3 task status supplies task identity,
-not token totals or billing. Local [transcript counters](DELIVERY.md#watching-the-pipeline)
-are a separate source; never sum them with journal rows for the same tasks.
-Attach a child transcript with `usage` when available. It must contain
-the exact task. Weighted input-token equivalents use the same accounting
-as [usage.mjs](../../.agents/scripts/usage.mjs). Missing rows keep the total
-unknown. Keep cost unknown without actual billing data. Include rejected,
-retired and failed attempts. Count each child once.
+not token totals or billing. The [journal](../../.agents/scripts/journal.mjs)
+includes rejected, retired and failed attempts, nested lenses and device
+handoffs. It measures assigned workers, not the parent's conversation or
+unrelated standalone helpers. A complete worker subtotal is not a bill
+for the whole feature. Parallel worker seconds overlap.
+
+Claude and Codex stop hooks and the OpenCode v2 idle adapter can attach
+usage on the issuing clone. If a hook was unavailable, use
+`node .agents/scripts/model-router.mjs usage <id> <file>` on a completed
+attempt with the exact child transcript, or a provider receipt like:
+
+```json
+{
+  "attemptId": "<printed attempt UUID>", "taskId": "<bound T3 task>",
+  "providerInstanceId": "<instance>", "model": "<model ID>", "source": "invoice",
+  "tokens": {"input": 100, "output": 20, "reasoning": 10, "cacheRead": 50, "cacheWrite": 0},
+  "costUsd": 0.15, "estimatedUsd": 0.30, "units": {"credits": 1}
+}
+```
+
+Use only measurements supplied by the provider. Omit unavailable fields.
+Input excludes cache; output includes reasoning. `costUsd` is billed USD;
+estimates and provider units stay separate. A receipt can supply billing
+without replacing metered tokens. Retrying the same attachment is safe.
+[Weighted tokens](../../.agents/scripts/usage.mjs) are a budget proxy.
+Missing coverage keeps the corresponding total unknown. Check coverage
+before comparing profiles. The weekly report's USD columns are estimates;
+`billedUsd` is separate. Legacy transcripts are a fallback for unjournaled
+PRs. Never add the two sources together.
+
+Before each new issue worker the journal checks `SIMLOCK_BUDGET_ATTEMPTS`
+(64), `SIMLOCK_BUDGET_HOURS` (10 cumulative completed worker hours),
+`SIMLOCK_BUDGET_TOKENS` (120M weighted) and `SIMLOCK_BUDGET_USD` (off).
+Zero disables a limit. Token and USD limits apply to known consumption;
+they cannot cap an in-flight request or unreported spending. The attempt
+limit works without telemetry. A refusal leaves existing replies recoverable.
+Only the maintainer changes limits. Use the same settings on each host.
 
 The [offline tests](../../src/model-router.test.ts) exercise the tools'
 file interfaces. Before expanding routing, validate live worktree setup,

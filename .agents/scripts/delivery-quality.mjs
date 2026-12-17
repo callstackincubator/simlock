@@ -3,12 +3,15 @@
 // outstanding check and budgets intact. A new head invalidates every candidate observation.
 // The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { attempt, attemptId, complete, prepare, retire, revision } from "./model-router.mjs";
 import { withoutLocalPaths } from "./local-paths.mjs";
 import { assignment } from "./assignment.mjs";
-import { profileOf } from "./model-policy.mjs";
+import { profileOf, resolveRole } from "./model-policy.mjs";
+import { reserve, save } from "./journal.mjs";
+import { entry } from "./worker-role.mjs";
 
 const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
@@ -229,6 +232,7 @@ export function workerReply(state, routing, shas) {
     base: row.base,
     head: row.head,
     closeOut: row.closeOut,
+    refresh: row.refresh,
   };
 }
 
@@ -316,9 +320,22 @@ function launch(state, answer, stage, shas, input) {
   return action;
 }
 
+export function needsRefresh(answer, state, shas) {
+  if (!state.quality || (state.commit === shas.head && state.checkedBase === shas.base))
+    return false;
+  if (answer.agent === "hardware-verifier") return state.done !== "hardware-fix";
+  if (
+    state.done === "gate" &&
+    answer.type === "park" &&
+    /body fails pr-body-check/.test(state.gate.refusal)
+  )
+    return true;
+  return ["finish", "gate"].includes(answer.type);
+}
+
 function resetCandidate(state, shas) {
   const q = state.quality;
-  if (q.head !== shas.head && state.lane.ok) {
+  if ((q.head !== shas.head || q.base !== shas.base) && state.lane.ok) {
     state.lane = { ...state.lane, ok: false };
     delete state.lane.head;
     state.hw = null;
@@ -339,7 +356,7 @@ function resetCandidate(state, shas) {
   }
 }
 
-export function startQuality(state, input, reported, shas) {
+function acceptWorker(state, input, reported, shas) {
   if (!state.quality) state.quality = initial(input);
   if (input.worker) delete state.quality.pending;
   checkTransition(state, input, reported);
@@ -351,6 +368,12 @@ export function startQuality(state, input, reported, shas) {
       state,
       shas,
     );
+  const q = state.quality;
+  if (q.handoff && reported) finishHandoff(q, reported);
+}
+
+export function startQuality(state, input, reported, shas) {
+  acceptWorker(state, input, reported, shas);
   const q = state.quality;
   const resume = consume(state, input, shas);
   if (resume) return resume;
@@ -407,14 +430,63 @@ function nextCheck(state, answer, shas, input) {
   return answer;
 }
 
+function handoff(state, worker, next, shas) {
+  const q = state.quality;
+  const role = q.owed === "hardware-fix" ? q.owed : worker.role;
+  const id = q.handoff ?? randomUUID();
+  if (worker.driverKind === "codex") worker.prompt.push(entry(id));
+  const promptHash = revision(worker.prompt.join("\n"));
+  if (q.handoff) {
+    const pending = attempt(id);
+    if (pending.promptHash !== promptHash || pending.ended)
+      throw new Error("reconcile the existing device handoff before another launch");
+  } else {
+    const { driverKind, model } = resolveRole(q.profile, worker.role);
+    reserve({
+      id,
+      profile: q.profile,
+      flow: q.flow,
+      issue: state.issue,
+      pr: state.pr,
+      branch: state.branch,
+      head: shas.head,
+      base: shas.base,
+      stage: q.owed,
+      worker: role,
+      target: { driverKind, model },
+      promptHash,
+      started: Date.now(),
+      outcome: "prepared",
+    });
+    q.handoff = id;
+  }
+  return { ...next, ...worker, id };
+}
+
+function finishHandoff(q, report) {
+  const row = attempt(q.handoff);
+  if (row.stage !== reportKey(report)) throw new Error("unexpected device handoff");
+  const hash = revision(report);
+  if (row.ended && row.resultHash !== hash) throw new Error("device result already recorded");
+  save({
+    ...row,
+    hardware: report.result,
+    ended: row.ended ?? Date.now(),
+    outcome: "reported",
+    resultHash: hash,
+  });
+  delete q.handoff;
+}
+
 export function finishQuality(state, answer, shas, input) {
   const next = nextCheck(state, answer, shas, input);
   if (next.type !== "spawn") return next;
   const q = state.quality;
   const worker = assignment(next.agent, next.prompt, q?.profile);
   // why: device assignments may cross to the spare; only the owner has the attempt journal.
-  if (!q?.workers || next.agent === "hardware-verifier" || q.owed === "hardware-fix")
-    return { ...next, ...worker };
+  if (!q?.workers) return { ...next, ...worker };
+  if (next.agent === "hardware-verifier" || q.owed === "hardware-fix")
+    return handoff(state, worker, next, shas);
   const stage = next.agent === "reviewer" ? "review" : q.owed;
   const row = {
     stage,
@@ -430,6 +502,7 @@ export function finishQuality(state, answer, shas, input) {
     previous: state.commit,
     round: q.owed.split(":")[1],
     partial: next.prompt.some((line) => line.startsWith("missing: ")),
+    refresh: next.prompt.some((line) => line.startsWith("scope: full — changed base")),
     closeOut: next.prompt.includes("close-out: true"),
   };
   const action = prepare(row, null, input.caps, worker);
@@ -445,7 +518,15 @@ function approvalsCurrent(state, head, merging) {
 }
 
 function readyToMerge(q, head) {
-  return q.owed === "gate" && q.head === head && full(head) && !q.pending && !q.fix && !q.block;
+  return (
+    q.owed === "gate" &&
+    q.head === head &&
+    full(head) &&
+    !q.pending &&
+    !q.handoff &&
+    !q.fix &&
+    !q.block
+  );
 }
 
 function receipts(q, target) {
@@ -477,7 +558,6 @@ function journeyFailure(state, head, { branch, base, review }) {
 }
 
 export function qualityFailure(status, head, options) {
-  const { target, merging } = options;
   const routed = status.some((line) => line.startsWith("Routing: "));
   const lines = status.filter((line) => line.startsWith("State:"));
   if (!lines.length && !routed) return null;
@@ -490,6 +570,16 @@ export function qualityFailure(status, head, options) {
   }
   const q = state?.quality;
   if (!q) return routed ? "restore routed delivery State" : null;
+  return candidateFailure(state, head, options);
+}
+
+function candidateFailure(state, head, options) {
+  const { target, merging } = options;
+  const q = state.quality;
+  if (options.base && (q.base !== options.base || state.checkedBase !== options.base))
+    return "refresh delivery checks on the current base";
+  if (options.branch && state.branch && options.branch !== state.branch)
+    return "refresh delivery checks on this branch";
   const failure = journeyFailure(state, head, options);
   if (failure) return failure;
   if (!readyToMerge(q, head) || !receipts(q, target))

@@ -3,7 +3,9 @@
 Use the protocol from the inputs built in step 1. All references here to
 REVIEW.md mean `<inputs>/review-protocol.md`, never the candidate's copy.
 Edit no code. Arguments: PR, round (`1`, `2`, `fix-check`), previous full
-SHA after round 1 and prior resolution ledger.
+SHA after round 1 and prior resolution ledger. Exception: `scope: full` on
+a changed base means build fresh inputs without a previous SHA. Use the
+entire pinned diff and round-one lens coverage under the issued round.
 An `also:` line names more bugs bundled into the PR (coding rule 3): the
 spec lens checks their bodies too. `pr-body-check.mjs` checks Done when for
 the branch's issue only, so check theirs by hand.

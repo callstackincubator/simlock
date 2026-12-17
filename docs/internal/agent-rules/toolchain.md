@@ -308,14 +308,22 @@ The `openai` profile can use Codex for the parent and every child.
   once `main` has it.
 - **Not on Codex.** Codex shows a hook an agent's prompt encrypted, and
   writes it encrypted in the session's rollout. So the tool guard checks
-  no stage agent's prompt there. `instruction-reads.mjs`
-  and `delivery-counters.mjs`, which find a run by its prompt's tag,
-  count Claude Code's runs only; `node .agents/scripts/usage.mjs
+  no stage agent's prompt there. The assignment's first `worker-role.mjs enter`
+  command identifies that worker to its hooks. The stop hook meters a bound
+  rollout on the issuing clone; `node .agents/scripts/usage.mjs
   <rollout>` does print what a Codex session used. The `gh` shim and
   `ensure-pnpm.sh` are not started, because `session-env.sh` reaches the
   shell through Claude Code's environment file.
 - **Not tried.** A whole delivery on Codex. Each piece above was measured
   alone, on Codex 0.177.1.
+
+## OpenCode
+
+The local v2 plugin under `.opencode/plugins/simlock/` connects assignment,
+shell, edit and idle events to the shared guards and usage journal. It puts
+the GitHub shim on the shell PATH. A missing plugin leaves the planner's
+result, budget and merge checks in force; local tool feedback and metering
+require the adapter. Use the `copilot` profile for GitHub Copilot.
 
 ## Antigravity
 
@@ -416,8 +424,9 @@ ledger: pr=<M> issue=<N> stage=<build|audit|fix|hardware-fix|review|hardware> ro
 ```
 
 `node .agents/scripts/review-metrics.mjs --pr <M> --issue <N> [--findings
-<file>]` reads the runs so tagged from Claude Code's transcripts on this
-machine and prints their models, seconds, tokens and cost, and with
+<file>]` reads the issuing clone's journal first, falling back to local
+Claude transcripts. `--routed` and `--local` select one source explicitly.
+It prints models, seconds, tokens and cost, and with
 `--findings` the outcome and class counts; [REVIEW.md](../../../.agents/skills/review/REVIEW.md) says
 what goes in the findings file and where the result is posted. With
 `--findings` it also checks the findings file and writes a class that
@@ -425,6 +434,6 @@ starts with a rule and its number back as that rule plus `detail`; the
 script's header says what it refuses. Runs tagged `stage=replay` (a frozen snapshot reviewed
 again by `review-replay.sh`) are left out unless `--replay` is given.
 `node .agents/scripts/delivery-metrics.mjs [--end <iso>] [--days 14] [--prs <n,n>] [--json]`
-prints cost, time and autonomy per merged PR, the orchestrator included; its header lists every
-option. Run it weekly: it keeps the sleep record the wall times need.
+prints cost, time and autonomy per merged PR. Check the [measurement coverage](../T3-MODEL-ROUTING.md#5-measurement-and-rollout): only legacy measurements include the orchestrator.
+Run it weekly: it keeps the sleep record the wall times need.
 `node .agents/scripts/deliver-step.mjs` writes this line on every stage prompt it prints.
