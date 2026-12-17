@@ -31,7 +31,9 @@ export const CALLER_SUPPLIED_SCOPE_FLAGS = new Set(["set", "profiles"]);
 
 export const SHUTDOWN_ALL_TARGET = "all";
 
-const BOOTED_TARGET = "booted";
+export const BOOTED_TARGET = "booted";
+
+export const BOOTED_REFUSED_VERBS = ["shutdown", "reboot"] as const;
 
 const BOOTED_REFUSAL = `it acts on a booted device simctl picks from Simlock's set -- another agent's, not only yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Name your own device by its udid instead.`;
 
@@ -140,9 +142,7 @@ function assertProxyable(args: readonly string[]): void {
       `it stops every device in Simlock's set at once -- every agent's, not just yours -- and each interrupted lease spends its recovery budget rebooting, so one that runs out ends as \`lease_lost\`. Shutting a single device down by udid is still allowed. ${RECLAIM_INSTEAD}`,
     );
   }
-  if ((verb === "shutdown" || verb === "reboot") && operands.includes(BOOTED_TARGET)) {
-    refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
-  }
+  assertNotBooted(verb, operands);
   // why: A bare `simctl` reaches this too, so refusing it takes no capability away. The
   // wrapper is advertised as the safe path, and being the convenient route to a
   // multi-gigabyte deletion of a runtime Xcode shares is not that.
@@ -154,6 +154,13 @@ function assertProxyable(args: readonly string[]): void {
       `runtime ${REFUSED_RUNTIME_OPERATION}`,
       "it deletes a runtime shared with Xcode and other tools. To remove a runtime Simlock added, use `simlock component remove ios <version>`; delete any other through Xcode.",
     );
+  }
+}
+
+function assertNotBooted(verb: string, operands: readonly string[]): void {
+  if (!operands.includes(BOOTED_TARGET)) return;
+  if ((BOOTED_REFUSED_VERBS as readonly string[]).includes(verb)) {
+    refuse(`${verb} ${BOOTED_TARGET}`, BOOTED_REFUSAL);
   }
 }
 
