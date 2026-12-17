@@ -14,35 +14,62 @@ function ownLevels(
   return record !== undefined && Object.hasOwn(record, model) ? (record[model] ?? []) : [];
 }
 
-/** why: whether a source pairs the level with the model, as its own listed model and runtime. */
-function pairs(source: TagOnlySource, model: string, level: string): boolean {
-  return (
-    source.models.includes(model) &&
-    source.runtimes.includes(level) &&
-    ownLevels(source.modelRuntimes, model).includes(level)
-  );
+/** why: the levels a source pairs with each model, as its own listed model and runtime, indexed once so a merge reads each source in linear time. */
+function pairedLevels(source: TagOnlySource): Map<string, Set<string>> {
+  const runtimes = new Set(source.runtimes);
+  const paired = new Map<string, Set<string>>();
+  for (const model of source.models) {
+    paired.set(
+      model,
+      new Set(ownLevels(source.modelRuntimes, model).filter((level) => runtimes.has(level))),
+    );
+  }
+  return paired;
 }
 
-/** why: ADR 0118 §2: the one rule for merging tag-only levels, used by a platform's backends and by a gateway's workers: a level is tag-only for a model only when every source that pairs the two lists it as tag-only, since a source that serves it untagged lets an untagged lease take it. A model's levels come in the order sources first pair them. */
-export function mergeTagOnlyRuntimes(
-  sources: readonly TagOnlySource[],
-): Record<string, string[]> | undefined {
-  const merged = new Map<string, string[]>();
-  for (const source of sources) {
-    for (const model of source.models) {
-      const kept = ownLevels(source.modelRuntimes, model).filter(
-        (level) =>
-          pairs(source, model, level) &&
-          sources.every(
-            (other) =>
-              !pairs(other, model, level) ||
-              ownLevels(other.tagOnlyRuntimes, model).includes(level),
-          ),
-      );
-      if (kept.length > 0) {
-        merged.set(model, [...new Set([...(merged.get(model) ?? []), ...kept])]);
+/** why: adds a level under a model, keeping the order levels first arrive in. */
+function addLevel(map: Map<string, Set<string>>, model: string, level: string): void {
+  const levels = map.get(model) ?? new Set<string>();
+  levels.add(level);
+  map.set(model, levels);
+}
+
+interface IndexedSource {
+  readonly source: TagOnlySource;
+  readonly paired: Map<string, Set<string>>;
+}
+
+/** why: the levels some source pairs with a model without listing them as tag-only; an untagged lease can take each of them. */
+function untaggedLevels(indexed: readonly IndexedSource[]): Map<string, Set<string>> {
+  const untagged = new Map<string, Set<string>>();
+  for (const { source, paired } of indexed) {
+    for (const [model, levels] of paired) {
+      const marked = new Set(ownLevels(source.tagOnlyRuntimes, model));
+      for (const level of levels) {
+        if (!marked.has(level)) addLevel(untagged, model, level);
       }
     }
   }
-  return merged.size === 0 ? undefined : Object.fromEntries(merged);
+  return untagged;
+}
+
+/** why: ADR 0118 §2: the one rule for merging tag-only levels, used by a platform's backends and by a gateway's workers: a level is tag-only for a model only when every source that pairs the two lists it as tag-only, since a source that serves it untagged lets an untagged lease take it. A model's levels come in the order sources first pair them. Each source is indexed once, so a joined worker's large catalog costs linear time, not a stall of the gateway. */
+export function mergeTagOnlyRuntimes(
+  sources: readonly TagOnlySource[],
+): Record<string, string[]> | undefined {
+  const indexed = sources.map((source) => ({ source, paired: pairedLevels(source) }));
+  const untagged = untaggedLevels(indexed);
+  const merged = new Map<string, Set<string>>();
+  for (const { source, paired } of indexed) {
+    for (const model of source.models) {
+      const kept = ownLevels(source.modelRuntimes, model).filter(
+        (level) =>
+          paired.get(model)?.has(level) === true && untagged.get(model)?.has(level) !== true,
+      );
+      for (const level of kept) addLevel(merged, model, level);
+    }
+  }
+  return merged.size === 0
+    ? undefined
+    : Object.fromEntries([...merged].map(([model, levels]) => [model, [...levels]]));
 }
