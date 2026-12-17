@@ -1426,6 +1426,102 @@ describe("createWorkerStream", () => {
     await scenario5();
   });
 
+  it('refuses every viewer that leaves a worker\'s capture before its first frame with 503 STREAM_UNAVAILABLE "The viewer went away before the picture started", the last to leave as the first: alone while the capture waits for a frame, alone while the driver is opening it, alone and gone when it asks, or both of two', async () => {
+    // why: the reason `@hono/node-server` (2.1.11) aborts a request with when its client leaves.
+    const LEFT = "Client connection prematurely closed.";
+    const WENT_AWAY = {
+      body: {
+        error: {
+          code: "STREAM_UNAVAILABLE",
+          message: "The viewer went away before the picture started",
+        },
+      },
+      status: 503,
+    };
+    const answer = async (response: Response) =>
+      response.status === 200
+        ? { status: 200 }
+        : { body: (await response.json()) as unknown, status: response.status };
+    const ask = (stream: ReturnType<typeof worker>["stream"], signal: AbortSignal) =>
+      stream.mount.handle(
+        new Request("http://daemon/v1/stream/workers/w1/devices/dev_leased", { signal }),
+        OPERATOR,
+      );
+
+    const waitingForAFrame = async () => {
+      const { stream } = worker([], false);
+      const viewer = new AbortController();
+      const served = ask(stream, viewer.signal);
+      await flush();
+      viewer.abort(LEFT);
+      return { viewer: await answer(await served) };
+    };
+    const whileTheDriverOpens = async () => {
+      let stopped = () => {};
+      const gate = new Promise<void>((resolve) => (stopped = resolve));
+      // why: the failure iOS's capture throws for an open stopped before it started (`src/drivers/ios/screen-capture.ts`).
+      const driverStop = new ScreenUnavailableError("The capture was stopped before it started");
+      const { signals, stream } = worker([], true, false, gate, driverStop);
+      const viewer = new AbortController();
+      const served = ask(stream, viewer.signal);
+      await flush();
+      signals[0]!.addEventListener("abort", () => stopped(), { once: true });
+      viewer.abort(LEFT);
+      return { viewer: await answer(await served) };
+    };
+    const goneWhenItAsks = async () => {
+      const { stream } = worker([], false);
+      return { viewer: await answer(await ask(stream, AbortSignal.abort(LEFT))) };
+    };
+    const bothOfTwo = async () => {
+      const { stream } = worker([], false);
+      const first = new AbortController();
+      const second = new AbortController();
+      const servedFirst = ask(stream, first.signal);
+      const servedSecond = ask(stream, second.signal);
+      await flush();
+      first.abort(LEFT);
+      await flush();
+      second.abort(LEFT);
+      return {
+        first: await answer(await servedFirst),
+        second: await answer(await servedSecond),
+      };
+    };
+    const firstOfTwoWhileTheOtherStays = async () => {
+      const { feeds, stream } = worker([], false);
+      const first = new AbortController();
+      const servedFirst = ask(stream, first.signal);
+      const servedSecond = ask(stream, new AbortController().signal);
+      await flush();
+      first.abort(LEFT);
+      await flush();
+      feeds[0]!.meta();
+      return {
+        first: await answer(await servedFirst),
+        second: await answer(await servedSecond),
+      };
+    };
+
+    expect({
+      "a lone viewer leaves while the capture waits for its first frame": await waitingForAFrame(),
+      "a lone viewer leaves while the driver is still opening the capture":
+        await whileTheDriverOpens(),
+      "a lone viewer is gone when it asks": await goneWhenItAsks(),
+      "both of two viewers leave, one after the other": await bothOfTwo(),
+      "the first of two viewers leaves while the other stays": await firstOfTwoWhileTheOtherStays(),
+    }).toEqual({
+      "a lone viewer leaves while the capture waits for its first frame": { viewer: WENT_AWAY },
+      "a lone viewer leaves while the driver is still opening the capture": { viewer: WENT_AWAY },
+      "a lone viewer is gone when it asks": { viewer: WENT_AWAY },
+      "both of two viewers leave, one after the other": { first: WENT_AWAY, second: WENT_AWAY },
+      "the first of two viewers leaves while the other stays": {
+        first: WENT_AWAY,
+        second: { status: 200 },
+      },
+    });
+  });
+
   it("a viewer of either stream route sees a 0x07 frame with the reason, then the end, when the lease ends", async () => {
     const routes = {
       device: (stream: ReturnType<typeof worker>["stream"]) =>
