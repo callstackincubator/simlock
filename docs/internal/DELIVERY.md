@@ -291,6 +291,9 @@ one conversation, starts work as threads of its own and keeps nothing.
 
 ## Watching the pipeline
 
+The [T3 model routing proposal](T3-MODEL-ROUTING.md) records which parts of
+cross-provider delivery have been tried and what still needs a pilot.
+
 `node .agents/scripts/delivery-stats.mjs` prints one row per week for the
 last five: blocking findings per review raised and fixed, notes, PRs
 needing a second round, median hours to merge, rounds and tokens,
