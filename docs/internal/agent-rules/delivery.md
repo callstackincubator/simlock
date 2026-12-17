@@ -510,10 +510,10 @@ is open, done means closed as completed.
 
     *Direct work.* The session is the author: no stage agents, and no
     issue or claim unless it builds a request. The branch is not `<kind>/<n>`, which coding rule 3
-    keeps for issues. The PR body holds `## Request` (the maintainer's
-    words, quoted), `## What`, `## Done when` (each line ticked with how
-    it was checked) and `## Decisions` when one was asked; a PR asked to
-    settle a `request:new` issue closes it. Everything
+    keeps for issues. Leave the original request out of the PR body. Include
+    `## What`, `## Done when` (each line ticked with how it was checked)
+    and `## Decisions` when a question was asked. A PR that settles a
+    `request:new` issue closes it. Everything
     [always-in-scope.md](always-in-scope.md) lists is part of it. It gets
     the reviews its diff's kind gets (rule 14) and merges through the
     gate (rule 15). Agent kit work may take several PRs, planned in the

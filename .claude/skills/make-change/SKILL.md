@@ -68,13 +68,10 @@ git push -u origin HEAD
 gh pr create --draft --title "<type>(<scope>): <what is true now>" --body-file <file>
 ```
 
-The body, 200 words outside its checklist and Review section (rule 12):
+Leave the original request out of the PR body. Keep the body to 200
+words outside its checklist and Review section (rule 12).
 
 ```markdown
-## Request
-
-> <the maintainer's words, quoted>
-
 ## What
 
 - <one line per thing that changed, in a user's words>
@@ -123,8 +120,7 @@ these differences:
    the brief's.
 3. The branch is `change/<N>`: `.agents/scripts/worktree.sh change/<N>`.
 4. Never ask. A choice the lane would put to the maintainer is a stop.
-5. The PR body opens `Closes #<N>`, and `## Request` quotes the request's
-   title and the sentence that asks.
+5. Put `Closes #<N>` on the first line of the PR body.
 6. The gate answers `held by the fast track`: the PR stays open and
    ready. Post one `## Handoff` on the request whose Blocked on is the
    `held:` line, and unassign yourself. The label stays.

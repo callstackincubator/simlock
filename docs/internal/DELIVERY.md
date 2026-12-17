@@ -71,7 +71,8 @@ Issue `<n>` is built on branch `<kind>/<n>`.
    Adding a flag or a config key, or changing a default, breaks nothing.
 2. All four hold: `make-change` tells you the Done when lines it will
    check, builds the change tests first in the session, and opens a PR
-   whose body quotes your request. It may ask you one question, once.
+   summarizing the change and how it was checked. It may ask you one
+   question, once.
 3. The PR gets the blind reviews its diff's kind gets and merges through
    the gate. No issue is opened; a request it settles is closed by the PR.
 4. One fact fails, before or while building: it stops, says which, and

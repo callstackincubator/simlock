@@ -148,7 +148,10 @@ describe("adopt-pr.mjs", () => {
       base: "main",
       draft: true,
     });
-    expect(String(sent[0]?.sent["body"])).toContain(`Adopts #7 by @guest at ${commit}`);
+    const body = String(sent[0]?.sent["body"]);
+    expect(body).toContain(`Adopts #7 by @guest at ${commit}`);
+    expect(body).not.toContain("## Request");
+    expect(body).not.toContain("fix: theirs");
     expect(String(sent[1]?.sent["body"])).toContain("the work continues in #31");
   });
 });
