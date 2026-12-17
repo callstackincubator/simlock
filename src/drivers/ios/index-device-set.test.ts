@@ -267,7 +267,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.mkdirp(`${ownRoot}-sources/${second}`);
         },
         {
-          message: `Refusing the ios device set: Simlock's sources set at ${ownRoot}-sources still holds 1 simulator(s) (${second}). Set drivers.ios.deviceSet back to default, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl --set ${ownRoot}-sources delete <udid>\`. Run \`simlock nuke --delete-devices --platform ios\` again afterwards, so Simlock drops its record of them.`,
+          message: `Refusing the ios device set: Simlock's sources set at ${ownRoot}-sources still holds 1 simulator(s) (${second}). Run \`simlock nuke --delete-devices --platform ios\`, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot}-sources delete <udid>\`. Run \`simlock nuke --delete-devices --platform ios\` again afterwards, so Simlock drops its record of them.`,
           path: `${ownRoot}-sources`,
           reason: "device-set-changed",
         },
@@ -293,7 +293,7 @@ describe("IosSimctlDriver device set", () => {
           );
         },
         {
-          message: `Refusing the ios device set: Xcode's device set still holds 1 of this Simlock's simulator(s) (${third}). Set drivers.ios.deviceSet back to default, run \`simlock nuke --delete-devices --platform ios\` and \`simlock doctor --purge-orphans\`, then switch again. Delete any that remain with \`xcrun simctl delete <udid>\`.`,
+          message: `Refusing the ios device set: Xcode's device set still holds 1 of this Simlock's simulator(s) (${third}). Run \`simlock nuke --delete-devices --platform ios\`, then restart the daemon. Delete any that remain with \`xcrun simctl delete <udid>\`.`,
           path: xcodeDevices,
           reason: "device-set-changed",
         },
@@ -358,7 +358,7 @@ describe("IosSimctlDriver device set", () => {
     }
   });
 
-  it("the advice for leftovers in a set given up under deviceSet simlock restarts the daemon after setting drivers.ios.deviceSet back to default and before the nuke that needs it, for the sources set of default and for Xcode's set", async () => {
+  it("the advice for leftovers in a set given up under deviceSet simlock is one nuke command and a daemon restart, with no switch back to default, for the sources set of default and for Xcode's set", async () => {
     const leftover = "00000000-0000-0000-0000-000000000002";
     const xcodeDevices = join(coreSimulatorRoot, "Devices");
     const rows: readonly [string, (fs: MemoryFilesystem) => Promise<void>, string][] = [
@@ -400,15 +400,13 @@ describe("IosSimctlDriver device set", () => {
       expect(failure, name).toBeInstanceOf(OwnedRootError);
       expect(failure, name).toMatchObject({ path, platform: "ios", reason: "device-set-changed" });
       const message = (failure as OwnedRootError).message;
-      const setBack = message.indexOf("Set drivers.ios.deviceSet back to default");
       const nuke = message.indexOf("`simlock nuke --delete-devices --platform ios`");
-      expect(setBack, name).toBeGreaterThanOrEqual(0);
-      expect(nuke, name).toBeGreaterThan(setBack);
-      expect(message.slice(nuke), name).toContain("`simlock doctor --purge-orphans`");
-      // why: the daemon reads drivers.ios.deviceSet only when it starts, and nuke reaches these sets only through a driver started under default.
-      expect(message.slice(setBack, nuke), name).toMatch(
-        /restart the daemon|`simlock daemon stop`/,
+      expect(nuke, name).toBeGreaterThanOrEqual(0);
+      expect(message.slice(nuke), name).toContain(
+        "`simlock nuke --delete-devices --platform ios`, then restart the daemon",
       );
+      expect(message, name).not.toContain("back to default");
+      expect(message, name).not.toContain("purge-orphans");
     }
   });
 
