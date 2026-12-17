@@ -773,7 +773,7 @@ export class RuntimeMissingError extends Error {
     return this;
   }
 
-  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `withDownloadsDisabled` can put the policy in the remedy's place. */
+  /** why: a driver's own remedy for a download it cannot start (`--allow-download`) is kept apart from what the refusal says is missing, so `RuntimeMissingError.withDownloadsDisabled` can put the policy in the remedy's place. */
   withRemedy(joiner: string, remedy: string): this {
     this.#beforeRemedy ??= this.message;
     this.message += `${joiner}${remedy}`;
@@ -781,12 +781,11 @@ export class RuntimeMissingError extends Error {
   }
 
   /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
-  withDownloadsDisabled(): this {
-    if (this.downloadable || this.#beforeRemedy !== undefined) {
-      this.message = `${this.#beforeRemedy ?? this.message} (downloads are disabled by configuration: downloads.policy is "never")`;
-      this.#beforeRemedy = undefined;
+  static withDownloadsDisabled(error: RuntimeMissingError): void {
+    if (error.downloadable || error.#beforeRemedy !== undefined) {
+      error.message = `${error.#beforeRemedy ?? error.message} (downloads are disabled by configuration: downloads.policy is "never")`;
+      error.#beforeRemedy = undefined;
     }
-    return this;
   }
 }
 
