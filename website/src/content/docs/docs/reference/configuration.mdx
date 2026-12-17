@@ -103,7 +103,7 @@ Each target uses `platform` (`ios` or `android`), `model`, and positive `count`;
 
 ## Updates
 
-Update settings apply after a daemon restart. A worker joined to a gateway never updates itself.
+Update settings apply after a daemon restart. A worker joined to a gateway never updates itself; its gateway updates it when the gateway's `update.auto` is on.
 
 | Key | Default | Meaning | Applies to |
 | --- | --- | --- | --- |

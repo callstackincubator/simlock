@@ -35,7 +35,7 @@ simlock --gateway worker list
 | `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the device limit per platform, and leases held. A worker that has not reported them yet shows `capacity unknown` or `leases unknown`. |
 | `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
-| `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
+| `updating to <version>: <stage>`, `held for an automatic update` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. While the gateway holds it for an automatic update it takes no new leases; see [Update the fleet automatically](#update-the-fleet-automatically). |
 | System | Its OS, platform tools and optional modules. |
 | `memory: warming paused`, `memory: new devices paused` | While the host is short of memory. Nothing otherwise, and nothing while disconnected. |
 | `Load:` line | The last load reading. |
