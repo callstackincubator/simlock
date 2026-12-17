@@ -17,9 +17,19 @@ const refusal = (verb: string, reason: string) =>
   `Refusing \`simctl ${verb}\` on a sandboxed worker: ${reason}`;
 
 /** why: every row names the lease's UDID, so the local CLI (nothing filled in) and `device.exec` (the UDID checked) read the same words. */
-const refused: readonly (readonly [readonly string[], string])[] = [
+const refused: readonly (readonly [readonly string[], string, string?])[] = [
   [["boot", udid], refusal("boot", comeBack)],
   [["shutdown", udid], refusal("shutdown", comeBack)],
+  [["reboot", udid], refusal("reboot", comeBack)],
+  [["pbsync", udid, "host"], refusal("pbsync", "it reaches the worker's pasteboard.")],
+  [
+    ["upgrade", udid, "com.apple.CoreSimulator.SimRuntime.iOS-27-2"],
+    refusal(
+      "upgrade",
+      "it would let the simulator come back without its sandbox. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.",
+    ),
+    "Refusing `simlock simctl upgrade`: it moves the simulator to another runtime, and Simlock would go on recording the old one. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.",
+  ],
   [["bootstatus", udid, "-b"], refusal("bootstatus", comeBack)],
   [["bootstatus", "-b", udid], refusal("bootstatus", comeBack)],
   [["bootstatus", udid, "-cb"], refusal("bootstatus", comeBack)],
@@ -75,15 +85,20 @@ describe("a sandboxed worker's simctl passthrough (ADR 0103 section 5)", () => {
     ] as const;
 
     for (const [device, context] of contexts) {
-      for (const [args, message] of refused) {
+      for (const [args, message, plainRefusal] of refused) {
         await expect(
           sandboxed.passthrough("simctl", device, args, context),
           args.join(" "),
         ).rejects.toMatchObject({ message, tool: "simctl" });
-        await expect(
+        const unsandboxed = expect(
           plain.passthrough("simctl", device, args, context),
           `unsandboxed ${args.join(" ")}`,
-        ).resolves.toMatchObject({ command: "xcrun" });
+        );
+        if (plainRefusal === undefined) {
+          await unsandboxed.resolves.toMatchObject({ command: "xcrun" });
+        } else {
+          await unsandboxed.rejects.toMatchObject({ message: plainRefusal, tool: "simctl" });
+        }
       }
       for (const args of allowed) {
         await expect(

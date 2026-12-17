@@ -8,7 +8,7 @@ import {
 } from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
-import { assertSandboxedSimctl } from "./sandbox-simctl.js";
+import { assertSandboxedSimctl, LEASE_RUNTIME_GUIDANCE } from "./sandbox-simctl.js";
 import {
   ALL_LOGS_GUIDANCE,
   collectsEveryDevice,
@@ -78,7 +78,7 @@ export async function passthroughCommand(
       "Refusing `simctl`: it serves simulators, and this lease holds a physical device. Use `devicectl`.",
     );
   }
-  assertProxyable(args);
+  assertProxyable(args, sandbox !== undefined);
   if (device === undefined) assertWorkerNamesDevice(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
   if (sandbox !== undefined) {
@@ -134,7 +134,7 @@ function devicectlPassthrough(
   return devicectlExecCommand(device.deviceId, args);
 }
 
-function assertProxyable(args: readonly string[]): void {
+function assertProxyable(args: readonly string[], sandboxed: boolean): void {
   const [verb, ...operands] = subcommand(args);
   if (verb === undefined) return;
   if (REFUSED_SIMCTL_VERBS.has(verb)) {
@@ -145,9 +145,10 @@ function assertProxyable(args: readonly string[]): void {
   }
   // why: `upgrade` moves a shut-down device to another runtime, so the registry and doctor would go on showing the version the lease asked for (#2612).
   if (verb === "upgrade") {
+    if (sandboxed) assertSandboxedSimctl([verb]);
     refuse(
       "upgrade",
-      "it moves the simulator to another runtime, and Simlock would go on recording the old one. Release the lease and lease the version you need with `simlock lease --platform ios --os <version>`.",
+      `it moves the simulator to another runtime, and Simlock would go on recording the old one. ${LEASE_RUNTIME_GUIDANCE}`,
     );
   }
   if (verb === "shutdown" && operands.includes(SHUTDOWN_ALL_TARGET)) {
