@@ -44,7 +44,9 @@ const REGISTRY_OFFERS = [
   "redroid/redroid:15.0.0_64only-250627",
 ];
 const REDROID_34 = "redroid/redroid:14.0.0_64only-240527";
+const REDROID_35 = "redroid/redroid:15.0.0_64only-250627";
 const ANDROID_36 = "system-images;android-36;google_apis;arm64-v8a";
+const ANDROID_37 = "system-images;android-37.0;google_apis;arm64-v8a";
 
 type Image = readonly [level: string, tag: string];
 
@@ -188,7 +190,7 @@ interface Row {
   readonly engine?: readonly string[];
   readonly request: Readonly<Record<string, unknown>>;
   readonly through?: "gateway";
-  /** why: set where the user docs promise the message carries an install command: the package running that command supplies. */
+  /** why: set where the message must carry an install command (the user docs promise one, or a class lease with no level names its first model's newest runtime, #2582): the package running that command supplies. */
   readonly commandSupplies?: string;
   /** why: set where the words themselves were wrong once: the whole message the refusal gives. */
   readonly message?: string;
@@ -260,6 +262,7 @@ const rows: readonly Row[] = [
     name: "emulator, class, no level, nothing installed",
     installed: [],
     request: { ...avd, class: "phone" },
+    commandSupplies: ANDROID_37,
   },
   {
     name: "emulator, class, exact level with an image tag not installed",
@@ -296,6 +299,7 @@ const rows: readonly Row[] = [
     name: "redroid, class, no level, no image",
     installed: [GOOGLE_34],
     request: { ...redroid, class: "phone" },
+    commandSupplies: REDROID_35,
   },
   {
     name: "redroid, class, a level Redroid has no image of",
@@ -315,6 +319,7 @@ const rows: readonly Row[] = [
     installed: [],
     request: { allowDownload: true, class: "phone" },
     through: "gateway",
+    commandSupplies: ANDROID_37,
   },
   {
     name: "gateway, routed to the worker, redroid, model, exact level whose image is missing",
@@ -328,6 +333,7 @@ const rows: readonly Row[] = [
     installed: [GOOGLE_34],
     request: { ...redroid, allowDownload: true, class: "phone" },
     through: "gateway",
+    commandSupplies: REDROID_35,
   },
 ];
 

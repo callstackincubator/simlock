@@ -532,6 +532,43 @@ describe("LeaseAcquisitionCoordinator: class requests", () => {
       expect(installs(driver)).toEqual([]);
     });
 
+    it("ends a class request with no OS, when no installed runtime pairs with a preferred model, with the install command the first preferred model's refusal names, as it does a class request at an exact level, and installs nothing", async () => {
+      const driver = iosDriver({ availableOsVersions: [] });
+      const harness = await classHarness(driver);
+
+      const refusals = [];
+      for (const level of ["26.5", undefined]) {
+        const request = level === undefined ? phone : { ...phone, osVersion: level };
+        refusals.push(
+          await harness.coordinator
+            .request(request, { ...owner("agent"), allowDownload: true })
+            .then(
+              () => "granted",
+              (error: RuntimeMissingError) => ({
+                downloadable: error.downloadable,
+                message: error.message,
+                name: error.name,
+              }),
+            ),
+        );
+      }
+
+      expect(refusals).toEqual([
+        {
+          downloadable: false,
+          message:
+            "Runtime missing for ios 26.5: install it with simlock component install ios 26.5",
+          name: "RuntimeMissingError",
+        },
+        {
+          downloadable: false,
+          message: expect.stringMatching(/: install it with simlock component install ios latest$/),
+          name: "RuntimeMissingError",
+        },
+      ]);
+      expect(installs(driver)).toEqual([]);
+    });
+
     it("creates an exact model with a range on the newest listed pairing in range", async () => {
       const harness = await classHarness(rangeDriver());
 
