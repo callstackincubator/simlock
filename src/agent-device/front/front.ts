@@ -33,6 +33,7 @@ import { withoutWorkerPaths } from "./worker-paths.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
+import { closeOfLostLease } from "./lost-lease.js";
 import { answerBoot, checkBootLease, isBootCall } from "./boot.js";
 import { answerOrientation, isOrientationCall } from "./orientation.js";
 import { release } from "./release.js";
@@ -234,6 +235,10 @@ async function runCommand(
     end();
     return response;
   }
+  const lost = isPlainClose(read)
+    ? await closeOfLostLease(context, identity, { call: read, leaseId, response })
+    : undefined;
+  if (lost !== undefined) return untilBodyEnds(lost, end);
   releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);
   return untilBodyEnds(response, end);
 }
@@ -285,6 +290,13 @@ function runs(read: RpcRequest, wanted: string): boolean {
 
 function closesSession(read: RpcRequest): boolean {
   return runs(read, "close");
+}
+
+function isPlainClose(read: RpcRequest): boolean {
+  return (
+    methodName(read.method) === "command" &&
+    commandName(asRecord(read.params)?.["command"]) === "close"
+  );
 }
 
 function isOpenCall(read: RpcRequest): boolean {
