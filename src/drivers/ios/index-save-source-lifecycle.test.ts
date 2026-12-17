@@ -6,6 +6,7 @@ import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
 import { FakeClock } from "../../ports/clock/index.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { recorded } from "../test-recordings.js";
 import { IosSimctlDriver } from "./index.js";
 import { appDatabaseBytes, memorySourceDatabase, plantBytes } from "./testing.js";
 import {
@@ -574,6 +575,21 @@ describe("IosSimctlDriver", () => {
     ]);
     expect(driver.estimate({ operation: "provision" }, spec)).toBe(500);
     expect(driver.estimate({ operation: "boot" }, spec)).toBe(60_000);
+  });
+
+  it("shuts down an already deleted simulator successfully", async () => {
+    const udid = "00000000-0000-0000-0000-00000000DEAD";
+    const runner = new ScriptedProcessRunner([
+      {
+        match: simctl("shutdown", udid),
+        result: recorded("xcrun", ["simctl", "--set", "<root>", "shutdown", udid], "27.2-27B52"),
+      },
+    ]);
+    const driver = await createDriver(runner, new FakeClock());
+
+    await expect(
+      driver.shutdown({ address: udid, deviceId: udid, driverData: { ...driverData, udid } }),
+    ).resolves.toBeUndefined();
   });
 
   it("destroy still runs simctl delete after a simctl shutdown that times out, and succeeds when the delete does", async () => {

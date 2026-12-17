@@ -30,6 +30,7 @@ async function build(
     readonly overrides?: ConfigOverrides;
     readonly sink?: MemoryLogSink;
     readonly withAndroid?: boolean;
+    readonly refuseIos?: boolean;
     /** why: a host with no iOS driver at all, as a Windows or Linux worker (#1689). */
     readonly androidOnly?: boolean;
     readonly backendBytesPerDevice?: Readonly<Record<string, number>>;
@@ -48,7 +49,7 @@ async function build(
   });
   const androidDriver = new FakeDriver({ clock, platform: "android" });
   const drivers =
-    options.androidOnly === true
+    options.androidOnly === true || options.refuseIos === true
       ? [androidDriver]
       : options.withAndroid === true
         ? [driver, androidDriver]
@@ -76,6 +77,7 @@ async function build(
     ),
     drivers,
     driverRejections: options.driverRejections,
+    ...(options.refuseIos === true ? { refusedDrivers: [driver] } : {}),
     eventBus,
     logger,
     prerequisiteChecks: options.prerequisiteChecks,
@@ -160,6 +162,37 @@ function ports(order: string[] = []): Parameters<Core["connect"]>[0] {
 }
 
 describe("createCore", () => {
+  it("nuke for refused iOS deletes the reclaiming simulator record and its saved baseline source", async () => {
+    const harness = await build({ refuseIos: true });
+    const { core, driver, registry } = harness;
+    const { device } = await releasedLease(harness);
+    const baseline = {
+      id: "src-checkout",
+      kind: "baseline",
+      model: "Phone",
+      osVersion: "1",
+    } as const;
+    driver.setSources([baseline]);
+    testStateOf(registry)
+      .database.prepare(
+        "INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id) VALUES ('checkout', 1, 'ios', 'Phone', '1', 'full', '2026-12-17T00:00:00.000Z', ?)",
+      )
+      .run(baseline.id);
+    core.connect(ports());
+
+    expect(registry.snapshot.virtualDevices).toContainEqual(
+      expect.objectContaining({ id: device.id, state: "reclaiming" }),
+    );
+    expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: ["checkout"] });
+
+    expect(registry.snapshot.virtualDevices).toContainEqual(
+      expect.objectContaining({ id: device.id, state: "deleted" }),
+    );
+    expect((await driver.listManaged()).devices).toEqual([]);
+    expect(await driver.listSources()).toEqual([]);
+    expect(await core.baselines.list()).toEqual([]);
+  });
+
   it("calling nuke before connect throws an error naming the missing port", async () => {
     const { core } = await build();
 
