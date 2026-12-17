@@ -34,6 +34,18 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
   ).withInstallHint();
 }
 
+/** why: with no image installed and no level asked for, the refusal names the newest image the model runs, so the user has a command that supplies one; simlock never pulls it on its own, `--allow-download` included. */
+export function noRedroidImage(model: string, newest: string | undefined): RuntimeMissingError {
+  if (newest === undefined) {
+    return new RuntimeMissingError("android", "default", { downloadable: false });
+  }
+  const error = new RuntimeMissingError("android", newest, {
+    component: COMPONENT_PREFIX + newest,
+  });
+  error.message = `No Redroid image is installed for ${model}: install one with simlock component install android ${COMPONENT_PREFIX + newest}`;
+  return error;
+}
+
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
 export function unknownRedroidComponent(component: string): BadDeviceRequestError {
   const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => COMPONENT_PREFIX + level);

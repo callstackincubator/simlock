@@ -27,7 +27,7 @@ import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./image
 export { REDROID_IMAGE_TAGS };
 export { isRedroidComponent, unknownRedroidComponent } from "./components.js";
 export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
-import { missingRedroidImage } from "./components.js";
+import { missingRedroidImage, noRedroidImage } from "./components.js";
 import type { DeviceInputFactory } from "../../../driver-api/io/input/index.js";
 import type { ScreenCapture } from "../../../driver-api/io/screen/index.js";
 import { createAndroidDeviceInput } from "../input/index.js";
@@ -70,6 +70,18 @@ function dataOf(device: DriverDevice): RedroidDriverData {
 const REDROID_PROFILES = LIBRARY_PROFILES.filter(
   (profile) => profile.deviceClass === "phone" || profile.deviceClass === "tablet",
 );
+
+/** why: the levels of `levels` that the model's API range holds, in the order given. */
+function levelsInRange(
+  profile: (typeof REDROID_PROFILES)[number],
+  levels: readonly string[],
+): readonly string[] {
+  return levels.filter(
+    (level) =>
+      Number(level) >= profile.apiRange.min &&
+      (profile.apiRange.max === undefined || Number(level) <= profile.apiRange.max),
+  );
+}
 
 function profileOf(model: string): (typeof REDROID_PROFILES)[number] | undefined {
   const lowered = model.toLowerCase();
@@ -199,11 +211,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
     const runtimes = await installedLevels();
     const profiles = REDROID_PROFILES;
     const fits = (profile: (typeof profiles)[number]): readonly string[] =>
-      runtimes.filter(
-        (level) =>
-          Number(level) >= profile.apiRange.min &&
-          (profile.apiRange.max === undefined || Number(level) <= profile.apiRange.max),
-      );
+      levelsInRange(profile, runtimes);
     return {
       defaultRuntime: runtimes.at(-1),
       modelAliases: Object.fromEntries(
@@ -228,10 +236,17 @@ export function createRedroidBackend(options: RedroidBackendOptions): AndroidBac
         throw new RuntimeMissingError("android", request.osVersion ?? "");
       throw new UnsupportedRequestOptionError("android", "an image tag on redroid");
     }
-    if (profileOf(request.model) === undefined) {
+    const profile = profileOf(request.model);
+    if (profile === undefined) {
       throw new UnknownModelError("android", request.model);
     }
     const levels = await installedLevels();
+    if (request.osVersion === undefined && levels.length === 0) {
+      throw noRedroidImage(
+        request.model,
+        levelsInRange(profile, Object.keys(REDROID_IMAGE_TAGS)).at(-1),
+      );
+    }
     const level = request.osVersion ?? levels.at(-1);
     if (level === undefined || !levels.includes(level)) {
       throw missingRedroidImage(level);
