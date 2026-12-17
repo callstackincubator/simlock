@@ -115,7 +115,7 @@ These would break a device behind Simlock's back, or hit every agent at once. `s
 | Tool | Refused | Why |
 | --- | --- | --- |
 | simctl | `create`, `erase`, `delete` | Simlock creates and deletes devices itself. |
-| simctl | `shutdown all` | Stops every agent's device. `shutdown <udid>` on your own device is allowed. |
+| simctl | `shutdown all`, `shutdown booted`, `reboot booted` | They can stop or restart every agent's device, not only yours. `shutdown <udid>` on your own device is allowed. |
 | simctl | `runtime delete` | Deletes an OS version other devices use. |
 | simctl | `--set` or `--profiles` before the subcommand | Simlock chooses where simulators live. |
 | simctl, with `ios.sandbox.enabled` | `boot`, `shutdown`, `bootstatus -b` | They would bring the simulator back without its sandbox. Release the lease for a fresh device. |
