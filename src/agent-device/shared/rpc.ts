@@ -152,6 +152,22 @@ export type ReplyReading =
     }
   | { readonly kind: "unusable" };
 
+// why: the CLI without `--json` asks for progress (`meta.requestProgress`), and agent-device then answers HTTP 200 with one JSON frame per line, the JSON-RPC answer being the `response` of the last `type: "response"` frame (agent-device 0.22.4's `c901.js`), so the answer is cut out of the stream before it is read.
+export function responseFrameText(text: string): string {
+  for (const line of text.split("\n").reverse()) {
+    let frame: Record<string, unknown> | undefined;
+    try {
+      frame = record(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    if (frame?.["type"] === "response" && frame["response"] !== undefined) {
+      return JSON.stringify(frame["response"]);
+    }
+  }
+  return text;
+}
+
 // why: an allocate counts as a success only when its release scope passes, so the front and the host never disagree on whether it went through.
 export function readReply(text: string, call?: CallClass): ReplyReading {
   let parsed: unknown;

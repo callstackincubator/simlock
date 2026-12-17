@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -111,6 +113,63 @@ describe(
           await sleep(50);
           expect((await fleetLeases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
           expect(member.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
+        }
+      },
+    );
+
+    // why: the CLI without `--json` asks agent-device to stream (`meta.requestProgress`), which answers HTTP 200 with a frame per line; this is the refusal agent-device 0.22.4 itself sent for a command naming a lease it does not hold, the daemon's own paths and ids replaced.
+    const recordedRefusal = readFileSync(
+      new URL("./fixtures/agent-device-0.22.4-lease-not-active.ndjson", import.meta.url),
+      "utf8",
+    );
+
+    it.each(
+      (["a worker restart", "agent-device restarting alone"] as const).flatMap((restart) =>
+        (["close", "session"] as const).flatMap((name) =>
+          ([false, true] as const).map((retain) => [restart, name, retain] as const),
+        ),
+      ),
+    )(
+      "through a gateway, after %s, a `%s` sent first with progress asked for, which agent-device refuses as recorded, is answered as a lost lease (retainOnClose %s)",
+      async (restart, name, retain) => {
+        const rig = await setUp();
+        await grantedOnGateway(rig, 1, retain ? { retainOnClose: true } : {});
+        const original = first(rig);
+        const member =
+          restart === "a worker restart"
+            ? await restartedWorker(rig, original)
+            : (original.fake.restart(), original);
+        expect(member.fake.leases.has(hex(1))).toBe(false);
+        member.fake.streamNextCommand([recordedRefusal]);
+
+        const answer = await envelopeOf(
+          await command(
+            rig,
+            name,
+            1,
+            {},
+            {
+              meta: { requestProgress: "command" },
+              ...(name === "session" ? { positionals: ["save-script"], session: "gw-s1" } : {}),
+            },
+          ),
+        );
+
+        expect(JSON.stringify(answer)).not.toMatch(/Lease is not active|Refresh daemon metadata/);
+        if (name === "session") {
+          expect(answer.error?.message).toContain("run `open`");
+          expect((await fleetLeases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
+        } else if (retain) {
+          expect(answer.error).toBeUndefined();
+          expect(answer.result).toMatchObject({ ok: true });
+          expect(member.fake.leases.get(hex(1))?.retainOnClose).toBe(true);
+          // why: the front ends a lease from a close's reply in the background, with no event to wait for, so proving it sends no release lets that work run first.
+          await sleep(50);
+          expect((await fleetLeases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
+        } else {
+          expect(answer.error).toBeUndefined();
+          expect(answer.result).toMatchObject({ ok: true });
+          await expect.poll(async () => (await fleetLeases(rig)).length).toBe(0);
         }
       },
     );

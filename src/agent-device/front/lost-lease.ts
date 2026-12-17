@@ -1,6 +1,12 @@
 import type { Identity } from "../../auth/index.js";
 import { frontReply, refusal, successReply } from "../shared/replies.js";
-import { leaseGoneReason, methodName, readReply, type RpcRead } from "../shared/rpc.js";
+import {
+  leaseGoneReason,
+  methodName,
+  readReply,
+  responseFrameText,
+  type RpcRead,
+} from "../shared/rpc.js";
 import { asRecord, commandName } from "../shared/selectors.js";
 import type { FrontContext } from "./context.js";
 import type { HeldView } from "./front-map.js";
@@ -29,7 +35,7 @@ export async function answerLostLease(
   identity: Identity,
   lost: LostLease,
 ): Promise<Response | undefined> {
-  const reading = readReply(await lost.response.clone().text());
+  const reading = readReply(responseFrameText(await lost.response.clone().text()));
   if (leaseGoneReason(reading) !== "LEASE_NOT_FOUND") return undefined;
   const entry = context.map.get(lost.leaseId);
   if (entry?.identity.principal !== identity.principal || entry.endedAt !== undefined) {
