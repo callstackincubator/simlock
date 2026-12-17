@@ -52,7 +52,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | `CAPABILITY_MISSING` | 12 | 422 | No worker has all requested `--requires` capabilities or tags. | Request fewer capabilities or enable/tag a worker. |
 | `UNKNOWN_LEASE` | 1 | 404 | Lease does not exist or has already ended. | Take a new lease. |
 | `BAD_REQUEST` | 2 | 400 | Invalid flag combination or parameter value. | Fix the value named in the error message. |
-| `CANCELLED` | 1 | 499 | Client aborted a waiting lease request. | None unless unintended. |
+| `CANCELLED` | 1 | 499 | A waiting lease request was cancelled, by you or by someone else. | None unless unintended. |
 
 ## Runtimes, images, and baselines
 
