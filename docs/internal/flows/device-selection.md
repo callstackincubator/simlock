@@ -61,9 +61,9 @@ Warm targets go through the same steps (`resolve`) with `allowDownload: false`; 
    ignoring case, wins. No match → `UnknownModelError`.
 2. Scan installed images.
 3. With `imageTag`: images of that tag (at the requested level); none → `RuntimeMissingError`,
-   never downloadable. Level = requested, else newest that fits.
-4. Without: fitting API levels, automated test device (ATD) images left out; level = requested,
-   else newest. No fit → `RuntimeMissingError`; downloadable only for an exact level with no
+   never downloadable. Level = requested, else newest that fits. A bare requested level no image spells literally (`37`) takes its `.0` spelling (`37.0`), never a minor (`37.1`) (`drivers/android/catalog.ts`, `zeroMinorFallback`).
+4. Without: fitting API levels, automated test device (ATD) images left out; level = requested
+   (a bare one no fitting image spells literally takes its `.0` spelling, `drivers/android/catalog.ts` `zeroMinorFallback`), else newest. No fit → `RuntimeMissingError`; downloadable only for an exact level with no
    image but ATD ones and a `google_apis` image that would fit. When only ATD images fit, the
    reason says so and names `--image-tag` (ADR 0118).
 5. The profile is cached for `provision`. `mode` is ignored: the spec is full.

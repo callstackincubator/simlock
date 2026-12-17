@@ -19,7 +19,9 @@ concurrency:
 
 jobs:
   # why: `pnpm check` runs these one after another in ~5 min; split, the slowest part (one e2e
-  # shard) sets the wall time. Keep the steps below in step with `pnpm check`.
+  # shard) sets the wall time. Keep the typecheck, lint and format steps in step with `pnpm
+  # check`. The protocol bump and docs surface checks share this runner (ADR 0127 section 4); a
+  # failed step does not stop the ones after it, so one run reports every failure.
   static:
     name: Static checks
     runs-on: ubuntu-24.04
@@ -40,22 +42,48 @@ jobs:
           corepack enable
           corepack prepare pnpm@12.8.1+sha512.f64ba907507f5ceafe06c8d38e6052d0179444580ec1279ddd5bfc11cb48aa8a2644b66598e07e761da84872a9fc57d5f902b87fa49d024198d558612aabbe45 --activate
       - name: Install dependencies
+        id: install
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run typecheck && pnpm run typecheck:e2e
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run lint && pnpm run lint:comments && pnpm run lint:tests
       - name: Format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run format:check
+      # why: checked on the PR's merge commit, so a PR whose bump main has already taken (two PRs
+      # moving 34 to 35) fails here although its own branch passes.
+      - name: Contract shape and protocol range change together
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node .agents/scripts/protocol-bump-check.mjs --base "origin/$BASE_REF"
+      # why: checked on the PR's whole range, so a surface change in one commit and its page in a
+      # later one pass together.
+      - name: Public surface and website pages change together
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node .agents/scripts/docs-surface-check.mjs --base "origin/$BASE_REF"
 
+  # why: on one runner the unit tests took five to six minutes, the longest Linux job, so they run
+  # in three shards (ADR 0127 section 1). A pull request that changes only the product leaves out
+  # the tests of the repository's own scripts, which it cannot change (section 2).
   unit:
-    name: Unit tests
+    name: Unit tests (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 10
+    strategy:
+      # why: one red shard must not cancel the others, or their failures go unreported.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,17 +98,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Unit tests
-        run: pnpm run test:unit
+        env:
+          SHARD: ${{ matrix.shard }}
+          SIMLOCK_UNIT_SKIP: ${{ needs.changes.outputs.kit == 'false' && 'kit' || '' }}
+        run: pnpm run test:unit --shard="$SHARD/3"
       - name: Driver tests held to the recorded tool output
-        if: ${{ needs.changes.outputs.drivers != 'false' }}
+        if: ${{ matrix.shard == 1 && needs.changes.outputs.drivers != 'false' }}
         run: pnpm run test:recording-diff
 
   # why: the Windows paths are otherwise tested only by passing `platform: "win32"` on Linux;
   # bash is Git Bash, which the repository's tooling needs on Windows (ADR 0087 section 6).
   # One runner spends 11 to 17 minutes in the tests, where every other job ends within 5, so
-  # they run in three shards.
+  # they run in five shards (ADR 0127 section 3). The iOS driver never starts on Windows, so its
+  # own tests run only on Linux (section 3); the kit group is left out as on Linux.
   windows-unit:
-    name: Unit tests (Windows) (${{ matrix.shard }}/3)
+    name: Unit tests (Windows) (${{ matrix.shard }}/5)
     needs: changes
     # Runs unless Changes said there is nothing to test, so a broken Changes job runs it.
     if: ${{ !cancelled() && needs.changes.outputs.windows != 'false' }}
@@ -95,7 +127,7 @@ jobs:
       # why: one red shard must not cancel the others, or their failures go unreported.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,7 +147,8 @@ jobs:
       - name: Unit tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: pnpm run test:unit --shard="$SHARD/3"
+          SIMLOCK_UNIT_SKIP: ${{ needs.changes.outputs.kit == 'false' && 'kit,ios-driver' || 'ios-driver' }}
+        run: pnpm run test:unit --shard="$SHARD/5"
 
   timing:
     name: Timing tests
@@ -269,10 +302,11 @@ jobs:
             esac
           done
 
-  # Decides which of the Console lane, the Windows unit job, the Swift tests and the timing tests
-  # have work to do. A workflow-level `paths` filter would leave a required check pending forever
-  # on a PR it skips; a job skipped by `if` reports success instead, under its own name, except a
-  # matrix job, which reports once under its unexpanded name. Pushes to main always run them all.
+  # Decides which of the Console lane, the Windows unit job, the Swift tests, the timing tests
+  # and the unit tests of the repository's own scripts have work to do. A workflow-level `paths`
+  # filter would leave a required check pending forever on a PR it skips; a job skipped by `if`
+  # reports success instead, under its own name, except a matrix job, which reports once under
+  # its unexpanded name. Pushes to main always run them all.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
@@ -282,6 +316,7 @@ jobs:
     outputs:
       console: ${{ steps.filter.outputs.console }}
       drivers: ${{ steps.filter.outputs.drivers }}
+      kit: ${{ steps.filter.outputs.kit }}
       windows: ${{ steps.filter.outputs.windows }}
       swift: ${{ steps.filter.outputs.swift }}
       timing: ${{ steps.filter.outputs.timing }}
@@ -299,6 +334,7 @@ jobs:
             echo "browsers=all" >>"$GITHUB_OUTPUT"
             echo "windows=true" >>"$GITHUB_OUTPUT"
             echo "drivers=true" >>"$GITHUB_OUTPUT"
+            echo "kit=true" >>"$GITHUB_OUTPUT"
             echo "swift=true" >>"$GITHUB_OUTPUT"
             echo "timing=true" >>"$GITHUB_OUTPUT"
             exit 0
@@ -328,6 +364,19 @@ jobs:
           fi
           if printf '%s\n' "$changed" | grep -q '^src/drivers/'; then drivers=true; else drivers=false; fi
           echo "drivers=$drivers" >>"$GITHUB_OUTPUT"
+          # The kit group (src/test-support/unit-skip.json) tests the repository's own scripts in
+          # folders of their own and imports no product code, so a change only to the product
+          # (a module under src/, ui/, packages/, e2e/, vendor/), the website or the docs cannot
+          # change its result. What the scripts read under docs/internal/ (the agent rules, the
+          # templates, DELIVERY.md) and src/test-support/ are not the product (ADR 0127
+          # section 2).
+          if printf '%s\n' "$changed" | grep -q -v -E '^(src/[^/]+/|ui/|packages/|e2e/|vendor/|website/|docs/)' ||
+            printf '%s\n' "$changed" | grep -q -E \
+              '^(src/test-support/|docs/internal/(agent-rules/|templates/|DELIVERY\.md$))'; then
+            echo "kit=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "kit=false" >>"$GITHUB_OUTPUT"
+          fi
           # The Swift package names no file outside its own folder; .gitattributes sets how that
           # folder checks out.
           if printf '%s\n' "$changed" | grep -q -E \
@@ -402,6 +451,8 @@ jobs:
             esac
           done
 
+  # why: the ruleset on `main` requires the check named Fallow (DELIVERY.md, "`main` and
+  # releases"), so it stays a job of its own (ADR 0127 section 4).
   fallow:
     name: Fallow
     runs-on: ubuntu-24.04
@@ -423,47 +474,3 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Fallow analysis
         run: pnpm fallow --ci --format github-annotations
-
-  # why: checked on the PR's merge commit, so a PR whose bump main has already taken (two PRs
-  # moving 34 to 35) fails here although its own branch passes.
-  protocol-bump:
-    name: Protocol bump
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Contract shape and protocol range change together
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: node .agents/scripts/protocol-bump-check.mjs --base "origin/$BASE_REF"
-
-  # why: checked on the PR's whole range, so a surface change in one commit and its page in a
-  # later one pass together.
-  docs-surface:
-    name: Docs surface
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Public surface and website pages change together
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: node .agents/scripts/docs-surface-check.mjs --base "origin/$BASE_REF"

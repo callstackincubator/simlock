@@ -307,6 +307,7 @@ describe("buildOpenApiDocument", () => {
             ["post", "/v1/components/install", "403"],
             ["post", "/v1/components/install", "404"],
             ["post", "/v1/components/install", "422"],
+            ["post", "/v1/components/install", "502"],
             ["post", "/v1/components/install", "503"],
             ["post", "/v1/components/install", "504"],
             ["get", "/v1/events", "422"],
@@ -330,6 +331,7 @@ describe("buildOpenApiDocument", () => {
         "DAEMON_STOPPING",
         "DAEMON_STARTUP_FAILED",
       ],
+      "post /v1/components/install 502": ["DOWNLOAD_FAILED"],
       "post /v1/components/install 504": ["DOWNLOAD_TIMEOUT"],
       "post /v1/workers/{id}/drain 404": ["UNKNOWN_WORKER"],
     });

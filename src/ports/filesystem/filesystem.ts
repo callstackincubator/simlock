@@ -579,10 +579,12 @@ export class MemoryFilesystem implements Filesystem {
   readonly #failures = new Map<string, string>();
   #nextIdentity = 1;
 
-  constructor(
-    private readonly freeDiskBytes = Number.MAX_SAFE_INTEGER,
-    private readonly uid = process.getuid?.() ?? 0,
-  ) {
+  readonly #freeDiskBytes: number;
+  readonly #uid: number;
+
+  constructor(freeDiskBytes = Number.MAX_SAFE_INTEGER, uid = process.getuid?.() ?? 0) {
+    this.#freeDiskBytes = freeDiskBytes;
+    this.#uid = uid;
     this.#entries.set("/", this.#newEntry({ kind: "directory" }));
   }
 
@@ -926,13 +928,13 @@ export class MemoryFilesystem implements Filesystem {
   }
 
   async diskFree(_path: string): Promise<number> {
-    return this.freeDiskBytes;
+    return this.#freeDiskBytes;
   }
 
   async diskSpace(
     _path: string,
   ): Promise<{ readonly freeBytes: number; readonly totalBytes: number }> {
-    return { freeBytes: this.freeDiskBytes, totalBytes: this.freeDiskBytes };
+    return { freeBytes: this.#freeDiskBytes, totalBytes: this.#freeDiskBytes };
   }
 
   async directorySize(path: string): Promise<number> {
@@ -1045,7 +1047,7 @@ export class MemoryFilesystem implements Filesystem {
       identity: this.#nextIdentity++,
       modifiedAtMs: 0,
       mode: DEFAULT_MEMORY_MODE,
-      uid: this.uid,
+      uid: this.#uid,
     };
   }
 

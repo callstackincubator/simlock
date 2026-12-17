@@ -71,7 +71,9 @@ async function createHarness(
     timeoutMs: 1_200_000,
   });
   const provisioner = new DeviceProvisioner({
-    baselines: baselines ?? (() => ({ current: () => undefined, hold: () => () => undefined })),
+    baselines:
+      baselines ??
+      (() => ({ current: () => undefined, doom: () => undefined, hold: () => () => undefined })),
     catalog: new DriverCatalog([driver]),
     claims,
     clock,
@@ -331,7 +333,11 @@ describe("DeviceProvisioner", () => {
     const reserved = reservation();
     const registrationError = new Error("state persistence failed");
     const provisioner = new DeviceProvisioner({
-      baselines: () => ({ current: () => undefined, hold: () => () => undefined }),
+      baselines: () => ({
+        current: () => undefined,
+        doom: () => undefined,
+        hold: () => () => undefined,
+      }),
       catalog: new DriverCatalog([harness.driver]),
       claims: harness.claims,
       clock: harness.clock,
@@ -523,8 +529,10 @@ describe("DeviceProvisioner copying a baseline", () => {
   async function withBaseline(latencyMs?: { readonly provision?: number }) {
     let current: CurrentBaseline | undefined;
     const held = { count: 0 };
+    const doomed: string[] = [];
     const harness = await createHarness(latencyMs, undefined, () => ({
       current: () => current,
+      doom: (deviceId) => void doomed.push(deviceId),
       hold: () => {
         held.count += 1;
         let released = false;
@@ -555,6 +563,7 @@ describe("DeviceProvisioner copying a baseline", () => {
     };
     return {
       ...harness,
+      doomed,
       held,
       saved,
       setCurrent: (next: CurrentBaseline | undefined) => void (current = next),
@@ -565,7 +574,7 @@ describe("DeviceProvisioner copying a baseline", () => {
   const provisionCalls = (harness: { readonly driver: FakeDriver }) =>
     harness.driver.calls.filter((call) => call.operation === "provision");
 
-  it("copies the version current at its claim, keeps its source until the device has a record however many copies are made at once, and ends its claim and hold on every failure", async () => {
+  it("copies the version current at its claim, keeps its source until the device has a record however many copies are made at once, ends its claim and hold on every failure, and dooms a copy whose source is no longer the name's current one", async () => {
     const harness = await withBaseline({ provision: 50 });
     const newest = await harness.saved(2);
     harness.setCurrent(newest);
@@ -615,5 +624,14 @@ describe("DeviceProvisioner copying a baseline", () => {
     expect(provisionCalls(harness)).toHaveLength(callsBefore + 3);
     const listed = await harness.components.list("ios");
     expect(listed.find((component) => component.version === "26.5")).toMatchObject({ devices: 2 });
+    expect(harness.doomed).toEqual([]);
+
+    harness.setCurrent(newest);
+    const outlived = harness.provisioner.provision(requested, { reservation: reservation() });
+    await vi.waitFor(() => expect(provisionCalls(harness)).toHaveLength(callsBefore + 4));
+    harness.setCurrent({ ...newest, sourceId: "saved-again" });
+    harness.clock.advance(50);
+    const handoff = await outlived;
+    expect(harness.doomed).toEqual([handoff.device.id]);
   });
 });

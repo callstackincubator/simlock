@@ -40,10 +40,14 @@ import { Steps, Aside } from '@astrojs/starlight/components';
    ```
 
    ```text
+   Stopped the running daemon; leases are kept.
    Service installed: com.callstack.simlock.gateway (launchd)
    Daemon running
+   Console: http://127.0.0.1:4700/
    To start after a reboot, turn on automatic login for this user.
    ```
+
+   It stops the gateway you started in step 1 and starts it again through the service.
 
    The service manager is `launchd` on macOS, `systemd` on Linux and Task Scheduler on Windows. What each needs to start after a reboot: [Start, stop and update the daemon](/simlock/docs/worker/daemon).
 

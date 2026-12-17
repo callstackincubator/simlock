@@ -63,7 +63,8 @@ the claims review. Delete this section when nothing is retired. -->
 
 <!-- First, one line: the seam the tests drive and an existing test file
 to model them on. The skeleton fills one line per Behaviours row; never
-add one for another task's row or for "as today". -->
+add one for another task's row or for "as today". Identify the assertion
+for each row. Reuse the same scenario across rows where it proves them. -->
 
 - ...
 

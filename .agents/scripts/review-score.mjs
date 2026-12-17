@@ -15,15 +15,21 @@
 // review would block on (`open`, `fixed` or `duplicate`) names one of its places, the file and
 // a line or range that overlaps the place's lines. A finding that names the file with no line,
 // or as a note or a rejected candidate, is printed for a person and not counted. A finding that
-// finds an escaped bug is never `unmatched`. Cost and seconds come from the
+// finds an escaped bug is never `unmatched`. A bug frozen with `outside: true` sits outside the
+// reviewed diff (a sibling of the changed code): it is scored by the same rule but reported
+// apart, as `Outside the diff: recall x/y.` with `outside #<bug>` and `OUTSIDE #<bug>` lines,
+// and in the row as `outsideRecall`, `outsideFound` and `outsideMissed`; `Escaped bugs:` and the
+// `escaped*` fields count the in-diff bugs only, and each is left out when it has no bug. Cost and seconds come from the
 // stage=replay runs review-metrics.mjs --replay reports, from --since on (the `started:` line
 // review-replay.sh printed), so replays of one snapshot stay apart. One row goes to
-// .agents/replay/results.jsonl.
+// .agents/replay/results.jsonl. --attempt <id> selects one completed journaled replay,
+// checking its snapshot and findings before including its own nested tasks.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option } from "./cli-args.mjs";
+import { attempt, completeSum, measuredRows, revision } from "./journal.mjs";
 
 const pr = option("--pr");
 const round = option("--round");
@@ -200,21 +206,59 @@ const found = defects.filter((t) => taken.has(t.id));
 const missed = defects.filter((t) => !taken.has(t.id));
 const nonDefectHits = matches.filter((m) => !["fixed", "open"].includes(m.truthOutcome));
 
-let runs = { runs: 0, seconds: null, costUsd: null };
-try {
+function checkReplay(row) {
+  const pinned = snapshot.rounds[round];
+  if (
+    !row.replay ||
+    row.review ||
+    row.pr !== Number(pr) ||
+    row.round !== round ||
+    row.head !== pinned.head ||
+    row.base !== pinned.base
+  )
+    throw new Error("wrong replay snapshot");
+  const worker = role ? `${role}-reviewer` : "reviewer";
+  if (row.worker !== worker || row.outcome !== (role ? "checked" : "reported"))
+    throw new Error("require a completed replay for this role");
+}
+
+function routedReplay(id) {
+  const row = attempt(id);
+  checkReplay(row);
+  const body = readFileSync(file, "utf8");
+  const matches = role
+    ? row.report.text.trim() === body.trim()
+    : row.report.findingsHash === revision(JSON.parse(body));
+  if (!matches) throw new Error("findings differ from the completed replay");
+  const mine = measuredRows(true, (r) => r.id === id || r.review === id);
+  if (!role && !mine.some((r) => r.review === id && r.outcome === "checked"))
+    throw new Error("missing independent replay lens");
+  const ms = completeSum(mine.map((r) => r.elapsedMs));
+  return {
+    id,
+    runs: mine.length,
+    seconds: ms === null ? null : ms / 1000,
+    costUsd: completeSum(mine.map((r) => r.cost)),
+    tokens: completeSum(mine.map((r) => r.tokens)),
+    estimatedUsd: completeSum(mine.map((r) => r.estimatedUsd)),
+  };
+}
+
+function localReplay() {
   const metrics = (...extra) =>
     JSON.parse(
       execFileSync(
         "node",
         [
           join(root, ".agents/scripts/review-metrics.mjs"),
+          "--local",
           "--pr",
           pr,
           ...(snapshot.issue ? ["--issue", String(snapshot.issue)] : []),
           "--json",
           ...extra,
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", cwd: root },
       ),
     ).runs;
   // why: a coordinator sometimes writes stage=review into its lens prompts instead of
@@ -222,16 +266,20 @@ try {
   // a review run started after it is this replay's.
   const all = [
     ...metrics("--replay"),
-    ...(since === null ? [] : metrics().filter((r) => r.stage === "review")),
+    ...(since === null ? [] : metrics().filter((r) => !r.id && r.stage === "review")),
   ];
   const mine = all.filter(
     (r) =>
       r.round === round && (since === null || Date.parse(r.startedAt ?? "") >= Date.parse(since)),
   );
-  const sum = (k) =>
-    mine.some((r) => r[k] === null) ? null : mine.reduce((a, r) => a + (r[k] ?? 0), 0);
-  runs = { runs: mine.length, seconds: sum("seconds"), costUsd: sum("costUsd") };
-} catch {}
+  return {
+    runs: mine.length,
+    seconds: completeSum(mine.map((r) => r.seconds)),
+    costUsd: completeSum(mine.map((r) => r.costUsd)),
+  };
+}
+const replayId = option("--attempt");
+const runs = replayId ? routedReplay(replayId) : localReplay();
 
 const show = (v) => (v === null || v === undefined ? "unknown" : v);
 // why: a coordinator that spawns no lens is a self-check, not the review under test; its
@@ -248,17 +296,27 @@ console.log(
 console.log(
   `Replay runs ${runs.runs}, seconds ${show(runs.seconds)}, USD ${show(runs.costUsd)}; real review: runs ${show(baseline?.runs)}, seconds ${show(baseline?.seconds)}, USD ${show(baseline?.costUsd)}.`,
 );
-const escapedFound = escapedBugs.filter((e) => escapedHits.get(e.bug).found.length > 0);
-const escapedMissed = escapedBugs.filter((e) => escapedHits.get(e.bug).found.length === 0);
-if (escapedBugs.length > 0) {
-  console.log(`Escaped bugs: recall ${escapedFound.length}/${escapedBugs.length}.`);
-  const where = (e) => e.places.map((p) => `${p.file}:${p.start}-${p.end}`).join(", ");
-  for (const e of escapedFound)
-    console.log(`  escaped #${e.bug} found by ${escapedHits.get(e.bug).found.join(", ")}`);
-  for (const e of escapedMissed) {
+const kinds = [
+  { name: "escaped", heading: "Escaped bugs", bugs: escapedBugs.filter((e) => e.outside !== true) },
+  {
+    name: "outside",
+    heading: "Outside the diff",
+    bugs: escapedBugs.filter((e) => e.outside === true),
+  },
+].map((k) => ({
+  ...k,
+  found: k.bugs.filter((e) => escapedHits.get(e.bug).found.length > 0),
+  missed: k.bugs.filter((e) => escapedHits.get(e.bug).found.length === 0),
+}));
+const where = (e) => e.places.map((p) => `${p.file}:${p.start}-${p.end}`).join(", ");
+for (const k of kinds.filter((k) => k.bugs.length > 0)) {
+  console.log(`${k.heading}: recall ${k.found.length}/${k.bugs.length}.`);
+  for (const e of k.found)
+    console.log(`  ${k.name} #${e.bug} found by ${escapedHits.get(e.bug).found.join(", ")}`);
+  for (const e of k.missed) {
     const seen = escapedHits.get(e.bug).seen;
     console.log(
-      `  ESCAPED #${e.bug} missed ${where(e)}${seen.length === 0 ? "" : `; same file: ${seen.join(", ")} (adjudicate)`}`,
+      `  ${k.name.toUpperCase()} #${e.bug} missed ${where(e)}${seen.length === 0 ? "" : `; same file: ${seen.join(", ")} (adjudicate)`}`,
     );
   }
 }
@@ -283,13 +341,15 @@ appendFileSync(
     missed: missed.map((t) => t.id),
     unmatched: unmatched.map((r) => `${r.id} ${r.path} [${r.class}]`),
     nonDefectHits: nonDefectHits.length,
-    ...(escapedBugs.length === 0
-      ? {}
-      : {
-          escapedRecall: `${escapedFound.length}/${escapedBugs.length}`,
-          escapedFound: escapedFound.map((e) => e.bug),
-          escapedMissed: escapedMissed.map((e) => e.bug),
-        }),
+    ...Object.fromEntries(
+      kinds
+        .filter((k) => k.bugs.length > 0)
+        .flatMap((k) => [
+          [`${k.name}Recall`, `${k.found.length}/${k.bugs.length}`],
+          [`${k.name}Found`, k.found.map((e) => e.bug)],
+          [`${k.name}Missed`, k.missed.map((e) => e.bug)],
+        ]),
+    ),
     replay: runs,
     baseline: baseline ?? null,
   }) + "\n",

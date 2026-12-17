@@ -32,7 +32,8 @@ simlock --gateway worker list
 | --- | --- |
 | Id and `(label)` | The worker's id, which the commands take, and its label. |
 | State | `connected`, `disconnected` or `incompatible` (the gateway doesn't serve that worker's release), plus `starting` while it starts and `drained` while it takes no leases from the gateway. |
-| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the limit per platform, and leases held. |
+| `ios 2/4, android 1/2, 3 lease(s)` | Devices running, of the device limit per platform, and leases held. A worker that has not reported them yet shows `capacity unknown` or `leases unknown`. |
+| `protocol 4-4 vs gateway 5-5` | On an `incompatible` worker, and after it disconnects until it reconnects: the protocol versions the worker speaks, then the ones the gateway speaks, so you can tell which of the two to update. |
 | `simlock 0.3.0 (0.4.0 available)` | Its Simlock version, and npm's newest release when that is newer. |
 | `updating to <version>: <stage>` | While it updates: `waiting for <n> leases`, `installing` or `restarting`. |
 | System | Its OS, platform tools and optional modules. |
@@ -124,8 +125,8 @@ simlock --gateway component install ios 18.5 --all-workers
 {"results":[{"workerId":"4b1e9c2a-6d3f-4a8e-9b2c-7f1d0e5a3c68","label":"mac-mini-2","outcome":"installed","version":"18.5"},{"workerId":"9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50","label":"mac-studio-1","outcome":"skipped","error":{"code":"WORKER_UNREACHABLE","message":"Worker 9e3a7c1f-0b5d-4c2e-8f6a-1d4b7e9c2a50 is not connected"}}]}
 ```
 
-- `--all-workers` asks every connected worker and lists the rest as `skipped`.
-- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
+- `--all-workers` asks every connected worker whose config the gateway has read, and lists the rest as `skipped`: a disconnected or incompatible worker, or one that has just connected.
+- `--worker <id>` asks one worker; repeat it for several. An unknown id fails the whole command with `UNKNOWN_WORKER` (exit 12), and a named worker that is not connected, is incompatible or whose config the gateway has not read yet with `WORKER_UNREACHABLE` (exit 1), before any worker is asked.
 - Drained workers are asked too: a drain stops leases, not maintenance.
 - All workers install at once, each under its own `downloads.policy` and disk checks. Progress goes to stderr, each line with the worker's id.
 
@@ -135,7 +136,7 @@ simlock --gateway component install ios 18.5 --all-workers
 | `already-installed` | The worker had it. |
 | `refused` | The worker's `downloads.policy` allows no installs. |
 | `failed` | The worker tried and failed. `error` says why. |
-| `skipped` | Not asked: the worker isn't connected. |
+| `skipped` | Not asked: the worker isn't connected, is incompatible, or the gateway hasn't read its config yet. `error.message` says which. |
 | `unknown` | The connection dropped, or no answer came within the worker's download timeout plus a minute. The install may still finish. |
 
 **Check:** the command exits 0 when every worker answered `installed` or `already-installed`, and 15 otherwise. To retry, run it again with `--worker` for the workers that didn't succeed.

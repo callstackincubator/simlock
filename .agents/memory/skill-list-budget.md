@@ -2,7 +2,7 @@
 name: skill-list-budget
 description: Claude Code drops skill descriptions, least-invoked first, when its skill list is over budget, so a new skill can show as a name only.
 date: 2026-12-05
-paths: .claude/skills/**
+paths: .agents/skills/**
 ---
 
 Claude Code gives the list of skill names and descriptions a share of the

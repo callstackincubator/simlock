@@ -642,7 +642,7 @@ describe("createCore", () => {
     expect(harness.registry.snapshot.devices).toMatchObject([{ id: device.id, state: "shutdown" }]);
   });
 
-  it("logs an orphan device the doctor cannot purge through the logger createCore was given", async () => {
+  it("logs an orphan device the doctor cannot purge, under driverDeviceId, through the logger createCore was given", async () => {
     const sink = new MemoryLogSink();
     const logger = new JsonLinesLogger({ clock: new FakeClock(0), level: "debug", sink });
     const { core, driver } = await build({ logger });
@@ -664,7 +664,15 @@ describe("createCore", () => {
 
     expect(
       sink.records.filter((record) => record.message === "Could not purge orphan device"),
-    ).toMatchObject([{ level: "error", fields: { platform: "ios", reason: "cannot purge" } }]);
+    ).toMatchObject([
+      {
+        level: "error",
+        fields: { driverDeviceId: "orphan-1", platform: "ios", reason: "cannot purge" },
+      },
+    ]);
+    expect(
+      sink.records.find((record) => record.message === "Could not purge orphan device")?.fields,
+    ).not.toHaveProperty("deviceId");
   });
 
   it("keeps going when a spent device cannot be deleted at startup and no logger was given", async () => {

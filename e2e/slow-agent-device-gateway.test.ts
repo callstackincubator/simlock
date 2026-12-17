@@ -212,7 +212,7 @@ function defineSuite(target: Target): void {
   );
 
   it(
-    "an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused",
+    `[journey:gateway-handover-${platform}] an agent with a handover secret opens agent-device on the device its owner leased, takes a screenshot, and close ends the simlock lease; the secret is then refused`,
     { timeout: 900_000 },
     async () => {
       const { leaseId, secret } = await handOverLease(gateway, platform);

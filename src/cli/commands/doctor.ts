@@ -81,8 +81,9 @@ function writeMissingPrerequisites(
 ): void {
   for (const finding of report.findings) {
     if (finding.kind !== "prerequisite-missing") continue;
+    const stop = /[.!?]$/.test(finding.message) ? "" : ".";
     environment.stderr.write(
-      `Missing [${esc(finding.platform)}] ${esc(finding.prerequisite)}: ${esc(finding.message)} ${esc(finding.remedy)}\n`,
+      `Missing [${esc(finding.platform)}] ${esc(finding.prerequisite)}: ${esc(finding.message)}${stop} ${esc(finding.remedy)}\n`,
     );
   }
 }

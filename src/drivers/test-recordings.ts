@@ -71,6 +71,32 @@ export function recorded(
   return { code: answer.code, stderr: answer.stderr ?? "", stdout: answer.stdout };
 }
 
+export interface RecordedSystemImage {
+  /** why: the level as the SDK spells it in the package and in its folder: `37.0`, `36.1`, `34-ext12`, `CANARY`. */
+  readonly apiLevel: string;
+  readonly tag: string;
+  readonly abi: string;
+}
+
+/**
+ * why: every system image the newest recorded `sdkmanager --list` offers, read from its `Available
+ * Packages` rows (`system-images;android-37.0;google_apis;arm64-v8a`); the installed rows above them
+ * are one machine's. A fixture built from these spells a level as the SDK does, which a level typed
+ * by hand did not (#2489). sdkmanager installs a package into the folder its id spells with `/`.
+ */
+export function recordedSystemImages(): readonly RecordedSystemImage[] {
+  const { stdout } = recorded("sdkmanager", ["--list"]);
+  const start = stdout.indexOf("Available Packages:");
+  if (start === -1) {
+    throw new Error("The recorded `sdkmanager --list` has no `Available Packages:` section");
+  }
+  const end = stdout.indexOf("Available Updates:", start);
+  const rows = stdout.slice(start, end === -1 ? undefined : end);
+  return [...rows.matchAll(/^\s*system-images;android-([^;\s]+);([^;\s]+);([^;\s]+)\s*\|/gm)].map(
+    ([, apiLevel = "", tag = "", abi = ""]) => ({ abi, apiLevel, tag }),
+  );
+}
+
 interface Shape {
   readonly kinds: Set<string>;
   readonly keys: Map<string, Shape>;

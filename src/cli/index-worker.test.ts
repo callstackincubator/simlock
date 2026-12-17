@@ -333,29 +333,47 @@ describe("CLI: worker commands (ADR 0005 §8/§23)", () => {
     expect(output.stdout).toContain("No workers have connected");
   });
 
-  it("names the protocol skew on an incompatible worker", async () => {
-    const output = outputCapture();
-    const environment = output.environmentWith({
-      connectAdmin: async () =>
-        fakeClient({
-          listWorkers: () =>
-            Promise.resolve({
-              workers: [
-                {
-                  ...connectedWorker,
-                  connection: "incompatible" as const,
-                  leases: [],
-                  protocol: { gateway: { max: 5, min: 5 }, worker: { max: 4, min: 4 } },
-                },
-              ],
+  it("worker list and status set an incompatible worker's protocol skew apart with -- like every other part of its line", async () => {
+    const incompatible = {
+      ...connectedWorker,
+      connection: "incompatible" as const,
+      leases: [],
+      protocol: { gateway: { max: 5, min: 5 }, worker: { max: 4, min: 4 } },
+      version: "0.10.0",
+    };
+    const status: StatusGetOutput = {
+      ...EMPTY_STATUS,
+      daemon: {
+        health: "running",
+        mode: "gateway",
+        version: "0.0.0-test",
+        update: null,
+        lastUpdateFailure: null,
+        latestVersion: null,
+      },
+      workers: [incompatible],
+    };
+    const expected =
+      "wrk_1 (mac-mini-1): incompatible -- ios 1/2, android 0/2, 0 lease(s) -- protocol 4-4 vs gateway 5-5 -- simlock 0.10.0";
+
+    for (const argv of [["worker", "list"], ["status"]]) {
+      const output = outputCapture();
+      await runCli(
+        argv,
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({
+              getStatus: () => Promise.resolve(status),
+              listWorkers: () => Promise.resolve({ workers: [incompatible] }),
             }),
         }),
-    });
+      );
 
-    await runCli(["worker", "list"], environment);
-
-    expect(output.stdout).toContain("incompatible");
-    expect(output.stdout).toContain("protocol 4-4 vs gateway 5-5");
+      expect({ argv, lines: output.stdout.split("\n") }).toEqual({
+        argv,
+        lines: expect.arrayContaining([expected]),
+      });
+    }
   });
 
   it("worker list shows a worker's version, the latest only when newer, and its update stage", async () => {
