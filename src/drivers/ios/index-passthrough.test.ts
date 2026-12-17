@@ -145,6 +145,48 @@ describe("IosSimctlDriver", () => {
     },
   );
 
+  it("refuses simctl upgrade, which moves the lease's simulator to another runtime behind the registry, whether the device is named or filled in, and points at a lease of the version wanted", async () => {
+    const driver = await createDriver(new ScriptedProcessRunner([]));
+    const udid = "13E18F9C-5A2B-4C3D-8E4F-6A7B8C9D0E1F";
+    const simulator = { address: "", deviceId: udid, driverData: {}, physical: false } as const;
+    const exec = { hasTerminal: false, platform: "ios" } as const;
+    const runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-2";
+
+    await expect(simctlPassthrough(driver, ["shutdown", udid])).resolves.toEqual({
+      args: ["simctl", "--set", deviceRoot, "shutdown", udid],
+      command: "xcrun",
+      env: {},
+    });
+
+    const cases: readonly (readonly [string, () => Promise<unknown>, RegExp, RegExp])[] = [
+      [
+        "simlock simctl upgrade <udid> <runtime>",
+        () => simctlPassthrough(driver, ["upgrade", udid, runtime]),
+        /^Refusing `simlock simctl upgrade`: /,
+        /`simlock lease --platform ios --os <version>`/,
+      ],
+      [
+        "device.exec simctl upgrade <runtime>",
+        () => driver.passthrough("simctl", simulator, ["upgrade", runtime], exec),
+        /^Refusing `simlock simctl upgrade`: /,
+        /`simlock lease --platform ios --os <version>`/,
+      ],
+    ];
+
+    for (const [label, call, refusal, remedy] of cases) {
+      const error: unknown = await call().then(
+        (command) => ({ label, proxied: command }),
+        (rejection: unknown) => rejection,
+      );
+      expect.soft(error, label).toBeInstanceOf(PassthroughRefusedError);
+      expect.soft(error, label).toMatchObject({
+        message: expect.stringMatching(refusal),
+        tool: "simctl",
+      });
+      expect.soft(error, label).toMatchObject({ message: expect.stringMatching(remedy) });
+    }
+  });
+
   it("finds the refused verb past a leading flag rather than only in first position", async () => {
     const driver = await createDriver(new ScriptedProcessRunner([]));
 
