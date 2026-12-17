@@ -113,6 +113,25 @@ describe("windowsKillScript", () => {
   });
 });
 
+it("loads the detached-program helper's runner in a standalone Node process", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "simlock conhost "));
+  const helperFile = join(directory, "helper.mjs");
+  try {
+    await writeFile(helperFile, helperSource);
+    const result = await new NodeProcessRunner().run(
+      process.execPath,
+      helperArgs(helperFile, "load"),
+      {
+        timeoutMs: 10_000,
+      },
+    );
+
+    expect(result, result.stderr).toMatchObject({ code: 0, stdout: "NodeProcessRunner\n" });
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
+});
+
 describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () => {
   /**
    * why: a detached child of the daemon runs under a headless `conhost.exe` (#1759), so the child
@@ -278,16 +297,7 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
       try {
         helper = new NodeProcessRunner().spawn(
           process.execPath,
-          [
-            "--experimental-transform-types",
-            "--no-warnings",
-            helperFile,
-            runnerSource,
-            ending,
-            log,
-            pidFile,
-            loggingProgram,
-          ],
+          helperArgs(helperFile, ending, log, pidFile, loggingProgram),
           {},
         );
         await expect
@@ -490,6 +500,10 @@ const loggingProgram = `require('fs').writeFileSync(process.argv[1], String(proc
 
 const runnerSource = fileURLToPath(new URL("./node-process-runner.ts", import.meta.url));
 
+function helperArgs(helperFile: string, ...args: string[]): string[] {
+  return ["--experimental-transform-types", "--no-warnings", helperFile, runnerSource, ...args];
+}
+
 // why: a plain Node process cannot import the runner's TypeScript with its `.js` specifiers; this
 // resolves them to the `.ts` files, so the helper runs the production code, not a copy of its call.
 // It starts the logging program as a detached child, as the daemon starts the adb server, and then
@@ -499,18 +513,22 @@ import { pathToFileURL } from "node:url";
 const [runnerPath, ending, log, pidFile, program] = process.argv.slice(2);
 register("data:text/javascript," + encodeURIComponent("export async function resolve(specifier, context, next) { if (specifier.startsWith('.') && specifier.endsWith('.js')) { try { return await next(specifier.slice(0, -3) + '.ts', context); } catch {} } return next(specifier, context); }"));
 const { NodeProcessRunner } = await import(pathToFileURL(runnerPath).href);
-const runner = new NodeProcessRunner();
-let handle;
-for (let attempt = 0; handle === undefined; attempt += 1) {
-  try {
-    handle = runner.spawn(process.execPath, ["-e", program, pidFile], { outlivesCaller: true, stdio: { file: log } });
-  } catch (error) {
-    if (!error.pending || attempt > 200) throw error;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+if (ending === "load") {
+  console.log(NodeProcessRunner.name);
+} else {
+  const runner = new NodeProcessRunner();
+  let handle;
+  for (let attempt = 0; handle === undefined; attempt += 1) {
+    try {
+      handle = runner.spawn(process.execPath, ["-e", program, pidFile], { outlivesCaller: true, stdio: { file: log } });
+    } catch (error) {
+      if (!error.pending || attempt > 200) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
+  handle.unref();
+  if (ending === "kill") setInterval(() => {}, 1000);
 }
-handle.unref();
-if (ending === "kill") setInterval(() => {}, 1000);
 `;
 
 interface Child {

@@ -257,10 +257,12 @@ describe("NodeDaemonLauncher in a parent that awaits nothing", () => {
     let childPid: number | undefined;
     try {
       const outcome = await Promise.race([
-        new Promise<string>((resolve) => parent.once("exit", () => resolve("parent exited"))),
+        new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+          parent.once("exit", (code, signal) => resolve({ code, signal })),
+        ),
         new Promise<string>((resolve) => setTimeout(() => resolve("parent still running"), 8000)),
       ]);
-      expect(outcome).toBe("parent exited");
+      expect(outcome, "the parent exits successfully").toEqual({ code: 0, signal: null });
       await expect
         .poll(async () => (await readFile(join(directory, "daemon.log"), "utf8")).trim())
         .toMatch(/^\d+$/);
