@@ -44,6 +44,7 @@ Front:
 - A command on a lease runs through `Renewals`, renewing the simlock lease until it ends, within `lease.maxTtlMs`; standalone `boot` checks liveness without renewing.
 - A reply naming `endedLeases` ends each simlock lease this token holds, as a release does: agent-device sends no release for a lease it ended.
 - A `close` (or batch with one) whose reply names a closed session and no `endedLeases` ends the simlock lease only for an entry allocated again after agent-device forgot it, without `retainOnClose`. An `adopted` entry's close is agent-device's.
+- The CLI sends no heartbeat before `close` or `session` (ADR 0071 §5). After a restart agent-device refuses them with `LEASE_NOT_FOUND` for a lease the token holds: a plain `close` without `retainOnClose` ends the simlock lease and answers ok with `endedLeases`, even for an `adopted` entry or a handed-over lease; with `retainOnClose` (not handed over) the front restores the lease from the scope the allocate kept and sends the close again; `session` is answered "run `open`".
 - Standalone `boot` on a leased device is answered by the front; in a batch, agent-device's policy refuses it.
 - `orientation` on an iOS phone or tablet simulator lease (foldables excepted) is `device.rotate`, answered unconfirmed; else it forwards.
 
