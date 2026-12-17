@@ -7,7 +7,19 @@ const OLD_STORED =
 
 const SEARCHES = "Searches: `loadConfig` → 2 hits: 1 rows, 1 unaffected.";
 
+const SHOWN = "the `profile.get` answer (B3); doctor (not shown: lists no profiles)";
+
+const withoutShownOn = [
+  swap("| Errors and limits | Shown on |", "| Errors and limits |"),
+  swap(
+    "| -- | --- | --- | --- | --- | --- | --- | --- |",
+    "| -- | --- | --- | --- | --- | --- | --- |",
+  ),
+  swap(` ${SHOWN} |`, ""),
+].reduce((change, next) => (body: string) => next(change(body)));
+
 const withoutEvidence = [
+  withoutShownOn,
   swap("| Seam (reached: n/n) |", "| Seam |"),
   (body: string) =>
     body.replace(
@@ -75,6 +87,70 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
       ),
       "N 200 Behaviours: B3 names `adb` and cites no run; when the row prints or parses its output, add `ran: <command> → <the line it printed>`",
     ],
+    [
+      "a row that names sdkmanager and cites no run",
+      swap(
+        "| A caller reads the profile over the socket |",
+        "| A caller reads what `sdkmanager --list` printed |",
+      ),
+      "N 200 Behaviours: B3 names `sdkmanager` and cites no run; when the row prints or parses its output, add `ran: <command> → <the line it printed>`",
+    ],
+    [
+      "an Interfaces row that names colima and cites no run",
+      swap("| `profile.get` |", "| `colima status` |"),
+      "N 200 Interfaces: I1 names `colima` and cites no run; when the row prints or parses its output, add `ran: <command> → <the line it printed>`",
+    ],
+    [
+      "an Interfaces row whose Shown on cell is empty",
+      swap(SHOWN, ""),
+      "B 200 Interfaces: I1's Shown on cell is empty; list every place that shows what the row adds, each followed by the Behaviours row that proves it there, as in `seed --json (B7)`, or `not shown: <why>`; write `—` when nothing outside the code reads it",
+    ],
+    [
+      "an Interfaces row whose Shown on cell names no Behaviours row",
+      swap(SHOWN, "the `profile.get` answer; doctor"),
+      "B 200 Interfaces: I1's Shown on cell names no Behaviours row and no `not shown:`; follow each place with the row whose case proves it there, as in `seed --json (B7)`, or write `not shown: <why>`",
+    ],
+    [
+      "an Interfaces row whose Shown on cell names a Behaviours row that does not exist",
+      swap("answer (B3)", "answer (B9)"),
+      "B 200 Interfaces: I1's Shown on cell names B9, which is no Behaviours row; fix the id",
+    ],
+    [
+      "an Interfaces table with no Shown on column",
+      withoutShownOn,
+      "N 200 Interfaces: no `Shown on` column, so no row says where what it adds is shown; written from the feature template before that column, none of its checks ran",
+    ],
+    [
+      "a Behaviours row that cites a log under /private/tmp",
+      swap(
+        "present; absent (today: unknown method)",
+        "present; absent (today: unknown method; exit 1, /private/tmp/facts7.log)",
+      ),
+      "B 200 Behaviours: B3 cites `/private/tmp/facts7.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
+      "an Interfaces row whose ran: clause names a file under /var/folders",
+      swap(
+        '`no profile named "<name>"`',
+        '`no profile named "<name>"`, ran: `docker info` → /var/folders/x1/T/info.txt',
+      ),
+      "B 200 Interfaces: I1 cites `/var/folders/x1/T/info.txt`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
+      "an Existing code row that says to see a log in a folder whose name only starts like the product's",
+      swap("| also reads profiles |", "| also reads profiles, see ~/.simlock-notes/run.log |"),
+      "B 200 Existing code: X1 cites `~/.simlock-notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
+      "an Existing code row that says to see a log in a folder named as a backup of the product's",
+      swap("| also reads profiles |", "| also reads profiles, see ~/.simlock.bak/run.log |"),
+      "B 200 Existing code: X1 cites `~/.simlock.bak/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
+    [
+      "an Existing code row that says to see a log in the home directory",
+      swap("| also reads profiles |", "| also reads profiles, see ~/notes/run.log |"),
+      "B 200 Existing code: X1 cites `~/notes/run.log`: evidence nobody else can open; quote the output line in the row (`ran: <command> → <the line it printed>`) or commit the recording under `src/drivers/recordings/`",
+    ],
   ])("reports %s", (_name, change, expected) => {
     expect(lintFeature(FEATURE, WORLD).status).toBe(0);
 
@@ -97,6 +173,48 @@ describe("spec-lint.mjs on the evidence a feature body shows", () => {
     ].reduce((text, change) => change(text), FEATURE);
 
     expect(lintFeature(body, WORLD)).toEqual(lintFeature(FEATURE, WORLD));
+  });
+
+  it.each([
+    ["a Shown on cell that holds `—`", swap(SHOWN, "—")],
+    ["a Shown on cell that holds only `not shown:`", swap(SHOWN, "not shown: an internal port")],
+    [
+      "a row about the product's own files in the home directory",
+      swap(
+        "| also reads profiles |",
+        "| writes ~/.simlock/config.json and reads its defaults from ~/.simlock/defaults.json |",
+      ),
+    ],
+    [
+      "a row that names the product's own log in its data directory",
+      swap(
+        "| also reads profiles |",
+        "| also reads profiles; a failure is in the daemon log ~/.simlock/daemon.log, see ~/.simlock/config.json for the key |",
+      ),
+    ],
+    [
+      "a row that says to see the product's data directory, where a colon, an apostrophe or a full stop follows it",
+      swap(
+        "| also reads profiles |",
+        "| also reads profiles; for the key see ~/.simlock: its config.json holds it. A failure is in the log, see ~/.simlock's daemon.log. For the rest see ~/.simlock. |",
+      ),
+    ],
+    [
+      "a row that cites a run, then says where the product writes",
+      swap(
+        "| A caller reads the profile over the socket |",
+        "| A caller reads what `adb devices` printed, ran: `adb devices` → `List of devices attached`; the profile is kept in ~/.simlock/profiles.json |",
+      ),
+    ],
+    [
+      "a row about a socket the product makes under /tmp",
+      swap(
+        "| A caller reads the profile over the socket |",
+        "| A caller reads the profile over /tmp/simlock.sock |",
+      ),
+    ],
+  ])("passes %s", (_name, change) => {
+    expect(lintFeature(change(FEATURE), WORLD)).toEqual(lintFeature(FEATURE, WORLD));
   });
 
   it("gives a body written from the template before these checks one note and none of their lines", () => {

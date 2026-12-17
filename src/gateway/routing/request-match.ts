@@ -3,6 +3,7 @@ import {
   type OsConstraint,
   parseOsConstraint,
   satisfies,
+  zeroMinorSpelling,
 } from "../../contract/grammar/index.js";
 import { requestedClass } from "../../contract/index.js";
 import {
@@ -87,9 +88,27 @@ export function withBaseline(worker: WorkerView, request: RoutableRequest): Rout
 }
 
 function servingModel(catalog: PlatformEntry, request: RoutableRequest): string | undefined {
-  return candidates(catalog, request).find((model) =>
-    pairedRuntimesOf(catalog, model, request).some((runtime) => osFits(runtime, request)),
-  );
+  return candidates(catalog, request).find((model) => {
+    const runtimes = pairedRuntimesOf(catalog, model, request);
+    const resolved = withZeroMinor(request, runtimes);
+    return runtimes.some((runtime) => osFits(runtime, resolved));
+  });
+}
+
+/**
+ * why: ADR 0015 §2 (#2489): the worker lets a bare Android level no listed runtime spells literally
+ * select its zero-minor spelling (`37` -> `37.0`, never `37.1`), so routing reads the request as
+ * the worker will resolve it, over the runtimes this model can use.
+ */
+function withZeroMinor(request: RoutableRequest, runtimes: readonly string[]): RoutableRequest {
+  const { osVersion } = request;
+  const zeroMinor = osVersion === undefined ? undefined : zeroMinorSpelling(osVersion);
+  if (request.platform !== "android" || osVersion === undefined || zeroMinor === undefined) {
+    return request;
+  }
+  return runtimes.includes(osVersion) || !runtimes.includes(zeroMinor)
+    ? request
+    : { ...request, osVersion: zeroMinor };
 }
 
 export function deviceFit(
@@ -107,7 +126,11 @@ export function deviceFit(
   const entry = baselineEntry(worker, request);
   const requirement: DeviceRequirement = {
     imageTag: effective.imageTag,
-    osVersion: osRequirement(defaulted.catalog, model, effective),
+    osVersion: osRequirement(
+      defaulted.catalog,
+      model,
+      withZeroMinor(effective, pairedRuntimesOf(defaulted.catalog, model, effective)),
+    ),
     platform: effective.platform,
     target:
       effective.model === undefined

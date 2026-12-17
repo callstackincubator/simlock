@@ -510,3 +510,45 @@ describe("AndroidDriver custom profile fit from devices.xml", () => {
     expect(createdPackage()).toBeUndefined();
   });
 });
+
+describe("AndroidDriver installed API levels", () => {
+  it.each([
+    { installedTag: "aosp_atd", requestedTag: "aosp_atd" },
+    { installedTag: "google_apis", requestedTag: undefined },
+  ])(
+    "resolves API 37 to the installed 37.0 $installedTag image",
+    async ({ installedTag, requestedTag }) => {
+      const { resolve } = await fitHarness([
+        ["37.0", installedTag, "arm64-v8a"],
+        ["37.1", installedTag, "arm64-v8a"],
+      ]);
+
+      await expect(resolve("Pixel 5", "37.0", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+      await expect(resolve("Pixel 5", "37", requestedTag)).resolves.toMatchObject({
+        osVersion: "37.0",
+      });
+    },
+  );
+
+  it("resolves a bare level to its literal image before the zero-minor one, and never to a distinct minor", async () => {
+    const both = await fitHarness([
+      ["37", "google_apis", "arm64-v8a"],
+      ["37.0", "google_apis", "arm64-v8a"],
+    ]);
+    await expect(both.resolve("Pixel 5", "37", undefined)).resolves.toMatchObject({
+      osVersion: "37",
+    });
+
+    const minorOnly = await fitHarness([["37.1", "google_apis", "arm64-v8a"]]);
+    await expect(minorOnly.resolve("Pixel 5", "37", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
+
+    const patchOnly = await fitHarness([["37.1.0", "google_apis", "arm64-v8a"]]);
+    await expect(patchOnly.resolve("Pixel 5", "37.1", undefined)).rejects.toMatchObject({
+      name: "RuntimeMissingError",
+    });
+  });
+});

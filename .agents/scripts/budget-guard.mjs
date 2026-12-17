@@ -27,7 +27,8 @@
 // session's conversations, a sub-agent's call names its own log, and the hard limit blocks in
 // the same way.
 //
-// Limits come from the environment (set them in settings.local.json "env"):
+// OpenCode supplies session token counters and hashed shell results, never a process
+// group to kill. SIMLOCK_BUDGET_* takes precedence over the legacy settings below.
 //   CLAUDE_BUDGET_AGENT_TOKENS  default 15000000   (0 disables the agent token limit)
 //   CLAUDE_BUDGET_AGENT_TURNS   default 300        (0 disables the agent turn limit)
 //   CLAUDE_BUDGET_TOKENS        default 120000000  (0 disables the session token limit)
@@ -55,12 +56,14 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { awakeMs } from "./awake.mjs";
-import { emptyState, scan, sessionFiles } from "./usage.mjs";
+import { emptyState, scan, sessionFiles, weighted, openCodeUsage } from "./usage.mjs";
 
-const LIMIT_AGENT_TOKENS = Number(process.env.CLAUDE_BUDGET_AGENT_TOKENS ?? 15_000_000);
-const LIMIT_AGENT_TURNS = Number(process.env.CLAUDE_BUDGET_AGENT_TURNS ?? 300);
-const LIMIT_TOKENS = Number(process.env.CLAUDE_BUDGET_TOKENS ?? 120_000_000);
-const LIMIT_HOURS = Number(process.env.CLAUDE_BUDGET_HOURS ?? 10);
+const limit = (name, fallback) =>
+  Number(process.env[`SIMLOCK_BUDGET_${name}`] ?? process.env[`CLAUDE_BUDGET_${name}`] ?? fallback);
+const LIMIT_AGENT_TOKENS = limit("AGENT_TOKENS", 15_000_000);
+const LIMIT_AGENT_TURNS = limit("AGENT_TURNS", 300);
+const LIMIT_TOKENS = limit("TOKENS", 120_000_000);
+const LIMIT_HOURS = limit("HOURS", 10);
 const HARD_FACTOR = 1.2;
 const HARD_GRACE_MS = 30 * 60 * 1000;
 const IDLE_GAP_MS = 30 * 60 * 1000;
@@ -153,9 +156,11 @@ function exemptCommand(flag, id) {
 if (process.argv.length > 2) process.exit(exemptCommand(process.argv[2], process.argv[3]));
 
 const input = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
-if (!input.transcript_path || !input.session_id) process.exit(0);
+if ((!input.transcript_path && !input.meter) || !input.session_id) process.exit(0);
 
-const { main, subDir, files } = sessionFiles(input.transcript_path);
+const { main, subDir, files } = input.meter
+  ? { main: "opencode", subDir: null, files: [] }
+  : sessionFiles(input.transcript_path);
 
 const stateFile = path.join(os.tmpdir(), `claude-budget-${input.session_id}.json`);
 let state = { activeMs: 0, lastSeen: null, lastAwake: null, files: {} };
@@ -163,6 +168,21 @@ try {
   state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
 } catch {}
 
+if (input.meter) {
+  const s = (state.files[main] ??= emptyState());
+  const t = input.meter;
+  if (input.result) {
+    const command = input.result.command.replace(/^export SIMLOCK_GH_AGENT=[\w-]+\n/, "");
+    s.recent = [...s.recent.slice(-5), { command, hash: input.result.hash }];
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    process.exit(0);
+  }
+  s.total = weighted(openCodeUsage(t));
+  if (input.messageID && s.lastId !== input.messageID) {
+    s.lastId = input.messageID;
+    s.turns++;
+  }
+}
 for (const file of files) {
   const s = (state.files[file] ??= emptyState());
   for (const [key, value] of Object.entries(emptyState())) s[key] ??= value;
@@ -188,8 +208,9 @@ const cmd = input.tool_input?.command ?? "";
 // names the sub-agent's file; a Codex sub-agent's transcript_path is its own rollout, and an
 // Antigravity sub-agent's its own log.
 const claude = subDir !== null;
-const agentFile =
-  typeof input.agent_id === "string" && claude
+const agentFile = input.meter
+  ? main
+  : typeof input.agent_id === "string" && claude
     ? path.join(subDir, `agent-${input.agent_id.replace(/^agent-/, "")}.jsonl`)
     : input.transcript_path !== main
       ? input.transcript_path
@@ -242,7 +263,7 @@ const why = overTokens
 const hard =
   (LIMIT_TOKENS > 0 && used >= LIMIT_TOKENS * HARD_FACTOR) ||
   (LIMIT_HOURS > 0 && elapsedMs >= limitMs + HARD_GRACE_MS);
-if (hard && claude) {
+if (hard && claude && !process.env.SIMLOCK_HARNESS) {
   process.stderr.write(`budget-guard: hard limit hit (${why}); killing session.\n`);
   try {
     const pgid = execFileSync("ps", ["-o", "pgid=", "-p", String(process.ppid)])

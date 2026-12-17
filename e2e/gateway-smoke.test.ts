@@ -514,7 +514,7 @@ describe("gateway smoke", () => {
     await release(secondRead);
   });
 
-  it("queues a fleet-wide FIFO behind a full worker, refuses --no-wait, and serves the waiter on release", async () => {
+  it("cancels the first waiter at capacity and hands the released slot to the next agent, who can renew it", async () => {
     const { gateway } = await startFleet(
       [
         {
@@ -546,6 +546,12 @@ describe("gateway smoke", () => {
     expect(noWait.code).toBe(11);
     expect(noWait.error).toMatchObject({ code: "NO_CAPACITY" });
 
+    const cancelled = gateway.cliBackground([...leaseArgs, "--agent-id", "agent-b"]);
+    await waitFor(() => cancelled.progressEvents().some((event) => isQueuedAt(event, 1)), {
+      label: "agent-b waits for the only slot",
+    });
+    cancelled.kill("SIGTERM");
+    await cancelled.waitForExit(15_000);
     const waiter = gateway.cliBackground([...leaseArgs, "--agent-id", "agent-c"]);
     await waitFor(() => waiter.progressEvents().some((event) => isQueuedAt(event, 1)), {
       label: "agent-c queued at position 1 in the gateway's fleet queue",
@@ -555,9 +561,17 @@ describe("gateway smoke", () => {
     const served = JSON.parse(await waiter.firstStdoutLine(30_000)) as Grant;
     expect(served.lease.worker?.label).toBe("worker-a");
     expect(served.lease.id).not.toBe(firstGrant.lease.id);
+    expect((await gateway.cli(["lease", "renew", served.lease.id])).json).toMatchObject({
+      id: served.lease.id,
+    });
 
     waiter.kill("SIGTERM");
     await waiter.waitForExit(15_000);
+    const reclaimed = await gateway.cli([...leaseArgs, "--agent-id", "agent-b", "--detach"], {
+      timeout: 30_000,
+    });
+    expect(reclaimed.code).toBe(0);
+    expect((await gateway.cli(["release", (reclaimed.json as Grant).lease.id])).code).toBe(0);
   });
 
   it("renews and releases a gateway-issued lease by the id the gateway handed out, and caps its own TTL", async () => {

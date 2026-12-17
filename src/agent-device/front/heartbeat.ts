@@ -234,6 +234,43 @@ async function restoreLease(
     : { kind: "retry" };
 }
 
+// why: a command agent-device refuses for a lease it forgot restores it as the heartbeat the CLI did not send would have, from the scope the allocate carried.
+export async function restoreForCommand(
+  context: FrontContext,
+  found: {
+    readonly request: Request;
+    readonly identity: Identity;
+    readonly read: Call;
+    readonly leaseMaxTtlMs: number | undefined;
+  },
+  entry: HeldView,
+  leaseId: string,
+): Promise<boolean> {
+  const { request, identity, read, leaseMaxTtlMs } = found;
+  const params = {
+    ...entry.scope,
+    ...(entry.deviceKey === undefined ? {} : { deviceKey: entry.deviceKey }),
+    leaseId,
+  };
+  const method = "agent_device.lease.heartbeat";
+  const body = { id: read.id, jsonrpc: "2.0", method, params };
+  const call: Call = {
+    body,
+    id: read.id,
+    kind: "request",
+    method,
+    params,
+    text: JSON.stringify(body),
+  };
+  const outcome = await sharedRestore(
+    context,
+    { call, identity, leaseMaxTtlMs, request },
+    entry,
+    leaseId,
+  );
+  return outcome.kind === "restored";
+}
+
 const restoring = new WeakMap<FrontContext, Map<string, Promise<Restore>>>();
 
 // why: heartbeats that arrive while one re-allocate runs wait for it, so agent-device sees one allocate and none waits past its bound.

@@ -15,7 +15,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import type { StateDatabase } from "../state/index.js";
 import { EventBus } from "../bus/index.js";
 import { removeUsageRigs, ringEventHistory, usageRig, type UsageRig } from "../history/testing.js";
-import { CleanupReaper } from "../core/index.js";
+import { CleanupReaper, Nuke } from "../core/index.js";
 import { createLiveSettings, type Config } from "../core/config/index.js";
 import {
   type BackendRejection,
@@ -202,6 +202,7 @@ export async function createHarness(
     readonly host?: ConnectionHost;
     readonly protocolVersion?: ProtocolRange;
     readonly includeEnrollment?: boolean;
+    readonly includeNuke?: boolean;
     readonly relayTargets?: RelayTargets;
     // why: `update.*` and the gateway join keys a worker reads at start; a worker with `update.auto` on starts the daily check and the tick, as `main.ts` does.
     readonly config?: {
@@ -374,6 +375,7 @@ export async function createHarness(
           }),
         }),
     ...(options.includeEnrollment === true ? { enrollment: engine.core.enrollment } : {}),
+    ...(options.includeNuke === true ? { nuke: new Nuke({ executor: engine, registry }) } : {}),
     instanceId: "instance-test",
     clock,
     components: wiring.components,
@@ -471,7 +473,7 @@ export async function createHarness(
       clock,
       config,
       eventBus,
-      logger: new NoopLogger(),
+      logger: options.update?.logger ?? new NoopLogger(),
       localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
       pick: () => versionCheck.pick(),
       leasing: engine.leasing,

@@ -86,10 +86,10 @@ event. Ids B1, B2, and so on; an id is never reused. The seam is the
 highest existing entry point that can see it (a command, a route, a tool
 call, a module's index.ts), with the platform faked, never a real device,
 and the helper or test (path:line) that reaches each case's starting state,
-then `reached: <n>/<n>`: how many of the row's cases a throwaway test run
+then `reached: <n>/<n>`: how many of the row's cases a test run
 now brought to their starting state, out of how many.
-Cases are the inputs that differ in outcome; they become one table in one
-test. Each says what today's code answers, `(today: <result>)`, or one
+Choose cases by distinct outcome or realistic failure. Group rows that
+share a user journey and identify the observation that proves each. Each says what today's code answers, `(today: <result>)`, or one
 `today:` for all that share it; a case whose answer does not change proves
 nothing. A row that prints or parses another tool's output holds
 `ran: <command> → <the line it printed>`. Every refusal, printed line and
@@ -136,14 +136,25 @@ the run its replies were captured from: `ran: <command> → <the line it
 printed>`. A contract shape change says
 "bumps the protocol by one" in its row, never a version number; an event
 names its EVENTS.md entry. A new module or a second implementation names
-its factory, handle and registry here (architecture rules 18 to 20). Task
+its factory, handle and registry here (architecture rules 18 to 20).
+Shown on, for a row that adds or changes anything a person or a caller
+reads (a field, a value, a message, an error, an event): every place that
+shows it, each followed by the Behaviours row whose case proves it there,
+or `not shown: <why>`. The places: a command's `--json` answer, its text
+view, each event's payload, the answer of each operation or route that
+returns it, the gateway's relay of it, doctor and status, the console, and
+each docs page that states it. Example: `seed --json (B7); events
+seed.settle-* (B23); doctor (not shown: lists the seed, not the settle)`.
+Where paths take the value from different places, say which on each ("the
+request", "what the driver resolved"). A row nothing outside the code
+reads (a port, a factory) holds `—`. Task
 is the one task that adds it; every task that calls, implements or
 extends it is under Used by. `none` for a feature with one task and no
 crossing call. -->
 
-| Id | What | Shape and bounds | Errors and limits | Where | Task | Used by |
-| -- | ---- | ---------------- | ----------------- | ----- | ---- | ------- |
-| I1 | ...  | ...              | ...               | ...   | ...  | ...     |
+| Id | What | Shape and bounds | Errors and limits | Shown on | Where | Task | Used by |
+| -- | ---- | ---------------- | ----------------- | -------- | ----- | ---- | ------- |
+| I1 | ...  | ...              | ...               | ...      | ...   | ...  | ...     |
 
 ## Existing code
 

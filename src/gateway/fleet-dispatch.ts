@@ -324,9 +324,9 @@ export class FleetDispatch {
       this.#installs.recheck(waiter);
       return true;
     }
-    const version = installVersion(waiter, this.options.downloads ?? { policy: "never" });
-    if (version === undefined) return false;
-    return this.#installs.start(waiter, version, request, new Set(tooOld?.keys()));
+    const target = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    if (target === undefined) return false;
+    return this.#installs.start(waiter, target, request, new Set(tooOld?.keys()));
   }
 
   // why: a second failed provision walks on like a cannot-serve code, and only when every worker that could take the request failed so does it end with the last answer; a worker held back only for now (full, busy, not ready, unhealthy) could take it later, so it keeps the request queued.

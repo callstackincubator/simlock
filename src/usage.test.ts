@@ -132,6 +132,24 @@ function run(args: readonly string[], env: Record<string, string> = {}) {
 }
 
 describe("usage.mjs", () => {
+  it("counts the final OpenCode message once and distinguishes missing usage from zero", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "opencode-")), "messages.json");
+    const message = {
+      type: "assistant",
+      id: "a",
+      model: { id: "gpt-6.2-sol" },
+      tokens: {
+        input: 500000,
+        output: 50000,
+        reasoning: 30000,
+        cache: { read: 1000000, write: 0 },
+      },
+    };
+    writeFileSync(file, JSON.stringify([message, message]));
+    expect(run([file]).stdout).toContain("tokens=1.0M turns=1");
+    writeFileSync(file, JSON.stringify([{ type: "user", text: "hello" }]));
+    expect(run([file]).stdout).toContain("tokens=unknown");
+  });
   it("weights input, cache reads and output, counts a message written on two lines once, and sums per model", () => {
     const result = run([session()]);
 

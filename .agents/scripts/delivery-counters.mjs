@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `node .agents/scripts/delivery-counters.mjs --since YYYY-MM-DD`: the counters that judge the
 // delivery changes of the 2026-10-21 process review (#794, items 4 to 12), one row per PR merged since
-// the date, from the PR's tagged runs on this machine and its files on GitHub:
+// the date, from the PR's journal or legacy tagged runs on this machine and its files on GitHub:
 //
 //   ci lines      `ci:` lines the orchestrator put into fix prompts (CI failures sent to a fix run)
 //   syncs         fix runs asked to merge the base or sync the stack
@@ -15,6 +15,7 @@
 // the origin remote's owner/name.
 import { execFileSync } from "node:child_process";
 import { runOf, taggedRuns } from "./transcripts.mjs";
+import { journal } from "./journal.mjs";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--since");
@@ -58,17 +59,28 @@ for (let page = 1; page <= 5; page += 1) {
 }
 merged.sort((a, b) => a.number - b.number);
 
-const runs = taggedRuns().filter(({ tag }) => tag.stage !== "replay");
+const attempts = journal();
+const runs = args.includes("--routed")
+  ? []
+  : taggedRuns().filter(({ tag }) => tag.stage !== "replay");
 const rows = [];
 for (const p of merged) {
-  const issue = /^(?:bug|feature|task)\/(\d+)$/.exec(p.head.ref)?.[1] ?? null;
-  const mine = runs
-    .filter(({ tag }) => tag.pr === String(p.number) || (issue !== null && tag.issue === issue))
-    .map(({ file, tag }) => ({ tag, ...runOf(file) }));
+  const issue = /^(?:bug|feature|task|refactor)\/(\d+)$/.exec(p.head.ref)?.[1] ?? null;
+  const recorded = attempts.filter(
+    (r) => r.pr === p.number || (r.pr == null && issue && String(r.issue) === issue),
+  );
+  const mine = recorded.length
+    ? recorded.map((tag) => ({ tag, lastText: tag.report?.text ?? "" }))
+    : runs
+        .filter(({ tag }) => tag.pr === String(p.number) || (issue !== null && tag.issue === issue))
+        .map(({ file, tag }) => ({ tag, ...runOf(file) }));
   const fixes = mine.filter((r) => r.tag.stage === "fix");
-  const ci = fixes.reduce((n, r) => n + (r.prompt.match(/^\s*-?\s*ci:/gm) ?? []).length, 0);
-  const syncs = fixes.filter((r) =>
-    /gh stack sync|merge (?:the |its )?base|stack: /i.test(r.prompt),
+  const ci = fixes.reduce(
+    (n, r) => n + (r.tag.ciLines ?? r.prompt?.match(/^\s*-?\s*ci:/gm)?.length ?? 0),
+    0,
+  );
+  const syncs = fixes.filter(
+    (r) => r.tag.sync ?? /gh stack sync|merge (?:the |its )?base|stack: /i.test(r.prompt),
   ).length;
   // why: a build that could not start (a base behind main, a missing brief) ends with no report
   // at all, which is the other way a build run builds nothing.
@@ -104,11 +116,11 @@ for (const p of merged) {
   rows.push({
     pr: p.number,
     issue,
-    runs: mine.length,
-    ci,
-    syncs,
-    empty,
-    noChange,
+    runs: mine.length || null,
+    ci: mine.length ? ci : null,
+    syncs: mine.length ? syncs : null,
+    empty: mine.length ? empty : null,
+    noChange: mine.length ? noChange : null,
     testsLines,
     testsAdded,
     testLoc,
@@ -125,10 +137,10 @@ console.log(
 console.log("| --- | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |");
 for (const r of rows) {
   console.log(
-    `| #${r.pr} | ${r.issue ? `#${r.issue}` : "-"} | ${r.runs} | ${r.ci} | ${r.syncs} | ${r.empty} | ${r.noChange} | ${show(r.testsLines)} | ${r.testsAdded} | ${ratio(r.testsAdded, r.testsLines)} | ${ratio(r.testLoc, r.srcLoc)} |`,
+    `| #${r.pr} | ${r.issue ? `#${r.issue}` : "-"} | ${show(r.runs)} | ${show(r.ci)} | ${show(r.syncs)} | ${show(r.empty)} | ${show(r.noChange)} | ${show(r.testsLines)} | ${r.testsAdded} | ${ratio(r.testsAdded, r.testsLines)} | ${ratio(r.testLoc, r.srcLoc)} |`,
   );
 }
-const sum = (k) => rows.reduce((n, r) => n + (r[k] ?? 0), 0);
+const sum = (k) => (rows.some((r) => r[k] == null) ? null : rows.reduce((n, r) => n + r[k], 0));
 console.log(
   `\nTotals: ci lines ${sum("ci")}, syncs ${sum("syncs")}, empty builds ${sum("empty")}, no-change fixes ${sum("noChange")}, tests added ${sum("testsAdded")} over ${sum("testsLines")} Tests lines, test/src LOC ${ratio(sum("testLoc"), sum("srcLoc"))}.`,
 );

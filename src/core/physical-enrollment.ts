@@ -9,7 +9,6 @@ import { errorMessage } from "../shared/error-message/index.js";
 import {
   DeviceBusyError,
   DeviceNotEnrollableError,
-  PhysicalInspectionError,
   UnknownEnrolledDeviceError,
   VirtualDeviceTagsError,
 } from "./errors/index.js";
@@ -116,8 +115,12 @@ export class PhysicalEnrollment {
     try {
       const again = await this.#inspect(driver, platform, id, existing.driverDeviceId);
       if (again.driverDeviceId !== existing.driverDeviceId) {
-        throw new PhysicalInspectionError(
+        throw new DeviceNotEnrollableError(
+          platform,
+          id,
+          "unreadable",
           `${existing.driverDeviceId} was read again as ${again.driverDeviceId}`,
+          existing.driverDeviceId,
         );
       }
       const device = await this.options.decisions.run(() => {
@@ -249,7 +252,13 @@ export class PhysicalEnrollment {
     try {
       inspection = await driver.inspectPhysical(canonicalId ?? id);
     } catch (error: unknown) {
-      throw new PhysicalInspectionError(`Reading ${id} failed: ${errorMessage(error)}`);
+      throw new DeviceNotEnrollableError(
+        platform,
+        id,
+        "unreadable",
+        `Reading ${id} failed: ${errorMessage(error)}`,
+        canonicalId,
+      );
     }
     if (!inspection.enrollable) {
       throw new DeviceNotEnrollableError(

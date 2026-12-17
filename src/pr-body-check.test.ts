@@ -186,6 +186,97 @@ function seenOnRepo() {
 // why: a case starts the script and git many times; its longest takes 10 s alone on a Windows PC
 // and more than 20 s under a full run there, where it is 1 s elsewhere.
 describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
+  const quality = {
+    acceptance: "10000000-0000-4000-8000-000000000001",
+    discovery: "10000000-0000-4000-8000-000000000002",
+    docs: "10000000-0000-4000-8000-000000000003",
+    owed: "gate",
+  };
+  it("author-only proof is limited to the exact editorial head on a direct docs branch", () => {
+    const head = "d".repeat(40);
+    const body = valid.replace(COUNTS, `Editorial checked: ${head}`);
+    const verify = (branch: string, kind: string, sha = head) =>
+      check(body, "--branch", branch, "--kind", kind, "--head", sha);
+    expect(verify("docs/typo", "docs-only").status).toBe(0);
+    expect(verify("docs/typo", "docs-only", "a".repeat(40)).status).toBe(1);
+    expect(verify("task/12", "docs-only").status).toBe(1);
+    expect(verify("docs/typo", "full").status).toBe(1);
+  });
+  it("holds routed deliveries without acceptance and docs on the PR head", () => {
+    const head = "a".repeat(40);
+    const checkAt = (sha: string, docs = quality.docs) =>
+      check(
+        valid.replace(
+          "Implement: done",
+          `State: ${JSON.stringify({ commit: head, quality: { ...quality, head: sha, docs } })}`,
+        ),
+        "--head",
+        head,
+      );
+    expect(checkAt("b".repeat(40)).lines.join(" ")).toContain("acceptance");
+    expect(checkAt(head).status).toBe(0);
+    expect(checkAt(head, "pass").status).toBe(1);
+    expect(checkAt(head, quality.acceptance).status).toBe(1);
+  });
+
+  it("checks only the live status, ignores examples and detects a lost routed state", () => {
+    const head = "a".repeat(40);
+    const state = `State: ${JSON.stringify({ commit: head, quality: { ...quality, head, pending: { stage: "docs" } } })}`;
+    const example = "\n```\nState: {}\n```\n";
+    const candidate = valid.replace("Implement: done", "Routing: balanced\n" + example + state);
+    expect(check("State: {}\n" + candidate, "--head", head).status).toBe(1);
+    expect(check(candidate.replace(state, ""), "--head", head).status).toBe(1);
+    expect(
+      check("State: " + JSON.stringify({ quality: { head } }) + "\n" + valid, "--head", head)
+        .status,
+    ).toBe(0);
+  });
+
+  it("checks review and required hardware against the same candidate as the specialist results", () => {
+    const head = "a".repeat(40);
+    const stale = "b".repeat(40);
+    const gate = (commit: string, device: string) =>
+      check(
+        valid.replace(
+          "Implement: done",
+          `State: ${JSON.stringify({ commit, hardware: "3", lane: { ok: true, head: device }, quality: { ...quality, head } })}`,
+        ),
+        "--head",
+        head,
+        "--merge-target",
+      );
+    expect(gate(stale, head).status).toBe(1);
+    expect(gate(head, stale).status).toBe(1);
+    expect(gate(head, head).status).toBe(0);
+  });
+
+  it("allows a hardware hold in a PR body and blocks it on every stack member at merge", () => {
+    const head = "a".repeat(40);
+    const held = valid.replace(
+      "Implement: done",
+      `State: ${JSON.stringify({ commit: head, hardware: "3", lane: { ok: false }, quality: { ...quality, head } })}`,
+    );
+    expect(check(held, "--head", head).status).toBe(0);
+    for (const flag of ["--merge-member", "--merge-target"]) {
+      expect(check(held, "--head", head, flag).status).toBe(1);
+    }
+  });
+
+  it("requires integration on a routed feature merge target even when every task passed", () => {
+    const head = "a".repeat(40);
+    const candidate = (integration: string | null) =>
+      valid.replace(
+        "Implement: done",
+        `State: ${JSON.stringify({ commit: head, quality: { ...quality, head, plan: "10000000-0000-4000-8000-000000000004", feature: 15, integration } })}`,
+      );
+    expect(check(candidate(null), "--head", head).status).toBe(0);
+    expect(check(candidate(null), "--head", head, "--merge-target").status).toBe(1);
+    expect(
+      check(candidate("10000000-0000-4000-8000-000000000005"), "--head", head, "--merge-target")
+        .status,
+    ).toBe(0);
+  });
+
   it("refuses incomplete assessment even with zero findings and allows a completed assessment", () => {
     const body = valid.replace("Assessment: complete", "Assessment: incomplete — budget exhausted");
     expect(check(body).status).toBe(1);

@@ -206,6 +206,9 @@ export function localMinuteOfDay(epochMs: number): number {
   return date.getHours() * 60 + date.getMinutes();
 }
 
+// why: how one attempt stopped, as the round's `busy` skip reads it; `undefined` is no attempt at all.
+type Stop = { readonly heldFor: string } | "other" | undefined;
+
 const TICK_INTERVAL_MS = 5 * 60_000;
 
 const SKIP_REASONS: Readonly<Record<string, SkipReason>> = {
@@ -239,8 +242,9 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     skip(to, reason, errorMessage(error));
     return true;
   };
-  // why: a round is one window, or one local day with no window; a lease held at every attempt of a round that had a pick is a skip, said when the round ends.
+  // why: a round is one window, or one local day with no window; it ends in a `busy` skip only when held leases stopped at least one attempt and nothing else stopped any.
   let busyTo: string | null = null;
+  let stoppedOtherwise = false;
   let lastMinute: number | null = null;
   let wasOpen = false;
   const roundEnded = (minute: number, open: boolean): boolean => {
@@ -253,71 +257,77 @@ export function startAutoUpdate(options: AutoUpdateOptions): AutoUpdate {
     return ended;
   };
   const endRound = (minute: number, open: boolean): void => {
-    if (!roundEnded(minute, open) || busyTo === null) return;
-    skip(
-      busyTo,
-      "busy",
-      config.update.window === undefined
-        ? "leases were held all day"
-        : "leases were held for the whole window",
-    );
+    if (!roundEnded(minute, open)) return;
+    if (busyTo !== null && !stoppedOtherwise) {
+      skip(
+        busyTo,
+        "busy",
+        config.update.window === undefined
+          ? "leases were held all day"
+          : "leases were held for the whole window",
+      );
+    }
     busyTo = null;
+    stoppedOtherwise = false;
   };
-  const launch = async (to: string): Promise<void> => {
+  const note = (stop: Stop): void => {
+    if (stop === "other") stoppedOtherwise = true;
+    else if (stop !== undefined) busyTo = stop.heldFor;
+  };
+  const minuteNow = (): number => options.localMinuteOfDay(clock.now());
+  const windowOpen = (minute: number): boolean => inWindow(config.update.window, minute);
+  const canStart = (): boolean => !disposed && windowOpen(minuteNow());
+  const launch = async (to: string): Promise<Stop> => {
     try {
       await coordinator.requireInstall();
     } catch (error: unknown) {
-      if (skipFor(to, error)) return;
+      if (skipFor(to, error)) return "other";
       throw error;
     }
-    if (!(await leasing.holdForUpdateIfIdle())) {
-      busyTo = to;
-      return;
-    }
-    busyTo = null;
-    if (disposed) {
-      await leasing.releaseUpdateHold();
-      return;
-    }
+    if (!canStart()) return undefined;
+    if (!(await leasing.holdForUpdateIfIdle())) return { heldFor: to };
+    let cancelled: boolean;
     try {
-      // why: a `false` answer means an update began meanwhile and owns the hold, so nothing is released.
-      await coordinator.startAutomatic(to, () => !disposed);
+      cancelled = (await coordinator.startAutomatic(to, canStart)) === "cancelled";
     } catch (error: unknown) {
       await leasing.releaseUpdateHold();
-      if (disposed) return;
-      if (!skipFor(to, error)) throw error;
+      if (disposed || skipFor(to, error)) return "other";
+      throw error;
     }
+    if (cancelled) await leasing.releaseUpdateHold();
+    return "other";
   };
-  const run = async (): Promise<void> => {
-    const minute = options.localMinuteOfDay(clock.now());
-    const open = inWindow(config.update.window, minute);
+  const run = async (): Promise<Stop> => {
+    const minute = minuteNow();
+    const open = windowOpen(minute);
     endRound(minute, open);
-    if (!open || disposed || !coordinator.automaticReady()) return;
+    if (!open || disposed || !coordinator.automaticReady()) return undefined;
     const picked = pick();
-    if (picked === null) return;
+    if (picked === null) return undefined;
     if (!picked.ok) {
       skip(null, "resolve-failed", picked.message);
-      return;
+      return "other";
     }
     const to = picked.to;
-    if (to === null) return;
+    if (to === null) return "other";
     const failed = coordinator.autoState().failed;
-    if (failed?.to === to) {
+    if (failed !== undefined && !isNewerVersion(to, failed.to)) {
       skip(
         to,
         "failed-before",
-        `${to} failed before (${failed.stage}); waiting for a newer release`,
+        `${failed.to} failed before (${failed.stage}); waiting for a newer release`,
       );
-      return;
+      return "other";
     }
-    await launch(to);
+    return launch(to);
   };
   const attempt = async (): Promise<void> => {
     if (attempting) return;
     attempting = true;
     try {
-      await run();
+      note(await run());
     } catch (error: unknown) {
+      note("other");
       logger.warn("The automatic update failed to start", { message: errorMessage(error) });
     } finally {
       attempting = false;

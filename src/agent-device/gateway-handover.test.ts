@@ -355,6 +355,29 @@ describe(
       expect(joined.fake.leases.has(id)).toBe(false);
     });
 
+    it("B12: through a gateway, after the worker restarts, a close sent first, which agent-device answers `Lease is not active`, answers ok and ends the lease and the secret", async () => {
+      const rig = await setUp();
+      const { l1, secret } = await handedOver(rig);
+      const token = { token: secret };
+      await allocate(rig, 1, {}, token);
+      const id = openId(first(rig), 1);
+      await command(rig, "open", id, token);
+      const member = await restartedWorker(rig, first(rig), [l1]);
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+      member.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const closed = await envelopeOf(await command(rig, "close", id, token));
+
+      expect(closed.error).toBeUndefined();
+      expect(closed.result).toMatchObject({ ok: true });
+      await expect.poll(async () => (await fleetLeases(rig)).length).toBe(0);
+      expect((await heartbeat(rig, id, {}, token)).status).toBe(401);
+    });
+
     it("B12: through a gateway, the owner's release while an open waits ends the lease and leaves no agent-device lease", async () => {
       const waiting = await setUp();
       const worker = first(waiting);

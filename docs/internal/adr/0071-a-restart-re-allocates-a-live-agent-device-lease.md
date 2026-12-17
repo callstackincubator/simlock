@@ -12,6 +12,9 @@
   §2: a lease re-allocated from an entry rebuilt after a worker restart
   does not carry `retainOnClose`; one re-allocated from a surviving entry
   does.
+- **Amended:** by [#2525](https://github.com/callstackincubator/simlock/issues/2525)
+  with the maintainer's answer: the Context named every command as
+  heartbeated, and §5 is new.
 
 ## Context
 
@@ -23,8 +26,9 @@ from agent-device, and the front releases the simlock lease
 (`src/agent-device/front/heartbeat.ts:154`). The device is wiped, and the
 agent is told `lease ended by simlock; run disconnect, then open`.
 
-The agent-device CLI heartbeats before each command and sends its lease
-scope with it: `runId`, `clientId`, `leaseProvider` and `deviceKey`
+The agent-device CLI heartbeats before each command except `artifacts`,
+`connect`, `connection`, `close`, `disconnect`, `metro`, `session` and
+`shutdown` (§5), and sends its lease scope with the heartbeat: `runId`, `clientId`, `leaseProvider` and `deviceKey`
 (agent-device v0.21.35, `src/cli/commands/connection-runtime.ts:892-941`).
 It passes `leaseBackend` too, but the heartbeat RPC drops it
 (`leaseScopeToLeaseRpcParams`, `packages/contracts/src/lease-scope.ts`
@@ -138,6 +142,27 @@ retryable answer, not a release.
 A phone lease's re-allocate names the phone's serial, so it goes to the
 phone daemon as a first allocate does.
 
+### 5. A command the CLI sends without a heartbeat
+
+After a restart, agent-device refuses a `close` or a `session` command that
+names a lease it forgot: `UNAUTHORIZED` / `LEASE_NOT_FOUND`, "Lease is not
+active", with the advice to refresh and retry, which no retry follows,
+since only a heartbeat restores a lease. When the front holds the lease for
+the caller, it answers instead:
+
+- **`close`, no `retainOnClose`:** the session the close names went with the
+  restart, so the front ends the simlock lease and answers ok with the
+  lease in `endedLeases`, as a close agent-device answered would. This holds
+  for a handed-over lease too (ADR 0098 §4).
+- **`close`, `retainOnClose`:** the front restores the lease as §1 does, from
+  the scope (`runId`, `leaseProvider`, `clientId`) the entry kept from the
+  allocate, then sends the close again and answers with its reply. Both
+  leases stay. A handed-over lease with `retainOnClose` is not restored.
+- **`session`:** the front answers that agent-device restarted and has no
+  session, and to run `open`; the lease stays.
+
+`artifacts` is refused the same way and is not covered here (#2553).
+
 ## Consequences
 
 - A worker restart, or a crash like #1409, no longer wipes every
@@ -162,7 +187,8 @@ phone daemon as a first allocate does.
 - **Save front entries in `state.db`.** It keeps `retainOnClose`, but it
   adds a table and a migration, and it copies facts leasing already holds.
   Rejected: rebuilding from leasing covers every other field.
-- **Re-allocate on every command, not only the heartbeat.** The CLI sends a
-  heartbeat before each command anyway, so this only adds paths.
+- **Re-allocate on every command, not only the heartbeat.** Apart from the
+  commands in §5, the CLI sends a heartbeat before each command anyway, so
+  this only adds paths. §5 restores or answers on the two that need it.
 - **Also re-allocate on `LEASE_EXPIRED` and `LEASE_REVOKED`.** Rejected:
   those are ends a person or the clock chose.

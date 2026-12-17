@@ -14,5 +14,7 @@ export type LastRelease =
   | { readonly closed: string };
 
 export const LAST_RELEASE: LastRelease = {
-  closed: "the window opens with the first release after #2433",
+  version: "0.12.0",
+  oldest: "0.12.0",
+  protocol: { min: 130, max: 130 },
 };

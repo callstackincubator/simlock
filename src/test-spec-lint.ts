@@ -177,9 +177,9 @@ none
 
 ## Interfaces
 
-| Id | What | Shape and bounds | Errors and limits | Where | Task | Used by |
-| -- | --- | --- | --- | --- | --- | --- |
-| I1 | \`profile.get\` | \`name\`: 1 to 64 characters; bumps the protocol by one | \`UNKNOWN_PROFILE\`: \`no profile named "<name>"\` | \`src/core/config/config.ts\` | ${tasks[1]} | — |
+| Id | What | Shape and bounds | Errors and limits | Shown on | Where | Task | Used by |
+| -- | --- | --- | --- | --- | --- | --- | --- |
+| I1 | \`profile.get\` | \`name\`: 1 to 64 characters; bumps the protocol by one | \`UNKNOWN_PROFILE\`: \`no profile named "<name>"\` | the \`profile.get\` answer (B3); doctor (not shown: lists no profiles) | \`src/core/config/config.ts\` | ${tasks[1]} | — |
 
 ## Existing code
 

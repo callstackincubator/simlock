@@ -376,6 +376,31 @@ describe("AndroidDriver settleSeed", () => {
     }
   });
 
+  it("a settle whose signal is aborted after the idle wait, as the copy's snapshot is saved, still saves it: it answers the settled seed, which is the kind's seed afterwards", async () => {
+    const world = await quickSeedWorld();
+    const controller = new AbortController();
+    const run = world.runner.run.bind(world.runner);
+    vi.spyOn(world.runner, "run").mockImplementation((command, args, options) => {
+      if (args.join(" ") === "-s emulator-5586 emu avd snapshot save simlock_boot") {
+        controller.abort(new Error("a lease needs the capacity"));
+      }
+      return run(command, args, options);
+    });
+
+    const settle = world.driver.settleSeed?.("seed_two", { signal: controller.signal });
+    if (settle === undefined) throw new Error("the driver offers no settleSeed");
+    await runToEnd(settle, world, 60_000, () => undefined);
+
+    expect(controller.signal.aborted, "the signal was aborted as the save ran").toBe(true);
+    await expect(settle, "the settle answers the settled seed").resolves.toMatchObject({
+      sourceId: "seed_three",
+    });
+    await expect(
+      world.driver.listSources(),
+      "the settled seed is the kind's seed",
+    ).resolves.toMatchObject([{ id: "seed_three", kind: "seed", settled: true }]);
+  });
+
   it("reads the process table every 2 s, and every 5 s on Windows where each read starts a PowerShell, and JobScheduler on the first read 5 s after the last", async () => {
     for (const [platform, pollMs, jobsMs] of [
       ["darwin", 2_000, 6_000],

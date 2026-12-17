@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,6 +112,14 @@ const finding = (id: string, path: string, outcome = "open") => ({
   path,
 });
 
+const outside = (bug: number, file: string) => ({
+  bug,
+  fix: "c".repeat(40),
+  round: "1",
+  outside: true,
+  places: [{ file, start: 20, end: 25 }],
+});
+
 beforeAll(() => {
   const root = mkdtempSync(join(tmpdir(), "review-score-"));
   config = join(root, "config");
@@ -124,6 +132,8 @@ beforeAll(() => {
   for (const name of [
     "review-score.mjs",
     "review-metrics.mjs",
+    "journal.mjs",
+    "token-prices.mjs",
     "transcripts.mjs",
     "cli-args.mjs",
   ]) {
@@ -134,9 +144,127 @@ beforeAll(() => {
   git(work, "commit", "-q", "--allow-empty", "-m", "start");
   checkout(7, TRUTH);
   checkout(8, { pr: 8, findings: TRUTH.findings });
+  checkout(9, {
+    ...TRUTH,
+    escaped: [...TRUTH.escaped, outside(34, "src/sibling.ts"), outside(35, "src/other.ts")],
+  });
 });
 
 describe("review-score.mjs", () => {
+  it("scores only the bound replay and its independent lens, refusing changed findings without counting replay as delivery", () => {
+    const kit = join(work, ".agents");
+    cpSync(SCRIPTS, join(kit, "scripts"), { recursive: true });
+    cpSync(join(SCRIPTS, "../skills/review"), join(kit, "skills/review"), { recursive: true });
+    copyFileSync(join(SCRIPTS, "../model-routing.json"), join(kit, "model-routing.json"));
+    const run = (script: string, args: string[], input = "") =>
+      execFileSync(process.execPath, [join(kit, "scripts", script + ".mjs"), ...args], {
+        cwd: work,
+        encoding: "utf8",
+        input,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, CLAUDE_CONFIG_DIR: config },
+      });
+    const router = (...args: string[]) => run("model-router", args);
+    const save = (name: string, text: string) => {
+      const file = join(work, name);
+      writeFileSync(file, text);
+      return file;
+    };
+    const caps = save(
+      "caps",
+      JSON.stringify({
+        inheritedProviderInstanceId: "codex",
+        providers: [
+          {
+            driverKind: "codex",
+            providerInstanceId: "codex",
+            canRunChildTask: true,
+            constraints: [],
+            models: ["gpt-6.2-sol", "gpt-6.3-astra"].map((id) => ({
+              id,
+              options: [{ id: "reasoningEffort", values: ["medium", "high"] }],
+            })),
+          },
+        ],
+      }),
+    );
+    mkdirSync(join(work, "briefs"));
+    for (const [file, text] of Object.entries({
+      "briefs/review-code.md": "review",
+      "briefs/review-claims.md": "review",
+      "test-commands.md": "commands",
+      commit: "a",
+      base: "b",
+      kind: "tests-only",
+    }))
+      save(file, text);
+    const file = save("findings.json", JSON.stringify({ findings: [] }));
+    const request = (role: string, ...args: string[]) =>
+      JSON.parse(
+        run(
+          "assignment",
+          [role, "--caps", caps, "--route", "openai", ...args],
+          `pr: 8\nbranch: refactor/7\nround: 1\ninputs: ${work}\nworktree: ${work}\nreplay: true\ncommit: a\nfindings: ${file}`,
+        ),
+      );
+    const finish = (action: ReturnType<typeof request>, verb: string, text: string) => {
+      const {
+        id,
+        request: { target },
+      } = action;
+      const taskId = "task-" + id;
+      router("bind", id, taskId);
+      const result = {
+        taskId,
+        status: "completed",
+        workState: "result_available",
+        hasPendingQuestion: false,
+        hasPendingChildRuns: false,
+        pendingApproval: null,
+        model: target.model,
+        executedModel: target.model,
+        providerInstanceId: "codex",
+        options: [{ id: "reasoningEffort", value: target.options.reasoningEffort }],
+        summary: `attempt: ${id}\n${text}\nAssessment: complete`,
+      };
+      return JSON.parse(router(verb, id, save(id, JSON.stringify(result))));
+    };
+    const parent = request("reviewer");
+    const lens = request("code-reviewer", "--review", parent.id);
+    const receipt = finish(lens, "finish-lens", "F0").receipt;
+    const claims = finish(
+      request("claims-reviewer", "--review", parent.id),
+      "finish-lens",
+      "F0",
+    ).receipt;
+    finish(parent, "finish-replay", `Workers: ${receipt} ${claims}\nPR: #8  Round: 1  Commit: a`);
+    const partial = request("reviewer");
+    const one = finish(
+      request("code-reviewer", "--review", partial.id),
+      "finish-lens",
+      "F0",
+    ).receipt;
+    expect(() => finish(partial, "finish-replay", `Workers: ${one}`)).toThrow(
+      /missing independent claims/,
+    );
+    const evaluate = () =>
+      run("review-score", [
+        "--attempt",
+        parent.id,
+        "--pr",
+        "8",
+        "--round",
+        "1",
+        "--findings",
+        file,
+      ]);
+    expect(evaluate()).toContain("Replay runs 3");
+    expect(JSON.parse(run("review-metrics", ["--routed", "--pr", "8", "--json"])).totals.runs).toBe(
+      0,
+    );
+    save("findings.json", JSON.stringify({ findings: [finding("R1", "src/a.test.ts:9")] }));
+    expect(evaluate).toThrow(/findings differ/);
+  });
   it("counts an escaped bug as found only when a blocking finding names one of its files and a line or range that overlaps the place", () => {
     const { out, row } = score(7, [
       finding("F1", "src/delete.ts:12"),
@@ -174,5 +302,33 @@ describe("review-score.mjs", () => {
     expect(out).toContain("recall 1/1 defects; 1 unmatched replay findings;");
     expect(out).not.toContain("Escaped");
     expect(Object.keys(row).filter((key) => key.startsWith("escaped"))).toEqual([]);
+  });
+
+  it("scores a bug outside the reviewed diff by the same rule, and reports it apart from the in-diff escaped bugs", () => {
+    const { out, row } = score(9, [
+      finding("F1", "src/delete.ts:12"),
+      finding("F2", "src/sibling.ts:22"),
+      finding("F3", "src/other.ts:22", "nonblocking"),
+    ]);
+
+    expect(out).toContain("Escaped bugs: recall 1/2.");
+    expect(out).toContain("Outside the diff: recall 1/2.");
+    expect(out).toContain("outside #34 found by F2");
+    expect(out).toContain("OUTSIDE #35 missed src/other.ts:20-25; same file: F3 (nonblocking)");
+    expect(row).toMatchObject({
+      escapedFound: [31],
+      escapedMissed: [32],
+      escapedRecall: "1/2",
+      outsideFound: [34],
+      outsideMissed: [35],
+      outsideRecall: "1/2",
+    });
+  });
+
+  it("writes no outside fields for a truth whose escaped bugs are all in the diff", () => {
+    const { out, row } = score(7, [finding("F1", "src/delete.ts:12")]);
+
+    expect(out).not.toContain("Outside");
+    expect(Object.keys(row).filter((key) => key.startsWith("outside"))).toEqual([]);
   });
 });

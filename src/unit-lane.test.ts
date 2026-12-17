@@ -82,11 +82,13 @@ function runUnitLane(files: Record<string, string>): {
   for (const [path, text] of Object.entries(files)) writeFileSync(join(work, path), text);
   const marks = join(work, "marks.txt");
   writeFileSync(marks, "");
+  // why: CI names the groups its own run leaves out (ADR 0127); this copy of the lane holds none.
+  const { SIMLOCK_UNIT_SKIP: _skip, ...env } = process.env;
   const ran = spawnSync(process.execPath, [VITEST, "run", "--project", "unit", "--maxWorkers=1"], {
     cwd: work,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, MARKS: marks },
+    env: { ...env, MARKS: marks },
   });
   const lines = readFileSync(marks, "utf8").trim().split("\n");
   return {

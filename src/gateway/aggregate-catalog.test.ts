@@ -92,6 +92,50 @@ describe("aggregateCatalog", () => {
     expect(() => OPERATIONS["catalog.get"].output.parse(mixed)).not.toThrow();
   });
 
+  it("carries the union of the connected workers' virtual device tags with the workers that have each, at most 12 of them, and none when no worker sends any", () => {
+    const androidWith = (virtualTags?: string[]) => ({
+      classDefaults: {},
+      modelAliases: {},
+      modelClasses: {},
+      modelRuntimes: {},
+      models: [],
+      platform: "android" as const,
+      runtimes: [],
+      ...(virtualTags === undefined ? {} : { virtualTags }),
+    });
+
+    const catalog = aggregateCatalog([
+      view({ catalog: [androidWith(["redroid", "avd"])], id: "wrk_a" }),
+      view({ catalog: [androidWith(["avd"])], id: "wrk_b" }),
+      view({ catalog: [androidWith()], id: "wrk_c" }),
+      view({ catalog: [androidWith(["gone"])], connection: "disconnected", id: "wrk_d" }),
+    ]);
+
+    expect(OPERATIONS["catalog.get"].output.parse(catalog).platforms[0]).toMatchObject({
+      virtualTags: ["avd", "redroid"],
+      virtualTagWorkers: { avd: ["wrk_a", "wrk_b"], redroid: ["wrk_a"] },
+    });
+    const bare = aggregateCatalog([view({ catalog: [androidWith()], id: "wrk_c" })]);
+    expect(bare.platforms[0]).not.toHaveProperty("virtualTags");
+    expect(bare.platforms[0]).not.toHaveProperty("virtualTagWorkers");
+    const crowded = aggregateCatalog([
+      view({
+        catalog: [
+          androidWith([
+            "redroid",
+            ...Array.from({ length: 14 }, (_, i) => `tag-${String(i).padStart(2, "0")}`),
+          ]),
+        ],
+        id: "wrk_e",
+      }),
+    ]);
+    expect(Object.keys(crowded.platforms[0]?.virtualTagWorkers ?? {})).toEqual([
+      "redroid",
+      ...Array.from({ length: 11 }, (_, i) => `tag-${String(i).padStart(2, "0")}`),
+    ]);
+    expect(crowded.platforms[0]?.virtualTags).toHaveLength(12);
+  });
+
   it("carries the union of the workers' slim categories, and no default mode", () => {
     const slimming = (slimCategories: string[], defaultMode: "slim" | "full") => ({
       ...iosOnA,
@@ -344,7 +388,7 @@ describe("aggregateCatalog", () => {
     expect(catalog.platforms[0]?.models).toEqual(["iPhone 17"]);
   });
 
-  it("pairs a model with a runtime when at least one connected worker pairs them, and carries no tag-only levels of any worker (ADR 0118)", () => {
+  it("pairs a model with a runtime when at least one connected worker pairs them, and lists a level as tag-only only when every worker pairing it says so (ADR 0118)", () => {
     const iosOnC = {
       modelAliases: {},
       classDefaults: {},
@@ -370,7 +414,68 @@ describe("aggregateCatalog", () => {
     ]);
 
     expect(tagOnly.platforms[0]?.modelRuntimes).toEqual({ "iPhone 17": ["25.4", "26.0"] });
-    expect(tagOnly.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+    // why: only wrk_c pairs 25.4, and it marks it
+    expect(tagOnly.platforms[0]?.tagOnlyRuntimes).toEqual({ "iPhone 17": ["25.4"] });
+
+    const plainElsewhere = aggregateCatalog([
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+          },
+        ],
+        id: "wrk_d",
+      }),
+    ]);
+
+    // why: wrk_d pairs 25.4 with no mark, so a plain lease may land there
+    expect(plainElsewhere.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+
+    const unmarkedFirst = aggregateCatalog([
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+          },
+        ],
+        id: "wrk_a",
+      }),
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+    ]);
+
+    // why: wrk_a, first in id order, pairs 25.4 with no mark, and the marked wrk_c after it does not decide
+    expect(unmarkedFirst.platforms[0]).not.toHaveProperty("tagOnlyRuntimes");
+
+    const every = aggregateCatalog([
+      view({
+        catalog: [{ ...iosOnC, tagOnlyRuntimes: { "iPhone 17": ["25.4"] } }],
+        id: "wrk_c",
+      }),
+      view({
+        catalog: [
+          {
+            ...iosOnC,
+            modelRuntimes: { "iPhone 17": ["25.4", "26.0"] },
+            runtimes: ["25.4", "26.0"],
+            tagOnlyRuntimes: { "iPhone 17": ["25.4"] },
+          },
+        ],
+        id: "wrk_d",
+      }),
+    ]);
+
+    expect(every.platforms[0]?.tagOnlyRuntimes).toEqual({ "iPhone 17": ["25.4"] });
   });
 
   it("does not pair a model with a runtime that only another model has", () => {

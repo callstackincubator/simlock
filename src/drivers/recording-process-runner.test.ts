@@ -28,8 +28,16 @@ describe("RecordingProcessRunner", () => {
         result: { code: 1, stderr: "daemon not running\n", stdout: "" },
       },
       {
+        match: { args: ["--context", "gone", "info"], command: "docker" },
+        result: { code: 1, stderr: "context not found: open /Users/me/.docker/x\n", stdout: "" },
+      },
+      {
         match: { args: ["version"], command: "/sdk/platform-tools/adb" },
         result: ok("Android Debug Bridge version 1.0.41\nVersion 37.0.0-14910828\n"),
+      },
+      {
+        match: { args: ["--version"], command: "docker" },
+        result: ok("Docker version 29.6.2, build dfc4efb\n"),
       },
     ]);
     const runner = new RecordingProcessRunner({
@@ -43,8 +51,24 @@ describe("RecordingProcessRunner", () => {
       timeoutMs: 1_000,
     });
     await runner.run("/sdk/platform-tools/adb", ["devices"], { timeoutMs: 1_000 });
+    await runner.run("docker", ["--context", "gone", "info"], { timeoutMs: 1_000 });
 
-    expect(await runner.flush()).toEqual([join("/recordings", "adb@37.0.0-14910828.json")]);
+    expect(await runner.flush()).toEqual([
+      join("/recordings", "adb@37.0.0-14910828.json"),
+      join("/recordings", "docker@29.6.2.json"),
+    ]);
+    expect(await recordingOf(filesystem, join("/recordings", "docker@29.6.2.json"))).toEqual({
+      calls: [
+        {
+          argv: ["--context", "gone", "info"],
+          code: 1,
+          stderr: "context not found: open <home>/.docker/x\n",
+          stdout: "",
+        },
+      ],
+      tool: "docker",
+      version: "29.6.2",
+    });
     expect(await recordingOf(filesystem, join("/recordings", "adb@37.0.0-14910828.json"))).toEqual({
       calls: [
         {

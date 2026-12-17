@@ -70,6 +70,7 @@ Without a service, the daemon keeps running after you close the terminal, but it
    ```text
    Service installed: com.callstack.simlock.worker (launchd)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot, turn on automatic login for this user.
    ```
 
@@ -99,6 +100,7 @@ If the Node the service names is gone, the service cannot start, and `daemon.log
    ```text
    Service installed: com.callstack.simlock.worker (systemd)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot without logging in, run: loginctl enable-linger dana
    ```
 
@@ -130,6 +132,7 @@ With no login session and no linger, for example over SSH, `daemon install` fail
    ```text
    Service installed: com.callstack.simlock.worker (task-scheduler)
    Daemon running
+   Console: http://127.0.0.1:4701/
    To start after a reboot, turn on automatic login for this user.
    ```
 
@@ -148,6 +151,7 @@ With no login session and no linger, for example over SSH, `daemon install` fail
 On every system:
 
 - The service starts the daemon again 10 seconds after it crashes.
+- The `Console:` line appears only when HTTP is on.
 - If a daemon already ran, `install` stops it first and prints `Stopped the running daemon; leases are kept.`
 - A config file the CLI refuses stops `install` with exit 2 before anything changes.
 - The service saves `SIMLOCK_HOME`, `PATH`, `JAVA_HOME`, `DEVELOPER_DIR` and the Android SDK variables (such as `ANDROID_HOME`) as they are when you run `install`. Run `simlock daemon install` again after you change one of them, or after you move or upgrade Node or Simlock (for example with nvm or Homebrew).
@@ -173,7 +177,7 @@ Service removed: com.callstack.simlock.worker (launchd)
 simlock daemon status
 ```
 
-It never starts the daemon. It prints `Daemon stopped`, or the same report as `simlock status` (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
+It never starts the daemon. It prints `Daemon stopped`, or the report of `simlock status` without its `CLI:` line (see [See what the worker is doing](/simlock/docs/worker/monitoring)), then one line about the service:
 
 | Line | Meaning | Fix |
 | --- | --- | --- |
@@ -190,7 +194,21 @@ When the service cannot run, commands still work: they start the daemon without 
 Service com.callstack.simlock.worker is not loaded; started the daemon without it.
 ```
 
-Add `--json` for a machine-readable answer, such as `{"status":"stopped"}`.
+When the Node or Simlock the service starts is gone, the notice names the paths:
+
+```text
+Service com.callstack.simlock.worker is broken (<path> is gone); started the daemon without it. Run simlock daemon install again.
+```
+
+Add `--json` for a machine-readable answer. With no daemon running:
+
+```json
+{"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
+```
+
+A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows.
+
+When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 
 ## Where files live
 
@@ -309,9 +327,9 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 
 ## Update by itself
 
-Set `update.auto` to `latest` or `patch` and a worker that runs alone on its machine updates itself, as `simlock update` would. It starts only when it holds no lease and no request waits, inside `update.window` when you set one, and it never refuses a lease while it waits for that moment. A worker that joined a gateway never updates itself. By default it takes only a release at least three days old (`update.minAgeMs`) and never one that npm marks deprecated. The keys are in [Configuration](/simlock/docs/reference/configuration).
+Set `update.auto` to `latest` or `patch` and a worker that runs alone on its machine updates itself, as `simlock update` would. It starts only when it holds no lease and no request waits, inside `update.window` when you set one, and it never refuses a lease while it waits for that moment. Once the update starts, new lease requests fail with `DAEMON_UPDATING` until the daemon has restarted or the update has failed. A worker that joined a gateway never updates itself. By default it takes only a release at least three days old (`update.minAgeMs`). It skips a release that npm marks deprecated when the daily check runs, so a later deprecation counts from the next check. The keys are in [Configuration](/simlock/docs/reference/configuration).
 
-`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. A release that failed to install or to start is not tried again until a newer one is out, or until the daemon starts on another version than the one that failed.
+`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. After an automatic update fails to install or to start, the worker does not update itself to that release or an older one; it waits for a newer release. It forgets the failure when the daemon starts on a version other than the one it ran when the update failed, for example after an update by hand.
 
 ## Upgrade by hand
 

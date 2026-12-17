@@ -48,7 +48,7 @@ export type FleetStep =
 export interface GatewayOwnUpdate {
   ready(): boolean;
   requireInstall(): Promise<void>;
-  start(to: string): Promise<boolean>;
+  start(to: string): Promise<unknown>;
 }
 
 export interface FleetRolloutOptions {

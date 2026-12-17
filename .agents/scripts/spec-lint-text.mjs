@@ -92,15 +92,17 @@ export function overlaps(a, b) {
 const tokens = (command) => command.trim().split(/\s+/);
 const startsWith = (c, l) => l.length <= c.length && l.every((t, i) => t === c[i]);
 
-export function toolchainCommands(raw) {
+export function toolchainCommands(raw, skill) {
   const all = raw.replace(/\r/g, "");
+  const tests = skill.replace(/\r/g, "").split("## Tests agents run\n")[1]?.split("\n## ")[0];
+  if (!tests?.trim()) throw new Error("write-tests is missing Tests agents run");
   const start = all.indexOf("\n## Checks agents never run\n");
   const never = start === -1 ? "" : all.slice(start, all.indexOf("\n- **", start));
   const spans = (t) =>
     [...t.matchAll(/`(pnpm [^`]+)`/g)].flatMap((m) =>
       m[1].split("&&").map((part) => tokens(part.replace(/<.*$/, ""))),
     );
-  return { never: spans(never), listed: spans(all.replace(never, "")) };
+  return { never: spans(never), listed: [...spans(all.replace(never, "")), ...spans(tests)] };
 }
 
 const longest = (c, list) =>
@@ -114,6 +116,6 @@ export function commandFault(command, { never, listed }) {
   const c = tokens(command);
   const refused = longest(c, never);
   if (longest(c, listed) > refused) return null;
-  if (refused === 0) return "is no command of toolchain.md";
+  if (refused === 0) return "is not listed in write-tests or toolchain.md";
   return refused === c.length ? null : "is a check agents never run";
 }
