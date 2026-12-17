@@ -292,9 +292,17 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     held.set(view.id, clock.now());
     workers.setHeld(view.id, true);
   };
+  // why: a sent worker that is disconnected, or back and not yet read, is restarting and keeps its hold through a halt or a pause, or a request only it can serve would be refused; the tick its first read starts releases it.
+  const restarting = (id: string): boolean => {
+    const view = workers.view(id);
+    return sent.has(id) && (view?.connection === "disconnected" || view?.health === undefined);
+  };
   const releaseAll = (): void => {
-    for (const id of held.keys()) workers.setHeld(id, false);
-    held.clear();
+    for (const id of held.keys()) {
+      if (restarting(id)) continue;
+      held.delete(id);
+      workers.setHeld(id, false);
+    }
   };
   const halt = async (
     reason: FleetHalt["reason"],
@@ -302,9 +310,9 @@ export function createFleetRollout(options: FleetRolloutOptions): FleetRollout {
     message: string,
     to: string = version,
   ): Promise<void> => {
-    releaseAll();
-    // why: a halted worker is no longer watched, or the next tick after a resume would halt for it again.
+    // why: a halted worker is no longer watched, or the next tick after a resume would halt for it again; unwatched first, so its hold is released even while it is disconnected.
     if (workerId !== null) sent.delete(workerId);
+    releaseAll();
     const current = await file.read();
     if (current.halted !== undefined) {
       record = current;

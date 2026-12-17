@@ -6,9 +6,9 @@ import { promiseState } from "../test-support/promise-state.js";
 import type { FleetRolloutRecord } from "./fleet-rollout.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { startFleetRolloutTicks } from "./fleet-rollout.js";
-import { buildFleet, connectWorker, tick } from "./test-fleet.js";
+import { buildFleet, connectWorker, REQUEST, requestOptions, tick } from "./test-fleet.js";
 import { addWorker, GATEWAY_VERSION, memoryFile, rolloutOver } from "./test-fleet-rollout.js";
-import { ScriptedWorkerClient } from "./test-support.js";
+import { grantFixture, ScriptedWorkerClient } from "./test-support.js";
 
 // why: the rollout is a part of the decomposed gateway module, driven over `buildFleet`'s registry and directory as the fleet coordinator's tests are.
 describe("the fleet rollout's canary", () => {
@@ -395,7 +395,7 @@ describe("the fleet rollout's window", () => {
 });
 
 describe("the fleet rollout's pause", () => {
-  it("releases every hold on pause and holds and sends nothing more, also after a restart", async () => {
+  it("releases the hold of every connected, read worker on pause and holds and sends nothing more, also after a restart", async () => {
     const fleet = buildFleet();
     addWorker(fleet, "wrk_a", "0.12.0");
     const sent = addWorker(fleet, "wrk_b", "0.11.0");
@@ -425,6 +425,84 @@ describe("the fleet rollout's pause", () => {
     expect(sent.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
     expect(waiting.updateInputs).toEqual([]);
   });
+});
+
+describe("a queued request that only the worker being rolled can serve", () => {
+  it.each([
+    "returns",
+    "returns after a pause",
+    "never returns",
+    "is drained while away",
+    "drops before its update",
+  ] as const)(
+    "waits through the restart the rollout asked for and no other absence: the worker %s",
+    async (ending) => {
+      const fleet = buildFleet();
+      const worker = addWorker(fleet, "wrk_a", "0.11.0", 1);
+      worker.requestLeaseQueue.push({ grant: grantFixture(), kind: "grant" });
+      const rejected: unknown[] = [];
+      fleet.eventBus.subscribe("lease.rejected", (event) => rejected.push(event.payload));
+      const rollout = rolloutOver(fleet);
+      const ticks = startFleetRolloutTicks({
+        clock: fleet.clock,
+        eventBus: fleet.eventBus,
+        logger: new NoopLogger(),
+        rollout,
+        workers: fleet.workers,
+      });
+      onTestFinished(() => ticks.dispose());
+      await rollout.tick();
+      const request = fleet.coordinator.request(REQUEST, requestOptions());
+      const state = promiseState(request);
+      await tick(64);
+      if (ending === "drops before its update") {
+        fleet.workers.disconnected("wrk_a");
+        await tick(64);
+        expect(state.state).toBe("rejected");
+        await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
+        expect(worker.updateInputs).toEqual([]);
+        return;
+      }
+      fleet.workers.refresh("wrk_a", { leases: [] });
+      await tick(64);
+      expect(worker.updateInputs).toEqual([{ version: GATEWAY_VERSION }]);
+
+      fleet.workers.disconnected("wrk_a");
+      await tick(64);
+      if (ending === "returns after a pause") {
+        await rollout.pause();
+        await tick(64);
+      }
+
+      expect(state.state).toBe("pending");
+      expect(rejected).toEqual([]);
+      if (ending === "is drained while away") {
+        await rollout.pause();
+        await fleet.workers.setDrained("wrk_a", true);
+        await tick(64);
+        expect(state.state).toBe("rejected");
+        await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
+        return;
+      }
+      if (ending === "never returns") {
+        fleet.clock.advance(30 * 60_000);
+        await tick(64);
+        expect(state.state).toBe("rejected");
+        await expect(request).rejects.toMatchObject({ code: "NO_CAPACITY" });
+        return;
+      }
+      fleet.workers.connected("wrk_a", undefined, GATEWAY_VERSION);
+      await tick(64);
+      expect(state.state).toBe("pending");
+      connectWorker(fleet.workers, "wrk_a", { refreshOnly: true });
+      const grant = await request;
+      await tick(64);
+      expect(fleet.workers.view("wrk_a")?.held).not.toBe(true);
+      await expect(fleet.coordinator.renew(grant.lease.id, undefined)).resolves.toMatchObject({
+        id: grant.lease.id,
+      });
+    },
+  );
 });
 
 describe("the fleet rollout's failures", () => {
