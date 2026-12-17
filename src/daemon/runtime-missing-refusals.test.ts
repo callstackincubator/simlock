@@ -18,6 +18,7 @@ import {
   ScriptedWorkerClient,
 } from "../gateway/testing.js";
 import { type ErrorDetailsMap, SimlockError } from "../contract/errors/index.js";
+import type { GatewayDownloads } from "../core/config/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -136,7 +137,11 @@ function adbAnswer(args: readonly string[]): ProcessResult | undefined {
 const admin = session({ principal: "operator", role: "admin" });
 
 /** why: a worker's dispatcher over the real Android platform driver, its emulator and Redroid backends both running, on a faked SDK and engine. */
-async function worker(installed: readonly Image[], engineImages: readonly string[]) {
+async function worker(
+  installed: readonly Image[],
+  engineImages: readonly string[],
+  downloadsPolicy?: "never",
+) {
   const clock = new FakeClock(1_000);
   const filesystem = await androidFilesystem({
     images: installed.map(([level, tag]) => [level, tag, "arm64-v8a"]),
@@ -152,6 +157,7 @@ async function worker(installed: readonly Image[], engineImages: readonly string
   });
   const { dispatcher } = await buildDispatcher({
     clock,
+    ...(downloadsPolicy === undefined ? {} : { downloadsPolicy }),
     engine: { modelPreferences: { android: driver.defaultModels } },
     extraDrivers: [inFakeDeviceData(driver)],
   });
@@ -354,25 +360,33 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
   });
 }
 
-/** why: a gateway's dispatcher fronting that worker: its view holds the catalog the worker itself reports, and the `lease.request` and `component.install` it forwards reach the worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
-async function gatewayOver({ dispatcher }: Worker) {
-  const gateway = gatewayHarness();
-  const link = new ScriptedWorkerClient();
-  link.installComponentHandler = async (input) =>
-    overTheUplink(dispatcher.dispatch("component.install", input, uplink));
-  link.requestLease = async (input, options = {}) =>
-    overTheUplink(
-      dispatcher.dispatch("lease.request", input, {
-        ...uplink,
-        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
-      }),
-    );
-  gateway.directory.add("wrk_a", link);
-  connectWorker(gateway.workers, "wrk_a", { downloadsTimeoutMs: 1_200_000, platform: "android" });
-  const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
-  gateway.workers.refresh("wrk_a", { catalog: platforms });
+/** why: a gateway's dispatcher fronting these workers: each view holds the catalog and the `downloads` the worker itself reports, and the `lease.request` and `component.install` it forwards reach that worker's own dispatcher over an uplink session, so a routed row reads the worker's answer. */
+async function fleetOver(workers: Readonly<Record<string, Worker>>, downloads?: GatewayDownloads) {
+  const gateway = gatewayHarness(downloads === undefined ? {} : { downloads });
+  for (const [workerId, { dispatcher }] of Object.entries(workers)) {
+    const link = new ScriptedWorkerClient();
+    link.installComponentHandler = async (input) =>
+      overTheUplink(dispatcher.dispatch("component.install", input, uplink));
+    link.requestLease = async (input, options = {}) =>
+      overTheUplink(
+        dispatcher.dispatch("lease.request", input, {
+          ...uplink,
+          ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
+        }),
+      );
+    gateway.directory.add(workerId, link);
+    connectWorker(gateway.workers, workerId, { platform: "android" });
+    const { platforms } = await dispatcher.dispatch("catalog.get", {}, admin);
+    const config = await dispatcher.dispatch("config.get", {}, admin);
+    gateway.workers.refresh(workerId, {
+      catalog: platforms,
+      downloads: { policy: config.downloads.policy, timeoutMs: config.downloads.timeoutMs },
+    });
+  }
   return gateway.dispatcher;
 }
+
+const gatewayOver = async (built: Worker) => fleetOver({ wrk_a: built });
 
 type Gateway = Awaited<ReturnType<typeof gatewayOver>>;
 
@@ -529,6 +543,106 @@ describe("RUNTIME_MISSING refusals of an Android lease", () => {
         breaks: [],
         ...(row.commandSupplies === undefined ? {} : { commandSupplies: row.commandSupplies }),
         ...(row.message === undefined ? {} : { message: row.message }),
+      })),
+    );
+  });
+});
+
+const NO_DOWNLOADS =
+  "Runtime missing for android 36: downloads are disabled on every worker that could run it";
+
+/** why: a worker whose `downloads.policy` is `never` refuses every install (ADR 0010 §4), and the gateway's view of it says so, so the gateway's own refusal names an install command only on a worker that would run it. */
+const gatewayRows: readonly {
+  readonly name: string;
+  readonly downloads?: GatewayDownloads;
+  readonly never: readonly string[];
+  readonly others: readonly string[];
+  readonly message: string;
+  readonly suppliedOn?: string;
+}[] = [
+  {
+    name: "gateway policy never, the one worker that lacks the level has downloads.policy never",
+    never: ["wrk_a"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+  {
+    name: "gateway policy never, both workers that lack the level have downloads.policy never",
+    never: ["wrk_a", "wrk_b"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+  {
+    name: "gateway policy never, the first worker that lacks the level has downloads.policy never, the second allows downloads",
+    never: ["wrk_a"],
+    others: ["wrk_b"],
+    message:
+      "Runtime missing for android 36: this gateway does not let lease requests start installs; an operator can install it with: simlock --gateway component install android 36 --worker wrk_b",
+    suppliedOn: "wrk_b",
+  },
+  {
+    name: "gateway policy workers, the one worker that lacks the level has downloads.policy never",
+    downloads: { policy: "workers" },
+    never: ["wrk_a"],
+    others: [],
+    message: NO_DOWNLOADS,
+  },
+];
+
+describe("RUNTIME_MISSING refusals through a gateway of workers whose downloads.policy is never", () => {
+  it("refuses a --no-wait lease for a level no worker has installed with RUNTIME_MISSING and a message that names an install command only on a worker whose downloads.policy allows it, which the CLI runs there to supply the level, and otherwise says downloads are disabled on every worker that could run it", async () => {
+    const verdicts = [];
+    for (const row of gatewayRows) {
+      const workers: Record<string, Worker> = {};
+      for (const id of row.never) workers[id] = await worker([GOOGLE_34], [], "never");
+      for (const id of row.others) workers[id] = await worker([GOOGLE_34], []);
+      const gateway = await fleetOver(workers, row.downloads);
+      const refusal: unknown = await gateway
+        .dispatch(
+          "lease.request",
+          {
+            allowDownload: true,
+            model: "Pixel 9",
+            noWait: true,
+            osVersion: "36",
+            platform: "android",
+            requesterId: "a",
+          },
+          gatewaySession({ role: "agent" }),
+        )
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      const message = refusal instanceof Error ? refusal.message : "granted";
+      const command = COMMAND.exec(message)?.[0];
+      const ran =
+        command === undefined
+          ? undefined
+          : await runCommand(command, Object.values(workers)[0] as Worker, gateway);
+      verdicts.push({
+        row: row.name,
+        code: classifyError(refusal),
+        message,
+        ...(ran === undefined ? {} : { commandExits: ran.exit }),
+        supplied: Object.fromEntries(
+          Object.entries(workers).map(([id, built]) => [id, built.host.supplied]),
+        ),
+      });
+    }
+
+    expect(verdicts).toEqual(
+      gatewayRows.map((row) => ({
+        row: row.name,
+        code: "RUNTIME_MISSING",
+        message: row.message,
+        ...(row.suppliedOn === undefined ? {} : { commandExits: 0 }),
+        supplied: Object.fromEntries(
+          [...row.never, ...row.others].map((id) => [
+            id,
+            id === row.suppliedOn ? [ANDROID_36] : [],
+          ]),
+        ),
       })),
     );
   });
