@@ -27,7 +27,7 @@ The queue:
 - A boot failure destroys the device. A destroy that fails hands it to core's quarantine through a port leasing declares, and the waiter's slot is freed either way.
 - Cancelling a queued waiter wakes the queue; a physical one mid presence read, after its claim goes.
 - A grant of a ready device wakes the queue.
-- A copy of an older baseline version or of a removed source is never granted: the planner skips it, and one that finishes after a save or remove is deleted at the grant check.
+- A copy of an older baseline version or a removed source is never granted: the planner skips it, and one finished after a save or remove is deleted.
 - A request naming a baseline attempts no download.
 - A request with `except` (ADR 0066) boots with the list. A ready warm device is shut down and prepared again under its `boot` claim, with no capacity reservation (plan `reboot-ready`), except that at `new-devices-paused` the request waits `memory-pressure` instead; the grant is `booted`.
 - `needs` (ADR 0105) reach `makeReady` on a slim spec only; a ready device reboots only for `driver.slimTurnsOff(needs)`.
