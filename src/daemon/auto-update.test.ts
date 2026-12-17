@@ -265,6 +265,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
     "no release to take",
     "a release that failed before",
     "a shared install found after the hold",
+    "an update that started",
     "an install check that throws",
   ] as const)(
     "says busy at the end of a round only when held leases alone stopped it: %s",
@@ -291,7 +292,8 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
           return { ok: true, to: now() === "no release to take" ? null : "0.12.0" };
         },
         leasing: {
-          holdForUpdateIfIdle: async () => now() === "a shared install found after the hold",
+          holdForUpdateIfIdle: async () =>
+            now() === "a shared install found after the hold" || now() === "an update that started",
           releaseUpdateHold: async () => undefined,
         },
         coordinator: {
@@ -307,6 +309,7 @@ describe("startAutoUpdate's attempts (ADR 0125 §4)", () => {
               : {},
           automaticReady: () => true,
           startAutomatic: async () => {
+            if (now() === "an update that started") return "started";
             throw refusal("UPDATE_SHARED_INSTALL");
           },
         },
