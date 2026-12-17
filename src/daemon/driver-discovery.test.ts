@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -631,11 +632,11 @@ describe("discoverDrivers", () => {
       );
       expect(cleanupDrivers).toHaveLength(1);
       const [cleanup] = cleanupDrivers;
-      if (cleanup === undefined) throw new Error("expected an iOS cleanup driver");
+      assert(cleanup !== undefined);
       const { devices } = await cleanup.listManaged();
       expect(devices.map((device) => device.deviceId)).toEqual([marked]);
       const [owned] = devices;
-      if (owned === undefined) throw new Error("expected a marked simulator");
+      assert(owned !== undefined);
       await cleanup.revalidateRoot(owned);
       await cleanup.destroy({ ...owned, physical: false });
       const simulatorActions = () =>
@@ -657,8 +658,7 @@ describe("discoverDrivers", () => {
         ]),
       );
       await expect(cleanup.destroySource(idOf(seed))).rejects.toThrow("marker");
-      if (cleanup.cleanupInterruptedSources === undefined)
-        throw new Error("expected interrupted cleanup");
+      assert(cleanup.cleanupInterruptedSources !== undefined);
       await cleanup.cleanupInterruptedSources();
       expect(simulatorActions()).toEqual(initialActions);
       expect(await filesystem.exists(join(sourcesSet, OWNED_ROOT_MARKER_FILE))).toBe(false);
