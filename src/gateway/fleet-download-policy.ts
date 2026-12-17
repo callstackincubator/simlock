@@ -21,7 +21,7 @@ export function refuseDownload(
   if (classVersion !== undefined) {
     return new DispatchError(
       verdict.code,
-      `Runtime missing for ${platform} ${classVersion}: a request for a device class never installs; an operator can install it with: ${installCommand(platform, classVersion, workerId)}`,
+      `Runtime missing for ${platform} ${classVersion}: a request for a device class never installs; an operator can install it with: ${installCommand(waiter, classVersion, workerId)}`,
       verdict.details,
     );
   }
@@ -48,7 +48,7 @@ export function refuseDownload(
         )
       : undefined;
   }
-  const command = installCommand(platform, osVersion, workerId);
+  const command = installCommand(waiter, osVersion, workerId);
   const policy =
     downloads.policy === "never"
       ? "this gateway does not let lease requests start installs"
@@ -60,8 +60,15 @@ export function refuseDownload(
   );
 }
 
-function installCommand(platform: Platform, osVersion: string, workerId: string | undefined) {
-  return `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
+function installCommand(waiter: FleetWaiter, osVersion: string, workerId: string | undefined) {
+  return `simlock --gateway component install ${waiter.request.platform} ${componentOf(waiter, osVersion)} --worker ${workerId ?? "<worker id>"}`;
+}
+
+// why: a worker takes a component for a Redroid image only as `redroid-<level>` (COMPONENT_PREFIX in drivers/android/redroid/components.ts, which this copies: the gateway may not import a driver); any other id it takes as a system image.
+function componentOf(waiter: FleetWaiter, osVersion: string): string {
+  const redroid =
+    waiter.request.platform === "android" && waiter.options.requires?.includes("redroid");
+  return redroid === true ? `redroid-${osVersion}` : osVersion;
 }
 
 /** why: ADR 0115 §2: the exact version of a request for a device class, which never installs: its refusal says so, and gives the command an operator runs. */
