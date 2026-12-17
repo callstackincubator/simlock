@@ -223,9 +223,9 @@ describe("SystemImages", () => {
       });
     });
 
-    it("fails with sdkmanager's own output when the install is rejected outright", async () => {
+    it("refuses a level whose package sdkmanager cannot find, naming the level and the package", async () => {
       const filesystem = await androidFilesystem();
-      // why: what the real sdkmanager answers for a level the SDK has no package for: it spells 37 `android-37.0`. #2515 reports the DriverCrashError this pins.
+      // why: what the real sdkmanager answers for a level the SDK has no package for: it spells 37 `android-37.0`. #2515 reports the INTERNAL answer it gave.
       const absentPackage = "system-images;android-37;google_apis;arm64-v8a";
       const runner = new ScriptedProcessRunner([
         {
@@ -236,8 +236,9 @@ describe("SystemImages", () => {
       const part = createPart(filesystem, runner);
 
       await expect(installFor(part, "37")).rejects.toMatchObject({
-        message: expect.stringContaining(`Warning: Failed to find package '${absentPackage}'`),
-        name: "DriverCrashError",
+        message: `Android 37 has no system image to install: the Android SDK offers no package ${absentPackage}`,
+        name: "AndroidPackageNotOfferedError",
+        downloadable: false,
       });
     });
 
