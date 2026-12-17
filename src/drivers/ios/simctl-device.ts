@@ -3,7 +3,7 @@ import { otherDeviceRefusal } from "../other-device-refusal.js";
 
 /**
  * why: ADR 0047 §1. `xcrun simctl help` (Xcode 27.0) puts the device first among a verb's
- * operands for these verbs; a verb on neither list passes as the caller wrote it.
+ * operands for these verbs; a verb on neither list passes only when the caller wrote the lease's own device.
  */
 const DEVICE_FIRST_VERBS: ReadonlySet<string> = new Set([
   "addmedia",

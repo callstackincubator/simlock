@@ -61,8 +61,9 @@ each tool's grammar and refusal list (drivers rule 6).
    A `simctl` verb not on its list passes only when its arguments name
    the lease's own device, and are refused when they name none or another
    (`logverbose`, `diagnose`, `pbsync`, `clone`, `pair`, …); `list`,
-   `runtime` and `help` touch no device and pass. An emulator whose address is empty gets nothing filled
-   in.
+   `runtime` and `help` touch no device and pass. `upgrade` is on the
+   list but the driver refuses it first, with a lease or without (#2612).
+   An emulator whose address is empty gets nothing filled in.
 
 2. **Naming another device is refused.** Where the table above fills a
    device in, an argument that names a different device is refused with
