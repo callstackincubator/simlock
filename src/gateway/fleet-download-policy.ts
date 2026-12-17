@@ -26,7 +26,7 @@ export function refuseDownload(
     );
   }
   const osVersion = installableVersion(waiter);
-  if (osVersion === undefined) return undefined;
+  if (osVersion === undefined) return withoutAllowDownload(waiter, verdict, workerId);
   if (belowIosDownloadFloor(platform, osVersion)) {
     return new DispatchError(
       verdict.code,
@@ -57,6 +57,24 @@ export function refuseDownload(
     verdict.code,
     `${missing}: ${policy}; an operator can install it with: ${command}`,
     details("gateway-policy"),
+  );
+}
+
+/** why: a model request at an exact version that asked for no download is refused as the worker's driver does, and the operator's command is the one thing the gateway can add. */
+function withoutAllowDownload(
+  waiter: FleetWaiter,
+  verdict: Rejection,
+  workerId: string | undefined,
+): DispatchError | undefined {
+  const { request } = waiter;
+  const osVersion = exactVersion(request.platform, request.osVersion);
+  if (osVersion === undefined || neverInstalls(request) || waiter.options.allowDownload === true) {
+    return undefined;
+  }
+  return new DispatchError(
+    verdict.code,
+    `Runtime missing for ${request.platform} ${osVersion}: a request without --allow-download starts no install; an operator can install it with: ${installCommand(waiter, osVersion, workerId)}`,
+    verdict.details,
   );
 }
 
