@@ -5,7 +5,7 @@
     "claudeAgent": { "effortOption": "effort" },
     "codex": { "effortOption": "reasoningEffort" },
     "opencode": { "effortOption": "variant", "executionIdentityOptional": true },
-    "antigravity": { "effortOption": "thought_level" }
+    "antigravity": { "effortOption": "thought_level", "executedModelIncludesEffort": true }
   },
   "models": {
     "haiku": ["claudeAgent", "claude-haiku-5-5", "haiku"],

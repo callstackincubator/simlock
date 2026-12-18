@@ -206,8 +206,16 @@ function verified(row, result) {
 }
 
 function matchesExecution(target, result) {
-  if (result.executedModel != null) return result.executedModel === target.model;
-  return policy.adapters[target.driverKind]?.executionIdentityOptional === true;
+  const adapter = policy.adapters[target.driverKind];
+  if (result.executedModel == null) return adapter?.executionIdentityOptional === true;
+  if (result.executedModel === target.model) return true;
+  if (adapter?.executedModelIncludesEffort !== true) return false;
+  const effort = target.options?.[adapter.effortOption];
+  return (
+    typeof effort === "string" &&
+    effort.length > 0 &&
+    result.executedModel === `${target.model}-${effort}`
+  );
 }
 
 function workerReport(row, summary) {

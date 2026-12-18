@@ -129,7 +129,8 @@ The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,
 issue, PR, branch, candidate, prior state, reported model and effort,
 successful completion, no outstanding requests or children, and the
-stage's evidence. An explicit execution mismatch always fails. When OpenCode
+stage's evidence. An explicit execution mismatch always fails. When Antigravity reports `executedModel` as
+`<model>-<thought_level>`, both model and effort must match the requested target. When OpenCode
 omits `executedModel`, the requested target must still match and the journal
 counts the execution model as unconfirmed. Recover a lost reply before retrying. An interrupted
 status update can reuse the same result. A different machine lacks this
