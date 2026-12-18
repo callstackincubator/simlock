@@ -177,6 +177,21 @@ describe("simlock update and simlock status", () => {
         stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
       },
       {
+        name: "adds no second full stop after a rollback reason that ends with one",
+        argv: ["update"],
+        script: {
+          first: started(),
+          polls: [answer({ update: state("restarting") }), lost()],
+          after: [
+            answer({
+              lastUpdateFailure: failure("restarting", "0.4.0 did not start: health failed."),
+            }),
+          ],
+        },
+        code: 1,
+        stdout: `${header}Installing simlock@0.4.0\nRestarting the daemon\nUpdate failed (restarting): 0.4.0 did not start: health failed. Rolled back to 0.3.0.\n`,
+      },
+      {
         name: "waits through a daemon that answers while it is still starting",
         argv: ["update"],
         script: {

@@ -11,7 +11,7 @@ import {
   SqliteUnavailableError,
 } from "../ports/storage/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { errorMessage } from "../shared/error-message/index.js";
+import { errorMessage, withStop } from "../shared/error-message/index.js";
 
 export const STATE_DB_NAME = "state.db";
 
@@ -162,8 +162,9 @@ function migrateOwner(
       database.exec(owner.migrations[from] ?? "");
     } catch (error: unknown) {
       if (isLockError(error)) throw error;
+      const reason = describe(error);
       throw new StateRefusal(
-        `${owner.name} in ${path} could not move from version ${String(from)} to ${String(from + 1)}: ${describe(error)}. Upgrade Simlock, or move state.db away.`,
+        `${owner.name} in ${path} could not move from version ${String(from)} to ${String(from + 1)}: ${withStop(reason)} Upgrade Simlock, or move state.db away.`,
         { cause: error },
       );
     }

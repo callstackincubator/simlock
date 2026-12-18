@@ -6,6 +6,7 @@ import {
 } from "../../driver-api/index.js";
 import { isRecord, type Runtime } from "./simctl-parse.js";
 import { LATEST_COMPONENT } from "./runtime-versions.js";
+import { withStop } from "../../shared/error-message/index.js";
 
 // why: Conservative estimate for a simulator runtime download+install (~7 GB observed, rounded up
 // with headroom) -- reserved by `ComponentInstaller` before `xcodebuild -downloadPlatform` ever
@@ -198,7 +199,7 @@ export function withBareMajorHint(component: string, error: unknown): unknown {
   if (component === LATEST_COMPONENT || component.includes(".")) return error;
   if (!(error instanceof DriverCrashError)) return error;
   return new DriverCrashError(
-    `Could not download a default iOS runtime (tried ${component}): ${error.message}; ` +
-      `pass --os <version> to request an exact release`,
+    `Could not download a default iOS runtime (tried ${component}): ${withStop(error.message)} ` +
+      `Pass --os <version> to request an exact release.`,
   );
 }

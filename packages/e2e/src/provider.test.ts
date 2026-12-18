@@ -753,6 +753,19 @@ describe("createProvider release", () => {
       `simlock: releasing lease ${stuck.id} failed: farm unreachable; it runs out by itself`,
     ]);
 
+    const stopped = farm({
+      release: () => {
+        throw new Error("farm unreachable.");
+      },
+    });
+    const third = provider(stopped.load);
+    const stranded = await third.acquire(request().request);
+    const doubled: string[] = [];
+    await third.release(stranded, ending(doubled));
+    expect(doubled).toEqual([
+      `simlock: releasing lease ${stranded.id} failed: farm unreachable; it runs out by itself`,
+    ]);
+
     const idle = farm();
     await expect(
       provider(idle.load).release({ id: "0".repeat(32) }, ending()),

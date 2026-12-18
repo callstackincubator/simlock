@@ -124,6 +124,46 @@ describe("SystemImages", () => {
       expect(error).toBeInstanceOf(AndroidLicenseNotAcceptedError);
     });
 
+    // why: #2596: no recording holds a failed `sdkmanager --install` or `--licenses`, so the output is typed, with the newline a tool's output ends with.
+    it("ends a failed sdkmanager install or license message at the tool's text, without its trailing newline", async () => {
+      const install = ["--install", "system-images;android-35;google_apis;arm64-v8a"];
+      const cases = [
+        {
+          accept: false,
+          expected: `${sdkmanager} --install system-images;android-35;google_apis;arm64-v8a failed: Warning: Failed to find package.`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "Warning: Failed to find package.\n", stdout: "" },
+            },
+          ],
+        },
+        {
+          accept: true,
+          expected: `${sdkmanager} --licenses failed: disk full`,
+          script: [
+            {
+              match: { args: install, command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: licenseNotAcceptedOutput },
+            },
+            {
+              match: { args: ["--licenses"], command: sdkmanager },
+              result: { code: 1, stderr: "", stdout: "disk full\n" },
+            },
+          ],
+        },
+      ];
+      for (const { accept, expected, script } of cases) {
+        const part = createPart(await androidFilesystem(), new ScriptedProcessRunner(script), {
+          acceptAndroidLicenses: accept,
+        });
+
+        const error = await installFor(part, "35").catch((caught: unknown) => caught);
+
+        expect((error as Error).message).toBe(expected);
+      }
+    });
+
     it("still fails when the install is rejected again after accepting licenses", async () => {
       const filesystem = await androidFilesystem();
       const runner = new ScriptedProcessRunner([
@@ -243,15 +283,18 @@ describe("SystemImages", () => {
     });
 
     it.each([
-      ["the first attempt", false],
-      ["the retry after licenses were accepted", true],
+      ["the first attempt", false, ".", "."],
+      ["the retry after licenses were accepted", true, ".", "."],
+      ["the first attempt with an exclamation mark in the warning", false, "!", "!"],
+      ["the first attempt with no stop in the warning", false, "", "."],
     ] as const)(
-      "refuses an install whose download sdkmanager could not unpack, on %s, with a failure that says to run the command again",
-      async (_attempt, afterLicenses) => {
+      "refuses an install whose download sdkmanager could not unpack, on %s, with advice after the warning's final stop",
+      async (_attempt, afterLicenses, warningStop, expectedStop) => {
         const filesystem = await androidFilesystem();
+        const output = recorded(sdkmanager, ["--install", package35]);
         const unpack = {
           match: { args: ["--install", package35], command: sdkmanager },
-          result: recorded(sdkmanager, ["--install", package35]),
+          result: { ...output, stderr: output.stderr.replace(/\.\n$/, `${warningStop}\n`) },
         };
         const runner = new ScriptedProcessRunner(
           afterLicenses
@@ -270,8 +313,8 @@ describe("SystemImages", () => {
         const error = await installFor(part, "35").catch((caught: unknown) => caught);
 
         expect(error).toMatchObject({
-          message: expect.stringMatching(
-            /Error on ZipFile unknown archive.*Run the command again\.$/s,
+          message: expect.stringContaining(
+            `Error on ZipFile unknown archive${expectedStop} Run the command again.`,
           ),
           name: "DriverCrashError",
           downloadFailed: true,
