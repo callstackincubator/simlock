@@ -1,10 +1,11 @@
 {
   "defaultProfile": "balanced",
-  "aliases": { "codex": "openai" },
+  "aliases": { "codex": "openai", "gemini": "antigravity" },
   "adapters": {
     "claudeAgent": { "effortOption": "effort" },
     "codex": { "effortOption": "reasoningEffort" },
-    "opencode": { "effortOption": "variant", "executionIdentityOptional": true }
+    "opencode": { "effortOption": "variant", "executionIdentityOptional": true },
+    "antigravity": { "effortOption": "thought_level" }
   },
   "models": {
     "haiku": ["claudeAgent", "claude-haiku-5-5", "haiku"],
@@ -14,7 +15,10 @@
     "sol": ["codex", "gpt-6.2-sol"],
     "astra": ["codex", "gpt-6.3-astra"],
     "copilot-sol": ["opencode", "github-copilot/gpt-6.2-sol"],
-    "copilot-astra": ["opencode", "github-copilot/gpt-6.3-astra"]
+    "copilot-astra": ["opencode", "github-copilot/gpt-6.3-astra"],
+    "hydrogen": ["antigravity", "gemini-4-hydrogen"],
+    "neon": ["antigravity", "gemini-4-neon"],
+    "carbon": ["antigravity", "gemini-4-carbon"]
   },
   "profiles": {
     "balanced": {
@@ -51,6 +55,13 @@
       "standard": "copilot-sol",
       "advanced": "copilot-astra",
       "verification": "copilot-sol"
+    },
+    "antigravity": {
+      "orchestrator": "neon",
+      "economy": "hydrogen",
+      "standard": "neon",
+      "advanced": "carbon",
+      "verification": "neon"
     }
   },
   "tiers": {
