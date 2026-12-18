@@ -1005,4 +1005,39 @@ describe("T3 delivery", () => {
     d.pins("2".repeat(40));
     expect(d.worker("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
   });
+
+  it("selects the local Antigravity profile when run outside T3 without --route", () => {
+    const cleanEnv = { ...process.env };
+    for (const key of [
+      "SIMLOCK_MODEL_PROFILE",
+      "CLAUDECODE",
+      "CODEX_THREAD_ID",
+      "OPENCODE_SESSION_ID",
+      "ANTIGRAVITY_AGENT",
+      "ANTIGRAVITY_CONVERSATION_ID",
+    ])
+      delete cleanEnv[key];
+    const runLocal = (extra: Record<string, string>) => {
+      const out = spawnSync(process.execPath, [".agents/scripts/assignment.mjs", "implementer"], {
+        input: "issue: 1\nmode: build\n",
+        encoding: "utf8",
+        env: { ...cleanEnv, ...extra },
+      });
+      expect(out.stderr).toBe("");
+      return JSON.parse(out.stdout);
+    };
+    expect(runLocal({ ANTIGRAVITY_AGENT: "1" })).toMatchObject({
+      profile: "antigravity",
+      driverKind: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+    expect(runLocal({ ANTIGRAVITY_CONVERSATION_ID: "conv-1" })).toMatchObject({
+      profile: "antigravity",
+      driverKind: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+    expect(runLocal({})).toMatchObject({ profile: "balanced", driverKind: "claudeAgent" });
+  });
 });
