@@ -133,7 +133,7 @@ is open, done means closed as completed.
    each item. Only then does the session write the section it was started
    for. Before its first question, it maps what exists today (the code, the
    docs and ADRs, open work in the same area, other tools) with direct searches
-   or bounded read-only explorers under `docs/internal/EXPLORATION.md`. It
+   or bounded read-only explorers under `.agents/skills/explore-before-change/SKILL.md`. It
    checks the evidence and puts unresolved requirement contradictions and
    work conflicts to the maintainer first; intended changes are not conflicts. It ends by editing the body and leaving one short
    comment saying which sections moved, so a reader of the thread can see
@@ -150,17 +150,22 @@ is open, done means closed as completed.
    that they could not before, and how anyone would check it. An
    implementation detail belongs there only when it *is* a requirement — "no
    inbound port on the worker" is an outcome; "use a WebSocket" is not.
-   Implementation lives in an ADR and in the feature's design tables
+    Prefer [worked journeys](../../../.agents/skills/spec-session/journey.md).
+    In a full design implementation lives in an ADR and in the feature's design tables
    (Behaviours, Stored state, Interfaces, Existing code), each fact once.
    The same spec session writes the business sections, the design and the
    tasks.
 
-7. **The design is checked before a task is written, and a task names
-   its rows.** A task's Scope is the slice of the parent's outcome it
+7. **Check the consumer before splitting work.** A `## Journey` spec uses
+   the worked example, ownership and outcome bullets in place of the design
+   tables and Tests rows. Check a disputed contract before parallel work
+   depends on it. Run spec lint on either format. For full designs only:
+   a task's Scope is the slice of the parent's outcome it
    delivers; its Technical spec names the parent's design rows it
    delivers and adds what a delivery agent needs to build them without
    asking: the facts no row holds, modules touched, which rules in this
-   directory are in play, and one test per Behaviours row. A task never
+   directory are in play, and one Tests line per Behaviours row. Several
+   lines may share a scenario (testing rule 7). A task never
    restates a row. A fact is what existing code,
    another tool or the machine does today; each cites the line or the
    command output it was read from, never a summary. It need not repeat
@@ -171,10 +176,10 @@ is open, done means closed as completed.
    body's structure, the spec session fixes its blocking lines before any
    checker starts, and the issue-state workflow moves a task whose lint
    fails back to `task:draft`. A fresh `spec-checker` agent reads the
-   feature's design against the code before any task exists (three, one
-   per lens, for a feature of five tasks or more), and one reads the
-   tasks against the design before they get `task:ready` when there are
-   three or more or `task-overlap.mjs` printed a line; the spec
+   feature's design against the code before any task exists (split lenses
+   only for independent consequential risks), and one reads the tasks
+   against the design before `task:ready` for uncertain cross-task risk
+   or outstanding overlap; the spec
    session fixes what they report, and the same checker rechecks only
    what the fix changed. A new one checks the design once more only when
    the first check found three blocking lines or more, or a fix changed a
@@ -256,8 +261,10 @@ is open, done means closed as completed.
 
 13. **Assume every agent is in a worktree:** [coding.md](coding.md) rule 4.
 
-14. **Review before ready.** Every PR starts in draft and leaves it only
-    after [the review protocol](../REVIEW.md): independent spec, code and
+14. **Review before ready.** Every PR starts in draft. The bounded T3
+    journey path uses a fresh verifier and a head-bound receipt instead of
+    separate lenses. Editorial corrections can use the narrow author check
+    in `make-change`. Otherwise follow [the review protocol](../../../.agents/skills/review/REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as
@@ -282,7 +289,7 @@ is open, done means closed as completed.
     task of the same feature starts on top of it: the issue-state workflow
     counts it as done. The script merges only a ready PR with no
     `needs-hardware` label, a body `pr-body-check.mjs` accepts (a `## Review`
-    section with its counts line, no "spec needs" line, the agent footer),
+    section with current proof, no "spec needs" line, the agent footer),
     no CodeRabbit finding nobody answered (REVIEW.md, the cap),
     green CI, and no conflict. Before calling it the agent also checks what
     the script cannot read: no blocking finding is open and assessment is complete. A conflict, or red
@@ -296,7 +303,10 @@ is open, done means closed as completed.
     two runs at once produce timeouts that look like bugs. Agents run it
     only through the script [toolchain.md](toolchain.md) names, which holds
     a machine-wide lock, runs detached so no tool time limit kills it
-    halfway, and logs to a file. It runs once per PR, on the commit the
+    halfway, and logs to a file. Release scenarios, device debugging and
+    the nightly driver contract share this reservation. Only the owner
+    renews, stops or releases it. A busy machine waits or reports busy.
+    The PR lane runs once per PR, on the commit the
     last review round passed (no blocking finding open), so review fixes do
     not each cost a lane run. A failure starts a loop: a fix run that may
     rerun the failing tests on the lane, then the whole lane again, until it
@@ -510,10 +520,10 @@ is open, done means closed as completed.
 
     *Direct work.* The session is the author: no stage agents, and no
     issue or claim unless it builds a request. The branch is not `<kind>/<n>`, which coding rule 3
-    keeps for issues. The PR body holds `## Request` (the maintainer's
-    words, quoted), `## What`, `## Done when` (each line ticked with how
-    it was checked) and `## Decisions` when one was asked; a PR asked to
-    settle a `request:new` issue closes it. Everything
+    keeps for issues. Leave the original request out of the PR body. Include
+    `## What`, `## Done when` (each line ticked with how it was checked)
+    and `## Decisions` when a question was asked. A PR that settles a
+    `request:new` issue closes it. Everything
     [always-in-scope.md](always-in-scope.md) lists is part of it. It gets
     the reviews its diff's kind gets (rule 14) and merges through the
     gate (rule 15). Agent kit work may take several PRs, planned in the
@@ -531,7 +541,9 @@ is open, done means closed as completed.
     shell with no terminal, but nothing stops an agent determined to get
     past it; this rule does. An agent never grants
     an exemption, to itself or to another session, never writes the
-    exemption file, and never changes a `CLAUDE_BUDGET_*` limit. An agent
+    exemption file, and never changes a `CLAUDE_BUDGET_*` or `SIMLOCK_BUDGET_*`
+    limit. The [T3 journal](../T3-MODEL-ROUTING.md#5-measurement-and-rollout)
+    checks the issue's budget across worker launches and resumes. An agent
     that reaches its limit posts its handoff and stops, as the block
     message says.
 
@@ -619,7 +631,7 @@ gh issue edit <n> --add-label bug:needs-info --remove-label bug:new
 The repo's own skills encode these procedures; use them rather than
 retyping the steps. `deliver` is the orchestrator: it claims, then hands
 each stage to a background agent — `implementer`, `reviewer`,
-`hardware-verifier` — that runs on the model its frontmatter pins and returns a fixed report.
+`hardware-verifier` — with the selected profile and a fixed report contract.
 `spec-session` and `triage-bug` cover the rest; `spec-session` starts with
 selective exploration (rule 4) and has the `spec-checker` agent check the
 design, then the tasks (rule 7). `route-work` sorts what a session is

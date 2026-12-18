@@ -18,6 +18,7 @@ import {
   useLeaseEvents,
   useLeaseInspector,
 } from "../../state/leases";
+import { useLeaseEnded } from "../../state/ended";
 
 // why: the lease's own words, shown where the page says what is open: the pane while the window is
 // wide enough for it, a drawer below. An address that outlives its lease still lands here, and says
@@ -29,10 +30,13 @@ export function LeaseInspector(props: {
 }) {
   const { drawer, id, onClose } = props;
   const { release, view } = useLeaseInspector(id);
+  const ended = useLeaseEnded(id);
   const lease = view.kind === "ready" ? view.data : undefined;
   const body =
     view.kind === "ready" && lease === undefined ? (
-      <p className="muted lease-note">This lease is not held.</p>
+      <p className="muted lease-note">
+        {ended === undefined ? null : `${ended} `}This lease is not held.
+      </p>
     ) : (
       <Loaded view={view}>
         {(inspection) =>

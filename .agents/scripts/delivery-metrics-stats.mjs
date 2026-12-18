@@ -113,6 +113,7 @@ export function headline(list, followUp) {
 const sized = (list, size, field) => list.filter((p) => p.size === size).map((p) => p[field]);
 
 function usd(list) {
+  list = list.filter((p) => p.usdTotal !== null);
   const all = list.map((p) => p.usdTotal);
   return metric(
     "USD per delivered PR, mean (median; S / M / L medians)",
@@ -141,7 +142,16 @@ function tokenUse(list) {
         median,
         0,
       ),
-      freshInput: plain(median(list.map((p) => p.tokens.input + p.tokens.cacheWrite)), 0),
+      freshInput: plain(
+        median(
+          list.map((p) =>
+            p.tokens.input == null || p.tokens.cacheWrite == null
+              ? null
+              : p.tokens.input + p.tokens.cacheWrite,
+          ),
+        ),
+        0,
+      ),
     },
     "{output} / {cacheRead} / {freshInput}",
     tokens,
@@ -256,6 +266,7 @@ function slowLane(list, slow) {
 }
 
 function maintainerMessages(list) {
+  list = list.filter((p) => p.maintainerMessages !== null);
   return metric(
     "Typed maintainer messages per PR, mean; share of PRs with none",
     {
@@ -309,13 +320,14 @@ function bugsFiledAfter(followUp) {
 }
 
 function orchestratorShare(list) {
+  list = list.filter((p) => p.usdTotal !== null && !p.coverage);
   const of = (p) => (p.usd.orchestrator ?? 0) / Math.max(1e-9, p.usdTotal);
   const pooled =
     sum(list.map((p) => p.usd.orchestrator ?? 0)) /
     Math.max(1e-9, sum(list.map((p) => p.usdTotal)));
   return metric(
     "Orchestrator share of a PR's USD, median (pooled)",
-    { median: figure(list.map(of), median, 2), pooled: plain(pooled, 2) },
+    { median: figure(list.map(of), median, 2), pooled: plain(list.length ? pooled : null, 2) },
     "{median} ({pooled})",
   );
 }
@@ -339,7 +351,9 @@ export function bugsAfter({ window, prs, issues, delivered, now }) {
 }
 
 export function byStage(list) {
-  const all = Math.round(sum(list.map((p) => p.usdTotal)));
+  const all = list.some((p) => p.usdTotal === null)
+    ? null
+    : Math.round(sum(list.map((p) => p.usdTotal)));
   const stages = [
     ...new Set(list.flatMap((p) => [...Object.keys(p.usd), ...Object.keys(p.agentMin)])),
   ];
@@ -350,10 +364,10 @@ export function byStage(list) {
 }
 
 function stageRow(stage, list, all) {
-  const having = list.filter((p) => (p.usd[stage] ?? 0) > 0 || (p.agentMin[stage] ?? 0) > 0);
+  const having = list.filter((p) => Object.hasOwn(p.usd, stage) || (p.agentMin[stage] ?? 0) > 0);
   const minutes = having.map((p) => p.agentMin[stage] ?? 0);
-  const spent = having.map((p) => p.usd[stage] ?? 0);
-  const usdSum = round(sum(spent), 0);
+  const spent = having.map((p) => p.usd[stage]);
+  const usdSum = spent.every(Number.isFinite) ? round(sum(spent), 0) : null;
   return {
     stage: STAGE_NAMES[stage] ?? stage,
     prs: having.length,
@@ -361,6 +375,6 @@ function stageRow(stage, list, all) {
       stage === "orchestrator" ? null : round(mean(having.map((p) => p.stageRuns[stage] ?? 0)), 2),
     agentMin: { median: round(median(minutes), 1), p90: round(p90(minutes), 1) },
     usd: { median: round(median(spent), 2), p90: round(p90(spent), 2), sum: usdSum },
-    share: round(usdSum / Math.max(1, all), 2),
+    share: all === null || usdSum === null ? null : round(usdSum / Math.max(1, all), 2),
   };
 }

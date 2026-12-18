@@ -1,4 +1,4 @@
-import { type ConsoleEvent, textField, workerIdOf } from "./events";
+import { type ConsoleEvent, isOfWorker, textField } from "./events";
 import { eventsOfLease } from "./leases";
 
 // why: the page's feed is the device's own story: events that name the device (on a gateway, on the
@@ -11,9 +11,7 @@ export function eventsOfDevice(
 ): readonly ConsoleEvent[] {
   const byLease = leaseId === undefined ? [] : eventsOfLease(events, leaseId);
   const own = events.filter((event) => {
-    if (textField(event.payload, "deviceId") !== deviceId) return false;
-    const named = workerIdOf(event);
-    return named === undefined || named === workerId;
+    return textField(event.payload, "deviceId") === deviceId && isOfWorker(event, workerId);
   });
   const seen = new Set<string>();
   return [...own, ...byLease]

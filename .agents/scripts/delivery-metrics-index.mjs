@@ -53,6 +53,7 @@ export async function indexFile(file, dir) {
 }
 
 function newState(file, dir) {
+  const tag = tagOf(file);
   const parts = relative(dir, file).split(sep);
   const sub = parts.length > 1;
   const meta = sub ? metaOf(file) : {};
@@ -61,11 +62,11 @@ function newState(file, dir) {
       file,
       session: sub ? parts[0] : basename(file, ".jsonl"),
       sub,
-      agentType: meta.agentType ?? null,
+      agentType: tag?.role ?? meta.agentType ?? null,
       toolUseId: meta.toolUseId ?? null,
       start: null,
       end: null,
-      tag: tagOf(file),
+      tag,
       key: null,
       fix: null,
       mergeBase: null,
@@ -286,7 +287,7 @@ function lineKey(text, name) {
 }
 
 // why: a delivery prompt starts with `key: value` lines, and its `brief:` ends them.
-function headerOf(text) {
+export function headerOf(text) {
   const cut = text.indexOf("\nbrief:");
   const head = cut === -1 ? text.slice(0, 6000) : text.slice(0, cut);
   const base = /^merge-base:[ \t]*(\S.*)$/m.exec(head);

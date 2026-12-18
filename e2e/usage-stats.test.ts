@@ -78,7 +78,12 @@ describe("simlock stats", () => {
     );
     const named = (name: string) => history.filter((event) => event.event === name);
 
-    expect(usage.totals.requests).toBe(named("lease.requested").length);
+    const requestedIds = new Set(named("lease.requested").map((event) => payload(event).requestId));
+    const refusedAtAdmission = named("lease.rejected").filter(
+      (event) => !requestedIds.has(payload(event).requestId),
+    );
+    expect(refusedAtAdmission.map((event) => payload(event).reason)).toEqual(["already-leased"]);
+    expect(usage.totals.requests).toBe(named("lease.requested").length + refusedAtAdmission.length);
     expect(usage.totals.granted).toBe(named("lease.granted").length);
     expect(usage.totals.bySource).toMatchObject(
       countBy(named("lease.granted").map((event) => payload(event).source as string)),

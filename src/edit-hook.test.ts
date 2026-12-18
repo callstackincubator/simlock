@@ -121,7 +121,7 @@ describe("edit-hook.mjs", () => {
     ["e2e/slow-ios-boot.test.ts", ["write-tests", "run-slow-lane"]],
     ["src/bus/index.ts", ["add-event"]],
     ["docs/internal/EVENTS.md", ["add-event"]],
-    ["website/src/content/docs/docs/reference/events.mdx", ["add-event"]],
+    ["website/src/content/docs/docs/reference/events.mdx", ["add-event", "write-user-docs"]],
     ["src/cli/tree.ts", ["change-public-surface"]],
     ["src/http/leases.ts", ["change-public-surface"]],
     ["src/contract/protocol.ts", ["change-public-surface"]],
@@ -132,7 +132,10 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/DESIGN.md", ["console-design"]],
     ["website/src/components/Hero.astro", ["brand-visuals"]],
     ["website/og/og.html", ["brand-visuals"]],
-    ["website/src/content/docs/docs/guides/leases.mdx", []],
+    ["website/src/content/docs/docs/guides/leases.mdx", ["write-user-docs"]],
+    ["README.md", ["write-user-docs"]],
+    ["packages/e2e/README.md", ["write-user-docs"]],
+    ["website/README.md", []],
     ["docs/internal/BRAND.md", ["brand-visuals"]],
     ["vendor/scrcpy/NOTICE.md", ["vendor-third-party-code"]],
     ["docs/internal/VENDORED-CODE.md", ["vendor-third-party-code"]],
@@ -140,26 +143,26 @@ describe("edit-hook.mjs", () => {
     ["docs/internal/adr/README.md", ["write-adr"]],
     [".agents/memory/a-fact.md", ["remember"]],
     [".claude/skills/add-event/SKILL.md", ["change-agent-kit"]],
-    [".claude/agents/reviewer.md", ["change-agent-kit"]],
+    [".agents/skills/review/references/reviewer.md", ["change-agent-kit"]],
     [".claude/settings.json", ["change-agent-kit"]],
-    [".agents/briefs/review-code.md", ["change-agent-kit"]],
+    [".agents/skills/review/references/review-code.md", ["change-agent-kit"]],
     [".agents/scripts/claim.mjs", ["change-agent-kit"]],
     ["docs/internal/agent-rules/testing.md", ["change-agent-kit"]],
-    ["docs/internal/REVIEW.md", ["change-agent-kit"]],
+    [".agents/skills/review/REVIEW.md", ["change-agent-kit"]],
     [".github/labels.json", ["change-agent-kit"]],
     [".github/workflows/ci.yml", []],
     ["src/core/lease.ts", []],
   ])("names for %s the skills %j, with where to read each", (file, skills) => {
     const dir = state();
     const repo = checkout();
-    edit(dir, repo, "README.md");
+    edit(dir, repo, "package.json");
 
     const said = edit(dir, repo, file);
 
     expect(skillsNamed(said)).toEqual(skills);
     for (const skill of skills) {
       expect(said).toContain(`${file} is `);
-      expect(said).toContain(`or read .claude/skills/${skill}/SKILL.md.`);
+      expect(said).toContain(`or read .agents/skills/${skill}/SKILL.md.`);
     }
   });
 
@@ -232,7 +235,7 @@ describe("edit-hook.mjs", () => {
   });
 
   it.each(["implementer", "bug-triager"])(
-    "sends a %s, whose definition holds the rules in short, the skill line and never the rules",
+    "sends a %s the shared scope once alongside its path skill",
     (agent) => {
       const dir = state();
       const repo = checkout();
@@ -241,8 +244,8 @@ describe("edit-hook.mjs", () => {
       const said = edit(dir, repo, "src/a.test.ts", who);
 
       expect(skillsNamed(said)).toEqual(["write-tests"]);
-      expect(said).not.toContain("THE RULES");
-      expect(edit(dir, repo, "README.md", who)).toBe("");
+      expect(said).toContain("THE RULES");
+      expect(edit(dir, repo, "package.json", who)).toBe("");
     },
   );
 
@@ -273,6 +276,7 @@ describe("edit-hook.mjs", () => {
       "docs/internal/EVENTS.md",
       "ui/src/screens/pool.tsx",
       "website/og/og.html",
+      "website/src/content/docs/docs/introduction/index.mdx",
       "vendor/README.md",
       "docs/internal/adr/README.md",
       ".agents/memory/a-fact.md",
@@ -288,13 +292,14 @@ describe("edit-hook.mjs", () => {
       "change-public-surface",
       "console-design",
       "brand-visuals",
+      "write-user-docs",
       "vendor-third-party-code",
       "write-adr",
       "remember",
       "change-agent-kit",
     ]);
     expect(
-      named.filter((skill) => !existsSync(join(REPO_ROOT, ".claude/skills", skill, "SKILL.md"))),
+      named.filter((skill) => !existsSync(join(REPO_ROOT, ".agents/skills", skill, "SKILL.md"))),
     ).toEqual([]);
   });
 });

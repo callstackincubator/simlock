@@ -353,7 +353,7 @@ describe("PhysicalEnrollment", () => {
 
       await expect(failed).rejects.toMatchObject(
         how === "throw"
-          ? { name: "PhysicalInspectionError" }
+          ? { canonicalId: UDID, name: "DeviceNotEnrollableError", reason: "unreadable" }
           : { canonicalId: UDID, name: "DeviceNotEnrollableError", reason: "locked" },
       );
       expect(JSON.stringify(live(harness))).toBe(before);
@@ -363,19 +363,20 @@ describe("PhysicalEnrollment", () => {
     },
   );
 
-  it("rejects with a PhysicalInspectionError, not a refusal, and writes nothing when the first inspection throws", async () => {
+  it("rejects with an unreadable refusal and writes nothing when the first inspection throws", async () => {
     const harness = await build();
     harness.driver.failOn("inspectPhysical", 1, new Error("usbmuxd went away"));
 
     await expect(harness.core.enrollment.add("ios", UDID)).rejects.toMatchObject({
-      name: "PhysicalInspectionError",
+      name: "DeviceNotEnrollableError",
+      reason: "unreadable",
     });
 
     expect(physicalRecords(harness)).toEqual([]);
     expect(enrolledEvents(harness)).toEqual([]);
   });
 
-  it("rejects with a PhysicalInspectionError and writes nothing when the second inspection names another canonical ID, and a remove right after it succeeds", async () => {
+  it("rejects with an unreadable refusal and writes nothing when the second inspection names another canonical ID, and a remove right after it succeeds", async () => {
     const harness = await build();
     await harness.core.enrollment.add("ios", UDID);
     const before = JSON.stringify(live(harness));
@@ -388,7 +389,8 @@ describe("PhysicalEnrollment", () => {
     });
 
     await expect(harness.core.enrollment.add("ios", UDID)).rejects.toMatchObject({
-      name: "PhysicalInspectionError",
+      name: "DeviceNotEnrollableError",
+      reason: "unreadable",
     });
 
     expect(JSON.stringify(live(harness))).toBe(before);

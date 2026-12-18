@@ -72,3 +72,34 @@ describe("the request log line", () => {
     ]);
   });
 });
+
+describe("a value a handler throws that nothing recognizes", () => {
+  it.each([
+    { thrown: new Error("disk on fire"), message: "disk on fire" },
+    { thrown: "socket hang up", message: "socket hang up" },
+    { thrown: undefined, message: "undefined" },
+  ])(
+    "answers 500 INTERNAL Internal error, logs Unhandled request error and the request line, whatever it is: $message",
+    async ({ thrown, message }) => {
+      const { app, dispatcher, logSink } = buildHarness();
+      dispatcher.handlers["status.get"] = () => Promise.reject(thrown);
+
+      const answer = Promise.resolve(app.request("/v1/status", { headers: agentAuth }));
+
+      await expect(answer).resolves.toHaveProperty("status", 500);
+      expect(await (await answer).json()).toEqual({
+        error: { code: "INTERNAL", message: "Internal error" },
+      });
+      expect(
+        logSink.records.filter((record) => record.message === "Unhandled request error"),
+      ).toEqual([
+        expect.objectContaining({ fields: { message, path: "/v1/status" }, level: "error" }),
+      ]);
+      expect(requestLines(logSink)).toEqual([
+        expect.objectContaining({
+          fields: expect.objectContaining({ code: "INTERNAL", path: "/v1/status", status: 500 }),
+        }),
+      ]);
+    },
+  );
+});
