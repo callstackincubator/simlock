@@ -35,7 +35,7 @@ Match on `code` in scripts — messages can change. Troubleshooting walkthrough:
 | Code | Exit | HTTP | Meaning | What to do |
 | --- | --- | --- | --- | --- |
 | `NO_CAPACITY` | 11 | 503 | No capacity available with `--no-wait`, or no eligible gateway worker. | Retry later or omit `--no-wait`. |
-| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases. | Retry once the daemon restarts. |
+| `DAEMON_UPDATING` | 1 | 503 | Daemon is updating and not accepting new leases. | Retry after the update. |
 | `QUEUE_TIMEOUT` | 10 | 500 | Timed out waiting in the queue. | Raise `--timeout` or inspect `simlock list --requests`. |
 | `REQUESTER_ALREADY_LEASED` | 13 | 409 | Requester already reached `lease.maxPerRequester`. | Release the existing lease or use separate agent IDs. |
 | `LEASE_ID_TAKEN` | 13 | 409 | `--lease-id` is already active or queued. | Use a new ID. |

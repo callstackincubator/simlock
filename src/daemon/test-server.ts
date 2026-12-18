@@ -48,7 +48,9 @@ import { describeLeaseRequestFailure } from "./error-code.js";
 import { type Auth, createAuth, type SessionRoleResolver, tokensOwner } from "../auth/index.js";
 import { openMemoryStateDatabase } from "../auth/testing.js";
 import { DaemonServer } from "./server.js";
+import { localMinuteOfDay, startAutoUpdate } from "./auto-update.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
+import { startVersionCheck } from "./version-check.js";
 import type { RelayTargets } from "./relay.js";
 import { type PhysicalDeviceWatcher } from "../leasing/index.js";
 import { createTestEngine } from "../leasing/testing.js";
@@ -202,13 +204,22 @@ export async function createHarness(
     readonly includeEnrollment?: boolean;
     readonly includeNuke?: boolean;
     readonly relayTargets?: RelayTargets;
+    // why: `update.*` and the gateway join keys a worker reads at start; a worker with `update.auto` on starts the daily check and the tick, as `main.ts` does.
+    readonly config?: {
+      readonly update?: Partial<Config["update"]>;
+      readonly gateway?: Partial<Config["gateway"]>;
+    };
     readonly update?: {
       readonly npm: FakeNpmCli;
       readonly launcher: FakeUpdaterLauncher;
       readonly version: string;
       readonly packageRoot?: string;
-      readonly otherRoleRunning?: boolean;
+      readonly otherRoleRunning?: boolean | (() => boolean);
+      readonly localMinuteOfDay?: (epochMs: number) => number;
       readonly resultFile?: string | Error;
+      // why: S1 as a previous run left it, so a test starts the daemon over a pending, finished or failed update.
+      readonly autoUpdateFile?: string | Error;
+      readonly logger?: Logger;
       readonly resultFileGate?: Promise<void>;
     };
   } = {},
@@ -250,21 +261,31 @@ export async function createHarness(
   const live = options.liveSettings === true ? createLiveSettings(baseConfig) : undefined;
   const settingsFilesystem = new MemoryFilesystem();
   if (live !== undefined) await settingsFilesystem.mkdirp("/cfg");
+  const configured: Config = {
+    ...baseConfig,
+    update: { ...baseConfig.update, ...options.config?.update },
+    gateway: { ...baseConfig.gateway, ...options.config?.gateway },
+  };
   const config: Config =
     live === undefined
-      ? baseConfig
-      : { ...baseConfig, idle: live.idle, diskPressure: live.diskPressure };
+      ? configured
+      : { ...configured, idle: live.idle, diskPressure: live.diskPressure };
   const unreadable =
     options.update?.resultFile instanceof Error ? options.update.resultFile : undefined;
   const resultFileGate = options.update?.resultFileGate;
+  const autoUnreadable =
+    options.update?.autoUpdateFile instanceof Error ? options.update.autoUpdateFile : undefined;
   const updateFilesystem =
-    unreadable === undefined && resultFileGate === undefined
+    unreadable === undefined && resultFileGate === undefined && autoUnreadable === undefined
       ? new MemoryFilesystem()
       : new (class extends MemoryFilesystem {
           override async readFile(...args: Parameters<MemoryFilesystem["readFile"]>) {
             if (args[0].replaceAll("\\", "/") === "/data/update-result.json") {
               await resultFileGate;
               if (unreadable !== undefined) throw unreadable;
+            }
+            if (args[0].replaceAll("\\", "/") === "/data/auto-update.json" && autoUnreadable) {
+              throw autoUnreadable;
             }
             return super.readFile(...args);
           }
@@ -275,6 +296,24 @@ export async function createHarness(
   if (typeof options.update?.resultFile === "string") {
     await updateFilesystem.writeFileAtomic("/data/update-result.json", options.update.resultFile);
   }
+  if (typeof options.update?.autoUpdateFile === "string") {
+    await updateFilesystem.writeFileAtomic("/data/auto-update.json", options.update.autoUpdateFile);
+  }
+  const autoOn = options.update !== undefined && config.update.auto !== "off";
+  const versionCheck =
+    options.update === undefined || !autoOn
+      ? undefined
+      : startVersionCheck({
+          npm: options.update.npm,
+          clock,
+          logger: new NoopLogger(),
+          enabled: config.update.check,
+          auto: {
+            policy: config.update.auto as "latest" | "patch",
+            minAgeMs: config.update.minAgeMs,
+            running: options.update.version,
+          },
+        });
   const wiring = testComponentWiring({
     clock: clock,
     drivers: [driver],
@@ -306,6 +345,8 @@ export async function createHarness(
   });
   // why: the worker starts the settler after the warm pool, so an operator's `seed.make` has a check to run.
   engine.core.seedSettler.start();
+  let autoUpdate: ReturnType<typeof startAutoUpdate> | undefined;
+  let updateCoordinator: ReturnType<typeof createUpdateCoordinator> | undefined;
   const daemon = new DaemonServer({
     ...(options.adminSecret === undefined ? {} : { adminSecret: options.adminSecret }),
     capacity: engine,
@@ -373,18 +414,39 @@ export async function createHarness(
     reaper,
     registry,
     resolveRole: options.resolveRole ?? { resolve: () => "admin" },
-    settle: options.settle ?? (async () => engine.settle()),
-    ...(options.dispose === undefined ? {} : { dispose: options.dispose }),
-    ...(options.beginStop === undefined ? {} : { beginStop: options.beginStop }),
+    // why: mirrors the worker's settle, which lets an automatic attempt's write of `pending` end first.
+    settle: async () => {
+      await updateCoordinator?.settleAutomatic();
+      await (options.settle ?? (async () => engine.settle()))();
+    },
+    autoUpdateStatus: () => autoUpdate?.status(),
+    ...(options.dispose === undefined && !autoOn
+      ? {}
+      : {
+          dispose: async () => {
+            autoUpdate?.dispose();
+            versionCheck?.dispose();
+            await options.dispose?.();
+          },
+        }),
+    ...(options.beginStop === undefined && !autoOn
+      ? {}
+      : {
+          beginStop: () => {
+            autoUpdate?.dispose();
+            options.beginStop?.();
+          },
+        }),
     ...(options.stopAuxiliary === undefined ? {} : { stopAuxiliary: options.stopAuxiliary }),
     ...(options.update === undefined
       ? {}
       : {
-          update: createUpdateCoordinator({
+          update: (updateCoordinator = createUpdateCoordinator({
             npm: options.update.npm,
-            latestVersion: () => null,
+            latestVersion: () => versionCheck?.latest() ?? null,
             launcher: options.update.launcher,
             settings: { fileProblem: async () => undefined },
+            logger: options.update.logger ?? new NoopLogger(),
             leasing: engine.leasing,
             registry,
             eventBus,
@@ -392,17 +454,32 @@ export async function createHarness(
             version: options.update.version,
             filesystem: updateFilesystem,
             dataDirectory: "/data",
-            otherRoleRunning: async () => options.update?.otherRoleRunning ?? false,
+            otherRoleRunning: async () => {
+              const running = options.update?.otherRoleRunning ?? false;
+              return typeof running === "function" ? running() : running;
+            },
             packageRoot: options.update.packageRoot ?? "/opt/simlock",
             simlockHome: "/home/simlock",
             role: "worker",
             logPath: "/data/daemon.log",
             pid: 4242,
-          }),
+          })),
         }),
     version: options.update?.version ?? "test",
   });
   runningDaemons.push(daemon);
+  if (versionCheck !== undefined && updateCoordinator !== undefined) {
+    autoUpdate = startAutoUpdate({
+      clock,
+      config,
+      eventBus,
+      logger: options.update?.logger ?? new NoopLogger(),
+      localMinuteOfDay: options.update?.localMinuteOfDay ?? localMinuteOfDay,
+      pick: () => versionCheck.pick(),
+      leasing: engine.leasing,
+      coordinator: updateCoordinator,
+    });
+  }
   if (options.start ?? true) {
     await daemon.start();
   }

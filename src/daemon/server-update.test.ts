@@ -109,7 +109,7 @@ describe("daemon.update", () => {
         logPath: "/data/daemon.log",
       },
     ]);
-    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(idle.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false, automatic: false }]);
 
     const held = await updateRig(2);
     await expect(held.client.request("daemon.update", {})).resolves.toMatchObject({
@@ -136,7 +136,9 @@ describe("daemon.update", () => {
       payload: { started: true, update: run("installing", true) },
     });
     expect(forced.launcher.launches).toHaveLength(1);
-    expect(forced.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: true }]);
+    expect(forced.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: true, automatic: false },
+    ]);
     expect(forced.registry.snapshot.leases).toHaveLength(2);
 
     const waiting = await updateRig(2);
@@ -146,7 +148,9 @@ describe("daemon.update", () => {
       payload: { started: false, update: run("installing", true) },
     });
     expect(waiting.launcher.launches).toHaveLength(1);
-    expect(waiting.started).toEqual([{ from: "0.3.0", to: "0.4.0", forced: false }]);
+    expect(waiting.started).toEqual([
+      { from: "0.3.0", to: "0.4.0", forced: false, automatic: false },
+    ]);
 
     const converge = deferred<void>();
     const npm = new FakeNpmCli({

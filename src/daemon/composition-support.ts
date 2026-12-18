@@ -26,6 +26,7 @@ export interface UpdateOptionsParts {
   readonly eventBus: EventBus;
   readonly filesystem: Filesystem;
   readonly ipc: IpcConnector & IpcListenerFactory;
+  readonly logger: Logger;
   readonly npm: NpmCli;
   readonly role: DaemonRole;
   readonly settings: Settings;
@@ -44,6 +45,7 @@ export function updateOptionsFor(
     eventBus: parts.eventBus,
     filesystem: parts.filesystem,
     latestVersion: () => parts.versionCheck.latest(),
+    logger: parts.logger,
     launcher: new NodeUpdaterLauncher(),
     logPath: join(dataDirectory, "daemon.log"),
     npm: parts.npm,

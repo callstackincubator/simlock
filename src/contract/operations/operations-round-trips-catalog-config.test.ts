@@ -579,6 +579,21 @@ describe("operation input/output round trips", () => {
     expect(localLeases.safeParse("via-gateway").success).toBe(false);
   });
 
+  it("config.get: carries update.auto, window, minAgeMs and maxUnavailable, and parses an older worker's answer that has none", () => {
+    const output = OPERATIONS["config.get"].output;
+    const config = testConfig();
+    const keys = { auto: "patch", window: "02:00-05:00", minAgeMs: 0, maxUnavailable: 2 };
+
+    expect(output.parse({ ...config, update: { check: true, ...keys } }).update).toEqual({
+      check: true,
+      ...keys,
+    });
+    expect(output.parse({ ...config, update: { check: true } }).update).toEqual({ check: true });
+    expect(output.safeParse({ ...config, update: { check: true, auto: "always" } }).success).toBe(
+      false,
+    );
+  });
+
   it("config.get: keeps both slim RAM sizes of the resource strategy when they are set", () => {
     const ramBudget = {
       androidBytesPerDevice: 4,

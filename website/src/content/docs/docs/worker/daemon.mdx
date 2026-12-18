@@ -236,6 +236,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
 | `daemon.sock` | The socket the CLI and agents connect to. Windows has no file: the daemon listens on a named pipe. |
 | `admin.token` | The secret the CLI uses to connect as an admin. |
+| `auto-update.json` | The last automatic update and the release that failed, once `update.auto` is on. |
 | `devices/ios`, `devices/android` | The simulators and emulators Simlock made. These take the most space. |
 
 <Aside type="caution">
@@ -323,6 +324,12 @@ After a `daemon stop`, a crash or a reboot, the new daemon checks its records ag
 | `UPDATE_UNSUPPORTED_INSTALL` | Simlock was not installed with `npm i -g simlock`, for example a source checkout or a pnpm global install. Nothing changed. | [Upgrade by hand](#upgrade-by-hand). |
 | `UPDATE_SHARED_INSTALL` | A worker and a gateway of the same user share one install, and the other one runs. | Stop it, update, then start it again. |
 | `PROTOCOL_VERSION_UNSUPPORTED` | The running daemon is too old to update itself. | [Upgrade by hand](#upgrade-by-hand). |
+
+## Update by itself
+
+Set `update.auto` to `latest` or `patch` and a worker that runs alone on its machine updates itself, as `simlock update` would. It starts only when it holds no lease and no request waits, inside `update.window` when you set one, and it never refuses a lease while it waits for that moment. Once the update starts, new lease requests fail with `DAEMON_UPDATING` until the daemon has restarted or the update has failed. A worker that joined a gateway never updates itself. By default it takes only a release at least three days old (`update.minAgeMs`). It skips a release that npm marks deprecated when the daily check runs, so a later deprecation counts from the next check. The keys are in [Configuration](/simlock/docs/reference/configuration).
+
+`simlock status` shows the policy, the last automatic update and the last skip, for example `Automatic update skipped (busy): leases were held for the whole window`. Each new skip is one `daemon.update-skipped` event. After an automatic update fails to install or to start, the worker does not update itself to that release or an older one; it waits for a newer release. It forgets the failure when the daemon starts on a version other than the one it ran when the update failed, for example after an update by hand.
 
 ## Upgrade by hand
 

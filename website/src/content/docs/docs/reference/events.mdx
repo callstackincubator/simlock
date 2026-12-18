@@ -110,7 +110,8 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | Event | When it fires | Payload | Gateway |
 | --- | --- | --- | --- |
 | `daemon.started` | The daemon finished starting. | `version`, `configSnapshot` (secrets redacted) | Own |
-| `daemon.update-started` | A daemon update began. | `from`, `to`, `forced` | Relayed |
+| `daemon.update-started` | A daemon update began. | `from`, `to`, `forced`, `automatic` | Relayed |
+| `daemon.update-skipped` | An automatic update was skipped, and the reason or target release changed since the last skip. | `to` (the release picked, or `null`), `reason` (`unsupported-install`, `shared-install`, `resolve-failed`, `failed-before`, `busy`, `fleet-window`, `fleet-queue`, `workers-behind`), `message` | Relayed |
 | `daemon.update-failed` | A daemon update failed and rolled back or resumed. | `stage` (`installing`, `restarting`), `from`, `to`, `message` | Relayed |
 | `config.changed` | Settings changed through the daemon (`config set` or `PATCH /v1/settings`). | `keys`, `applied` (`live`, `restart`), `requesterId` | Own and relayed |
 | `daemon.stopping` | The daemon began stopping. | `reason` | Own and relayed |

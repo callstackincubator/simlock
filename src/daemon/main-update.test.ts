@@ -23,7 +23,9 @@ import type { ProcessResult, ProcessRunner, ProcessRunOptions } from "../ports/p
 import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 import { STANDALONE_OFF, start, stopDaemons } from "./test-main.js";
-import { runningDaemons, temporaryDirectories } from "./test-server.js";
+import { flush, runningDaemons, temporaryDirectories } from "./test-server.js";
+import { advanceUntil } from "../test-support/advance-until.js";
+import { promiseState } from "../test-support/promise-state.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 
 afterEach(stopDaemons);
@@ -290,6 +292,9 @@ describe("startDaemon version check", () => {
       view: () => new Promise<NpmOutcome>((resolve) => pending.push(resolve)),
       install: () => Promise.reject(new Error("unused")),
       globalRoot: () => Promise.reject(new Error("unused")),
+      versions: () => Promise.reject(new Error("unused")),
+      times: () => Promise.reject(new Error("unused")),
+      field: () => Promise.reject(new Error("unused")),
     };
     const day = 24 * 60 * 60 * 1000;
 
@@ -349,8 +354,15 @@ describe("startDaemon version check", () => {
     expect(scheduled.calls).toHaveLength(1);
 
     const gatewayNpm = new FakeNpmCli({ view: [{ ok: true, output: "0.6.0\n" }] });
-    const gateway = await startChecked(gatewayNpm, { role: "gateway" });
+    const gateway = await startChecked(gatewayNpm, {
+      role: "gateway",
+      configOverrides: { update: { auto: "latest" } },
+    });
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
+    expect(
+      gatewayNpm.calls.map((call) => call.method),
+      "a gateway makes no daily pick",
+    ).toEqual(["view"]);
   });
 
   // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).
@@ -421,6 +433,89 @@ describe("startDaemon version check", () => {
         if (held) await new Promise<void>((resolve) => holder.close(() => resolve()));
       }
     }
+  });
+});
+
+describe("startDaemon automatic update", () => {
+  async function startAutomatic(filesystem = new MemoryFilesystem()) {
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-auto-update-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(Date.parse("2026-12-16T12:00:00.000Z"));
+    const launcher = new FakeUpdaterLauncher();
+    const npm = new FakeNpmCli({
+      view: [{ ok: true, output: "0.4.0" }],
+      globalRoot: [{ ok: true, output: "/opt" }],
+      versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+      times: [{ ok: true, value: { "0.4.0": "2026-12-01T00:00:00.000Z" } }],
+      field: [{ ok: true, value: null }],
+    });
+    const { started: daemon } = await startOnFreePort(() =>
+      startDaemon({
+        clock,
+        configOverrides: { ...STANDALONE_OFF, update: { auto: "latest" } },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        // why: no real socket, so a stop ends within turns of the event loop and one that does not wait is seen to end.
+        ipc: new MemoryIpcTransport(),
+        logger: new NoopLogger(),
+        npm,
+        socketPath: resolveDaemonSocketPath(directory),
+        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+        version: "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    return { clock, daemon, launcher, stored: join(directory, "auto-update.json") };
+  }
+
+  it("a worker with update.auto on launches the updater by itself, and one stopped before its tick launches none", async () => {
+    const idle = await startAutomatic();
+    await advanceUntil(idle.clock, () => idle.launcher.launches.length > 0, {
+      withinMs: 60 * 60_000,
+      stepMs: 60_000,
+    });
+    expect(idle.launcher.launches).toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "worker" }]);
+
+    const stopped = await startAutomatic();
+    await flush();
+    await stopped.daemon.stop("test");
+    stopped.clock.advance(24 * 60 * 60_000);
+    await flush();
+    expect(stopped.launcher.launches).toEqual([]);
+  });
+
+  it("a stop during the write of pending waits for it to be taken back", async () => {
+    let writing = false;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    class GatedFilesystem extends MemoryFilesystem {
+      override async writeFileAtomic(
+        ...arguments_: Parameters<MemoryFilesystem["writeFileAtomic"]>
+      ): Promise<void> {
+        if (String(arguments_[1]).includes('"pending"')) {
+          writing = true;
+          await gate;
+        }
+        return super.writeFileAtomic(...arguments_);
+      }
+    }
+    const filesystem = new GatedFilesystem();
+    const worker = await startAutomatic(filesystem);
+    await advanceUntil(worker.clock, () => writing, { withinMs: 60 * 60_000, stepMs: 60_000 });
+    const stopped = worker.daemon.stop("test");
+    // why: a stop that does not wait for the write ends within a few turns of the event loop.
+    for (let turn = 0; turn < 20; turn += 1) await flush();
+    const state = promiseState(stopped).state;
+    release();
+    await stopped;
+    expect(state, "the stop waits for the write").toBe("pending");
+    expect(JSON.parse(await filesystem.readFile(worker.stored))).toEqual({});
+    expect(worker.launcher.launches).toEqual([]);
   });
 });
 

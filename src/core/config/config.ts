@@ -25,6 +25,7 @@ import {
   validateEventLogBounds,
   validateGatewayMembership,
   validateLeaseTtls,
+  validateUpdateAuto,
   validateMetricsRetention,
   warnTargetsWithoutEnabled,
   warnWorkerOnlyKeys,
@@ -196,6 +197,7 @@ export function configFromLayers(
     },
   };
   validateLeaseTtls(merged);
+  validateUpdateAuto(merged);
   validateEventLogBounds(merged);
   validateMetricsRetention(merged);
   // why: a gateway reads a module's gateway keys, so a bad value stops it too.

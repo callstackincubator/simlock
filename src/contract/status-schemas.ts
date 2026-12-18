@@ -9,6 +9,7 @@ import {
   platformSchema,
   statusDeviceSchema,
 } from "./device-schemas.js";
+import { autoUpdateStatusSchema } from "./auto-update-schemas.js";
 import { leaseRecordSchema, waitingRequestSchema } from "./lease-schemas.js";
 import {
   capabilityNameSchema,
@@ -541,6 +542,7 @@ export const workerViewSchema = z.object({
   update: daemonUpdateFields.update.optional(),
   lastUpdateFailure: daemonUpdateFields.lastUpdateFailure.optional(),
   latestVersion: daemonUpdateFields.latestVersion.optional(),
+  autoUpdate: autoUpdateStatusSchema.optional(),
 });
 
 export const statusLeaseSchema = leaseRecordSchema.extend({

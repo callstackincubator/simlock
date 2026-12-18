@@ -341,6 +341,15 @@ async function composeDaemon(
     clock,
     logger: logger.child("version-check"),
     enabled: config.update.check,
+    ...(role === "worker" && config.update.auto !== "off"
+      ? {
+          auto: {
+            policy: config.update.auto,
+            minAgeMs: config.update.minAgeMs,
+            running: version,
+          },
+        }
+      : {}),
   });
   onVersionCheck(versionCheck);
   if (role === "gateway") {
@@ -586,6 +595,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       eventBus,
       filesystem,
       ipc: options.ipc,
+      logger: logger.child("update"),
       npm: options.npm,
       role: "gateway",
       settings: options.settings,
@@ -593,7 +603,11 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
       versionCheck: options.versionCheck,
     }),
     ...options.updater,
-    leasing: { holdForUpdate: async () => {}, releaseUpdateHold: async () => {} },
+    leasing: {
+      holdForUpdate: async () => {},
+      holdForUpdateIfIdle: async () => false,
+      releaseUpdateHold: async () => {},
+    },
     registry: { snapshot: { leases: [] } },
   });
   const gatewayDispatcher = new GatewayDispatcher({

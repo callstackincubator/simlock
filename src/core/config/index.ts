@@ -20,6 +20,7 @@ export {
   DEFAULT_LEASE_MAX_REQUEST_RECORDS,
   DEFAULT_LEASE_REQUEST_RETENTION_MS,
 } from "./config-defaults.js";
+export { inWindow } from "./update-window.js";
 export { effectiveAllowDownload } from "./config-role-checks.js";
 export {
   type Config,

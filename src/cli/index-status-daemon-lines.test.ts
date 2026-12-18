@@ -94,6 +94,125 @@ describe("CLI: status renders the fleet a gateway reports (ADR 0005 §20)", () =
     expect(output.stdout).toContain("Host: macOS 15.5 arm64; xcode 16.4 (16F6)\n");
   });
 
+  it("prints the automatic update lines of each case", async () => {
+    const policy = {
+      policy: "latest" as const,
+      window: "02:00-05:00",
+      minAgeMs: 259_200_000,
+      managedBy: null,
+      lastUpdate: null,
+      lastSkip: null,
+      paused: false,
+      halted: null,
+    };
+    const linesOf = async (autoUpdate: Partial<typeof policy> & Record<string, unknown>) => {
+      const output = outputCapture();
+      await runCli(
+        ["status"],
+        output.environmentWith({
+          connectAdmin: async () =>
+            fakeClient({
+              getStatus: () =>
+                Promise.resolve({
+                  ...EMPTY_STATUS,
+                  daemon: { ...EMPTY_STATUS.daemon, autoUpdate: { ...policy, ...autoUpdate } },
+                } as StatusGetOutput),
+            }),
+        }),
+      );
+      return output.stdout.split("\n").filter((line) => /^(Automatic|Last automatic)/.test(line));
+    };
+    const at = new Date(2026, 11, 16, 12, 5).getTime();
+    const cases: (readonly [Record<string, unknown>, readonly string[]])[] = [
+      [{ policy: "off", window: null }, ["Automatic updates: off"]],
+      [{}, ["Automatic updates: latest, 02:00-05:00, releases at least 3 days old"]],
+      [{ window: null }, ["Automatic updates: latest, any time, releases at least 3 days old"]],
+      [
+        { policy: "patch", window: null, minAgeMs: 0 },
+        ["Automatic updates: patch, any time, any release age"],
+      ],
+      [
+        { window: null, minAgeMs: 43_200_000 },
+        ["Automatic updates: latest, any time, releases at least 12 hours old"],
+      ],
+      [
+        { window: null, minAgeMs: 5_400_000 },
+        ["Automatic updates: latest, any time, releases at least 2 hours old"],
+      ],
+      [
+        { window: null, minAgeMs: 86_400_000 },
+        ["Automatic updates: latest, any time, releases at least 1 day old"],
+      ],
+      [
+        { window: null, minAgeMs: 172_800_000 },
+        ["Automatic updates: latest, any time, releases at least 2 days old"],
+      ],
+      [
+        { window: null, minAgeMs: 3_600_000 },
+        ["Automatic updates: latest, any time, releases at least 1 hour old"],
+      ],
+      [
+        { paused: true },
+        ["Automatic updates: paused (latest, 02:00-05:00, releases at least 3 days old)"],
+      ],
+      [
+        {
+          halted: {
+            to: "0.12.0",
+            workerId: null,
+            reason: "gateway-failed",
+            message: "the gateway failed to update to 0.12.0 (restarting)",
+            at,
+          },
+        },
+        [
+          "Automatic updates: latest, 02:00-05:00, releases at least 3 days old",
+          "Automatic updates halted: the gateway failed to update to 0.12.0 (restarting)",
+        ],
+      ],
+      [{ managedBy: "gateway" }, ["Automatic updates: managed by the gateway"]],
+      [
+        {
+          lastUpdate: { from: "0.11.0", to: "0.12.0", at },
+          lastSkip: {
+            to: "0.12.0",
+            reason: "busy",
+            message: "leases were held for the whole window",
+            at,
+          },
+        },
+        [
+          "Automatic updates: latest, 02:00-05:00, releases at least 3 days old",
+          "Last automatic update: 0.11.0 to 0.12.0, 2026-12-16 12:05",
+          "Automatic update skipped (busy): leases were held for the whole window",
+        ],
+      ],
+    ];
+    cases.push([
+      {
+        window: "02:00-05:\u001b[2J",
+        lastUpdate: { from: "0.1\u001b[0m", to: "0.2\u0007", at },
+        lastSkip: { to: null, reason: "resolve-failed", message: "npm \u001b[31mfailed", at },
+        halted: {
+          to: "0.2.0",
+          workerId: null,
+          reason: "gateway-failed",
+          message: "stopped \u001b[2J",
+          at,
+        },
+      },
+      [
+        "Automatic updates: latest, 02:00-05:\\u001b[2J, releases at least 3 days old",
+        "Automatic updates halted: stopped \\u001b[2J",
+        "Last automatic update: 0.1\\u001b[0m to 0.2\\u0007, 2026-12-16 12:05",
+        "Automatic update skipped (resolve-failed): npm \\u001b[31mfailed",
+      ],
+    ]);
+    for (const [autoUpdate, lines] of cases) {
+      expect(await linesOf(autoUpdate), JSON.stringify(autoUpdate)).toEqual(lines);
+    }
+  });
+
   it.each([["status"], ["daemon", "status"]])(
     "simlock %s prints a worker's tags and optional modules, each with its state and an unavailable one with its reason, and nothing when it has none",
     async (...command) => {
