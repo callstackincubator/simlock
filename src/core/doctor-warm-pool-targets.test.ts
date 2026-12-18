@@ -3,6 +3,7 @@ import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { type Config } from "./config/index.js";
 import { Doctor, type DoctorFinding } from "./doctor.js";
+import { RuntimeMissingError } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { SerializedDecision } from "./domain/index.js";
 import { config, loadRegistry } from "./test-doctor.js";
@@ -49,14 +50,22 @@ describe("Doctor: warm pool targets", () => {
     readonly enabled?: boolean;
     readonly limit?: { ios?: number; android?: number; global?: number };
     readonly figures?: ReturnType<typeof figuresOf>;
-    readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock">;
+    readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock" | "platform"> & {
+      readonly platform?: "ios" | "android";
+    };
     readonly virtualDevices?: Partial<Record<"ios" | "android", boolean>>;
     readonly platforms?: readonly ("ios" | "android")[];
+    readonly downloads?: Pick<Config["downloads"], "policy">;
+    readonly refusals?: Partial<Record<"ios" | "android", RuntimeMissingError>>;
   }): Promise<DoctorFinding[]> {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
     const registry = await loadRegistry(clock, eventBus);
-    const base = config();
+    // why: the downloads policy decides which remedy a runtime-missing target gets (#2594).
+    const base = {
+      ...config(),
+      downloads: { policy: "on-request" as const, ...options.downloads },
+    };
     const doctor = new Doctor({
       decisions: new SerializedDecision(),
       clock,
@@ -71,9 +80,12 @@ describe("Doctor: warm pool targets", () => {
           targets: options.targets ?? [],
         },
       },
-      drivers: (options.platforms ?? ["ios", "android"]).map(
-        (platform) => new FakeDriver({ clock, platform, ...options.driver }),
-      ),
+      drivers: (options.platforms ?? ["ios", "android"]).map((platform) => {
+        const driver = new FakeDriver({ clock, platform, ...options.driver });
+        const refusal = options.refusals?.[platform];
+        if (refusal !== undefined) driver.failOn("resolveSpec", 1, refusal);
+        return driver;
+      }),
       eventBus,
       registry,
       warmPool: {
@@ -153,6 +165,104 @@ describe("Doctor: warm pool targets", () => {
       }),
     ]);
   });
+
+  it.each([
+    {
+      message: "iOS 15.5 is not installed, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "15.5",
+      platform: "ios",
+      remedy: "install iOS 15.5 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "iOS 15 is not installed, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "15",
+      platform: "ios",
+      remedy: "install iOS 15 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "iOS 16.0 is not installed",
+      osVersion: "16.0",
+      platform: "ios",
+      remedy: "run simlock component install ios 16.0",
+    },
+    {
+      message: "Android 15 is not installed",
+      osVersion: "15",
+      platform: "android",
+      remedy: "run simlock component install android 15",
+    },
+  ] as const)(
+    "names Xcode, not component install, for a missing $platform $osVersion target below the iOS download floor of 16.0",
+    async ({ message, osVersion, platform, remedy }) => {
+      const model = platform === "ios" ? "iPhone 13" : "Pixel 9";
+      const found = await findings({
+        figures: figuresOf([{ model, osVersion, platform, short: "runtime-missing" }]),
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / ${osVersion} / full`,
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      message:
+        "no installed iOS runtime satisfies <16, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: "<16",
+      platform: "ios",
+      remedy:
+        "install an iOS runtime inside <16 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message:
+        "no installed iOS runtime satisfies >=15.0 <15.6, and iOS 16.0 is the oldest runtime Simlock can install",
+      osVersion: ">=15.0 <15.6",
+      platform: "ios",
+      remedy:
+        "install an iOS runtime inside >=15.0 <15.6 from Xcode, or remove the target from warmPool.targets",
+    },
+    {
+      message: "no installed iOS runtime satisfies <16.1",
+      osVersion: "<16.1",
+      platform: "ios",
+      remedy:
+        "run simlock component list --platform ios to see the versions, then simlock component install ios <version> for one inside <16.1",
+    },
+    {
+      message: "no installed Android runtime satisfies <16",
+      osVersion: "<16",
+      platform: "android",
+      remedy:
+        "run simlock component list --platform android to see the versions, then simlock component install android <version> for one inside <16",
+    },
+  ] as const)(
+    "names Xcode, not component install, for a missing $platform range target $osVersion that admits no version from the iOS download floor of 16.0",
+    async ({ message, osVersion, platform, remedy }) => {
+      const model = platform === "ios" ? "iPhone 13" : "Pixel 9";
+      const found = await findings({
+        figures: figuresOf([{ model, osVersion, platform, short: "runtime-missing" }]),
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / ${osVersion} / full`,
+        },
+      ]);
+    },
+  );
 
   it("names <platform>.virtualDevices for a configured target on a phones-only platform, and keeps today's findings with the key true or on the other platform", async () => {
     const androidTarget = { model: "Pixel 9", osVersion: "36", platform: "android" } as const;
@@ -359,6 +469,73 @@ describe("Doctor: warm pool targets", () => {
     ]);
   });
 
+  it("under downloads.policy never, names no component install, which the worker refuses, for a missing exact version, range or unnamed OS on either platform, says downloads are disabled, and keeps the catalog remedy of an unpaired model", async () => {
+    const figures = figuresOf([
+      { model: "iPhone 17", osVersion: "27.0", short: "runtime-missing" },
+      { model: "Pixel 8", osVersion: "35", platform: "android", short: "runtime-missing" },
+      { model: "iPhone 16", osVersion: ">=27", short: "runtime-missing" },
+      { model: "iPhone 15", short: "runtime-missing" },
+      { model: "Pixel 7", osVersion: ">=34", platform: "android", short: "runtime-missing" },
+      { model: "Pixel 6", platform: "android", short: "runtime-missing" },
+      { model: "iPhone 14", osVersion: "18.0", short: "runtime-missing" },
+      { model: "iPhone 8", osVersion: "15.5", short: "runtime-missing" },
+    ]);
+    const driver = {
+      availableOsVersions: ["18.0", "26.0"],
+      knownModels: ["iPhone 14", "iPhone 15", "iPhone 16", "iPhone 17"],
+      modelRuntimes: { "iPhone 14": ["26.0"] },
+    };
+    const remedies = async (downloads: Config["downloads"]["policy"]) =>
+      (await findings({ downloads: { policy: downloads }, driver, figures })).flatMap((finding) =>
+        finding.kind === "warm-pool-target-unreachable"
+          ? [{ remedy: finding.remedy, target: finding.target }]
+          : [],
+      );
+
+    expect((await remedies("on-request"))[0]).toStrictEqual({
+      remedy: "run simlock component install ios 27.0",
+      target: "iPhone 17 / 27.0 / full",
+    });
+    expect(await remedies("never")).toStrictEqual([
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install iOS 27.0 from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 17 / 27.0 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install Android 35 with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 8 / 35 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an iOS runtime inside >=27 from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 16 / >=27 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an iOS runtime from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 15 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an Android runtime inside >=34 with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 7 / >=34 / full",
+      },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install an Android runtime with sdkmanager, or remove the target from warmPool.targets',
+        target: "Pixel 6 / full",
+      },
+      { remedy: "run simlock catalog --platform ios", target: "iPhone 14 / 18.0 / full" },
+      {
+        remedy:
+          'downloads are disabled on this worker (downloads.policy is "never"): install iOS 15.5 from Xcode, or remove the target from warmPool.targets',
+        target: "iPhone 8 / 15.5 / full",
+      },
+    ]);
+  });
+
   it("takes the platform's reserve off the room its targets have", async () => {
     const targets = [{ count: 3, model: "iPhone 17", platform: "ios" as const }];
 
@@ -438,12 +615,56 @@ describe("Doctor: warm pool targets", () => {
         platform: "ios",
         reason: "runtime-missing",
         remedy:
-          "run simlock component list --platform ios to see the versions, then simlock component install ios <version>",
+          "give the target an osVersion in warmPool.targets, or remove the target from warmPool.targets",
         target: "iPhone 17 / full",
       },
       expect.objectContaining({ target: "iPhone 99 / full" }),
     ]);
   });
+
+  it.each([
+    {
+      model: "iPhone 17",
+      platform: "ios",
+      refusal: new RuntimeMissingError("ios", "default", { component: "latest" }),
+      remedy: "run simlock component install ios latest",
+      runtime: "iOS runtime",
+    },
+    {
+      model: "iPhone 8",
+      platform: "ios",
+      refusal: new RuntimeMissingError("ios", "default", { component: "16" }),
+      remedy: "run simlock component install ios 16",
+      runtime: "iOS runtime",
+    },
+    {
+      model: "Pixel 8",
+      platform: "android",
+      refusal: new RuntimeMissingError("android", "default", { downloadable: false }),
+      remedy:
+        "give the target an osVersion in warmPool.targets, or remove the target from warmPool.targets",
+      runtime: "Android runtime",
+    },
+  ] as const)(
+    "for a missing $platform target that names no OS, names the component the driver's refusal names, and no command with a placeholder or a list of installed versions when it names none ($model)",
+    async ({ model, platform, refusal, remedy, runtime }) => {
+      const found = await findings({
+        figures: figuresOf([{ model, platform, short: "runtime-missing" }]),
+        refusals: { [platform]: refusal },
+      });
+
+      expect(found).toStrictEqual([
+        {
+          kind: "warm-pool-target-unreachable",
+          message: `${runtime} is not installed`,
+          platform,
+          reason: "runtime-missing",
+          remedy,
+          target: `${model} / full`,
+        },
+      ]);
+    },
+  );
 
   it("takes both reserves off the machine's room, and reports nothing for targets that exactly fill what is left", async () => {
     const reserve = { android: 1, ios: 1 };
