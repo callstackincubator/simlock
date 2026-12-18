@@ -15,7 +15,7 @@ node .agents/scripts/assignment.mjs <role> --route <profile> < <context-file>
 
 Use the launch message's profile. For a new T3 run without one, use
 `node .agents/scripts/model-router.mjs profile`. Outside T3 select the local
-harness profile (`claude`, `openai` or `copilot`), unless explicitly directed otherwise.
+harness profile (`claude`, `openai`, `copilot` or `antigravity`), unless explicitly directed otherwise.
 Never send another provider's model to a local tool. A journaled lens inherits
 its coordinator's profile via `--review`. For a helper given a tier and
 its own brief, use `node .agents/scripts/model-router.mjs target <caps> --route <profile> --role <tier>`

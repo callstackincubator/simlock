@@ -22,7 +22,9 @@ const provider = (driverKind: string, models: string[]) => ({
             ? "reasoningEffort"
             : driverKind === "opencode"
               ? "variant"
-              : "effort",
+              : driverKind === "antigravity"
+                ? "thought_level"
+                : "effort",
         values: ["low", "medium", "high"],
       },
     ],
@@ -38,7 +40,10 @@ const capabilities = {
 
 function profileCatalog(profile: string, driver: string, prefix: string) {
   if (["mixed", "balanced"].includes(profile)) return capabilities;
-  const models = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
+  const models =
+    driver === "antigravity"
+      ? ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]
+      : ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
   return {
     inheritedProviderInstanceId: driver,
     providers: driver === "claudeAgent" ? [capabilities.providers[0]] : [provider(driver, models)],
@@ -416,6 +421,24 @@ describe("T3 delivery", () => {
     expect(
       d.route("target", d.caps, "--route", "copilot", "--role", "hardware-verifier").error,
     ).toContain("github-copilot/");
+    const agyCaps = d.file(
+      "agy-caps",
+      JSON.stringify(profileCatalog("antigravity", "antigravity", "")),
+    );
+    expect(
+      d.route("parent", agyCaps, "--route", "gemini", "--role", "dispatch").data,
+    ).toMatchObject({
+      provider: "antigravity",
+      model: "gemini-4-hydrogen",
+      options: { thought_level: "low" },
+    });
+    expect(
+      d.route("target", agyCaps, "--route", "gemini", "--role", "code-reviewer").data,
+    ).toMatchObject({
+      providerInstanceId: "antigravity",
+      model: "gemini-4-carbon",
+      options: { thought_level: "high" },
+    });
     expect(d.route("parent", d.caps).data).toEqual({
       provider: "claudeAgent",
       instanceId: "claudeAgent",
@@ -695,20 +718,28 @@ describe("T3 delivery", () => {
   });
 
   it.each([
-    ["openai", "codex", "", "reasoningEffort", "gpt-6.3-astra"],
-    ["copilot", "opencode", "github-copilot/", "variant", "github-copilot/gpt-6.3-astra"],
-    ["claude", "claudeAgent", "", "effort", "claude-opus-5-5"],
-    ["mixed", "claudeAgent", "", "effort", "gpt-6.3-astra"],
-    ["balanced", "claudeAgent", "", "effort", "claude-opus-5-5"],
+    ["openai", "codex", "", "reasoningEffort", "gpt-6.2-sol", "gpt-6.3-astra"],
+    [
+      "copilot",
+      "opencode",
+      "github-copilot/",
+      "variant",
+      "github-copilot/gpt-6.2-sol",
+      "github-copilot/gpt-6.3-astra",
+    ],
+    ["claude", "claudeAgent", "", "effort", "claude-sonnet-5-5", "claude-opus-5-5"],
+    ["antigravity", "antigravity", "", "thought_level", "gemini-4-neon", "gemini-4-carbon"],
+    ["mixed", "claudeAgent", "", "effort", "claude-sonnet-5-5", "gpt-6.3-astra"],
+    ["balanced", "claudeAgent", "", "effort", "claude-sonnet-5-5", "claude-opus-5-5"],
   ])(
     "delivers a full %s milestone with only its providers, then measures it without transcripts or replay contamination",
-    (profile, driver, prefix, effortKey, advanced) => {
+    (profile, driver, prefix, effortKey, parentModel, advanced) => {
       const d = cli();
       const cross = ["mixed", "balanced"].includes(profile);
       d.file("caps", JSON.stringify(profileCatalog(profile, driver, prefix)));
       expect(d.route("parent", d.caps, "--route", profile).data).toMatchObject({
         provider: driver,
-        model: driver === "claudeAgent" ? "claude-sonnet-5-5" : prefix + "gpt-6.2-sol",
+        model: parentModel,
         options: { [effortKey]: "low" },
       });
       const owner = d.step("--route", profile, "--feature", "55", "--stacked").data.action;
@@ -973,5 +1004,40 @@ describe("T3 delivery", () => {
     expect(fix.data.action.request.task).toContain("Closing releases the lease.");
     d.pins("2".repeat(40));
     expect(d.worker("fix", fix.data.revision, "2".repeat(40)).data.action.stage).toBe("acceptance");
+  });
+
+  it("selects the local Antigravity profile when run outside T3 without --route", () => {
+    const cleanEnv = { ...process.env };
+    for (const key of [
+      "SIMLOCK_MODEL_PROFILE",
+      "CLAUDECODE",
+      "CODEX_THREAD_ID",
+      "OPENCODE_SESSION_ID",
+      "ANTIGRAVITY_AGENT",
+      "ANTIGRAVITY_CONVERSATION_ID",
+    ])
+      delete cleanEnv[key];
+    const runLocal = (extra: Record<string, string>) => {
+      const out = spawnSync(process.execPath, [".agents/scripts/assignment.mjs", "implementer"], {
+        input: "issue: 1\nmode: build\n",
+        encoding: "utf8",
+        env: { ...cleanEnv, ...extra },
+      });
+      expect(out.stderr).toBe("");
+      return JSON.parse(out.stdout);
+    };
+    expect(runLocal({ ANTIGRAVITY_AGENT: "1" })).toMatchObject({
+      profile: "antigravity",
+      driverKind: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+    expect(runLocal({ ANTIGRAVITY_CONVERSATION_ID: "conv-1" })).toMatchObject({
+      profile: "antigravity",
+      driverKind: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+    });
+    expect(runLocal({})).toMatchObject({ profile: "balanced", driverKind: "claudeAgent" });
   });
 });

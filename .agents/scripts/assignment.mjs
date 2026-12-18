@@ -225,6 +225,8 @@ function localProfile(caps) {
   if (process.env.CLAUDECODE === "1") return "claude";
   if (process.env.CODEX_THREAD_ID) return "openai";
   if (process.env.OPENCODE_SESSION_ID) return "copilot";
+  if (process.env.ANTIGRAVITY_AGENT === "1" || process.env.ANTIGRAVITY_CONVERSATION_ID)
+    return "antigravity";
   return defaultProfile();
 }
 

@@ -331,7 +331,8 @@ require the adapter. Use the `copilot` profile for GitHub Copilot.
 ## Antigravity
 
 An Antigravity session (the `agy` CLI, the IDE, a T3 Code thread) works
-in this repository. Nothing routes work to one yet.
+in this repository. Use the `antigravity` profile (alias `gemini`) for
+Gemini 4 models through Antigravity.
 
 - **Instructions.** Antigravity reads the root `AGENTS.md` and finds the
   skills through `.agents/skills`. It reads a skill's `name` and

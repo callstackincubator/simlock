@@ -47,6 +47,7 @@ coordinator's profile from the journal.
 | --- | --- |
 | `openai` (`codex` alias) | OpenAI models through Codex for every tier |
 | `copilot` | GitHub Copilot through OpenCode for every tier |
+| `antigravity` (`gemini` alias) | Gemini 4 models through Antigravity for every tier |
 | `claude` | Claude Code for every tier |
 | `mixed` | Claude orchestration and implementation, OpenAI discovery, verification and advanced work |
 | `balanced` | Claude orchestration, implementation and advanced work, OpenAI discovery and verification |
