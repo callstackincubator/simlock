@@ -1,7 +1,7 @@
 import { setTimerAt, type Clock } from "../ports/clock/index.js";
 import type { CapturedStream } from "./feed.js";
 import type { StreamCaller } from "./caller.js";
-import { noSuchStream, StreamRefusalError } from "./refusal.js";
+import { noSuchStream, StreamRefusalError, viewerGone } from "./refusal.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 // why: a stream is asked for by the device it films; `workerId` is absent on the relay door, where the
@@ -98,7 +98,9 @@ export async function handleStreamRequest(
     const refusal =
       error instanceof StreamRefusalError
         ? error
-        : new StreamRefusalError(500, "INTERNAL", errorMessage(error));
+        : request.signal.aborted
+          ? viewerGone()
+          : new StreamRefusalError(500, "INTERNAL", errorMessage(error));
     options.logger?.warn("Screen stream refused", {
       ...targetFields(target),
       code: refusal.code,
