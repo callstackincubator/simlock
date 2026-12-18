@@ -164,25 +164,71 @@ describe("usage reader: requests, grants and samples", () => {
     ]);
   });
 
-  it("counts a refused-at-admission rejection (already-leased) under rejected and not under requests, in the totals and in its requester's entry alike", async () => {
-    const { rig, usage } = await setup();
-    rig.emit("lease.requested", requested("R1"));
-    rig.at(T0 + 100);
-    rig.emit("lease.granted", granted("L1", "R1"));
-    rig.at(T0 + 200);
-    rig.emit(
+  it("counts a request refused at admission (lease-id-taken, already-leased) under requests as well as under rejected, with no wait sample, in the totals, per platform, per worker and per requester, on a worker and on a gateway", async () => {
+    const worker = await setup();
+    worker.rig.emit("lease.requested", requested("R1"));
+    worker.rig.at(T0 + 100);
+    worker.rig.emit("lease.granted", granted("L1", "R1"));
+    for (const id of ["R2", "R3", "R4"]) {
+      worker.rig.at(T0 + 200);
+      worker.rig.emit("lease.rejected", rejected(id, "lease-id-taken"));
+    }
+    worker.rig.emit(
       "lease.rejected",
-      rejected("R2", "already-leased", { requester: "bob", requestSpec: { platform: "ios" } }),
+      rejected("R5", "already-leased", { requester: "bob", requestSpec: { platform: "android" } }),
     );
+    worker.rig.at(T0 + 1_000);
+    worker.rig.emit("lease.released", released("L1"));
+    const gateway = await setup({ deps: { workers: () => [{ id: "w1" }] }, fleet: true });
+    gateway.rig.emit("lease.requested", requested("G1", { requester: "tok_a" }));
+    gateway.rig.at(T0 + 1_000);
+    gateway.rig.emit(
+      "request.granted",
+      eventPayload("request.granted", {
+        leaseId: "G-G1",
+        requestId: "G1",
+        worker: "w1",
+        workerLeaseId: "WL1",
+      }),
+    );
+    gateway.rig.emit("lease.rejected", rejected("G2", "already-leased", { requester: "tok_a" }));
 
-    const answer = await usage(T0, T0 + HOUR);
+    const local = await worker.usage(T0, T0 + HOUR);
+    const fleet = await gateway.usage(T0, T0 + HOUR);
 
-    expect(answer.totals.requests).toBe(1);
-    expect(answer.totals.rejected).toEqual({ byReason: { "already-leased": 1 }, total: 1 });
-    expect(answer.totals.wait.count).toBe(1);
-    expect(answer.requesters).toEqual([
-      { granted: 1, heldTotalMs: 0, id: "alice", rejected: 0, requests: 1 },
-      { granted: 0, heldTotalMs: 0, id: "bob", rejected: 1, requests: 0 },
+    const counts = (figures: {
+      readonly granted: number;
+      readonly rejected: { readonly total: number };
+      readonly requests: number;
+      readonly wait: { readonly count: number };
+    }) => ({
+      granted: figures.granted,
+      rejected: figures.rejected.total,
+      requests: figures.requests,
+      waits: figures.wait.count,
+    });
+    expect({
+      android: counts(local.platforms.android),
+      ios: counts(local.platforms.ios),
+      totals: counts(local.totals),
+      worker: local.workers.map(counts),
+    }).toEqual({
+      android: { granted: 0, rejected: 1, requests: 1, waits: 0 },
+      ios: { granted: 1, rejected: 3, requests: 4, waits: 1 },
+      totals: { granted: 1, rejected: 4, requests: 5, waits: 1 },
+      worker: [{ granted: 1, rejected: 4, requests: 5, waits: 1 }],
+    });
+    expect(local.totals.rejected.byReason).toEqual({ "already-leased": 1, "lease-id-taken": 3 });
+    expect(local.requesters).toEqual([
+      { granted: 1, heldTotalMs: 900, id: "alice", rejected: 3, requests: 4 },
+      { granted: 0, heldTotalMs: 0, id: "bob", rejected: 1, requests: 1 },
+    ]);
+    expect({ ios: counts(fleet.platforms.ios), totals: counts(fleet.totals) }).toEqual({
+      ios: { granted: 1, rejected: 1, requests: 2, waits: 1 },
+      totals: { granted: 1, rejected: 1, requests: 2, waits: 1 },
+    });
+    expect(fleet.requesters).toEqual([
+      { granted: 1, heldTotalMs: 0, id: "tok_a", rejected: 1, requests: 2 },
     ]);
   });
 
