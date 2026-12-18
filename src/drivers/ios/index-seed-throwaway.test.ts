@@ -416,6 +416,7 @@ describe("IosSimctlDriver seed throwaway", () => {
       scopedRunners.push(runner);
       const filesystem = new MemoryFilesystem();
       await plantManagedDevice(filesystem);
+      await filesystem.mkdirp("/Devices/sources");
       await filesystem.mkdirp(join(logsRoot, throwawayUdid));
       const driver = await IosSimctlDriver.create({
         clock: new FakeClock(),

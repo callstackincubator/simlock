@@ -129,6 +129,27 @@ function createTimeoutOf(options: IosSimctlDriverOptions): number {
   return options.config?.simulator?.createTimeoutMs ?? COMMAND_TIMEOUT_MS;
 }
 
+async function refuseOppositeSetLeftovers(
+  options: IosSimctlDriverOptions,
+  deviceSet: "default" | "simlock",
+): Promise<void> {
+  if (deviceSet === "default") {
+    await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
+    return;
+  }
+  await refuseDefaultSourcesLeftovers(
+    options.filesystem,
+    join(options.simlockHome, "devices", "ios-sources"),
+  );
+  if (options.coreSimulatorRoot !== undefined) {
+    await refuseXcodeSetLeftovers(
+      options.filesystem,
+      xcodeDeviceSetPath(options),
+      options.instanceId,
+    );
+  }
+}
+
 export class IosSimctlDriver implements Driver {
   readonly platform = "ios" as const;
   readonly defaultModels = IOS_DEFAULT_MODELS;
@@ -164,6 +185,7 @@ export class IosSimctlDriver implements Driver {
     options: IosSimctlDriverOptions,
     deviceRoot: string,
     rootOptions: EnsureOwnedRootOptions | undefined,
+    cleanupOnly: boolean,
   ) {
     this.#clock = options.clock;
     this.#logger = options.logger;
@@ -254,6 +276,7 @@ export class IosSimctlDriver implements Driver {
       boot: this.#boot,
       bootLine: this.#bootLine,
       clock: options.clock,
+      cleanupOnly,
       createTimeoutMs: createTimeoutOf(options),
       slimBoot: this.#slimBoot,
       database: options.database,
@@ -266,7 +289,7 @@ export class IosSimctlDriver implements Driver {
       logger: options.logger,
       logsRoot: options.logsRoot,
       marks: this.#marks,
-      ownsDeviceSet: rootOptions !== undefined,
+      rootOptions,
       seedTurns: this.#seedTurns,
       simctl: this.#simctl,
       sourcesSet: sourcesSetFor(options.simlockHome, deviceRoot, rootOptions !== undefined),
@@ -365,7 +388,21 @@ export class IosSimctlDriver implements Driver {
    * the fail-closed path -- the caller skips iOS entirely rather than falling back to the
    * machine's default device set (safety rule 9).
    */
-  static async create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+  static create(options: IosSimctlDriverOptions): Promise<IosSimctlDriver> {
+    return this.#create(options, false);
+  }
+
+  static async createForCleanup(options: IosSimctlDriverOptions): Promise<Driver> {
+    const driver = await this.#create(options, true);
+    return Object.assign(driver, {
+      cleanupInterruptedSources: () => driver.#seeds.cleanupInterruptedSources(),
+    });
+  }
+
+  static async #create(
+    options: IosSimctlDriverOptions,
+    cleanupOnly: boolean,
+  ): Promise<IosSimctlDriver> {
     const deviceSet = configuredDeviceSet(options);
     if (options.config?.sandbox?.enabled === true) {
       await assertSandboxPlatform(options, deviceSet);
@@ -374,25 +411,15 @@ export class IosSimctlDriver implements Driver {
         simlockHome: options.simlockHome,
       });
     }
+    if (!cleanupOnly) await refuseOppositeSetLeftovers(options, deviceSet);
     if (deviceSet === "default") {
-      await refuseOwnSetLeftovers(options.filesystem, join(options.simlockHome, "devices", "ios"));
-      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined);
-    }
-    await refuseDefaultSourcesLeftovers(
-      options.filesystem,
-      join(options.simlockHome, "devices", "ios-sources"),
-    );
-    if (options.coreSimulatorRoot !== undefined) {
-      await refuseXcodeSetLeftovers(
-        options.filesystem,
-        xcodeDeviceSetPath(options),
-        options.instanceId,
-      );
+      return new IosSimctlDriver(options, xcodeDeviceSetPath(options), undefined, cleanupOnly);
     }
     const rootOptions: EnsureOwnedRootOptions = {
       filesystem: options.filesystem,
       idGenerator: options.idGenerator,
       instanceId: options.instanceId,
+      mustExist: cleanupOnly,
       path: configuredDeviceRoot(options),
       platform: "ios",
       ...(options.uid === undefined ? {} : { uid: options.uid }),
@@ -400,7 +427,7 @@ export class IosSimctlDriver implements Driver {
     };
     const deviceRoot = await ensureOwnedRoot(rootOptions);
 
-    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions);
+    const driver = new IosSimctlDriver(options, deviceRoot, rootOptions, cleanupOnly);
     await driver.#releaseLeftoverGrants();
     return driver;
   }
@@ -416,8 +443,19 @@ export class IosSimctlDriver implements Driver {
    * inside this set, since between then and startup the path can have become a symlink, or
    * a `mv` can have left the user's own device set standing where this one was.
    */
-  async revalidateRoot(): Promise<void> {
-    if (this.#rootOptions === undefined) return;
+  async revalidateRoot(device?: DriverDevice): Promise<void> {
+    if (this.#rootOptions === undefined) {
+      // why: Xcode's set has no owned root (ADR 0048 §2): the proof for one of its simulators is its durable mark, read again here and never trusted from the listing.
+      if (
+        device !== undefined &&
+        !(await this.#marks.isMarkedByThisInstance(iosDriverData(device).udid))
+      ) {
+        throw new Error(
+          `Refusing to delete ${iosDriverData(device).udid}: its durable mark does not name this instance`,
+        );
+      }
+      return;
+    }
     await ensureOwnedRoot(this.#rootOptions);
   }
 

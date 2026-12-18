@@ -318,7 +318,8 @@ export interface Driver {
    * `doctor --purge-orphans` would destroy them. Only the driver can re-run the check,
    * because only it knows how its root was built (architecture rule 2).
    */
-  revalidateRoot(): Promise<void>;
+  /** why: a driver whose set has no owned root (iOS under `default`, ADR 0048 §2) proves a device ours by its durable mark, read again for the `device` given. */
+  revalidateRoot(device?: DriverDevice): Promise<void>;
   resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec>;
   findComponent(component: string): Promise<InstalledComponent | undefined>;
   /** why: the OS version and backend a component supplies, so a model is checked against what the install makes; a driver that leaves it out has each component serve its own id as the version, on no named backend. */
@@ -358,6 +359,8 @@ export interface Driver {
   /** why: ready sources only; a source being made is never listed (ADR 0061 §1). */
   listSources(): Promise<readonly DriverSource[]>;
   destroySource(sourceId: string): Promise<void>;
+  /** why: a refused driver lists sources without deleting interrupted makes. Nuke retries those explicitly. */
+  cleanupInterruptedSources?(): Promise<void>;
   /**
    * why: the pid of the virtual device's topmost process in `processes`, so core can add up the CPU of its tree; pure, no I/O. `undefined` when none or more than one process fits, and a throw is read as `undefined`. A driver without it shows no CPU figure.
    */

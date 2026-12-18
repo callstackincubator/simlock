@@ -40,6 +40,7 @@ export interface PlantedSource {
   readonly runtimeId: string;
   readonly sizeBytes?: number;
   readonly state?: "making" | "ready";
+  readonly setPath?: string;
   readonly throwawayUdid?: string;
   readonly udid?: string;
 }
@@ -58,7 +59,7 @@ export function plantSource(database: SqliteDatabase, source: PlantedSource): Sq
     runtimeBuild: source.runtimeBuild,
     runtimeId: source.runtimeId,
     ...(source.settleOf === undefined ? {} : { settleOf: source.settleOf }),
-    setPath: "/Devices/sources",
+    setPath: source.setPath ?? "/Devices/sources",
     sourceId,
     specKey: `${source.deviceTypeId}\u0000${source.runtimeId}`,
   });
