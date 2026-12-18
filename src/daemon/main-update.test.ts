@@ -361,8 +361,8 @@ describe("startDaemon version check", () => {
     await expect.poll(() => latestOf(gateway.daemon)).toBe("0.6.0");
     expect(
       gatewayNpm.calls.map((call) => call.method),
-      "a gateway makes no daily pick",
-    ).toEqual(["view"]);
+      "a gateway with update.auto on resolves its step at the daily check, as a worker resolves its pick",
+    ).toEqual(["view", "view", "versions", "times"]);
   });
 
   // why: the npm child runs in the data directory, so one that outlives its daemon keeps that folder busy on Windows (#1852).
@@ -581,6 +581,83 @@ describe("startDaemon gateway update", () => {
         to: "0.4.0",
       });
     expect(await daemonOf(daemon)).toMatchObject({ health: "running", update: null });
+  });
+
+  // why: a gateway with update.auto on whose npm offers 0.4.0, started by a test that holds its launcher, directory, filesystem and clock.
+  async function startAutoGateway(
+    launcher: FakeUpdaterLauncher,
+    filesystem: MemoryFilesystem,
+    directory: string,
+    clock: FakeClock,
+  ) {
+    const { started: daemon } = await startOnFreePort((port) =>
+      startDaemon({
+        clock,
+        configOverrides: {
+          http: { enabled: true, host: "127.0.0.1", port },
+          update: { auto: "latest", minAgeMs: 0 },
+        },
+        dataDirectory: directory,
+        drivers: [],
+        filesystem,
+        ...hostFakes(),
+        logger: new NoopLogger(),
+        npm: new FakeNpmCli({
+          field: [{ ok: true, value: null }],
+          globalRoot: [{ ok: true, output: "/opt" }],
+          times: [{ ok: true, value: { "0.4.0": "1970-01-01T00:00:00.000Z" } }],
+          versions: [{ ok: true, value: ["0.3.0", "0.4.0"] }],
+          view: [{ ok: true, output: "0.4.0" }],
+        }),
+        role: "gateway",
+        updater: { launcher, otherRoleRunning: async () => false, packageRoot: "/opt/simlock" },
+        version: "0.3.0",
+      } as StartDaemonOptions),
+    );
+    runningDaemons.push(daemon);
+    return daemon;
+  }
+
+  it("a gateway with update.auto on updates itself at its next tick to the release its daily check picked, and its status.get carries autoUpdate", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-auto-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
+    expect((await daemonOf(daemon)).autoUpdate).toMatchObject({ policy: "latest", halted: null });
+
+    await expect
+      .poll(() => {
+        clock.advance(5 * 60_000);
+        return launcher.launches;
+      })
+      .toMatchObject([{ from: "0.3.0", to: "0.4.0", role: "gateway" }]);
+  });
+
+  it("a gateway whose new release failed to start and was rolled back halts gateway-failed at its next tick and tries nothing again", async () => {
+    const launcher = new FakeUpdaterLauncher();
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/opt/simlock");
+    const directory = await mkdtemp(join(tmpdir(), "simlock-main-gw-rollback-"));
+    temporaryDirectories.push(directory);
+    await filesystem.mkdirp(directory);
+    await filesystem.writeFileAtomic(
+      join(directory, "auto-update.json"),
+      JSON.stringify({ pending: { from: "0.3.0", to: "0.4.0", at: 900 } }),
+    );
+    const clock = new FakeClock(1_000);
+    const daemon = await startAutoGateway(launcher, filesystem, directory, clock);
+
+    await expect
+      .poll(async () => {
+        clock.advance(5 * 60_000);
+        return ((await daemonOf(daemon)).autoUpdate as { halted: unknown }).halted;
+      })
+      .toMatchObject({ reason: "gateway-failed", to: "0.4.0", workerId: null });
+    clock.advance(5 * 60_000);
+    expect(launcher.launches).toEqual([]);
   });
 
   it("a gateway that starts after a rolled-back update reports the failure in status.get and announces daemon.update-failed", async () => {

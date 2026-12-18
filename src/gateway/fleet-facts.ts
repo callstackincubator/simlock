@@ -1,4 +1,5 @@
 import type { EventBus, EventMap } from "../bus/index.js";
+import { DispatchError } from "../dispatch/index.js";
 import {
   boundFailureMessage,
   LEASE_FAILURE_MESSAGE_MAX_LENGTH,
@@ -44,6 +45,8 @@ export class FleetFacts {
 export interface FleetOutcomesOptions {
   readonly queue: FleetQueue;
   readonly facts: FleetFacts;
+  /** why: ADR 0125 §6: from the gateway's own update's start until the daemon's stop or the update's failure, no request queues. */
+  readonly refusingQueuing: () => boolean;
 }
 
 export class FleetOutcomes {
@@ -52,17 +55,30 @@ export class FleetOutcomes {
   readonly #held = new WeakSet<FleetWaiter>();
 
   /**
-   * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does.
+   * why: ADR 0115 §1: a request whose runtime installs waits in the queue so its timeout and cancel end it, but its `queued` frame and `lease.queued` event are held back until `enqueue` says it truly waits for capacity, on every path that does. While the gateway updates it is refused first, so false means no install starts.
    */
   holdQueued(waiter: FleetWaiter): boolean {
     // why: a request already queued was announced, so it is not held back again; its state still returns to `queued`, which the walk, the announcement and the timer read.
+    if (this.refuseQueuing(waiter)) return false;
     const alreadyQueued = this.options.queue.isQueued(waiter);
     const held = this.options.queue.enqueue(waiter, { announce: false });
     if (held && !alreadyQueued) this.#held.add(waiter);
     return held;
   }
 
+  /** why: every way a request comes to wait (the admission, a worker's stale refusal, an install's start or end) goes through `enqueue` or `holdQueued`, so the refusal lives here and no path misses it. */
+  refuseQueuing(waiter: FleetWaiter): boolean {
+    if (!this.options.refusingQueuing()) return false;
+    this.reject(
+      waiter,
+      new DispatchError("DAEMON_UPDATING", "The gateway is updating"),
+      "updating",
+    );
+    return true;
+  }
+
   enqueue(waiter: FleetWaiter): void {
+    if (this.refuseQueuing(waiter)) return;
     const held = this.#held.has(waiter);
     const alreadyQueued = !held && this.options.queue.isQueued(waiter);
     if (this.options.queue.enqueue(waiter) && !alreadyQueued) {
@@ -88,6 +104,7 @@ export class FleetOutcomes {
       | "no-wait"
       | "cancelled"
       | "timeout"
+      | "updating"
       | "lease-id-taken"
       | "worker-failed",
     failedOn?: { readonly code: string; readonly worker: string },

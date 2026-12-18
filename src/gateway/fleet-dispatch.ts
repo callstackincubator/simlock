@@ -22,8 +22,8 @@ import {
 import type { FleetLeaseIndex } from "./lease-index.js";
 import { lineOf, type FleetQueue, type FleetWaiter } from "./queue.js";
 import type { RoutableRequest, RoutingDecision, RoutingPolicy } from "./routing.js";
-import type { Rejection, WorkerReason } from "./routing/index.js";
-import type { WorkerView } from "./worker-registry.js";
+import { awaitsRestart, type Rejection, type WorkerReason } from "./routing/index.js";
+import type { RoutingWorkerView, WorkerView } from "./worker-registry.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 /**
@@ -56,6 +56,7 @@ const COULD_TAKE_LATER: ReadonlySet<WorkerReason["reason"]> = new Set([
   "not-ready",
   "unhealthy",
   "updating",
+  "held",
 ]);
 
 // why: ADR 0042 §3: a worker that began its update after the gateway's last read refuses with `DAEMON_UPDATING`, and its view is as stale as after `NO_CAPACITY`.
@@ -155,6 +156,7 @@ export class FleetDispatch {
       );
       return;
     }
+    if (this.options.outcomes.refuseQueuing(waiter)) return;
     // why: ADR 0115 §1: a request whose install runs is already queued, and its `queued` frame waits until the install ends.
     if (this.#installs.asking(waiter) !== undefined) return;
     this.options.outcomes.enqueue(waiter);
@@ -322,13 +324,28 @@ export class FleetDispatch {
   #rejectIfEveryWorkerFailedProvisioning(
     waiter: FleetWaiter,
     request: RoutableRequest,
-    views: readonly WorkerView[],
+    views: readonly RoutingWorkerView[],
   ): void {
     const refusals = this.#refusals.refusals(waiter);
     if (refusals === undefined) return;
+    // why: a restart gives a worker back, not a driver, runtime or model it lacks, so it is open only when the request is not unservable on it.
+    const restarting = new Set(
+      views
+        .filter(
+          (view) =>
+            awaitsRestart(view) &&
+            this.options.routing.assess(request, [view]).kind === "route-or-wait",
+        )
+        .map((view) => view.id),
+    );
     const open = this.options.routing
       .explain(request, views)
-      .filter((entry) => entry.filter === undefined || COULD_TAKE_LATER.has(entry.filter.reason))
+      .filter(
+        (entry) =>
+          entry.filter === undefined ||
+          COULD_TAKE_LATER.has(entry.filter.reason) ||
+          restarting.has(entry.workerId),
+      )
       .map((entry) => entry.workerId);
     const failed = [...refusals]
       .filter(([workerId]) => open.includes(workerId))

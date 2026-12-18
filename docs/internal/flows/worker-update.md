@@ -7,9 +7,9 @@ Modules: [gateway](../../../src/gateway/AGENTS.md).
 refreshes the view. An unknown id → `UNKNOWN_WORKER`; a disconnected one →
 `WORKER_NOT_CONNECTED`. An `incompatible` worker gets the same frozen call.
 
-- A view with `update` set is skipped by routing (`updating`): the request waits, it does
+- A view with `update` set, or held by the fleet rollout (`held`), is skipped by routing: the request waits, it does
   not end `NO_CAPACITY`.
 - The update and the drain set are separate: an update never calls `setDrained`, and
   `update: null` from the next status clears the view.
 - `daemon.update` on the gateway itself goes through the `update` option
-  (`src/daemon/update-coordinator.ts`): no lease wait, straight to installing.
+  (`src/daemon/update-coordinator.ts`): no lease wait, straight to installing. Under `update.auto` the rollout (`src/gateway/fleet-rollout.ts`) starts it, only once no counted worker is behind and no fleet request waits, and sends each worker the same `daemon.update` with the gateway's version.

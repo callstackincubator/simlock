@@ -98,6 +98,8 @@ import {
   GatewayRelay,
   GatewayService,
   type GatewayServiceOptions,
+  createFleetRollout,
+  startFleetRolloutTicks,
   historyRelayCursor,
   isGatewayOwnEventName,
   relayCursorsOwner,
@@ -113,6 +115,7 @@ import { createModuleHost, type OptionalModuleDefinition } from "../modules/inde
 import { optionalModules } from "../module-registry/loaders/index.js";
 import { DaemonServer } from "./server.js";
 import { createUpdateCoordinator } from "./update-coordinator.js";
+import { autoUpdateStatusOf, localMinuteOfDay } from "./auto-update.js";
 import { startVersionCheck, type VersionCheck } from "./version-check.js";
 import {
   DaemonAlreadyRunningError,
@@ -336,17 +339,20 @@ async function composeDaemon(
   const auth = { ...created, adminSecret: reportingAdminSecret(created.adminSecret, options) };
   const npm =
     options.npm ?? new NodeNpmCli({ runner: baseProcessRunner, filesystem, dataDirectory });
+  // why: a gateway's daily check reads the workers it counts, and its registry is built after the check starts; the holder is filled once it exists, and no worker has dialled in before that.
+  const counted: CountedWorkers = { versions: () => [] };
   const versionCheck = startVersionCheck({
     npm,
     clock,
     logger: logger.child("version-check"),
     enabled: config.update.check,
-    ...(role === "worker" && config.update.auto !== "off"
+    ...(config.update.auto !== "off"
       ? {
           auto: {
             policy: config.update.auto,
             minAgeMs: config.update.minAgeMs,
             running: version,
+            ...(role === "gateway" ? { counted: () => counted.versions() } : {}),
           },
         }
       : {}),
@@ -357,6 +363,7 @@ async function composeDaemon(
       auth,
       clock,
       config,
+      counted,
       dataDirectory,
       eventBus,
       eventHistory,
@@ -444,6 +451,11 @@ interface GatewayDaemonOptions {
   readonly version: string;
   readonly versionCheck: VersionCheck;
   readonly webhookPoster?: WebhookPoster;
+  readonly counted: CountedWorkers;
+}
+
+interface CountedWorkers {
+  versions: () => readonly string[];
 }
 
 // fallow-ignore-next-line complexity -- explicit production composition, exactly like `startDaemon`'s worker half.
@@ -452,6 +464,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     auth,
     clock,
     config,
+    counted,
     dataDirectory,
     eventBus,
     eventHistory,
@@ -610,6 +623,36 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     },
     registry: { snapshot: { leases: [] } },
   });
+  counted.versions = () =>
+    gatewayService.workers
+      .views()
+      .filter((view) => view.connection === "connected" && !view.drained)
+      .flatMap((view) => (view.version === undefined ? [] : [view.version]));
+  // why: set when the stop begins, so an automatic attempt still resolving its install launches no updater into it.
+  let stopping = false;
+  const rollout =
+    config.update.auto === "off"
+      ? undefined
+      : createFleetRollout({
+          clock,
+          coordinator: fleetCoordinator,
+          directory: gatewayService,
+          eventBus,
+          file: update.autoFile(),
+          localMinuteOfDay,
+          maxUnavailable: config.update.maxUnavailable,
+          startedAt: clock.now(),
+          step: () => options.versionCheck.pick(),
+          update: {
+            ready: () => update.automaticReady(),
+            requireInstall: () => update.requireInstall(),
+            start: (to) => update.startAutomatic(to, () => !stopping),
+          },
+          version: options.version,
+          window: () => config.update.window,
+          workers: gatewayService.workers,
+        });
+  let rolloutTicks: { dispose(): void } | undefined;
   const gatewayDispatcher = new GatewayDispatcher({
     awaitReady: () => Promise.resolve(),
     clock,
@@ -628,6 +671,15 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     latestVersion: () => options.versionCheck.latest(),
     logger: logger.child("gateway"),
     update,
+    autoUpdate: () => {
+      const status = rollout?.status();
+      return autoUpdateStatusOf(
+        config,
+        status?.lastSkip ?? null,
+        update.autoState().lastUpdate ?? null,
+        status,
+      );
+    },
     settings: options.settings,
     // why: `alerts` is built after this dispatcher but before start(), and only with destinations; without any, the option stays out.
     ...(config.gateway.alerts.destinations.length === 0
@@ -680,7 +732,14 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
         throw error;
       });
     },
+    // why: the rollout stops ticking and an attempt still resolving its install launches nothing, from the moment a stop is asked for.
+    beginStop: () => {
+      stopping = true;
+      rollout?.stop();
+      rolloutTicks?.dispose();
+    },
     dispose: async () => {
+      rolloutTicks?.dispose();
       options.versionCheck.dispose();
       gatewayDispatcher.dispose();
       fleetCoordinator.dispose();
@@ -796,6 +855,17 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     throw daemonResult.reason;
   }
   if (httpResult.status === "rejected") throw httpResult.reason;
+  // why: the rollout reads S1 only after the daemon read it at its start, so its first tick sees a failed update the previous run left.
+  // why: a stop that began during converge has already run `beginStop`, which found nothing to dispose, so nothing is armed into it.
+  if (rollout !== undefined && !stopping) {
+    rolloutTicks = startFleetRolloutTicks({
+      clock,
+      eventBus,
+      logger: logger.child("fleet-rollout"),
+      rollout,
+      workers: gatewayService.workers,
+    });
+  }
   return daemon;
 }
 

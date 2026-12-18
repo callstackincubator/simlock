@@ -425,6 +425,14 @@ describe("FleetLeaseCoordinator lists why each worker cannot take a waiting requ
         },
         row: "updating",
       },
+      {
+        build: () => {
+          const built = fleet(["wrk_a", "wrk_b"]);
+          built.workers.setHeld("wrk_b", true);
+          return built;
+        },
+        row: "held for an automatic update",
+      },
     ])("leaves the request queued when the other worker is $row", async ({ build }) => {
       const { clients, coordinator } = build();
       clients["wrk_a"]?.requestLeaseQueue.push(provisionFailed("worker a: boom"));
@@ -433,6 +441,30 @@ describe("FleetLeaseCoordinator lists why each worker cannot take a waiting requ
 
       expect(state.state).toBe("pending");
       expect(coordinator.waitingRequests()).toEqual([expect.objectContaining({ stage: "queued" })]);
+    });
+
+    it("rejects the request when the other worker is restarting for an update but has no iOS driver, which a restart does not give it", async () => {
+      const { clients, coordinator, workers } = fleet(["wrk_a"]);
+      connectWorker(workers, "wrk_b", { platform: "android" });
+      workers.setRestarting("wrk_b", "0.4.0");
+      workers.disconnected("wrk_b");
+      clients["wrk_a"]?.requestLeaseQueue.push(provisionFailed("worker a: boom"));
+
+      const { ended, state } = await ask(coordinator);
+
+      expect(state.state).toBe("rejected");
+      expect(await ended).toMatchObject({ code: "PROVISION_FAILED", message: "worker a: boom" });
+    });
+
+    it("leaves the request queued when the other worker is restarting for an update and could take it once back", async () => {
+      const { clients, coordinator, workers } = fleet(["wrk_a", "wrk_b"]);
+      workers.setRestarting("wrk_b", "0.4.0");
+      workers.disconnected("wrk_b");
+      clients["wrk_a"]?.requestLeaseQueue.push(provisionFailed("worker a: boom"));
+
+      const { state } = await ask(coordinator);
+
+      expect(state.state).toBe("pending");
     });
 
     it.each([
