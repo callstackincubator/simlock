@@ -1552,7 +1552,8 @@ describe("CLI: daemon restart (ADR 0099 §6, B14)", () => {
 });
 
 describe("CLI: --gateway daemon stop, restart and status with no gateway present (#2528)", () => {
-  const root = "/Users/me/.simlock";
+  const home = "/Users/me";
+  const root = join(home, ".simlock");
 
   async function lifecycle(role: "worker" | "gateway", argv: readonly string[]) {
     const dataDirectory = role === "gateway" ? join(root, "gateway") : root;
@@ -1573,7 +1574,7 @@ describe("CLI: --gateway daemon stop, restart and status with no gateway present
       service: {
         manager: serviceManager,
         platform: "darwin",
-        home: "/Users/me",
+        home,
         user: () => "me",
         root,
         nodePath: "/opt/node/bin/node",
