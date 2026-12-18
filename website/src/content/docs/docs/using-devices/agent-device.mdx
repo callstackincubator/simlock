@@ -260,7 +260,7 @@ lease ended by simlock: its device was not used for the worker's idle limit; run
 Run `agent-device disconnect`, then `open`. You get a new, clean device.
 
 <Aside type="caution" title="After an agent-device or Simlock restart">
-Simlock keeps your lease, device and apps, and your next heartbeat succeeds. agent-device's own session is gone. On iOS, a command before a new `open` answers `SESSION_NOT_FOUND`, or `AMBIGUOUS_MATCH` (`<n> devices match this request equally`) while other simulators are booted on the worker; the devices it lists are not yours to pick. Run `open <app>` again on the same session: it opens on your leased device. On Android, commands go on without a new `open`. While Simlock restores the lease, a heartbeat can answer `… the lease is being restored after an agent-device restart; try again`: retry it. A lease made with `retainOnClose` loses that flag across a restart.
+Simlock keeps your lease, device and apps, and your next heartbeat succeeds. agent-device's own session is gone. On iOS, a command before a new `open` answers `SESSION_NOT_FOUND`, or `AMBIGUOUS_MATCH` (`<n> devices match this request equally`) while other simulators are booted on the worker; the devices it lists are not yours to pick. Run `open <app>` again on the same session: it opens on your leased device. On Android, commands go on without a new `open`. While Simlock restores the lease, a heartbeat can answer `… the lease is being restored after an agent-device restart; try again`: retry it. A lease made with `retainOnClose` keeps that flag when only agent-device restarts, and loses it when a worker with no gateway restarts: `close` then ends the lease.
 </Aside>
 
 ## When it fails

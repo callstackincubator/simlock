@@ -129,7 +129,7 @@ const NO_LOG: LoadView<{ readonly rows: readonly LogEventRow[] }> = {
 };
 
 const NO_EVENTS: LoadView<WorkerEventsPage> = {
-  data: { end: undefined, loadOlder: () => {}, rows: [] },
+  data: { end: undefined, ended: undefined, loadOlder: () => {}, rows: [] },
   kind: "ready",
 };
 
@@ -359,6 +359,7 @@ describe("a worker's page", () => {
         log={{
           data: {
             end: undefined,
+            ended: undefined,
             loadOlder: () => {},
             rows: [{ ...EVENT, name: "lease.granted" }],
           },

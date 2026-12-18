@@ -9,6 +9,49 @@ const tests = (n: number) =>
   Array.from({ length: n }, (_, i) => `- An operator's config is read, case ${i}.`).join("\n");
 
 describe("spec-lint.mjs on a task", () => {
+  it("a planned journey needs a settled example, including when open questions precede the footer", () => {
+    const feature = (open: string) =>
+      lint([
+        "50",
+        "--feature",
+        "--world",
+        write("world.json", JSON.stringify({ 50: { labels: ["feature:planned"], subIssues: [] } })),
+        "--body-file",
+        write(
+          "feature.md",
+          `Request: none
+## Journey
+Release the only slot while B waits.
+## Out of scope
+Other platforms
+## Completion conditions
+- B receives a usable lease.
+## Decisions
+none
+## Open questions
+${open}
+
+${FOOTER}`,
+        ),
+      ]);
+    expect(feature("none").status).toBe(0);
+    expect(feature("Which worker?").status).toBe(1);
+  });
+  it("accepts a worked journey without design rows but still rejects missing proof or an incorrect parent", () => {
+    const example = `Part of #50.
+## Scope
+Return capacity on release.
+## Journey
+Start with one slot. Release A while B waits.
+## Depends on
+none
+## Done when
+- B receives a usable lease and the queue is empty.
+${FOOTER}`;
+    expect(lintTask(example).status).toBe(0);
+    expect(lintTask(example.replace(/- B receives.+/, "")).status).toBe(1);
+    expect(lintTask(example.replace("#50", "#51")).status).toBe(1);
+  });
   it("passes a body that meets every structural rule, with no line printed but the count", () => {
     expect(lintTask(TASK)).toEqual({ status: 0, lines: ["spec-lint: 0 blocking, 0 notes"] });
   });

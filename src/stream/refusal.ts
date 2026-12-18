@@ -105,3 +105,7 @@ function parse(body: string): unknown {
     return undefined;
   }
 }
+
+export function viewerGone(): StreamRefusalError {
+  return streamUnavailable("The viewer went away before the picture started");
+}

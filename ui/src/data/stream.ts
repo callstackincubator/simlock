@@ -10,6 +10,8 @@
  * blob, which is what `configure` takes. Neither is rewritten on the way.
  */
 
+import { LEASE_END_TEXT } from "../model/ended";
+
 export const TAG = {
   description: 0x01,
   keyframe: 0x02,
@@ -311,21 +313,13 @@ export async function readStream(
   }
 }
 
-const ENDED_TEXT: Readonly<Record<string, string>> = {
-  "device-lost": "The device was lost.",
-  expired: "The lease expired.",
-  explicit: "The lease was released.",
-  idle: "The lease ended: its device was not used for the worker's idle limit.",
-  killed: "The lease was ended by an operator.",
-};
-
 // why: a payload this reader cannot read, or a reason it has no words for, ends the stream with no
 // reason shown rather than with a guess; the daemon's own words are never shown from here.
 function endedText(payload: Uint8Array): string | undefined {
   try {
     const reason = (JSON.parse(new TextDecoder().decode(payload)) as { reason?: unknown }).reason;
-    return typeof reason === "string" && Object.hasOwn(ENDED_TEXT, reason)
-      ? ENDED_TEXT[reason]
+    return typeof reason === "string" && Object.hasOwn(LEASE_END_TEXT, reason)
+      ? LEASE_END_TEXT[reason]
       : undefined;
   } catch {
     return undefined;

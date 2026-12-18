@@ -152,6 +152,8 @@ describe("escaped-bugs.mjs", () => {
   });
 
   it.each([
+    ["Release scenario `03-ios-lease` step 2", "release e2e"],
+    ["Scenario: e2e/release/01-install.md step 3", "release e2e"],
     ["Found by the release e2e run.", "release e2e"],
     ["Found while triaging #41.", "triage of #41"],
     ["The nightly slow lane failed.", "slow lane"],

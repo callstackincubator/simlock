@@ -43,58 +43,59 @@ const argv = process.argv.slice(2);
 let stdin;
 const copies = new Map();
 const texts = new Map();
-process.on("exit", removeCopies);
-const body = postedBody();
-const defects = body === null ? [] : bodyDefects(body);
-if (defects.length > 0) {
+export function postRefusal(words, read, worker) {
+  const body = postedBody(words, read);
+  const defects = body === null ? [] : bodyDefects(body);
+  if (!defects.length) return worker ? labelRefusal(words, read) : null;
   const reason = defects.join(" ");
-  process.stderr.write(
-    `Refused: ${reason[0].toLowerCase()}${reason.slice(1)} Fix the body and post again.\n`,
-  );
-  process.exit(1);
+  return `Refused: ${reason[0].toLowerCase()}${reason.slice(1)} Fix the body and post again.`;
 }
-const labels = process.env.SIMLOCK_GH_AGENT ? labelRefusal(argv, fileText) : null;
-if (labels !== null) {
-  process.stderr.write(`${labels}\n`);
-  process.exit(1);
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.on("exit", removeCopies);
+  const reason = postRefusal(argv, fileText, process.env.SIMLOCK_GH_AGENT);
+  if (reason) {
+    process.stderr.write(`${reason}\n`);
+    process.exit(1);
+  }
+  const real = spawnSync("gh", argv.map(withCopies), {
+    stdio: [stdin === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+    ...(stdin !== undefined && { input: stdin }),
+    env: { ...process.env, PATH: pathWithoutShims() },
+  });
+  if (real.error !== undefined) {
+    process.stderr.write(
+      `gh: no gh on PATH besides ${SHIMS} (${real.error.code ?? real.error.message})\n`,
+    );
+    process.exit(127);
+  }
+  process.exit(real.status ?? 1);
 }
-const real = spawnSync("gh", argv.map(withCopies), {
-  stdio: [stdin === undefined ? "inherit" : "pipe", "inherit", "inherit"],
-  ...(stdin !== undefined && { input: stdin }),
-  env: { ...process.env, PATH: pathWithoutShims() },
-});
-if (real.error !== undefined) {
-  process.stderr.write(
-    `gh: no gh on PATH besides ${SHIMS} (${real.error.code ?? real.error.message})\n`,
-  );
-  process.exit(127);
-}
-process.exit(real.status ?? 1);
 
 // why: null when the call posts no body, or names a file this cannot read; the flags are read as
 // gh reads them (`gh-argv.mjs`), so `-R o/r` first or `-fbody=` glued changes nothing.
-function postedBody() {
-  const args = ghArgs(argv);
+function postedBody(words, read) {
+  const args = ghArgs(words);
   if ((args.group === "issue" || args.group === "pr") && BODY_VERBS.has(args.verb))
-    return issueBody(args);
-  return args.group === "api" ? apiBody(args) : null;
+    return issueBody(args, read);
+  return args.group === "api" ? apiBody(args, read) : null;
 }
 
-function issueBody(args) {
+function issueBody(args, read) {
   const [inline, file] = args.verb === "close" ? ["--comment", null] : ["--body", "--body-file"];
   const found = args.flags.find((f) => f.name === inline || f.name === file);
   if (found === undefined) return null;
-  return found.name === file ? fileText(found.value ?? "") : (found.value ?? "");
+  return found.name === file ? read(found.value ?? "") : (found.value ?? "");
 }
 
-function apiBody(args) {
+function apiBody(args, read) {
   for (const f of args.flags) {
     if (f.name === "--input" && f.value !== undefined) {
-      const json = jsonBody(fileText(f.value));
+      const json = jsonBody(read(f.value));
       if (json !== undefined) return json;
     } else if (FIELD_FLAGS.has(f.name) && (f.value ?? "").startsWith("body=")) {
       const text = f.value.slice("body=".length);
-      return f.name === "--field" && text.startsWith("@") ? fileText(text.slice(1)) : text;
+      return f.name === "--field" && text.startsWith("@") ? read(text.slice(1)) : text;
     }
   }
   return null;

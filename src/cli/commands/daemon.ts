@@ -247,7 +247,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const lines = (await environment.readLogFile()).trimEnd().split("\n");
     const output = escapeControlLines(lines.slice(-100).join("\n"));
     if (values.json) writeResult((value) => environment.stdout.write(value), { logs: output });
-    else environment.stdout.write(`${output}\n`);
+    else if (output !== "") environment.stdout.write(`${output}\n`);
     return 0;
   }
   throw new UsageError(`Unknown daemon command: ${String(command)}`);

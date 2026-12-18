@@ -23,6 +23,10 @@ function spec(backend: string): VirtualSpec {
   return { backend, model: "Pixel 8", osVersion: "14", physical: false, platform: "android" };
 }
 
+function withoutBackend({ backend: _backend, ...rest }: VirtualSpec): VirtualSpec {
+  return rest;
+}
+
 function reality(deviceId: string): DriverReality {
   return {
     devices: [{ address: "", deviceId, driverData: {}, runState: "running" }],
@@ -398,6 +402,7 @@ describe("the Android platform driver", () => {
         return true;
       },
       settleSeed: async () => void seeded.push("settleSeed"),
+      defaultSeedImageTag: async () => "google_apis",
     });
     const reversed = platform("fake", "avd");
     await reversed.ensureSeed!({} as never);
@@ -412,6 +417,18 @@ describe("the Android platform driver", () => {
       "a redroid spec: no, and the emulator is not asked",
     ).resolves.toBe(false);
     expect(seeded.slice(2)).toEqual(["needsSeedMake"]);
+    await expect(
+      reversed.defaultSeedImageTag!(spec("avd")),
+      "an avd spec: the emulator backend's tag",
+    ).resolves.toBe("google_apis");
+    await expect(
+      reversed.defaultSeedImageTag!(withoutBackend(spec("avd"))),
+      "a spec naming no backend is the emulator's",
+    ).resolves.toBe("google_apis");
+    await expect(
+      reversed.defaultSeedImageTag!(spec("redroid")),
+      "a redroid spec has no seed, so no tag",
+    ).resolves.toBeUndefined();
     await reversed.listSources();
     await reversed.destroySource("seed-1");
     expect(operations(avd)).toEqual(["listSources", "destroySource"]);
@@ -423,6 +440,7 @@ describe("the Android platform driver", () => {
     expect(without.settleSeed).toBeUndefined();
     expect(without.ensureSeed).toBeUndefined();
     expect(without.needsSeedMake).toBeUndefined();
+    expect(without.defaultSeedImageTag).toBeUndefined();
     expect(operations(other)).toEqual([]);
 
     const drainedSupervisor = new BackendSupervisor({

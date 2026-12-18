@@ -8,12 +8,10 @@ pre-commit:
     format:
       glob: "*.{ts,tsx,js,mjs,json,md,yml,yaml}"
       # website/ is its own package and oxfmt skips it, so a commit with only website/ files would
-      # hand oxfmt nothing and fail. .agents/agents/ is written by agy-agents.mjs, whose check
-      # compares bytes.
+      # hand oxfmt nothing and fail.
       exclude:
         - "docs/**"
         - "website/**"
-        - ".agents/agents/**"
       run: pnpm exec oxfmt {staged_files}
       stage_fixed: true
     lint:

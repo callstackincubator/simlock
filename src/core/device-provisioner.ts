@@ -34,6 +34,7 @@ export interface DeviceProvisionerRegistry {
 export interface DeviceProvisionerOptions {
   readonly baselines: () => {
     current(name: string): CurrentBaseline | undefined;
+    doom(deviceId: string): void;
     hold(name: string, version: number): () => void;
   };
   readonly catalog: DriverCatalog;
@@ -101,6 +102,7 @@ export class DeviceProvisioner {
     startedAt: number,
     options: ProvisionDeviceOptions,
     releaseClaim: () => void,
+    source: string | undefined,
   ): Promise<{ device: VirtualDevice; bootClaim: DeviceOperationClaim | undefined }> {
     return this.options.decisions.run(async () => {
       try {
@@ -110,6 +112,11 @@ export class DeviceProvisioner {
           provisionDuration: this.options.clock.now() - startedAt,
           spec,
         });
+        // why: the source this copy was made from is no longer the name's current one, so a save of the name that follows must not make the copy its version (#2607).
+        if (spec.baseline !== undefined && source !== undefined) {
+          const current = this.options.baselines().current(spec.baseline.name);
+          if (current?.sourceId !== source) this.options.baselines().doom(device.id);
+        }
         const bootClaim =
           options.claim === undefined
             ? undefined
@@ -160,10 +167,17 @@ export class DeviceProvisioner {
 
     let registered: { device: VirtualDevice; bootClaim: DeviceOperationClaim | undefined };
     try {
-      registered = await this.#register(driverDevice, spec, startedAt, options, () => {
-        releaseClaim();
-        made.hold();
-      });
+      registered = await this.#register(
+        driverDevice,
+        spec,
+        startedAt,
+        options,
+        () => {
+          releaseClaim();
+          made.hold();
+        },
+        source,
+      );
     } catch (error: unknown) {
       options.reservation.release();
       throw error;
