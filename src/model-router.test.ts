@@ -587,7 +587,7 @@ describe("T3 delivery", () => {
     },
   );
 
-  it("accepts Antigravity executedModel as both <model>-<thought_level> and exact <model>", () => {
+  it("accepts Antigravity executedModel as both <model>-<thought_level> and exact <model>, and matches usage receipts", () => {
     const d = cli();
     d.file("caps", JSON.stringify(profileCatalog("antigravity", "antigravity", "")));
     const acceptance = d.start("antigravity").data.action;
@@ -597,6 +597,26 @@ describe("T3 delivery", () => {
     );
     expect(discovery.error).toBe("");
     expect(discovery.data.action.stage).toBe("discovery");
+    const receipt = (model: string) =>
+      d.route(
+        "usage",
+        acceptance.id,
+        d.file(
+          `receipt-${model}`,
+          JSON.stringify({
+            attemptId: acceptance.id,
+            taskId: `task-${acceptance.id}`,
+            providerInstanceId: "antigravity",
+            model,
+            source: "provider",
+            costUsd: 0.1,
+          }),
+        ),
+      );
+    expect(receipt("gemini-4-neon-low").error).toContain("usage does not match");
+    expect(receipt("gemini-4-carbon").error).toContain("usage does not match");
+    expect(receipt("gemini-4-neon").error).toBe("");
+    expect(receipt("gemini-4-neon-high").error).toBe("");
     const docs = d.step(
       "--result",
       d.result(discovery.data.action, "inventory", { executedModel: "gemini-4-hydrogen" }),
