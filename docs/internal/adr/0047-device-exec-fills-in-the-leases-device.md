@@ -50,7 +50,7 @@ each tool's grammar and refusal list (drivers rule 6).
      `get_app_container`, `getenv`, `icloud_sync`, `install`,
      `install_app_data`, `io`, `keychain`, `listapps`, `location`,
      `openurl`, `privacy`, `push`, `reboot`, `rename`, `shutdown`,
-     `status_bar`, `terminate`, `ui`, `uninstall`, `upgrade`; device after
+     `status_bar`, `terminate`, `ui`, `uninstall`; device after
      the verb's own options: `launch`, `spawn`, `pbcopy`, `pbpaste`. Among
      those options only `-a` takes a separate value.
    - **adb no-device subcommands**: `devices`, `help`, `version`,
@@ -58,10 +58,12 @@ each tool's grammar and refusal list (drivers rule 6).
      `kill-server`, `reconnect offline`, and `forward --list`. `reconnect`
      alone and `reverse --list` act on a device and get it filled in.
 
-   A `simctl` verb not on its list (`list`, `runtime`, `help`, `pair`,
-   `pbsync`, `clone`, …) passes as today, with nothing filled in and
-   nothing checked. An emulator whose address is empty gets nothing filled
-   in.
+   A device verb off the `simctl` fill lists must name the lease's UDID
+   in a device operand. `diagnose` takes the UDID in `--udid=` and the
+   driver refuses `diagnose --all-logs`. `list`, `runtime` and `help`
+   need no device. The driver refuses `upgrade` with or without a lease
+   (#2612).
+   An emulator whose address is empty gets nothing filled in.
 
 2. **Naming another device is refused.** Where the table above fills a
    device in, an argument that names a different device is refused with
@@ -78,17 +80,18 @@ each tool's grammar and refusal list (drivers rule 6).
 3. **Every `device.exec` caller gets it.** HTTP, the gateway relay, the
    programmatic client and MCP all reach the same driver call, so there
    is no opt-in flag. A caller that already names the lease's own device
-   sees no change. Through a gateway the worker fills the device in, as
-   it resolves every other part of the command.
+   can keep passing it where the verb accepts it. The worker applies
+   these rules when it resolves the command.
 
 4. **No contract change.** `device.exec`'s input and output keep their
    shape and the protocol is not bumped. A worker older than this change
    runs the arguments as given.
 
-5. **The local path stays as it is until #948.** `driver.passthrough`
-   passes no device, so `simlock simctl` and `simlock adb` on a worker
-   are unchanged. #948 can pass the caller's lease's device to the same
-   driver call and get the same rule.
+5. **The local path passes no lease device.** `simlock simctl` and
+   `simlock adb` on a worker take the caller's device arguments as
+   given, subject to the driver's refusal rules. `logverbose` requires
+   an explicit UDID and `diagnose` requires `--udid=`. The worker also
+   refuses `diagnose --all-logs`.
 
 6. **The MCP tool built on it does not queue.** `run_on_device` (#951)
    reads the session's lease when it starts and runs beside the other
@@ -127,8 +130,8 @@ sequenceDiagram
   the website's `simlock --gateway simctl install booted ./MyApp.app`
   example is refused until task #958 rewrites it.
 - Each driver keeps a device-verb list (iOS) or a no-device list
-  (Android). A new `simctl` verb is passed through unfilled until it is
-  added to the list.
+  (Android). A new `simctl` verb is refused unless it names the lease's
+  own device, until it is added to the list.
 - A caller that names its own device another way (a simctl device name,
   a devicectl ECID or name, adb `-t <own transport id>`) is refused or,
   for a simctl name, gets the UDID put in front of it and simctl fails.

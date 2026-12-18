@@ -8,8 +8,14 @@ import {
 } from "../../driver-api/index.js";
 import { devicectlExecCommand } from "./devicectl-exec.js";
 import { JailGrantError } from "./jail-grants.js";
-import { assertSandboxedSimctl } from "./sandbox-simctl.js";
-import { fillSimctlDevice } from "./simctl-device.js";
+import { assertSandboxedSimctl, LEASE_RUNTIME_GUIDANCE } from "./sandbox-simctl.js";
+import {
+  ALL_LOGS_GUIDANCE,
+  collectsEveryDevice,
+  fillSimctlDevice,
+  simctlDeviceOperands,
+  UUID_OPERAND,
+} from "./simctl-device.js";
 
 /**
  * why: a driver that refused to start has no instance to ask, so the `simlock <tool>` names
@@ -72,7 +78,8 @@ export async function passthroughCommand(
       "Refusing `simctl`: it serves simulators, and this lease holds a physical device. Use `devicectl`.",
     );
   }
-  assertProxyable(args);
+  assertProxyable(args, sandbox !== undefined);
+  if (device === undefined) assertWorkerNamesDevice(args);
   const scopedArgs = device === undefined ? args : fillSimctlDevice(args, device.deviceId);
   if (sandbox !== undefined) {
     const [verb] = subcommand(scopedArgs);
@@ -127,13 +134,21 @@ function devicectlPassthrough(
   return devicectlExecCommand(device.deviceId, args);
 }
 
-function assertProxyable(args: readonly string[]): void {
+function assertProxyable(args: readonly string[], sandboxed: boolean): void {
   const [verb, ...operands] = subcommand(args);
   if (verb === undefined) return;
   if (REFUSED_SIMCTL_VERBS.has(verb)) {
     refuse(
       verb,
       `it changes a device's lifecycle behind Simlock's registry, which would report the device as drifted on the next reconcile. ${RECLAIM_INSTEAD}`,
+    );
+  }
+  // why: `upgrade` moves a shut-down device to another runtime, so the registry and doctor would go on showing the version the lease asked for (#2612).
+  if (verb === "upgrade") {
+    if (sandboxed) assertSandboxedSimctl([verb]);
+    refuse(
+      "upgrade",
+      `it moves the simulator to another runtime, and Simlock would go on recording the old one. ${LEASE_RUNTIME_GUIDANCE}`,
     );
   }
   if (verb === "shutdown" && operands.includes(SHUTDOWN_ALL_TARGET)) {
@@ -155,6 +170,20 @@ function assertProxyable(args: readonly string[]): void {
       "it deletes a runtime shared with Xcode and other tools. To remove a runtime Simlock added, use `simlock component remove ios <version>`; delete any other through Xcode.",
     );
   }
+}
+
+/** why: With no device, these verbs act on every booted simulator of the worker, other agents' included. */
+const ALL_BOOTED_WITHOUT_DEVICE = new Set(["logverbose", "diagnose"]);
+
+function assertWorkerNamesDevice(args: readonly string[]): void {
+  const [verb, ...operands] = subcommand(args);
+  if (verb === undefined || !ALL_BOOTED_WITHOUT_DEVICE.has(verb)) return;
+  if (collectsEveryDevice(verb, operands)) refuse([verb, ...operands].join(" "), ALL_LOGS_GUIDANCE);
+  if (simctlDeviceOperands(verb, operands).some((operand) => UUID_OPERAND.test(operand))) return;
+  refuse(
+    [verb, ...operands].join(" "),
+    "with no device it acts on every booted simulator, other agents' included. Name the device by its UDID.",
+  );
 }
 
 function assertNotBooted(verb: string, operands: readonly string[]): void {
