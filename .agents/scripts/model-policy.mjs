@@ -76,6 +76,17 @@ export function select(route, caps, parent = false) {
   };
 }
 
+export function matchesExecutedModel(target, executedModel) {
+  const adapter = policy.adapters[target.driverKind];
+  if (executedModel == null) return adapter?.executionIdentityOptional === true;
+  if (executedModel === target.model) return true;
+  if (adapter?.executedModelIncludesEffort !== true) return false;
+  const effort = target.options?.[adapter.effortOption];
+  return (
+    typeof effort === "string" && effort.length > 0 && executedModel === `${target.model}-${effort}`
+  );
+}
+
 function unavailable({ driverKind, model, effort }, caps) {
   const omitted = caps.providers.some(
     (p) =>

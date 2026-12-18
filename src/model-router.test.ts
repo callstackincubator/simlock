@@ -195,7 +195,12 @@ ${extra}`,
         pendingApproval: null,
         waitTimedOut: false,
         model: target.model,
-        executedModel: target.providerInstanceId === "opencode" ? null : target.model,
+        executedModel:
+          target.providerInstanceId === "opencode"
+            ? null
+            : target.providerInstanceId === "antigravity"
+              ? `${target.model}-${target.options.thought_level}`
+              : target.model,
         providerInstanceId: target.providerInstanceId,
         options: Object.entries(target.options).map(([id, value]) => ({ id, value })),
         summary,
@@ -553,6 +558,7 @@ describe("T3 delivery", () => {
   it.each([
     [{ executedModel: "other" }, "unverified model"],
     [{ executedModel: null }, "unverified model"],
+    [{ executedModel: "claude-sonnet-5-5-high" }, "unverified model"],
     [{ summary: "{}" }, "wrong attempt"],
   ] as const)("refuses %j without changing the pending delivery", (override, reason) => {
     const d = cli();
@@ -560,6 +566,63 @@ describe("T3 delivery", () => {
     const before = d.status();
     expect(d.step("--result", d.result(action, "pass", override)).error).toContain(reason);
     expect(d.status()).toBe(before);
+  });
+
+  it.each([
+    { executedModel: "gemini-4-neon-low" },
+    { executedModel: "gemini-4-carbon-high" },
+    { executedModel: null },
+    { executedModel: "gemini-4-neon-high", providerInstanceId: "other" },
+  ] as const)(
+    "refuses Antigravity execution mismatch %j without advancing the delivery",
+    (override) => {
+      const d = cli();
+      d.file("caps", JSON.stringify(profileCatalog("antigravity", "antigravity", "")));
+      const { action } = d.start("antigravity").data;
+      const before = d.status();
+      expect(d.step("--result", d.result(action, "pass", override)).error).toContain(
+        "unverified model",
+      );
+      expect(d.status()).toBe(before);
+    },
+  );
+
+  it("accepts Antigravity executedModel as both <model>-<thought_level> and exact <model>, and matches usage receipts", () => {
+    const d = cli();
+    d.file("caps", JSON.stringify(profileCatalog("antigravity", "antigravity", "")));
+    const acceptance = d.start("antigravity").data.action;
+    const discovery = d.step(
+      "--result",
+      d.result(acceptance, "pass", { executedModel: "gemini-4-neon-high" }),
+    );
+    expect(discovery.error).toBe("");
+    expect(discovery.data.action.stage).toBe("discovery");
+    const receipt = (model: string) =>
+      d.route(
+        "usage",
+        acceptance.id,
+        d.file(
+          `receipt-${model}`,
+          JSON.stringify({
+            attemptId: acceptance.id,
+            taskId: `task-${acceptance.id}`,
+            providerInstanceId: "antigravity",
+            model,
+            source: "provider",
+            costUsd: 0.1,
+          }),
+        ),
+      );
+    expect(receipt("gemini-4-neon-low").error).toContain("usage does not match");
+    expect(receipt("gemini-4-carbon").error).toContain("usage does not match");
+    expect(receipt("gemini-4-neon").error).toBe("");
+    expect(receipt("gemini-4-neon-high").error).toBe("");
+    const docs = d.step(
+      "--result",
+      d.result(discovery.data.action, "inventory", { executedModel: "gemini-4-hydrogen" }),
+    );
+    expect(docs.error).toBe("");
+    expect(docs.data.action.stage).toBe("docs");
   });
 
   it("refuses an old revision and a moved candidate", () => {

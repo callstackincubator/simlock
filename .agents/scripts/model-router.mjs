@@ -33,6 +33,7 @@ import { reviewWorkers } from "./delivery-reports.mjs";
 import {
   catalog,
   defaultProfile,
+  matchesExecutedModel,
   policy,
   profileOf,
   resolveRole,
@@ -196,18 +197,13 @@ function verified(row, result) {
   );
   if (
     wrong ||
-    !matchesExecution(target, result) ||
+    !matchesExecutedModel(target, result.executedModel) ||
     result.model !== target.model ||
     result.providerInstanceId !== target.providerInstanceId
   )
     throw new Error("unverified model, effort or provider");
   if (!row.worker) return report(row, result.summary);
   return workerReport(row, result.summary);
-}
-
-function matchesExecution(target, result) {
-  if (result.executedModel != null) return result.executedModel === target.model;
-  return policy.adapters[target.driverKind]?.executionIdentityOptional === true;
 }
 
 function workerReport(row, summary) {

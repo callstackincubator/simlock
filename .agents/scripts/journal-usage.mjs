@@ -4,6 +4,7 @@ import { revision, completeSum } from "./journal.mjs";
 import { measureRecords, records, weighted } from "./usage.mjs";
 import { parsed } from "./transcripts.mjs";
 import { estimate } from "./token-prices.mjs";
+import { matchesExecutedModel } from "./model-policy.mjs";
 
 function amount(n, integer = false) {
   if (n == null) return null;
@@ -51,13 +52,23 @@ function unitsOf(units) {
   return units;
 }
 
+function matchesModel(row, model) {
+  const recorded = row.executedModel ?? row.target.model;
+  if (model === recorded) return true;
+  return (
+    row.executedModel != null &&
+    matchesExecutedModel(row.target, row.executedModel) &&
+    model === row.target.model
+  );
+}
+
 function matches(row, taskId, data) {
   return (
     taskId &&
     data.taskId === taskId &&
     data.attemptId === row.id &&
     data.providerInstanceId === row.target.providerInstanceId &&
-    data.model === (row.executedModel ?? row.target.model)
+    matchesModel(row, data.model)
   );
 }
 
