@@ -849,6 +849,12 @@ export class Seeds {
     return reason !== undefined;
   }
 
+  /** why: #2606: the tag of the image a make of `spec` would use, which is the tag its seed is listed with. */
+  async defaultSeedImageTag(spec: VirtualSpec): Promise<string> {
+    this.#assertAndroidSpec(spec);
+    return (await this.#seedKind(spec)).image.tag;
+  }
+
   #unsignalledCount(specKey: string): number {
     return this.#unsignalled.get(specKey) ?? 0;
   }
