@@ -340,8 +340,8 @@ export function createLeasing(options: LeasingOptions): Leasing {
     },
     waitingRequests: () => requests.waiting(queue.places()),
     resolveSeedSpec: (request) => acquisition.resolveSeedSpec(request),
-    cancelPending: async (requesterId: string, platform?: Platform) =>
-      acquisition.cancelPending(requesterId, platform),
+    cancelPending: async (requesterId: string, platform?: Platform, ownerId?: string) =>
+      acquisition.cancelPending(requesterId, platform, ownerId),
     pendingRequestOwner: (requesterId: string, platform?: Platform) =>
       acquisition.pendingRequestOwner(requesterId, platform),
     servesDefaultMode: (spec: DeviceSpec) => acquisition.servesDefaultMode(spec),

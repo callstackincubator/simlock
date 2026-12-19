@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { DispatchSession } from "../dispatch/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { classifyError } from "./error-code.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
 const IOS = { model: "iPhone 17 Pro", osVersion: "26.5", platform: "ios" } as const;
@@ -63,6 +65,43 @@ async function releaseInTurn(
     await built.dispatcher.dispatch("lease.release", { leaseId }, session());
     await expect.poll(() => waiting.granted.length).toBe(index + 1);
   }
+}
+
+/** why: queues `queued` requests of the same requester, holds the command's answer for one more, sends `lease.cancel` from `canceller` while it is held, then lets the command answer. */
+async function cancelDuringAdmission(canceller: DispatchSession, queued = 0) {
+  const asking = 3 + queued;
+  const runner = answering(...Array.from({ length: asking }, () => "{}"));
+  const run = runner.run.bind(runner);
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let asked = 0;
+  runner.run = async (...args) => {
+    asked += 1;
+    if (asked === asking) await answered;
+    return run(...args);
+  };
+  const built = await worker(runner, POLICY);
+  const held = await holdBoth(built);
+  const first = Array.from({ length: queued }, () =>
+    built.dispatcher.dispatch("lease.request", { ...IOS, requesterId: "agent" }, session()),
+  );
+  await expect.poll(() => built.engine.queueDepth).toBe(queued);
+  const waiting = built.dispatcher.dispatch(
+    "lease.request",
+    { ...IOS, requesterId: "agent" },
+    session(),
+  );
+  await expect.poll(() => asked).toBe(asking);
+
+  const cancelled = built.dispatcher.dispatch(
+    "lease.cancel",
+    { platform: "ios", requesterId: "agent" },
+    canceller,
+  );
+  answer();
+  return { built, cancelled, first, held, waiting };
 }
 
 describe("Dispatcher: a worker's admission command ranks local lease requests (ADR 0129)", () => {
@@ -155,36 +194,40 @@ describe("Dispatcher: a worker's admission command and the request it decides (A
   });
 
   it("holds a lease.cancel until the command answers, then cancels the request it queued", async () => {
-    const runner = answering("{}", "{}", "{}");
-    const run = runner.run.bind(runner);
-    let answer!: () => void;
-    const answered = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
-    let asked = 0;
-    runner.run = async (...args) => {
-      asked += 1;
-      if (asked === 3) await answered;
-      return run(...args);
-    };
-    const built = await worker(runner, POLICY);
-    await holdBoth(built);
-    const waiting = built.dispatcher.dispatch(
-      "lease.request",
-      { ...IOS, requesterId: "agent" },
-      session(),
-    );
-    await expect.poll(() => asked).toBe(3);
-
-    const cancelled = built.dispatcher.dispatch(
-      "lease.cancel",
-      { platform: "ios", requesterId: "agent" },
-      session(),
-    );
-    answer();
+    const { built, cancelled, waiting } = await cancelDuringAdmission(session());
 
     expect(await cancelled).toEqual({ result: "cancelled" });
     await expect(waiting).rejects.toMatchObject({ name: "RequestCancelledError" });
+    expect(built.engine.queueDepth).toBe(0);
+  });
+
+  it("lets an admin cancel a request the command admits while the cancel waits", async () => {
+    const { built, cancelled, waiting } = await cancelDuringAdmission(
+      session({ principal: "tok_operator", role: "admin" }),
+    );
+
+    expect(await cancelled).toEqual({ result: "cancelled" });
+    await expect(waiting).rejects.toMatchObject({ name: "RequestCancelledError" });
+    expect(built.engine.queueDepth).toBe(0);
+  });
+
+  it("refuses another principal's cancel of a request the command admits while the cancel waits", async () => {
+    const { built, cancelled, held, waiting } = await cancelDuringAdmission(
+      session({ principal: "tok_other" }),
+    );
+
+    expect(classifyError(await cancelled.catch((error: unknown) => error))).toBe("FORBIDDEN");
+    await expect.poll(() => built.engine.queueDepth).toBe(1);
+    await built.dispatcher.dispatch("lease.release", { leaseId: held[0] ?? "" }, session());
+    expect((await waiting).lease.requesterId).toBe("agent");
+  });
+
+  it("cancels the requester's queued request while a second request of the same requester waits on the command", async () => {
+    const { built, cancelled, first, waiting } = await cancelDuringAdmission(session(), 1);
+
+    expect(await cancelled).toEqual({ result: "cancelled" });
+    await expect(first[0]).rejects.toMatchObject({ name: "RequestCancelledError" });
+    await expect(waiting).rejects.toMatchObject({ name: "RequesterAlreadyLeasedError" });
     expect(built.engine.queueDepth).toBe(0);
   });
 });

@@ -139,7 +139,11 @@ export class LeaseHandlers {
   readonly leaseCancel: Handler<"lease.cancel"> = async (input, session) => {
     const requesterId = input.requesterId ?? session.principal;
     await this.#unadmitted.settled(requesterId);
-    const result = await this.options.queue.cancelPending(requesterId, input.platform);
+    const result = await this.options.queue.cancelPending(
+      requesterId,
+      input.platform,
+      session.role === "admin" ? undefined : session.principal,
+    );
     return { result };
   };
 
