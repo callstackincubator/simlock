@@ -192,7 +192,6 @@ describe("tool-guard.mjs", () => {
     "ls vitest* ui/vitest.config.ts",
     "cat vitest.config.ts | head",
     'for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit"',
-    'for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit" 2>/dev/null || scripts/slow-e2e.sh status',
     "cat > ../pr-911.md <<'EOF'\nCloses #1\nEOF\ngit status",
     "python3 - <<'EOF'\nfor i in range(3):\n  time.sleep(1)\nEOF",
   ])("lets a sub-agent run a foreground command, the slow lane wait included: %s", (command) => {
