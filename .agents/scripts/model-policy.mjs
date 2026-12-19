@@ -48,8 +48,11 @@ export function resolveRole(profile, role, tierOverride) {
   const tier = tierOverride ?? (Object.hasOwn(policy.roles, role) ? policy.roles[role] : role);
   if (!Object.hasOwn(policy.tiers, tier) || !Object.hasOwn(table, tier))
     throw new Error(`no ${profile} route for ${role}`);
-  const [driverKind, model, localModel = model] = policy.models[table[tier]];
-  const effort = tierOverride ? policy.tiers[tier] : (policy.efforts[role] ?? policy.tiers[tier]);
+  const modelKey = table[tier];
+  const [driverKind, model, localModel = model] = policy.models[modelKey];
+  const effort =
+    (Object.hasOwn(policy.modelEfforts ?? {}, modelKey) ? policy.modelEfforts[modelKey] : null) ??
+    (tierOverride ? policy.tiers[tier] : (policy.efforts[role] ?? policy.tiers[tier]));
   return { profile, tier, driverKind, model, localModel, effort };
 }
 
