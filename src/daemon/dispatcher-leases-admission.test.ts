@@ -154,22 +154,37 @@ describe("Dispatcher: a worker's admission command and the request it decides (A
     expect(second.lease.id).toBe(first.lease.id);
   });
 
-  it("ends a request whose command still runs at lease.cancel, and stops the command", async () => {
-    const runner = new ScriptedProcessRunner([
-      { hangs: true, match: { args: [POLICY[1]], command: POLICY[0] } },
-    ]);
-    const { dispatcher } = await worker(runner, POLICY);
-    const asked = dispatcher.dispatch("lease.request", { ...IOS, requesterId: "agent" }, session());
-    await expect.poll(() => runner.calls).toHaveLength(1);
+  it("holds a lease.cancel until the command answers, then cancels the request it queued", async () => {
+    const runner = answering("{}", "{}", "{}");
+    const run = runner.run.bind(runner);
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let asked = 0;
+    runner.run = async (...args) => {
+      asked += 1;
+      if (asked === 3) await answered;
+      return run(...args);
+    };
+    const built = await worker(runner, POLICY);
+    await holdBoth(built);
+    const waiting = built.dispatcher.dispatch(
+      "lease.request",
+      { ...IOS, requesterId: "agent" },
+      session(),
+    );
+    await expect.poll(() => asked).toBe(3);
 
-    const cancelled = await dispatcher.dispatch(
+    const cancelled = built.dispatcher.dispatch(
       "lease.cancel",
       { platform: "ios", requesterId: "agent" },
       session(),
     );
+    answer();
 
-    expect(cancelled).toEqual({ result: "cancelled" });
-    await expect(asked).rejects.toMatchObject({ code: "CANCELLED" });
-    expect(runner.calls[0]?.options.signal?.aborted).toBe(true);
+    expect(await cancelled).toEqual({ result: "cancelled" });
+    await expect(waiting).rejects.toMatchObject({ name: "RequestCancelledError" });
+    expect(built.engine.queueDepth).toBe(0);
   });
 });

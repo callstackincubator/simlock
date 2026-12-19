@@ -14,17 +14,14 @@ import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
-import { LocalAdmission, type LocalAdmissionAnswer } from "./local-admission.js";
+import { localAdmission, type LocalAdmissionAnswer } from "./local-admission.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
 export class LeaseHandlers {
   readonly #unadmitted = new UnadmittedRequests();
-  readonly #admission: LocalAdmission;
 
-  constructor(private readonly options: DispatcherOptions) {
-    this.#admission = new LocalAdmission(options);
-  }
+  constructor(private readonly options: DispatcherOptions) {}
 
   readonly leaseRequest: Handler<"lease.request"> = async (input, session) => {
     const request: DeviceRequest = requestedDevice(input);
@@ -80,7 +77,7 @@ export class LeaseHandlers {
             virtualTagsOf(this.options, input.platform),
           );
         }
-        admission = await this.#admission.ask(input, {
+        admission = await localAdmission(this.options, input, {
           principal: session.principal,
           requesterId,
           uplink: session.isGatewayUplink === true,
@@ -141,7 +138,6 @@ export class LeaseHandlers {
 
   readonly leaseCancel: Handler<"lease.cancel"> = async (input, session) => {
     const requesterId = input.requesterId ?? session.principal;
-    if (this.#admission.cancel(requesterId, input.platform)) return { result: "cancelled" };
     await this.#unadmitted.settled(requesterId);
     const result = await this.options.queue.cancelPending(requesterId, input.platform);
     return { result };

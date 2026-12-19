@@ -116,8 +116,8 @@ simlock daemon start
 
 - `lease.admission.timeoutMs` sets how long the program may take, 5000 ms by default, up to 60000.
 - A request the gateway sent to a joined worker skips the worker's program: the gateway ranked it already.
-- A repeated idempotency key skips the program, as on a gateway.
-- A `lease.cancel` for the requester while the program runs kills it and ends the request `CANCELLED`, as on a gateway.
+- A repeated idempotency key skips the program once a copy is stored. Copies that arrive before that each run it; once one is stored, the others get it, whatever the program answered them.
+- A `lease.cancel` for the requester while the program runs waits for its answer, at most `timeoutMs`, then cancels as usual.
 - It fails closed as on a gateway: while the program is broken, every new local request is refused with `ADMISSION_FAILED`.
 
 **Check:** with a program that prints `{"priority": 10}` for `--meta role=check`, run `simlock lease --platform ios --meta role=check` while other requests wait. `simlock list --requests` shows it first in line.
