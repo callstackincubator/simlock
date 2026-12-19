@@ -14,6 +14,7 @@ import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
+import { localAdmissionPriority } from "./local-admission.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
@@ -63,6 +64,7 @@ export class LeaseHandlers {
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
       // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
       let deviceTags: readonly string[] = [];
+      let priority = 0;
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
         requireBaselineBackend(this.options, input);
         if (input.physical === true) {
@@ -75,6 +77,11 @@ export class LeaseHandlers {
             virtualTagsOf(this.options, input.platform),
           );
         }
+        priority = await localAdmissionPriority(this.options, input, {
+          principal: session.principal,
+          requesterId,
+          uplink: session.isGatewayUplink === true,
+        });
       }
       const ownerId = input.owner ?? session.principal;
       try {
@@ -92,6 +99,7 @@ export class LeaseHandlers {
           ...(input.label === undefined ? {} : { label: input.label }),
           ...(input.requires === undefined ? {} : { requires: input.requires }),
           ...(deviceTags.length === 0 ? {} : { deviceTags }),
+          ...(priority === 0 ? {} : { priority }),
           ...(input.fleetRequestId === undefined ? {} : { fleetRequestId: input.fleetRequestId }),
           ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
           ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),

@@ -685,6 +685,7 @@ describe("settings.set on a worker", () => {
     const { configPath, daemon, filesystem, patch } = await worker({
       capabilities: { "agent-device": { command: "/opt/ad" } },
       gateway: { admission: { command: ["/opt/admit"] } },
+      lease: { admission: { command: ["/opt/rank"] } },
     });
     const untouched = await filesystem.readFile(configPath);
     const keys = [
@@ -698,6 +699,12 @@ describe("settings.set on a worker", () => {
         key: "gateway.admission.command",
         parent: "gateway.admission",
         file: ["/opt/admit"],
+        other: ["/opt/other"],
+      },
+      {
+        key: "lease.admission.command",
+        parent: "lease.admission",
+        file: ["/opt/rank"],
         other: ["/opt/other"],
       },
     ];

@@ -149,6 +149,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
   const queue = new WaitQueue({
     clock: options.clock,
     idGenerator: options.idGenerator,
+    priorityOf: (waiter) => waiter.options.priority ?? 0,
     onDepthChange: (depth, line) =>
       options.eventBus.emit(
         "queue.changed",

@@ -5,7 +5,7 @@ import type { AlertDestination, GatewayDownloads } from "../core/config/index.js
 import { testConfig } from "../core/testing.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { ringEventHistory } from "../history/testing.js";
-import { DispatchError, type DispatchSession } from "../dispatch/index.js";
+import { type AdmissionOptions, DispatchError, type DispatchSession } from "../dispatch/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import type { WebhookPoster } from "../ports/http/index.js";
@@ -14,7 +14,6 @@ import type { HandoverOperations, HandoverRecord, TokenOperations } from "../aut
 import { isGatewayOwnEventName } from "./worker-link.js";
 import { GatewayDispatcher, type GatewayDispatcherOptions } from "./dispatcher.js";
 import { MemoryDrainStore } from "./drain-store.js";
-import type { AdmissionOptions } from "./admission.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { indexLiveLeases } from "../daemon/live-leases.js";

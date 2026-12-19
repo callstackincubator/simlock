@@ -23,10 +23,10 @@ export const DEFAULT_LEASE_REQUEST_RETENTION_MS = 10 * 60_000;
 /** why: `lease.endedIdRetentionMs`'s default: how long a chosen lease id is refused after its lease ended (ADR 0074 §4). */
 export const DEFAULT_LEASE_ENDED_ID_RETENTION_MS = 24 * 60 * 60_000;
 
-/** why: `gateway.admission.timeoutMs`'s default (ADR 0074 §1): a policy script answers in well under this, and a stuck one refuses requests for no longer. */
+/** why: `gateway.admission.timeoutMs`'s and `lease.admission.timeoutMs`'s default (ADR 0074 §1, ADR 0129): a policy script answers in well under this, and a stuck one refuses requests for no longer. */
 const DEFAULT_ADMISSION_TIMEOUT_MS = 5_000;
 
-/** why: the bounds on `gateway.admission`, checked when the config is read. */
+/** why: the bounds on `gateway.admission` and `lease.admission`, checked when the config is read. */
 export const ADMISSION_TIMEOUT_MAX_MS = 60_000;
 export const ADMISSION_COMMAND_MAX_ENTRIES = 64;
 export const ADMISSION_ARGUMENT_MAX_LENGTH = 4096;
@@ -117,6 +117,7 @@ export function defaultConfig(
       maxPerRequester: DEFAULT_LEASE_MAX_PER_REQUESTER,
       endWaitMs: DEFAULT_EXEC_TIMEOUT_MS,
       idleAfterMs: DEFAULT_LEASE_IDLE_AFTER_MS,
+      admission: { timeoutMs: DEFAULT_ADMISSION_TIMEOUT_MS },
     },
     exec: { timeoutMs: DEFAULT_EXEC_TIMEOUT_MS },
     diskPressure: { freeBytesThreshold: 10 * 1024 ** 3 },

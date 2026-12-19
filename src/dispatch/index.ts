@@ -14,3 +14,9 @@ export {
   type SessionRelays,
 } from "./dispatch.js";
 export { OwnerRoutedFactBus, type OwnerRoutedFacts } from "./owner-routed-facts.js";
+export {
+  askAdmission,
+  withoutCallerIdentity,
+  type AdmissionDecision,
+  type AdmissionOptions,
+} from "./admission.js";

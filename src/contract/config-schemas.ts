@@ -117,6 +117,10 @@ export const configSchema = z.object({
     ]),
     endWaitMs: z.number(),
     idleAfterMs: z.number(),
+    // why: optional, since a worker from before ADR 0129 sends none.
+    admission: z
+      .object({ command: z.array(z.string().max(4096)).max(64).optional(), timeoutMs: z.number() })
+      .optional(),
   }),
   exec: z.object({ timeoutMs: z.number() }),
   diskPressure: z.object({ freeBytesThreshold: z.number() }),
