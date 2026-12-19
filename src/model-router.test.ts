@@ -491,7 +491,63 @@ describe("T3 delivery", () => {
         })),
       }),
     );
-    expect(d.start().error).toContain("gpt-6.2-sol");
+    expect(d.route("target", d.caps, "--route", "balanced", "--role", "verify").data).toMatchObject(
+      { providerInstanceId: "claudeAgent", model: "claude-sonnet-5-5" },
+    );
+    const refused = d.route("target", d.caps, "--route", "openai", "--role", "verify").error;
+    expect(refused).toContain("gpt-6.2-sol");
+    expect(refused).toContain('"approve": ["claudeAgent"]');
+  });
+
+  it("follows a machine's local file: its profile, provider order, exclusions and approved providers", () => {
+    const d = cli();
+    const both = {
+      inheritedProviderInstanceId: "claudeAgent",
+      providers: [...capabilities.providers, provider("pi", ["callstack/apex-20261215"])],
+    };
+    const caps = d.file("both-caps", JSON.stringify(both));
+    // why: no SIMLOCK_MODEL_PROFILE, so the local file's profile is the default.
+    const { SIMLOCK_MODEL_PROFILE: _, ...env } = process.env;
+    const target = (settings: object, ...args: string[]) => {
+      const out = spawnSync(
+        process.execPath,
+        [".agents/scripts/model-router.mjs", "target", caps, ...args],
+        {
+          encoding: "utf8",
+          env: { ...env, SIMLOCK_MODEL_LOCAL: d.file("local.json", JSON.stringify(settings)) },
+        },
+      );
+      return { error: out.stderr, data: out.status === 0 ? JSON.parse(out.stdout) : null };
+    };
+    expect(target({}, "--route", "balanced", "--role", "implementer").data).toMatchObject({
+      model: "claude-sonnet-5-5",
+    });
+    expect(target({ profile: "openai" }, "--role", "implementer").data).toMatchObject({
+      model: "gpt-6.2-sol",
+    });
+    const preferred = { prefer: ["codex"] };
+    expect(target(preferred, "--route", "balanced", "--role", "implementer").data).toMatchObject({
+      model: "gpt-6.2-sol",
+    });
+    expect(target(preferred, "--route", "balanced", "--role", "verify").data).toMatchObject({
+      model: "claude-sonnet-5-5",
+    });
+    expect(
+      target({ exclude: ["opus"] }, "--route", "balanced", "--role", "code-reviewer").data,
+    ).toMatchObject({ model: "gpt-6.3-astra" });
+    expect(target({}, "--route", "claude", "--role", "code-reviewer").data).toMatchObject({
+      model: "claude-opus-5-5",
+    });
+    const noClaude = { exclude: ["claudeAgent"] };
+    expect(target(noClaude, "--route", "claude", "--role", "code-reviewer").error).toContain(
+      '"approve": ["codex"]',
+    );
+    expect(
+      target({ ...noClaude, approve: ["pi"] }, "--route", "claude", "--role", "code-reviewer").data,
+    ).toMatchObject({ providerInstanceId: "pi", options: { thinking: "high" } });
+    expect(target({ provider: "pi" }, "--role", "implementer").error).toContain(
+      "unknown key provider",
+    );
   });
 
   it("resumes one launch, requires independent journeys and documentation, then restores blind review", () => {
