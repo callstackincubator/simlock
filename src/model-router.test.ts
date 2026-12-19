@@ -24,8 +24,10 @@ const provider = (driverKind: string, models: string[]) => ({
               ? "variant"
               : driverKind === "antigravity"
                 ? "thought_level"
-                : "effort",
-        values: ["low", "medium", "high"],
+                : driverKind === "pi"
+                  ? "thinking"
+                  : "effort",
+        values: driverKind === "pi" ? ["off", "low", "high", "xhigh"] : ["low", "medium", "high"],
       },
     ],
   })),
@@ -40,10 +42,16 @@ const capabilities = {
 
 function profileCatalog(profile: string, driver: string, prefix: string) {
   if (["mixed", "balanced"].includes(profile)) return capabilities;
-  const models =
-    driver === "antigravity"
-      ? ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]
-      : ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
+  if (profile === "antigravity") {
+    return {
+      inheritedProviderInstanceId: "antigravity",
+      providers: [
+        provider("antigravity", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]),
+        provider("pi", ["callstack/apex-20261215"]),
+      ],
+    };
+  }
+  const models = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"].map((m) => prefix + m);
   return {
     inheritedProviderInstanceId: driver,
     providers: driver === "claudeAgent" ? [capabilities.providers[0]] : [provider(driver, models)],
@@ -433,16 +441,37 @@ describe("T3 delivery", () => {
     expect(
       d.route("parent", agyCaps, "--route", "gemini", "--role", "dispatch").data,
     ).toMatchObject({
-      provider: "antigravity",
-      model: "gemini-4-hydrogen",
-      options: { thought_level: "low" },
+      provider: "pi",
+      model: "callstack/apex-20261215",
+      options: { thinking: "high" },
+    });
+    expect(
+      d.route("target", agyCaps, "--route", "gemini", "--role", "spec-explorer").data,
+    ).toMatchObject({
+      providerInstanceId: "pi",
+      model: "callstack/apex-20261215",
+      options: { thinking: "high" },
     });
     expect(
       d.route("target", agyCaps, "--route", "gemini", "--role", "code-reviewer").data,
     ).toMatchObject({
+      providerInstanceId: "pi",
+      model: "callstack/apex-20261215",
+      options: { thinking: "high" },
+    });
+    expect(
+      d.route("target", agyCaps, "--route", "gemini", "--role", "implementer").data,
+    ).toMatchObject({
       providerInstanceId: "antigravity",
-      model: "gemini-4-carbon",
-      options: { thought_level: "high" },
+      model: "gemini-4-neon",
+      options: { thought_level: "medium" },
+    });
+    expect(
+      d.route("target", d.caps, "--route", "balanced", "--role", "spec-explorer").data,
+    ).toMatchObject({
+      providerInstanceId: "codex",
+      model: "gpt-6-luna",
+      options: { reasoningEffort: "medium" },
     });
     expect(d.route("parent", d.caps).data).toEqual({
       provider: "claudeAgent",
@@ -597,6 +626,11 @@ describe("T3 delivery", () => {
     );
     expect(discovery.error).toBe("");
     expect(discovery.data.action.stage).toBe("discovery");
+    expect(discovery.data.action.request.target).toMatchObject({
+      providerInstanceId: "pi",
+      model: "callstack/apex-20261215",
+      options: { thinking: "high" },
+    });
     const receipt = (model: string) =>
       d.route(
         "usage",
@@ -619,10 +653,16 @@ describe("T3 delivery", () => {
     expect(receipt("gemini-4-neon-high").error).toBe("");
     const docs = d.step(
       "--result",
-      d.result(discovery.data.action, "inventory", { executedModel: "gemini-4-hydrogen" }),
+      d.result(discovery.data.action, "inventory", { executedModel: "callstack/apex-20261215" }),
     );
     expect(docs.error).toBe("");
     expect(docs.data.action.stage).toBe("docs");
+    const review = d.step(
+      "--result",
+      d.result(docs.data.action, "pass", { executedModel: "gemini-4-neon" }),
+    );
+    expect(review.error).toBe("");
+    expect(review.data.action.stage).toBe("review");
   });
 
   it("refuses an old revision and a moved candidate", () => {
@@ -781,24 +821,79 @@ describe("T3 delivery", () => {
   });
 
   it.each([
-    ["openai", "codex", "", "reasoningEffort", "gpt-6.2-sol", "gpt-6.3-astra"],
+    [
+      "openai",
+      "codex",
+      "",
+      "reasoningEffort",
+      "reasoningEffort",
+      ["codex"],
+      "gpt-6.2-sol",
+      "gpt-6.3-astra",
+    ],
     [
       "copilot",
       "opencode",
       "github-copilot/",
       "variant",
+      "variant",
+      ["opencode"],
       "github-copilot/gpt-6.2-sol",
       "github-copilot/gpt-6.3-astra",
     ],
-    ["claude", "claudeAgent", "", "effort", "claude-sonnet-5-5", "claude-opus-5-5"],
-    ["antigravity", "antigravity", "", "thought_level", "gemini-4-neon", "gemini-4-carbon"],
-    ["mixed", "claudeAgent", "", "effort", "claude-sonnet-5-5", "gpt-6.3-astra"],
-    ["balanced", "claudeAgent", "", "effort", "claude-sonnet-5-5", "claude-opus-5-5"],
+    [
+      "claude",
+      "claudeAgent",
+      "",
+      "effort",
+      "effort",
+      ["claudeAgent"],
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+    ],
+    [
+      "antigravity",
+      "antigravity",
+      "",
+      "thought_level",
+      "thinking",
+      ["antigravity", "pi"],
+      "gemini-4-neon",
+      "callstack/apex-20261215",
+    ],
+    [
+      "mixed",
+      "claudeAgent",
+      "",
+      "effort",
+      "reasoningEffort",
+      ["claudeAgent", "codex"],
+      "claude-sonnet-5-5",
+      "gpt-6.3-astra",
+    ],
+    [
+      "balanced",
+      "claudeAgent",
+      "",
+      "effort",
+      "effort",
+      ["claudeAgent", "codex"],
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+    ],
   ])(
     "delivers a full %s milestone with only its providers, then measures it without transcripts or replay contamination",
-    (profile, driver, prefix, effortKey, parentModel, advanced) => {
+    (
+      profile,
+      driver,
+      prefix,
+      effortKey,
+      advancedEffortKey,
+      expectedProviders,
+      parentModel,
+      advanced,
+    ) => {
       const d = cli();
-      const cross = ["mixed", "balanced"].includes(profile);
       d.file("caps", JSON.stringify(profileCatalog(profile, driver, prefix)));
       expect(d.route("parent", d.caps, "--route", profile).data).toMatchObject({
         provider: driver,
@@ -880,13 +975,13 @@ describe("T3 delivery", () => {
             (r: { target: { providerInstanceId: string } }) => r.target.providerInstanceId,
           ),
         ),
-      ).toEqual(new Set(cross ? ["claudeAgent", "codex"] : [driver]));
+      ).toEqual(new Set(expectedProviders));
       expect(metrics.rows).toContainEqual(
         expect.objectContaining({
           stage: "code",
           target: expect.objectContaining({
             model: advanced,
-            options: { [profile === "mixed" ? "reasoningEffort" : effortKey]: "high" },
+            options: { [advancedEffortKey]: "high" },
           }),
         }),
       );

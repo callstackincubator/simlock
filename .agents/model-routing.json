@@ -5,7 +5,8 @@
     "claudeAgent": { "effortOption": "effort" },
     "codex": { "effortOption": "reasoningEffort" },
     "opencode": { "effortOption": "variant", "executionIdentityOptional": true },
-    "antigravity": { "effortOption": "thought_level", "executedModelIncludesEffort": true }
+    "antigravity": { "effortOption": "thought_level", "executedModelIncludesEffort": true },
+    "pi": { "effortOption": "thinking" }
   },
   "models": {
     "haiku": ["claudeAgent", "claude-haiku-5-5", "haiku"],
@@ -18,7 +19,8 @@
     "copilot-astra": ["opencode", "github-copilot/gpt-6.3-astra"],
     "hydrogen": ["antigravity", "gemini-4-hydrogen"],
     "neon": ["antigravity", "gemini-4-neon"],
-    "carbon": ["antigravity", "gemini-4-carbon"]
+    "carbon": ["antigravity", "gemini-4-carbon"],
+    "apex": ["pi", "callstack/apex-20261215"]
   },
   "profiles": {
     "balanced": {
@@ -58,9 +60,9 @@
     },
     "antigravity": {
       "orchestrator": "neon",
-      "economy": "hydrogen",
+      "economy": "apex",
       "standard": "neon",
-      "advanced": "carbon",
+      "advanced": "apex",
       "verification": "neon"
     }
   },
@@ -92,5 +94,6 @@
     "claims-reviewer": "standard",
     "code-reviewer": "advanced"
   },
-  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" }
+  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" },
+  "modelEfforts": { "apex": "high" }
 }
