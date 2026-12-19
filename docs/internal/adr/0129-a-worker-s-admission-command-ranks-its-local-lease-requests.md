@@ -5,7 +5,9 @@
 - **Issue:** [#1744](https://github.com/callstackincubator/simlock/issues/1744)
 - **Narrows:** [ADR 0074](0074-an-admission-command-ranks-or-refuses-a-gateway-request-and-an-ended-chosen-lease-id-is-remembered.md)
   §2 ("A worker's own queue does not change"): a worker's line is ordered
-  by its own admission command's priority, then by arrival.
+  by its own admission command's priority, then by arrival. §3 ("A worker
+  accepts and ignores it"): a worker with a command passes a local
+  request's `metadata` to it.
 
 ## Context
 
@@ -38,7 +40,8 @@ only.
 ## Consequences
 
 - Two new worker config keys; `lease.admission.command` is a program key
-  (ADR 0099 §5). No new error code, operation or wire field.
+  (ADR 0099 §5). `config.get` reports them in a new optional
+  `lease.admission` field. No new error code or operation.
 - The admission runner moves from `src/gateway` to `src/dispatch`, which
   both dispatchers import.
 - A low priority can wait until its own `--timeout`. No ageing is added.
