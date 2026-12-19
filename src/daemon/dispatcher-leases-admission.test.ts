@@ -140,3 +140,36 @@ describe("Dispatcher: a worker's admission command ranks local lease requests (A
     expect(runner.calls).toEqual([]);
   });
 });
+
+describe("Dispatcher: a worker's admission command and the request it decides (ADR 0129)", () => {
+  it("answers a copy of a stored request from the stored request, whatever the command answered the copy", async () => {
+    const built = await worker(answering("{}", '{"deny": "merge checks only"}'), POLICY);
+    const copy = { ...IOS, idempotencyKey: "k", requesterId: "agent" };
+
+    const [first, second] = await Promise.all([
+      built.dispatcher.dispatch("lease.request", copy, session()),
+      built.dispatcher.dispatch("lease.request", copy, session()),
+    ]);
+
+    expect(second.lease.id).toBe(first.lease.id);
+  });
+
+  it("ends a request whose command still runs at lease.cancel, and stops the command", async () => {
+    const runner = new ScriptedProcessRunner([
+      { hangs: true, match: { args: [POLICY[1]], command: POLICY[0] } },
+    ]);
+    const { dispatcher } = await worker(runner, POLICY);
+    const asked = dispatcher.dispatch("lease.request", { ...IOS, requesterId: "agent" }, session());
+    await expect.poll(() => runner.calls).toHaveLength(1);
+
+    const cancelled = await dispatcher.dispatch(
+      "lease.cancel",
+      { platform: "ios", requesterId: "agent" },
+      session(),
+    );
+
+    expect(cancelled).toEqual({ result: "cancelled" });
+    await expect(asked).rejects.toMatchObject({ code: "CANCELLED" });
+    expect(runner.calls[0]?.options.signal?.aborted).toBe(true);
+  });
+});

@@ -14,14 +14,17 @@ import { requireCapabilities, unservedNames, virtualTagsOf } from "./dispatcher-
 import { leasesFor, withUse } from "./dispatcher-device-views.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 import { leaseRequestRefusal } from "./lease-request-refusal.js";
-import { localAdmissionPriority } from "./local-admission.js";
+import { LocalAdmission, type LocalAdmissionAnswer } from "./local-admission.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
 export class LeaseHandlers {
   readonly #unadmitted = new UnadmittedRequests();
+  readonly #admission: LocalAdmission;
 
-  constructor(private readonly options: DispatcherOptions) {}
+  constructor(private readonly options: DispatcherOptions) {
+    this.#admission = new LocalAdmission(options);
+  }
 
   readonly leaseRequest: Handler<"lease.request"> = async (input, session) => {
     const request: DeviceRequest = requestedDevice(input);
@@ -64,7 +67,7 @@ export class LeaseHandlers {
       // why: ADR 0091 §3: a replay is answered from the stored request, so a capability that changed since is not checked again.
       // why: ADR 0092 §3: a physical request's names the worker does not serve are left to the phone's tags, which leasing checks.
       let deviceTags: readonly string[] = [];
-      let priority = 0;
+      let admission: LocalAdmissionAnswer = { priority: 0 };
       if (!this.options.leases.hasRequest(requesterId, input.idempotencyKey)) {
         requireBaselineBackend(this.options, input);
         if (input.physical === true) {
@@ -77,7 +80,7 @@ export class LeaseHandlers {
             virtualTagsOf(this.options, input.platform),
           );
         }
-        priority = await localAdmissionPriority(this.options, input, {
+        admission = await this.#admission.ask(input, {
           principal: session.principal,
           requesterId,
           uplink: session.isGatewayUplink === true,
@@ -94,12 +97,15 @@ export class LeaseHandlers {
           onAdmitted: admittedHook(session.onRequestAdmitted),
           ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
           ...(refusesLocal ? { refuseNew: () => localLeasesDenied(gatewayUrl) } : {}),
+          ...("refusal" in admission ? { refuseNew: () => admission.refusal } : {}),
           ...(input.leaseId === undefined ? {} : { leaseId: input.leaseId }),
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(input.label === undefined ? {} : { label: input.label }),
           ...(input.requires === undefined ? {} : { requires: input.requires }),
           ...(deviceTags.length === 0 ? {} : { deviceTags }),
-          ...(priority === 0 ? {} : { priority }),
+          ...("priority" in admission && admission.priority !== 0
+            ? { priority: admission.priority }
+            : {}),
           ...(input.fleetRequestId === undefined ? {} : { fleetRequestId: input.fleetRequestId }),
           ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
           ...(input.ttlMs === undefined ? {} : { ttlMs: input.ttlMs }),
@@ -135,6 +141,7 @@ export class LeaseHandlers {
 
   readonly leaseCancel: Handler<"lease.cancel"> = async (input, session) => {
     const requesterId = input.requesterId ?? session.principal;
+    if (this.#admission.cancel(requesterId, input.platform)) return { result: "cancelled" };
     await this.#unadmitted.settled(requesterId);
     const result = await this.options.queue.cancelPending(requesterId, input.platform);
     return { result };
