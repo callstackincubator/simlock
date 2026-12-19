@@ -52,6 +52,7 @@ import {
   runDispatch,
   eventsPageAnswer,
   usageAnswer,
+  withoutCallerIdentity,
   type DispatchSession,
   type ErasedHandler,
 } from "../dispatch/index.js";
@@ -968,15 +969,4 @@ function relayedUpdateError(error: unknown, workerId: string): unknown {
     });
   }
   return new DispatchError(error.code, error.message, error.details);
-}
-
-/** why: the admission command is told who asks in its own fields, so `request` leaves out `requesterId`, `idempotencyKey` and `metadata`. */
-function withoutCallerIdentity(input: object): Record<string, unknown> {
-  const {
-    idempotencyKey: _key,
-    metadata: _metadata,
-    requesterId: _requester,
-    ...request
-  } = input as Record<string, unknown>;
-  return request;
 }

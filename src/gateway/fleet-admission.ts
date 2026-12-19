@@ -1,4 +1,3 @@
-import { type AdmissionDecision, type AdmissionOptions, askAdmission } from "./admission.js";
 import {
   admissionDeniedError,
   admissionFailedError,
@@ -13,7 +12,12 @@ import {
   SerializedDecision,
 } from "../core/domain/index.js";
 import { type MaxPerRequester } from "../core/config/index.js";
-import { DispatchError } from "../dispatch/index.js";
+import {
+  type AdmissionDecision,
+  type AdmissionOptions,
+  askAdmission,
+  DispatchError,
+} from "../dispatch/index.js";
 import {
   InMemoryLeaseRequestStore,
   LeaseRequestBook,

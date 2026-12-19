@@ -9,7 +9,7 @@ sidebar:
 
 ## The queue
 
-- **First come, first served.** A request waits behind older ones.
+- **First come, first served.** A request waits behind older ones, unless the operator ranks requests with an [admission command](/simlock/docs/gateway/admission#on-a-worker): then a higher priority waits ahead of lower ones.
 - **Physical devices have their own line.** A simulator request never waits behind a physical one, and a request for one phone model never waits behind a request for another.
 - **A request waits as long as it takes**, unless it says otherwise:
 

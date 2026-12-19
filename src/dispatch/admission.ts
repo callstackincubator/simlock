@@ -1,7 +1,7 @@
 import type { Logger } from "../ports/logging/index.js";
 import type { ProcessResult, ProcessRunner } from "../ports/process/index.js";
 
-/** why: ADR 0074 §1: the gateway operator's admission command and how long it may take. */
+/** why: ADR 0074 §1 and ADR 0129: the operator's admission command, on a gateway or a worker, and how long it may take. */
 export interface AdmissionOptions {
   readonly command: readonly string[];
   readonly runner: ProcessRunner;
@@ -17,7 +17,7 @@ export interface AdmissionInput {
   readonly metadata: Record<string, string>;
 }
 
-/** why: the command's answer, or why the gateway has none; the coordinator maps each to the caller's error and the event. */
+/** why: the command's answer, or why the daemon has none; the daemon maps each to the caller's error. */
 export type AdmissionDecision =
   | { readonly kind: "priority"; readonly priority: number }
   | { readonly kind: "deny"; readonly reason: string }
@@ -91,7 +91,7 @@ function parseAnswer(stdout: string): AdmissionDecision {
   return ranks ? parsePriority(answer["priority"]) : { kind: "priority", priority: 0 };
 }
 
-/** why: ADR 0074 §1: the gateway runs the operator's command once per new request and reads its one JSON answer; it fails closed, and its log line names the cause and the start of the command's stderr. */
+/** why: ADR 0074 §1 and ADR 0129: the daemon runs the operator's command once per new request and reads its one JSON answer; it fails closed, and its log line names the cause and the start of the command's stderr. */
 export async function askAdmission(
   options: AdmissionOptions,
   input: AdmissionInput,
@@ -123,4 +123,15 @@ export async function askAdmission(
     });
   }
   return decision;
+}
+
+/** why: the admission command is told who asks in its own fields, so `request` leaves out `requesterId`, `idempotencyKey` and `metadata`. */
+export function withoutCallerIdentity(input: object): Record<string, unknown> {
+  const {
+    idempotencyKey: _key,
+    metadata: _metadata,
+    requesterId: _requester,
+    ...request
+  } = input as Record<string, unknown>;
+  return request;
 }

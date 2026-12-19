@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { NoCapacityError, RequestCancelledError } from "./errors/index.js";
-import { androidRequest, createHarness, flush, request, seedReady } from "./test-create-leasing.js";
+import {
+  androidRequest,
+  createHarness,
+  flush,
+  request,
+  seedReady,
+  settledOrPending,
+} from "./test-create-leasing.js";
 import { businessEvent } from "../test-support/events.js";
 
 describe("createLeasing: with the warm pool off every waiting request plans (#2037)", () => {
@@ -283,5 +290,72 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
     await Promise.all([one, two]);
 
     expect(operations(harness, "provision") - before).toBe(2);
+  });
+});
+
+describe("createLeasing: a priority from the worker's admission command (ADR 0129)", () => {
+  const runningLimit = {
+    android: { maxDevices: 1, maxRunning: 1 },
+    ios: { maxDevices: 2, maxRunning: 1 },
+    maxRunning: 2,
+  };
+  const build = (warmPoolEnabled: boolean) => {
+    const driver = new FakeDriver({
+      availableOsVersions: ["26.5"],
+      clock: new FakeClock(1_000),
+      knownModels: [request.model],
+      platform: "ios",
+    });
+    const android = new FakeDriver({
+      availableOsVersions: ["36"],
+      clock: new FakeClock(1_000),
+      platform: "android",
+    });
+    return createHarness({
+      driver,
+      drivers: [driver, android],
+      limits: runningLimit,
+      warmPoolEnabled,
+    });
+  };
+  const asking = (requesterId: string, priority = 0) => ({
+    ownerId: requesterId,
+    requesterId,
+    ...(priority === 0 ? {} : { priority }),
+  });
+
+  it("with the pool on, a request ranked ahead of a blocked first request plans at once", async () => {
+    const harness = await build(true);
+    await harness.engine.request(request, asking("holder"));
+    void harness.engine.request(request, asking("blocked"));
+    await flush();
+
+    const urgent = harness.engine.request(androidRequest, asking("urgent", 10));
+
+    expect(await settledOrPending(urgent)).toMatchObject({ lease: { requesterId: "urgent" } });
+    expect(harness.engine.waitingRequests().map((entry) => entry.requesterId)).toEqual(["blocked"]);
+  });
+
+  it("reports lease.queued with the place the priority gives, as the queued progress does", async () => {
+    const harness = await build(false);
+    await harness.engine.request(request, asking("holder"));
+    void harness.engine.request(request, asking("low"));
+    await flush();
+    const progress: unknown[] = [];
+
+    void harness.engine.request(request, {
+      ...asking("high", 10),
+      onProgress: (update: { stage: string; queuePosition?: number }) => {
+        if (update.stage === "queued") progress.push(update.queuePosition);
+      },
+    });
+    await flush();
+
+    const queued = harness.bus
+      .replay()
+      .filter((event) => event.event === "lease.queued")
+      .map((event) => (event.payload as { queuePosition: number }).queuePosition);
+    expect(queued).toEqual([1, 1]);
+    expect(progress).toEqual([1]);
   });
 });

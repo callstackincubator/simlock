@@ -138,6 +138,8 @@ export interface Config {
     readonly endWaitMs: number;
     /** why: ADR 0094 §3: how long a lease's device may go unused before the worker ends the lease as `idle`; `0` turns it off. */
     readonly idleAfterMs: number;
+    /** why: ADR 0129: the program a worker runs for each new local lease request, and how long it may take; a gateway ignores both and reads `gateway.admission`. */
+    readonly admission: { readonly command?: readonly string[]; readonly timeoutMs: number };
   };
   /**
    * why: ADR 0005 §19e. Platform-agnostic on purpose: it bounds the *daemon's* willingness to wait

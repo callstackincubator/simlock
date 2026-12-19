@@ -154,7 +154,8 @@ export function createTestEngine(options: TestEngineOptions): TestEngine {
       return leasing.physicalQueueDepth;
     },
     waitingRequests: () => leasing.waitingRequests(),
-    cancelPending: (requesterId, platform) => leasing.cancelPending(requesterId, platform),
+    cancelPending: (requesterId, platform, ownerId) =>
+      leasing.cancelPending(requesterId, platform, ownerId),
     pendingRequestOwner: (requesterId, platform) =>
       leasing.pendingRequestOwner(requesterId, platform),
     servesDefaultMode: (spec: DeviceSpec) => leasing.servesDefaultMode(spec),

@@ -149,6 +149,7 @@ export function createLeasing(options: LeasingOptions): Leasing {
   const queue = new WaitQueue({
     clock: options.clock,
     idGenerator: options.idGenerator,
+    priorityOf: (waiter) => waiter.options.priority ?? 0,
     onDepthChange: (depth, line) =>
       options.eventBus.emit(
         "queue.changed",
@@ -339,8 +340,8 @@ export function createLeasing(options: LeasingOptions): Leasing {
     },
     waitingRequests: () => requests.waiting(queue.places()),
     resolveSeedSpec: (request) => acquisition.resolveSeedSpec(request),
-    cancelPending: async (requesterId: string, platform?: Platform) =>
-      acquisition.cancelPending(requesterId, platform),
+    cancelPending: async (requesterId: string, platform?: Platform, ownerId?: string) =>
+      acquisition.cancelPending(requesterId, platform, ownerId),
     pendingRequestOwner: (requesterId: string, platform?: Platform) =>
       acquisition.pendingRequestOwner(requesterId, platform),
     servesDefaultMode: (spec: DeviceSpec) => acquisition.servesDefaultMode(spec),
