@@ -73,6 +73,8 @@ function runUnitLane(files: Record<string, string>): {
   for (const file of [
     "vitest.unit.config.ts",
     "src/test-support/git-bash-env.ts",
+    "src/test-support/model-policy-env.ts",
+    "src/test-support/model-routing.fixture.json",
     "src/test-support/real-processes.ts",
     "src/test-support/shared-worker.ts",
   ]) {

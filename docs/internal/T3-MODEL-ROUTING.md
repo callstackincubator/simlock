@@ -26,37 +26,56 @@ a manager on each small bug or introducing another level of writers.
 
 ## 2. Policy and provider availability
 
-[The policy](../../.agents/model-routing.json) pins model and effort.
+[The policy](../../.agents/model-routing.json) gives each tier a family:
+models in order of preference, with an effort. A profile names the
+providers it may use; a model can name the efforts it runs at, and takes
+the nearest. Verification prefers another provider than implementation
+when the profile has one. The router takes the first family member the
+profile allows and the catalog offers, at launch. The journal pins that
+model for the attempt. A refusal after launch stops that route. A
+provider outside the profile is never chosen unless the maintainer
+approves it in the local file below; the refusal says how.
+
 Dispatch checks the target machine before launch. The router checks
 the child provider, cross-provider support, constraints, named model
 and effort. It prefers a capable inherited instance and otherwise needs
 one unambiguous match. Catalog presence gives no quota guarantee.
-A refusal stops that route. No automatic substitution.
+
+A machine switches provider without a commit in
+`.agents/model-routing.local.json`, which git ignores. It is read from
+the worktree, else from the clone's main checkout, so every worktree
+shares it. Its keys are in the header of the
+[resolver](../../.agents/scripts/model-policy.mjs):
+
+```json
+{ "profile": "antigravity", "prefer": ["pi"], "exclude": ["hydrogen"], "approve": ["codex"] }
+```
 
 Choose a profile before starting the parent. For example, tell dispatch
-“Deliver this issue with the `openai` profile.” For new launches `--route`
-takes priority over `SIMLOCK_MODEL_PROFILE`, then the policy default
-(`balanced`). An existing thread's model is already set. Pass the profile
-name in the launch message; another host may have a different default.
+"Deliver this issue with the `openai` profile." For new launches `--route`
+takes priority over `SIMLOCK_MODEL_PROFILE`, then the local file's
+`profile`, then the policy default (`balanced`). An existing thread's
+model is already set. Pass the profile name in the launch message;
+another host may have a different default.
 Resume with the saved profile unless the maintainer names another:
 `--route` on any later step moves the remaining stages, and each journaled
 attempt keeps the profile it ran under. Review lenses inherit their
 coordinator's profile from the journal.
 
-| Profile | Provider selection |
+| Profile | Providers |
 | --- | --- |
-| `openai` (`codex` alias) | OpenAI models through Codex for every tier |
-| `copilot` | GitHub Copilot through OpenCode for every tier |
-| `antigravity` (`gemini` alias) | Gemini 4 Neon through Antigravity for orchestration, implementation and verification, Pi Apex (`thinking: high`) for economy and advanced work |
-| `claude` | Claude Code for every tier |
-| `mixed` | Claude orchestration and implementation, OpenAI discovery, verification and advanced work |
-| `balanced` | Claude orchestration, implementation and advanced work, OpenAI discovery and verification |
+| `openai` (`codex` alias) | Codex |
+| `copilot` | GitHub Copilot through OpenCode |
+| `antigravity` (`gemini` alias) | Antigravity and Pi; the families put Pi Apex first for economy and advanced work |
+| `claude` | Claude Code |
+| `mixed` | Claude Code and Codex, advanced work on Codex only |
+| `balanced` | Claude Code and Codex, each tier in its family's order |
 
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a
 helper use `model-router.mjs target <caps> --role <tier> --route <profile>`;
 the target must also support delegation. The [resolver](../../.agents/scripts/model-policy.mjs)
-checks each provider's actual model ID and effort option. The policy maps
+checks each provider's actual model ID and effort option. The roles map
 economy to discovery, standard to implementation, advanced to planning
 and consequential review, orchestrator to the parent and verification to
 independent acceptance. Review uses [risk routing](../../.agents/skills/review/REVIEW.md#routing),

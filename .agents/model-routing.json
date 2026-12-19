@@ -9,69 +9,39 @@
     "pi": { "effortOption": "thinking" }
   },
   "models": {
-    "haiku": ["claudeAgent", "claude-haiku-5-5", "haiku"],
-    "sonnet": ["claudeAgent", "claude-sonnet-5-5", "sonnet"],
-    "opus": ["claudeAgent", "claude-opus-5-5", "opus"],
-    "luna": ["codex", "gpt-6-luna"],
-    "sol": ["codex", "gpt-6.2-sol"],
-    "astra": ["codex", "gpt-6.3-astra"],
-    "copilot-sol": ["opencode", "github-copilot/gpt-6.2-sol"],
-    "copilot-astra": ["opencode", "github-copilot/gpt-6.3-astra"],
-    "hydrogen": ["antigravity", "gemini-4-hydrogen"],
-    "neon": ["antigravity", "gemini-4-neon"],
-    "carbon": ["antigravity", "gemini-4-carbon"],
-    "apex": ["pi", "callstack/apex-20261215"]
+    "haiku": { "adapter": "claudeAgent", "id": "claude-haiku-5-5", "local": "haiku" },
+    "sonnet": { "adapter": "claudeAgent", "id": "claude-sonnet-5-5", "local": "sonnet" },
+    "opus": { "adapter": "claudeAgent", "id": "claude-opus-5-5", "local": "opus" },
+    "luna": { "adapter": "codex", "id": "gpt-6-luna" },
+    "sol": { "adapter": "codex", "id": "gpt-6.2-sol" },
+    "astra": { "adapter": "codex", "id": "gpt-6.3-astra" },
+    "copilot-sol": { "adapter": "opencode", "id": "github-copilot/gpt-6.2-sol" },
+    "copilot-astra": { "adapter": "opencode", "id": "github-copilot/gpt-6.3-astra" },
+    "hydrogen": { "adapter": "antigravity", "id": "gemini-4-hydrogen" },
+    "neon": { "adapter": "antigravity", "id": "gemini-4-neon" },
+    "carbon": { "adapter": "antigravity", "id": "gemini-4-carbon" },
+    "apex": { "adapter": "pi", "id": "callstack/apex-20261215", "efforts": ["high"] }
   },
-  "profiles": {
-    "balanced": {
-      "orchestrator": "sonnet",
-      "economy": "luna",
-      "standard": "sonnet",
-      "advanced": "opus",
-      "verification": "sol"
-    },
-    "mixed": {
-      "orchestrator": "sonnet",
-      "economy": "luna",
-      "standard": "sonnet",
-      "advanced": "astra",
-      "verification": "sol"
-    },
-    "claude": {
-      "orchestrator": "sonnet",
-      "economy": "haiku",
-      "standard": "sonnet",
-      "advanced": "opus",
-      "verification": "sonnet"
-    },
-    "openai": {
-      "orchestrator": "sol",
-      "economy": "luna",
-      "standard": "sol",
-      "advanced": "astra",
-      "verification": "sol"
-    },
-    "copilot": {
-      "orchestrator": "copilot-sol",
-      "economy": "copilot-sol",
-      "standard": "copilot-sol",
-      "advanced": "copilot-astra",
-      "verification": "copilot-sol"
-    },
-    "antigravity": {
-      "orchestrator": "neon",
-      "economy": "apex",
-      "standard": "neon",
-      "advanced": "apex",
-      "verification": "neon"
-    }
+  "families": {
+    "fast": ["luna", "haiku", "apex", "copilot-sol", "hydrogen"],
+    "workhorse": ["sonnet", "sol", "copilot-sol", "neon"],
+    "frontier": ["opus", "astra", "apex", "copilot-astra", "carbon"],
+    "checker": ["sol", "sonnet", "copilot-sol", "neon"]
   },
   "tiers": {
-    "orchestrator": "low",
-    "economy": "low",
-    "standard": "medium",
-    "advanced": "high",
-    "verification": "high"
+    "orchestrator": { "family": "workhorse", "effort": "low" },
+    "economy": { "family": "fast", "effort": "low" },
+    "standard": { "family": "workhorse", "effort": "medium" },
+    "advanced": { "family": "frontier", "effort": "high" },
+    "verification": { "family": "checker", "effort": "high", "distinctFrom": "standard" }
+  },
+  "profiles": {
+    "balanced": { "providers": ["claudeAgent", "codex"] },
+    "mixed": { "providers": ["claudeAgent", "codex"], "tiers": { "advanced": ["codex"] } },
+    "claude": { "providers": ["claudeAgent"] },
+    "openai": { "providers": ["codex"] },
+    "copilot": { "providers": ["opencode"] },
+    "antigravity": { "providers": ["antigravity", "pi"] }
   },
   "roles": {
     "dispatch": "economy",
@@ -94,6 +64,5 @@
     "claims-reviewer": "standard",
     "code-reviewer": "advanced"
   },
-  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" },
-  "modelEfforts": { "apex": "high" }
+  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" }
 }
