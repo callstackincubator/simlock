@@ -1,6 +1,6 @@
 ---
 name: survey-open-work
-description: Answer what work is open and what may start now — what waits on the maintainer, which issues an agent may pick up, which tasks of a feature are runnable or held and why, what needs a spec session first, and what is blocked on what — read from the labels and the delivery scripts, changing no issue. Use when the user asks "what is open", "which issues can we deliver now", "what can run in parallel", "is this ready or does it need a spec session", "what is blocked", "which issues can be closed", "what should we tackle next" or "is there anything agents can pick up without me", and before running `deliver` on work nobody named.
+description: Answer what work is open and what may start now — what waits on the maintainer, which issues an agent may pick up, which tasks of a feature are runnable or held and why, what needs a spec session first, and what is blocked on what — read from the labels and the delivery scripts, changing no issue. Use when the user asks what is open, ready, held or blocked, what can run in parallel, what can be closed or what to tackle next, and before running `deliver` on work nobody named.
 ---
 
 # Survey the open work
