@@ -188,7 +188,7 @@ describe("ComponentInstaller.list", () => {
     await addDevice(harness.registry, "ios", "26.5");
     await addDevice(harness.registry, "ios", "26.5");
     const deleted = await addDevice(harness.registry, "ios", "26.5");
-    await harness.registry.markDeviceMissing(deleted, "test");
+    await harness.registry.markDeviceMissing(deleted, "lease-engine");
     await addDevice(harness.registry, "ios", "27.0");
     await addDevice(harness.registry, "android", "26.5");
 

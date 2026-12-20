@@ -32,7 +32,7 @@ describe("Registry: the device event a transition carries", () => {
       registry.transitionDevice(
         device.id,
         "ready",
-        businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+        businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
       ),
     ).rejects.toThrow("requires device.ready device event");
     expect(registry.snapshot.devices[0]?.state).toBe("provisioning");

@@ -305,7 +305,7 @@ describe("LeaseAcquisitionCoordinator", () => {
           await harness.registry.transitionDevice(
             shutdown.id,
             "deleted",
-            businessEvent("device.deleted", { deviceId: shutdown.id, initiator: "test" }),
+            businessEvent("device.deleted", { deviceId: shutdown.id, initiator: "lease-engine" }),
           );
         }
       }

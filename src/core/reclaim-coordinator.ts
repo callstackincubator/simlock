@@ -1,3 +1,4 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import type { EventBus } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
@@ -65,7 +66,10 @@ export interface ReclaimRegistry {
         }
       | {
           readonly event: "device.deleted";
-          readonly payload: { readonly deviceId: string; readonly initiator: string };
+          readonly payload: {
+            readonly deviceId: string;
+            readonly initiator: DeviceDeletedInitiator;
+          };
         },
     update?: DeviceTransitionUpdate,
   ): Promise<DeviceRecord>;
@@ -366,7 +370,10 @@ export class ReclaimCoordinator {
   }
 
   /** Destroys a spent device and commits `shutdown -> deleted`, if it is still that device. */
-  async #deleteSpent(device: VirtualDevice, initiator = "lease-end"): Promise<boolean> {
+  async #deleteSpent(
+    device: VirtualDevice,
+    initiator: DeviceDeletedInitiator = "lease-end",
+  ): Promise<boolean> {
     await this.options.drivers.get(device.spec.platform).destroy(toDriverDevice(device));
     const deleted = await this.options.decisions.run(async () => {
       if (this.#unleasedDevice(device.id, "shutdown") === undefined) return false;

@@ -3,50 +3,22 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
+
+import {
+  DEVICE_DELETED_INITIATORS,
+  DEVICE_SHUTDOWN_INITIATORS,
+  type EventMap,
+} from "./bus/index.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
 
 const CATALOGS = ["website/src/content/docs/docs/reference/events.mdx", "docs/internal/EVENTS.md"];
 
-/**
- * why: every initiator a producer in `src/` passes for each event, read from the code: the device
- * lifecycle's `shutdown`, `destroy` and `dispose` callers, the registry's `markDeviceMissing`,
- * `endLeaseAndMarkDeviceMissing`, `deleteQuarantined` and physical removal, the reclaim
- * coordinator's `#deleteSpent` and interrupted-reclaim recovery, and doctor's state fix.
- */
-const EMITTED: Record<"device.deleted" | "device.shutdown", readonly string[]> = {
-  "device.deleted": [
-    "baseline-remove",
-    "baseline-replaced",
-    "baseline-save",
-    "cleanup-reaper",
-    "doctor",
-    "lease-end",
-    "lease-engine",
-    "nuke",
-    "operator",
-    "quarantine",
-    "quarantine-coordinator",
-    "unsandboxed",
-    "virtual-devices-off",
-    "warm-pool-active-demand",
-  ],
-  "device.shutdown": [
-    "baseline-remove",
-    "baseline-replaced",
-    "cleanup-reaper",
-    "daemon-stop",
-    "doctor",
-    "lease-engine",
-    "nuke",
-    "startup-interrupted-reclaim",
-    "unsandboxed",
-    "virtual-devices-off",
-    "warm-pool",
-    "warm-pool-active-demand",
-  ],
+const EMITTED = {
+  "device.deleted": DEVICE_DELETED_INITIATORS,
+  "device.shutdown": DEVICE_SHUTDOWN_INITIATORS,
 };
 
 /** why: the text inside the parentheses that follow `initiator` in the event's table row, nested parentheses kept. */
@@ -84,7 +56,16 @@ describe("the events catalogs' device initiators", () => {
     expect(initiators.filter((value) => !productionSources.includes(`"${value}"`))).toEqual([]);
   });
 
-  it("list every initiator in EMITTED for device.deleted and device.shutdown in EVENTS.md, and on the website when a row lists any", () => {
+  it("type each event's initiator as exactly the list the catalogs are checked against", () => {
+    expectTypeOf<EventMap["device.deleted"]["initiator"]>().toEqualTypeOf<
+      (typeof DEVICE_DELETED_INITIATORS)[number]
+    >();
+    expectTypeOf<EventMap["device.shutdown"]["initiator"]>().toEqualTypeOf<
+      (typeof DEVICE_SHUTDOWN_INITIATORS)[number]
+    >();
+  });
+
+  it("list every typed initiator of device.deleted and device.shutdown in EVENTS.md, and on the website when a row lists any", () => {
     const missing = Object.fromEntries(
       CATALOGS.flatMap((path) => {
         const catalog = read(path);

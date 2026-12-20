@@ -91,7 +91,7 @@ async function rig({ start = true, logger = new NoopLogger() as Logger } = {}) {
       await registry.transitionDevice(
         deviceId,
         "shutdown",
-        businessEvent("device.shutdown", { deviceId, initiator: "test" }),
+        businessEvent("device.shutdown", { deviceId, initiator: "lease-engine" }),
       );
     },
     async lease(deviceId: string) {
