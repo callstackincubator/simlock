@@ -133,46 +133,21 @@ import { defaultProfile } from "./model-policy.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
-import { parseReport, readReport } from "./delivery-reports.mjs";
-export { parseReport, readReport };
+import {
+  parseReport,
+  readReport,
+  parseShas,
+  parseTriage,
+  reportOf,
+  issueOf,
+} from "./delivery-reports.mjs";
+export { parseReport, readReport, parseShas, parseTriage, issueOf };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
   "usage: deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]... [--fix <line>]... [--base <branch>] [--stacked] [--also <n,n>] [--no-hardware] [--hardware <lines>]";
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-
-export function parseShas(text) {
-  const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
-  return {
-    base: value("base"),
-    mergeBase: value("merge-base"),
-    head: value("head"),
-    baseRef: value("base-ref"),
-    mergeable: value("mergeable"),
-    top: /^stack .*#(\d+)\s*$/m.exec(text)?.[1] ?? null,
-  };
-}
-
-// why: after a `stale:` line the lines describe an older commit, and nobody acts on them.
-export function parseTriage(text) {
-  const out = { stale: null, reach: [], unknown: [], inherited: [], reruns: [] };
-  let into = null;
-  for (const line of text.split("\n")) {
-    const stale = /^stale: .* are (pending|missing)$/.exec(line);
-    if (stale) return { ...out, stale: stale[1] };
-    const classed = /^(reach|unknown|base|flaky) (.+)$/.exec(line);
-    const rerun = /^rerun (\d+)$/.exec(line);
-    if (rerun) out.reruns.push(rerun[1]);
-    if (classed) {
-      into = { reach: out.reach, unknown: out.unknown, base: out.inherited }[classed[1]] ?? null;
-      into?.push(classed[2]);
-    } else if (/^\s{2}\S/.test(line) && into !== null) {
-      into.push(`  ${line.trim()}`);
-    }
-  }
-  return out;
-}
 
 const EMPTY = {
   v: 1,
@@ -975,25 +950,6 @@ function said(stderr) {
 
 export function newState(fields) {
   return { ...structuredClone(EMPTY), ...fields };
-}
-
-function reportOf(raw) {
-  if (raw === null) return { report: null, lenses: null };
-  const { text, lenses } = readReport(raw);
-  const report = parseReport(text);
-  if (report === null)
-    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
-  return { report, lenses };
-}
-
-// why: an ADR PR's branch names its feature; a delivery branch names its issue.
-export function issueOf(branch) {
-  return Number(
-    /^(?:bug|task|refactor)\/(\d+)$|^feature\/(\d+)-adr/
-      .exec(branch ?? "")
-      ?.slice(1)
-      .find(Boolean) ?? NaN,
-  );
 }
 
 // why: the delivery is the one the command names (its branch, from GitHub or `--branch`) or the
