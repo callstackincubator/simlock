@@ -107,8 +107,8 @@ const DEFAULT_PAYLOADS: { readonly [Event in EventName]: EventMap[Event] } = {
     platform: "ios",
   },
   "device.orphan-purged": { driverDeviceId: "drv_test", platform: "ios", deviceRoot: "/test" },
-  "device.shutdown": { deviceId: "dev_test", initiator: "test" },
-  "device.deleted": { deviceId: "dev_test", initiator: "test", physical: false },
+  "device.shutdown": { deviceId: "dev_test", initiator: "lease-engine" },
+  "device.deleted": { deviceId: "dev_test", initiator: "lease-engine", physical: false },
   "device.enrolled": {
     deviceId: "dev_test",
     platform: "ios",

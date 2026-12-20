@@ -501,7 +501,7 @@ export async function seedSlimDevice(
   await built.registry.transitionDevice(
     registered.id,
     "shutdown",
-    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "test" }),
+    businessEvent("device.shutdown", { deviceId: registered.id, initiator: "lease-engine" }),
   );
   return registered;
 }
