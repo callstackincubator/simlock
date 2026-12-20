@@ -627,8 +627,11 @@ function saysBreaks(row: Row, message: string): string[] {
     : [`the message does not say "${row.says}": "${message}"`];
 }
 
-/** why: the command a message gives is run, and must supply exactly one offered package. */
+/** why: the command a message gives is run, and must supply exactly one offered package; without `--gateway` a gateway's user would run it on their own machine. */
 async function commandBreaks(command: string, built: Worker, gateway: Gateway | undefined) {
+  if (gateway !== undefined && !command.includes(" --gateway ")) {
+    return [`through a gateway, \`${command}\` has no --gateway`];
+  }
   const ran = await runCommand(command, built, gateway);
   if (ran.exit !== 0) return [`\`${command}\` exits ${ran.exit}: ${ran.said}`];
   const supplied = built.host.supplied.length;
@@ -665,9 +668,6 @@ async function breaksOf(row: Row, refusal: Refusal, built: Worker, gateway: Gate
   if (command === null) {
     breaks.push(...(await bareAdviceBreaks(message, component, built)));
     return row.commandSupplies === undefined ? { breaks } : { breaks, commandSupplies: "nothing" };
-  }
-  if (gateway !== undefined && command[1] === undefined) {
-    breaks.push(`through a gateway, \`${command[0]}\` has no --gateway`);
   }
   breaks.push(...(await commandBreaks(command[0], built, gateway)));
   if (component !== undefined && command[3] !== component) {
