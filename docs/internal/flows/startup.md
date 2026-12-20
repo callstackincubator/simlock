@@ -61,17 +61,15 @@ Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47
     through the ordinary expiry path. The physical watcher notes enrolled devices
     left in `reclaiming`.
 21. Core converge — `StartupConverger.converge(read)`, readable platforms and backends only,
-    unleased and unclaimed virtual devices only. An Android backend that starts later runs it
-    again for its own devices (`core.resumeBackend`, ADR 0102):
+    unleased, unclaimed virtual devices only; rerun for a later-starting backend's (ADR 0102):
     1. Quarantine re-arm: retry timers of `quarantined` devices.
     2. Interrupted reclaims (`reclaiming`): with `deferredReclaimLeaseId` → full
        reclaim in the background under a `reclaim` claim; else shut down,
        `device.shutdown` (initiator `startup-interrupted-reclaim`).
     3. Spent deletes: `shutdown` devices that may not be granted again are deleted
        inline. A failed delete is logged; the device stays `shutdown`.
-    4. Idle devices of a `virtualDevices: false` platform, or of a backend taken off the
-       `android.virtualDevices` list (ADR 0102 §4): a `ready` one is shut down, then each
-       is deleted (initiator `virtual-devices-off`). Claimed and leased ones are skipped.
+    4. Idle devices of a `virtualDevices: false` platform or a delisted backend (ADR 0102 §4):
+       a `ready` one is shut down, then each is deleted (initiator `virtual-devices-off`).
     5. Baselines `checkStale` (a failure is logged), so a baseline the driver calls stale is known before the first lease.
     6. Warm pool and capacity observer start. The pool closes the lease rows of its learned-kind
        record whose lease the registry no longer holds, and its first pass boots the recorded kinds.
