@@ -358,7 +358,8 @@ describe("T3 delivery", () => {
     const end = d.step("--result", d.result(again.action)).data;
     expect(end.action.type).toBe("finish");
     expect(end.action.commands.join(" ")).toContain(`Journey verified: ${fixed}`);
-    const body = `Closes #7\n\n### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nJourney verified: ${fixed}\nAssessment: complete\n\n*Written by an agent.*`;
+    const body = () =>
+      `Closes #7\n\n### Status\n${d.status()}\n\n## Assumptions\nnone\n\n## Review\nJourney verified: ${fixed}\nAssessment: complete\n\n*Written by an agent.*`;
     const gate = (text: string) =>
       spawnSync(
         process.execPath,
@@ -378,12 +379,23 @@ describe("T3 delivery", () => {
         ],
         { encoding: "utf8" },
       );
-    expect(gate(body).status).toBe(0);
-    expect(gate(body.replace(again.action.id, "lost")).status).toBe(1);
+    expect(gate(body()).status).toBe(0);
+    expect(gate(body().replace(again.action.id, "lost")).status).toBe(1);
     expect(
-      gate(body.replace(`Journey verified: ${fixed}`, `Journey verified: ${head}`)).status,
+      gate(body().replace(`Journey verified: ${fixed}`, `Journey verified: ${head}`)).status,
     ).toBe(1);
     expect(d.step().data.action.type).toBe("finish");
+    const refused = (reason: string, revision: string) =>
+      d.step("--expect", revision, "--report", d.file(reason, "not merged: " + reason)).data;
+    const retry = refused("CI not green", end.revision);
+    expect(retry.action.type).toBe("gate");
+    expect(gate(body()).status).toBe(0);
+    const check = refused("CodeRabbit findings nobody answered", retry.revision);
+    expect(check.action.request.task).toContain("external: true");
+    expect(gate(body()).status).toBe(1);
+    const reviewed = d.review(check.revision, check.action.request.task.split("\n"));
+    expect(reviewed.data?.action.type, reviewed.error).toBe("finish");
+    expect(gate(body()).status).toBe(0);
     d.pins("3".repeat(40));
     expect(d.step().data.action.stage).toBe("verify");
   });

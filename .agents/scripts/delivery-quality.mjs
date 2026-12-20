@@ -669,9 +669,17 @@ function receipts(q, target) {
   return ids.every(attemptId) && new Set(ids).size === ids.length;
 }
 
+// why: retrying CI or answering external findings changes the last stage but keeps the receipt.
+function verifiedStage(state) {
+  if (state.done === "gate") return /CI not green/.test(state.gate?.refusal);
+  if (state.done === "review")
+    return state.rounds?.at(-1) === `fix-check:external:${state.commit}` && !state.fixes?.length;
+  return state.done === "verified";
+}
+
 function bounded(state) {
   return (
-    state.done === "verified" &&
+    verifiedStage(state) &&
     !state.highRisk &&
     !state.adr &&
     state.complete !== false &&

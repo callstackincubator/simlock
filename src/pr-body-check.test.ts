@@ -204,12 +204,18 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(verify("docs/typo", "full").status).toBe(1);
   });
   it("checks a routed editorial receipt against the branch, base and actual pages", () => {
-    const checkPage = (path: string, receipt = true) => {
+    const checkPage = (
+      path: string,
+      mismatch?: "receipt" | "branch" | "base",
+      done = "verified",
+    ) => {
       const { dir, head, older } = scratchRepo(path);
       const state = {
-        branch: "bug/7",
-        done: "verified",
-        checkedBase: older,
+        branch: mismatch === "branch" ? "task/7" : "bug/7",
+        done,
+        gate: { refusal: "CI not green" },
+        rounds: done === "review" ? [`fix-check:external:${head}`] : [],
+        checkedBase: mismatch === "base" ? head : older,
         commit: head,
         quality: {
           flow: "journey",
@@ -217,7 +223,7 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
           head,
           base: older,
           owed: "gate",
-          editorial: receipt ? quality.acceptance : undefined,
+          editorial: mismatch === "receipt" ? undefined : quality.acceptance,
         },
       };
       const body = valid
@@ -230,7 +236,13 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
       );
     };
     expect(checkPage("docs/internal/EVENTS.md")).toEqual({ status: 0, lines: [] });
-    expect(checkPage("docs/internal/EVENTS.md", false).status).toBe(1);
+    expect(checkPage("docs/internal/EVENTS.md", undefined, "gate").status).toBe(0);
+    expect(checkPage("docs/internal/EVENTS.md", undefined, "review").status).toBe(0);
+    expect(checkPage("docs/internal/EVENTS.md", "receipt", "gate").status).toBe(1);
+    expect(checkPage("docs/internal/EVENTS.md", "receipt").status).toBe(1);
+    expect(checkPage("docs/internal/EVENTS.md", "branch").status).toBe(1);
+    expect(checkPage("docs/internal/EVENTS.md", "base").status).toBe(1);
+    expect(checkPage("docs/internal/agent-rules/delivery.md").status).toBe(1);
     expect(checkPage("docs/internal/adr/policy.md").status).toBe(1);
     expect(checkPage("src/bus/index.ts").status).toBe(1);
   });
