@@ -1359,6 +1359,27 @@ function incoming(inputs, asked, raw, source) {
   };
 }
 
+function claimIssue(argv, inputs, raw) {
+  if (!argv.includes("--claim")) return false;
+  if (
+    inputsFrom() === SOURCES.offline ||
+    raw ||
+    option("--result") ||
+    issueOf(inputs.branch) !== Number(argv[0])
+  )
+    throw new Error("claim only a live issue before its first step");
+  const claim = node("claim.mjs", argv[0]);
+  if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
+  return true;
+}
+
+function stepError(error, claimed) {
+  const reason =
+    error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr));
+  if (claimed) return reason + "; claim succeeded, retry without --claim";
+  return reason + (option("--result") ? "; delivery status unchanged" : "; nothing was written");
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
@@ -1378,18 +1399,7 @@ function main() {
   let claimed = false;
   try {
     inputs = read(argv[0], raw);
-    if (argv.includes("--claim")) {
-      if (
-        inputsFrom() === SOURCES.offline ||
-        raw ||
-        option("--result") ||
-        issueOf(inputs.branch) !== Number(argv[0])
-      )
-        throw new Error("claim only a live issue before its first step");
-      const claim = node("claim.mjs", argv[0]);
-      if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
-      claimed = true;
-    }
+    claimed = claimIssue(argv, inputs, raw);
     const store = dirname(pendingFile(argv[0]));
     out = answerTo({
       n: argv[0],
@@ -1399,9 +1409,7 @@ function main() {
       ...asked,
     });
   } catch (error) {
-    fail(
-      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${claimed ? "claim succeeded, retry without --claim" : option("--result") ? "delivery status unchanged" : "nothing was written"}`,
-    );
+    fail(stepError(error, claimed));
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);

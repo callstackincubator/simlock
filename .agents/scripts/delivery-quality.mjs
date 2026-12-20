@@ -33,7 +33,18 @@ function featurePlan(id, feature) {
   return row.report;
 }
 
-function initial(state, input) {
+function standalone(state, feature) {
+  return (
+    /^(bug|task)\/\d+$/.test(state.branch) &&
+    !state.stacked &&
+    !state.also &&
+    !feature &&
+    !state.highRisk &&
+    !deviceRequired(state)
+  );
+}
+
+function validateOptions(input) {
   if (input.scope && !["docs", "editorial"].includes(input.scope))
     throw new Error("choose docs or editorial scope");
   if (input.flow && !["shadow", "journey", "full"].includes(input.flow))
@@ -43,20 +54,18 @@ function initial(state, input) {
   if (input.feature !== null && !(Number.isSafeInteger(feature) && feature > 0))
     throw new Error("invalid feature");
   if (input.plan) featurePlan(input.plan, feature);
-  const ordinary =
-    /^(bug|task)\/\d+$/.test(state.branch) &&
-    !state.stacked &&
-    !state.also &&
-    !feature &&
-    !state.highRisk &&
-    !deviceRequired(state);
-  const flow = input.flow ?? (ordinary && !state.pr && !state.done ? "journey" : "full");
+  return feature;
+}
+
+function initial(state, input) {
+  const feature = validateOptions(input);
   return {
     workers: true,
     profile: input.profile,
     feature,
     plan: input.plan,
-    flow,
+    flow:
+      input.flow ?? (standalone(state, feature) && !state.pr && !state.done ? "journey" : "full"),
     ...(input.scope && { scope: input.scope }),
   };
 }
@@ -294,6 +303,8 @@ function sameFingerprint(row, state) {
   return row.prior === revision(legacy);
 }
 
+const journeyReceipt = (q) => q.editorial ?? q.verify;
+
 function journeyStage(q, answer) {
   const audit = q.owed === "audit";
   const reviewing =
@@ -302,7 +313,7 @@ function journeyStage(q, answer) {
   if (q.flow === "shadow" && !q.shadow) return "verify";
   if (!compact(q)) return null;
   if (q.copy && !q.docs) return "docs";
-  if (!q.verify && !q.editorial) return "verify";
+  if (!journeyReceipt(q)) return "verify";
   return q.final && !q.integration ? "integration" : null;
 }
 
@@ -425,7 +436,7 @@ export function startQuality(state, input, reported, shas) {
     if (!reported) throw new Error("supply the requested worker report");
     input.worker.commit();
   }
-  if (state.pr || reported?.pr) checkScope(state, input, reported);
+  checkScope(state, input, reported);
   if (reported?.mode === "fix") {
     delete q.fix;
     delete q.verify;
@@ -437,28 +448,8 @@ export function startQuality(state, input, reported, shas) {
   return null;
 }
 
-function checkScope(state, input, report) {
-  const q = state.quality;
-  if (!compact(q) && !q.scope) return;
-  const paths = input.paths();
-  const pages = paths.filter(documentationPage);
-  const docs =
-    paths.length > 0 &&
-    paths.every(
-      (path) =>
-        documentationPage(path) || /^(?:src|ui|website)\/.*\.(test|spec)\.[jt]sx?$/.test(path),
-    );
-  if (q.scope && !docs) {
-    // why: a restart must check the first PR even if the build was rejected before absorption.
-    state.pr ??= report.pr;
-    q.block = "outside documentation scope: restore the agreed diff before restarting";
-    return;
-  }
-  if (!compact(q)) return;
-  const finishedBuild =
-    report?.mode === "build" && report.complete && !report.open.length && !report.remaining.length;
-  if (!q.scope && pages.length && docs && finishedBuild) q.scope = "docs";
-  if (
+function requiresFullReview(paths) {
+  return (
     !paths.length ||
     surfaceHits(paths).length ||
     sourceComponents(paths).length > 1 ||
@@ -467,24 +458,57 @@ function checkScope(state, input, report) {
         path,
       ),
     )
-  ) {
-    expand(state);
+  );
+}
+
+function documentationDiff(paths) {
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        documentationPage(path) || /^(?:src|ui|website)\/.*\.(test|spec)\.[jt]sx?$/.test(path),
+    )
+  );
+}
+
+function classifyBuild(state, input, report, paths, docs) {
+  if (report?.mode !== "build" || !report.complete || report.open.length || report.remaining.length)
     return;
-  }
+  const q = state.quality;
+  if (!q.scope && docs && paths.some(documentationPage)) q.scope = "docs";
   if (
     q.scope === "editorial" &&
-    pages.length === paths.length &&
-    !q.feature &&
-    !state.stacked &&
-    !state.also &&
-    !state.highRisk &&
-    finishedBuild &&
+    paths.every(documentationPage) &&
+    editorialEvidence(state, input, report)
+  )
+    q.editorial = input.worker.id;
+}
+
+function editorialEvidence(state, input, report) {
+  return (
+    standalone(state, state.quality.feature) &&
     report.assessment === "complete" &&
     !state.decisions.length &&
     input.worker &&
     /^editorial: checked$/m.test(input.text)
-  )
-    q.editorial = input.worker.id;
+  );
+}
+
+function checkScope(state, input, report) {
+  const q = state.quality;
+  if (!state.pr && !report?.pr) return;
+  if (!compact(q) && !q.scope) return;
+  const paths = input.paths();
+  const docs = documentationDiff(paths);
+  if (q.scope && !docs) {
+    // why: a restart must check the first PR even if the build was rejected before absorption.
+    state.pr ??= report.pr;
+    q.block = "outside documentation scope: restore the agreed diff before restarting";
+    return;
+  }
+  if (!compact(q)) return;
+  if (requiresFullReview(paths)) return expand(state);
+  classifyBuild(state, input, report, paths, docs);
 }
 
 function deviceRequired(state) {
@@ -502,14 +526,8 @@ function checkJourney(state, input, report) {
   if (report.hardware || deviceRequired(state)) expand(state);
 }
 
-function nextCheck(state, answer, shas, input) {
-  const q = state.quality;
-  if (!q) return answer;
-  if (answer.type !== "decide") delete q.advice;
-  q.owed = owed(answer);
-  const stage = required(q, answer);
-  if (stage) return launch(state, answer, stage, shas, input);
-  if (q.scope && answer.agent === "implementer") {
+function buildInstructions(q, answer) {
+  if (q.scope) {
     answer.prompt.push(
       "Documentation and regression tests only. Report a need for production changes as a scope conflict. Do not implement them.",
     );
@@ -518,11 +536,22 @@ function nextCheck(state, answer, shas, input) {
         "Only for spelling or formatting with no meaning change, inspect the result, run matching checks and report editorial: checked.",
       );
   }
-  if (compact(q) && answer.agent === "implementer")
+  if (compact(q))
     answer = {
       ...answer,
       prompt: [...answer.prompt, "flow: journey — self-audit; report observed, run and hardware"],
     };
+  return answer;
+}
+
+function nextCheck(state, answer, shas, input) {
+  const q = state.quality;
+  if (!q) return answer;
+  if (answer.type !== "decide") delete q.advice;
+  q.owed = owed(answer);
+  const stage = required(q, answer);
+  if (stage) return launch(state, answer, stage, shas, input);
+  if (answer.agent === "implementer") answer = buildInstructions(q, answer);
   if (answer.type === "decide") return { ...answer, recommendation: q.advice.detail };
   if (q.plan && answer.agent === "implementer" && q.owed === "build") {
     const plan = featurePlan(q.plan, q.feature);
@@ -633,7 +662,7 @@ function readyToMerge(q, head) {
 }
 
 function receipts(q, target) {
-  const ids = compact(q) ? [q.editorial ?? q.verify] : [q.acceptance, q.discovery, q.docs];
+  const ids = compact(q) ? [journeyReceipt(q)] : [q.acceptance, q.discovery, q.docs];
   if (compact(q) && q.copy) ids.push(q.copy, q.docs);
   if (q.feature) ids.push(q.plan);
   if (q.final || (target && q.feature)) ids.push(q.integration);
@@ -657,11 +686,8 @@ function journeyFailure(state, head, { branch, base, review }) {
   if (q.editorial) {
     if (
       q.scope !== "editorial" ||
-      q.feature ||
-      state.stacked ||
-      state.also ||
+      !standalone(state, q.feature) ||
       q.verify ||
-      !/^(bug|task)\/\d+$/.test(branch) ||
       review !== `Editorial checked: ${head}`
     )
       return "restore the editorial check on the approved documentation scope";

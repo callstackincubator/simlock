@@ -11,6 +11,10 @@ function unwrap(value) {
   if (typeof value === "string") return unwrap(JSON.parse(value));
   if (value?.structuredContent) return value.structuredContent;
   if (typeof value?.content === "string" && !value.taskId) return unwrap(value.content);
+  return unwrapBlocks(value);
+}
+
+function unwrapBlocks(value) {
   const blocks = Array.isArray(value) ? value : value?.content;
   if (Array.isArray(blocks) && blocks.length === 1 && blocks[0]?.type === "text")
     return JSON.parse(blocks[0].text);
@@ -39,7 +43,12 @@ function store(kind, value, input) {
     if (row.promptHash !== revision(input.task)) throw new Error("launch differs from assignment");
     return bind(id, value.taskId);
   }
-  if (kind !== "result" || !value?.taskId || (input && input.taskId !== value.taskId))
+  if (kind !== "result") throw new Error("choose caps or result");
+  return captureResult(value, input);
+}
+
+function captureResult(value, input) {
+  if (!value?.taskId || (input && input.taskId !== value.taskId))
     throw new Error("supply the matching task_status response");
   const owner = ownerOf(value.taskId);
   if (!owner || value.workState !== "result_available") {

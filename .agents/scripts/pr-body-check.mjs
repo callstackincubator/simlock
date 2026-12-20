@@ -419,20 +419,24 @@ function checkDiff() {
   checkSeenOn();
 }
 
-function checkEditorial(kind) {
-  const base = mergeBase();
-  const routed =
+function routedEditorial(base) {
+  return (
     /^(bug|task)\/\d+$/.test(branch) &&
     base &&
     status?.some((line) => line.startsWith("Routing: ")) &&
-    status.some((line) => line.startsWith("State: "));
+    status.some((line) => line.startsWith("State: "))
+  );
+}
+
+function checkEditorial(kind) {
+  const base = mergeBase();
   const paths = base
     ? git(["diff", "--name-only", "-z", "--no-renames", base, diffHead, "--"])
         .split("\0")
         .filter(Boolean)
     : [];
   if (
-    (!branch.startsWith("docs/") && !routed) ||
+    (!branch.startsWith("docs/") && !routedEditorial(base)) ||
     kind !== "docs-only" ||
     first !== `Editorial checked: ${diffHead}` ||
     (base && (!paths.length || !paths.every(documentationPage)))
