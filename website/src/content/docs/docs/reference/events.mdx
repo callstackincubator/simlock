@@ -60,7 +60,7 @@ Every event carries `id`, `seq`, `timestamp`, `event`, `payload`, and `module`. 
 | `device.recovered` | A crashed leased device was rebooted under the same lease. | `deviceId`, `leaseId`, `attempts`, `duration`, `platform` | Relayed |
 | `device.recovery-failed` | A crashed leased device could not be recovered (`device-lost`). | `deviceId`, `leaseId`, `attempts`, `reason`, `error`, `platform` | Relayed |
 | `device.shutdown` | A device was shut down and kept on disk. | `deviceId`, `initiator` (what shut it down: a command, a lease, or Simlock's own upkeep) | Relayed |
-| `device.deleted` | A device was deleted from disk or forgotten if physical. | `deviceId`, `initiator` (what removed it: a command, a lease's end, or Simlock's own upkeep; for a device whose quarantine retries ran out, a `device.quarantine-abandoned` follows), `physical` | Relayed |
+| `device.deleted` | A device was deleted from disk or forgotten if physical. | `deviceId`, `initiator` (what removed it: a command, a lease's end, or Simlock's own upkeep; when Simlock removes a device because its quarantine retries ran out, a `device.quarantine-abandoned` follows), `physical` | Relayed |
 | `device.enrolled` | A physical device was enrolled. | `deviceId`, `platform`, `driverDeviceId`, `model`, `osVersion`, `class`, `appCount`, `reenrolled`, `initiator`, `tags` | Relayed |
 | `device.tags-changed` | An enrolled phone's tags changed via `simlock device tag`. | `deviceId`, `platform`, `tags` | Relayed |
 | `device.absence-detected` | An enrolled phone became unreachable. | `deviceId`, `previousState`, `absentReason` (`locked`, `untrusted`, `not-present`) | Relayed |
