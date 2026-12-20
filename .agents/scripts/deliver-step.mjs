@@ -4,7 +4,12 @@
 // start an issue and once after every stage report.
 //
 // --flow shadow compares a combined verifier with full checks. --flow journey uses that
-// verifier for bounded changes, escalating consequential work. Omit for the full path.
+// verifier. New standalone T3 bugs and tasks default to journey. Use --flow full for risk.
+// --scope docs restricts the diff to documentation and regression tests. --scope editorial
+// allows a checked spelling or formatting correction on that exact head to skip verification.
+// --claim claims the issue before starting and includes cleanup warnings in the output lines.
+// --caps alone selects the machine's T3 profile.
+// Offline --shas-file fixtures can supply repeated "path <file>" lines for scope checks.
 //   --json             emit one object with the action, original lines, identity and commit pins.
 //   --route <profile>  start T3 delivery with a profile from model-routing.json, or move a running
 //                      one: later stages use it, journaled attempts keep theirs. Keep --json and
@@ -125,49 +130,25 @@ import {
   startQuality,
   workerReply,
 } from "./delivery-quality.mjs";
+import { defaultProfile } from "./model-policy.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
-import { parseReport, readReport } from "./delivery-reports.mjs";
-export { parseReport, readReport };
+import {
+  parseReport,
+  readReport,
+  parseShas,
+  parseTriage,
+  reportOf,
+  issueOf,
+} from "./delivery-reports.mjs";
+export { parseReport, readReport, parseShas, parseTriage, issueOf };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
   "usage: deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]... [--fix <line>]... [--base <branch>] [--stacked] [--also <n,n>] [--no-hardware] [--hardware <lines>]";
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-
-export function parseShas(text) {
-  const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
-  return {
-    base: value("base"),
-    mergeBase: value("merge-base"),
-    head: value("head"),
-    baseRef: value("base-ref"),
-    mergeable: value("mergeable"),
-    top: /^stack .*#(\d+)\s*$/m.exec(text)?.[1] ?? null,
-  };
-}
-
-// why: after a `stale:` line the lines describe an older commit, and nobody acts on them.
-export function parseTriage(text) {
-  const out = { stale: null, reach: [], unknown: [], inherited: [], reruns: [] };
-  let into = null;
-  for (const line of text.split("\n")) {
-    const stale = /^stale: .* are (pending|missing)$/.exec(line);
-    if (stale) return { ...out, stale: stale[1] };
-    const classed = /^(reach|unknown|base|flaky) (.+)$/.exec(line);
-    const rerun = /^rerun (\d+)$/.exec(line);
-    if (rerun) out.reruns.push(rerun[1]);
-    if (classed) {
-      into = { reach: out.reach, unknown: out.unknown, base: out.inherited }[classed[1]] ?? null;
-      into?.push(classed[2]);
-    } else if (/^\s{2}\S/.test(line) && into !== null) {
-      into.push(`  ${line.trim()}`);
-    }
-  }
-  return out;
-}
 
 const EMPTY = {
   v: 1,
@@ -261,6 +242,7 @@ const short = (sha) => (sha ?? "").slice(0, 7);
 const implementWord = (s) => (s.pr === null ? "build running" : `${s.mode ?? "build"} done`);
 
 function reviewWord(s) {
+  if (s.quality?.editorial) return `editorial at ${short(s.commit)}, checked`;
   if (compact(s.quality) && s.quality.verify) return `journey at ${short(s.commit)}, passed`;
   if (s.round === null) return "not run";
   if (!s.complete && s.done === "review") return `${roundName(s.round)} incomplete`;
@@ -568,12 +550,17 @@ function ledgerLine(state, env) {
 }
 
 function finish(state, env, hold) {
+  const editorial = state.quality?.editorial;
+  const receipt = editorial ? "Editorial checked" : "Journey verified";
+  const preflight = editorial
+    ? `node .agents/scripts/pr-body-check.mjs ${state.pr} --merge-target && `
+    : "";
   const commands = [
     "tick every Done when line in the PR body",
     compact(state.quality)
-      ? `set ## Review to two lines: Journey verified: ${state.commit}\nAssessment: complete`
+      ? `set ## Review to two lines: ${receipt}: ${state.commit}\nAssessment: complete`
       : ledgerLine(state, env),
-    `gh pr ready ${state.pr}`,
+    `${preflight}gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
   // stack's gate goes through it again.
@@ -669,6 +656,13 @@ const PLAN = {
       return implementer(state, env, "build", extra, "implement, the remaining Tests lines");
     }
     if (state.pr === null) return park("the build reported no PR");
+    if (compact(state.quality) && state.quality.editorial) {
+      state.done = "verified";
+      state.audited = true;
+      state.commit = env.shas.head;
+      state.checkedBase = env.shas.base;
+      return afterReviewPass(state, env);
+    }
     return unfinished(state) ?? implementer(state, env, "audit", [], "audit, then review round 1");
   },
   refactor(state, env) {
@@ -961,25 +955,6 @@ function said(stderr) {
 
 export function newState(fields) {
   return { ...structuredClone(EMPTY), ...fields };
-}
-
-function reportOf(raw) {
-  if (raw === null) return { report: null, lenses: null };
-  const { text, lenses } = readReport(raw);
-  const report = parseReport(text);
-  if (report === null)
-    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
-  return { report, lenses };
-}
-
-// why: an ADR PR's branch names its feature; a delivery branch names its issue.
-export function issueOf(branch) {
-  return Number(
-    /^(?:bug|task|refactor)\/(\d+)$|^feature\/(\d+)-adr/
-      .exec(branch ?? "")
-      ?.slice(1)
-      .find(Boolean) ?? NaN,
-  );
 }
 
 // why: the delivery is the one the command names (its branch, from GitHub or `--branch`) or the
@@ -1280,12 +1255,24 @@ function changing(raw, asked) {
   return raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0;
 }
 
+function candidatePaths(inputs) {
+  if (inputsFrom() === SOURCES.offline)
+    return [...inputs.shas.matchAll(/^path (.+)$/gm)].map((match) => match[1]);
+  const { mergeBase, head } = parseShas(inputs.shas);
+  if (![mergeBase, head].every((sha) => /^[0-9a-f]{40}$/.test(sha)))
+    throw new Error("fetch the candidate and merge base before checking scope");
+  const diff = run("git", ["diff", "--name-only", "-z", "--no-renames", mergeBase, head, "--"]);
+  if (diff.status !== 0) throw new Error(said(diff.stderr));
+  return diff.stdout.split("\0").filter(Boolean);
+}
+
 function routingFor(inputs, asked, raw) {
   const stored = readState(inputs.status);
   const current = revision(stored);
   const expect = option("--expect");
   if (expect && expect !== current) throw new Error("stale revision, resume without a report");
-  const profile = option("--route") ?? stored?.quality?.profile;
+  const caps = option("--caps");
+  const profile = option("--route") ?? stored?.quality?.profile ?? (caps ? defaultProfile() : null);
   const requested = [
     "--result",
     "--retire",
@@ -1294,6 +1281,7 @@ function routingFor(inputs, asked, raw) {
     "--feature",
     "--plan",
     "--flow",
+    "--scope",
   ].some((flag) => process.argv.includes(flag));
   if (!profile && !requested) return null;
   if (!profile) throw new Error("use --route on the first step of a new delivery");
@@ -1304,7 +1292,9 @@ function routingFor(inputs, asked, raw) {
     expect,
     profile,
     flow: option("--flow"),
-    caps: option("--caps"),
+    caps,
+    scope: option("--scope"),
+    paths: () => candidatePaths(inputs),
     feature: option("--feature"),
     plan: option("--plan"),
     integrate: process.argv.includes("--integrate"),
@@ -1330,6 +1320,28 @@ function incoming(inputs, asked, raw, source) {
   };
 }
 
+function claimIssue(argv, inputs, raw) {
+  if (!argv.includes("--claim")) return null;
+  if (
+    inputsFrom() === SOURCES.offline ||
+    raw ||
+    option("--result") ||
+    issueOf(inputs.branch) !== Number(argv[0])
+  )
+    throw new Error("claim only a live issue before its first step");
+  const claim = node("claim.mjs", argv[0]);
+  if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
+  return claim.stderr.trim().split("\n").filter(Boolean);
+}
+
+function stepError(error, claimNotes) {
+  const reason =
+    error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr));
+  if (claimNotes)
+    return [...claimNotes, reason + "; claim succeeded, retry without --claim"].join("\n");
+  return reason + (option("--result") ? "; delivery status unchanged" : "; nothing was written");
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
@@ -1346,8 +1358,10 @@ function main() {
   const source = file === null ? null : realpathSync(file);
   let inputs;
   let out;
+  let claimNotes = null;
   try {
     inputs = read(argv[0], raw);
+    claimNotes = claimIssue(argv, inputs, raw);
     const store = dirname(pendingFile(argv[0]));
     out = answerTo({
       n: argv[0],
@@ -1357,13 +1371,11 @@ function main() {
       ...asked,
     });
   } catch (error) {
-    fail(
-      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${option("--result") ? "delivery status unchanged" : "nothing was written"}`,
-    );
+    fail(stepError(error, claimNotes));
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);
-  const lines = [...notes, ...out.lines];
+  const lines = [...(claimNotes ?? []), ...notes, ...out.lines];
   const { issue, branch, pr, shas, action } = out;
   console.log(
     argv.includes("--json")

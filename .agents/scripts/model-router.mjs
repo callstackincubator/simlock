@@ -279,10 +279,18 @@ function settled(row, result) {
 }
 
 export function complete(row, result) {
+  const receipt = inspectResult(row, result);
+  receipt.commit();
+  return receipt.report;
+}
+
+// why: an implementer's report can fail the checklist guard after transport verification.
+// Keep its binding live until the planner accepts the report for the current candidate.
+export function inspectResult(row, result) {
   settled(row, result);
   if (row.outcome !== "prepared") {
     if (row.outcome !== "retired" && row.resultHash === revision(result) && row.report)
-      return row.report;
+      return { report: row.report, commit() {} };
     throw new Error("terminal attempt, retire it before retrying");
   }
   const done = {
@@ -297,8 +305,10 @@ export function complete(row, result) {
   };
   try {
     const checked = verified(row, result);
-    save({ ...done, outcome: checked.verdict, report: checked });
-    return checked;
+    return {
+      report: checked,
+      commit: () => save({ ...done, outcome: checked.verdict, report: checked }),
+    };
   } catch (error) {
     save({ ...done, outcome: "rejected" });
     throw error;

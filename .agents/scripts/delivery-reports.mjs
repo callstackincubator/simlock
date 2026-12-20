@@ -186,3 +186,54 @@ export function parseReport(text) {
   }
   return null;
 }
+
+export function parseShas(text) {
+  const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
+  return {
+    base: value("base"),
+    mergeBase: value("merge-base"),
+    head: value("head"),
+    baseRef: value("base-ref"),
+    mergeable: value("mergeable"),
+    top: /^stack .*#(\d+)\s*$/m.exec(text)?.[1] ?? null,
+  };
+}
+
+// why: after a `stale:` line the lines describe an older commit, and nobody acts on them.
+export function parseTriage(text) {
+  const out = { stale: null, reach: [], unknown: [], inherited: [], reruns: [] };
+  let into = null;
+  for (const line of text.split("\n")) {
+    const stale = /^stale: .* are (pending|missing)$/.exec(line);
+    if (stale) return { ...out, stale: stale[1] };
+    const classed = /^(reach|unknown|base|flaky) (.+)$/.exec(line);
+    const rerun = /^rerun (\d+)$/.exec(line);
+    if (rerun) out.reruns.push(rerun[1]);
+    if (classed) {
+      into = { reach: out.reach, unknown: out.unknown, base: out.inherited }[classed[1]] ?? null;
+      into?.push(classed[2]);
+    } else if (/^\s{2}\S/.test(line) && into !== null) {
+      into.push(`  ${line.trim()}`);
+    }
+  }
+  return out;
+}
+
+export function reportOf(raw) {
+  if (raw === null) return { report: null, lenses: null };
+  const { text, lenses } = readReport(raw);
+  const report = parseReport(text);
+  if (report === null)
+    throw new Error("the report holds no report block: ask the agent for it with SendMessage");
+  return { report, lenses };
+}
+
+// why: an ADR PR's branch names its feature; a delivery branch names its issue.
+export function issueOf(branch) {
+  return Number(
+    /^(?:bug|task|refactor)\/(\d+)$|^feature\/(\d+)-adr/
+      .exec(branch ?? "")
+      ?.slice(1)
+      .find(Boolean) ?? NaN,
+  );
+}

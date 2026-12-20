@@ -71,6 +71,14 @@ coordinator's profile from the journal.
 | `mixed` | Claude Code and Codex, advanced work on Codex only |
 | `balanced` | Claude Code and Codex, each tier in its family's order |
 
+The [T3 capture hook](../../.agents/scripts/t3-capture.mjs) saves raw catalogs
+and bound results under the issuing clone's private journal. It binds
+only a matching assignment. The host still owns delegation and completion
+wakes. The planner leaves a rejected checklist uncommitted. For a completed
+task follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
+Same-task correction requires a host that can continue the task and return
+a fresh result.
+
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a
 helper use `model-router.mjs target <caps> --role <tier> --route <profile>`;
@@ -90,7 +98,12 @@ describe inherited models and missing capabilities outside T3.
 
 The [flow selection](../../.agents/skills/deliver/t3.md#select-the-flow-once)
 is saved independently of the model profile. Missing flow on an older run
-means full. Shadow compares one combined verifier (the profile's acceptance
+means full. New standalone bugs and tasks default to journey. Use full
+for consequential or uncertain work. The planner checks the actual diff
+for protected paths and changes spanning source components. It confines
+documentation repairs to pages and regression tests. An explicit editorial
+scope needs author evidence and a pages-only diff to skip the verifier.
+Shadow is opt-in and compares one combined verifier (the profile's acceptance
 model) against the full path. Its journal is private; reconcile misses after
 the independent checks. Journey runs use the builder's observation and
 self-audit followed by that verifier. It can send affected claims directly
@@ -217,8 +230,9 @@ delivery, a clean fix and a feature with an unchanged downstream caller.
 Hide expected defects. Compare the combined verifier against the full checks
 at the same revisions. Include time to first useful result, repair rounds,
 hardware wait versus execution, and the full cost of rejected attempts. Hold
-model choice fixed while comparing flows, then vary models separately. Only
-promote a class after equivalent protection and a measured saving. Return
+model choice fixed while comparing flows, then vary models separately. Require
+equivalent protection and a measured saving before widening the default
+to another class. Return
 new work to full on a consequential miss; keep in-flight runs pinned.
 
 ### Testing use cases

@@ -30,7 +30,7 @@
 // (read from GitHub at that moment): the maintainer merges it by hand. Otherwise it has nothing to
 // check, and exits 0, unless the issue carries `fast-track` or `fast-track-review`.
 // `fast-track-review` always holds. With `fast-track`, PR <m>
-// passes when the source it changes is in one component (`componentOf`; tests, Markdown,
+// passes when the source it changes is in one component (`sourceComponents`; tests, Markdown,
 // `docs/` and `e2e/` are not source), it touches neither the protocol version nor an ADR
 // (surface-paths.mjs), has no `## Decision taken`
 // comment, and fewer than MAX_A_DAY merged PRs closed a `fast-track` issue in the 24 hours before
@@ -54,13 +54,9 @@ import {
 } from "./body-rules.mjs";
 import { option, repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
-import { surfaceHits } from "./surface-paths.mjs";
+import { sourceComponents, surfaceHits } from "./surface-paths.mjs";
 
 const MAX_A_DAY = 8;
-// why: a test proves the code it sits beside or drives, and a doc describes it; a fix that
-// changes them in another component still changes one component's behaviour.
-const NOT_SOURCE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\.mdx?$|^(?:docs|e2e)\//;
-const NESTED = new Set(["src", "packages", "vendor"]);
 // why: the serious consequences a person reads first; a surface file inside the one component a
 // fix changes is not held for its path.
 const SERIOUS = new Set(["the protocol version", "an ADR"]);
@@ -221,7 +217,7 @@ function exitCheck() {
 function fixHolds() {
   const holds = [];
   const files = paged(`pulls/${pr}/files`).map((f) => f.filename);
-  const components = [...new Set(files.filter((f) => !NOT_SOURCE.test(f)).map(componentOf))].sort();
+  const components = sourceComponents(files);
   if (components.length > 1) {
     holds.push(
       `PR #${pr} changes source in ${components.length} components (${components.join(", ")}), and a fast-tracked fix stays in one`,
@@ -234,12 +230,6 @@ function fixHolds() {
     holds.push(`PR #${pr} has a "Decision taken" comment`);
   }
   return holds;
-}
-
-function componentOf(path) {
-  const parts = path.split("/");
-  if (parts.length === 1) return "the root";
-  return NESTED.has(parts[0]) && parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
 }
 
 // why: a wrong report shape or a bad day could send many fixes to main before anyone looks;
