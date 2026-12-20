@@ -679,10 +679,8 @@ function bounded(state) {
   );
 }
 
-function journeyFailure(state, head, { branch, base, review }) {
+function receiptFailure(state, head, review) {
   const q = state.quality;
-  if (!compact(q))
-    return /^(Journey verified|Editorial checked):/.test(review) ? "complete full review" : null;
   if (q.editorial) {
     if (
       q.scope !== "editorial" ||
@@ -693,6 +691,15 @@ function journeyFailure(state, head, { branch, base, review }) {
       return "restore the editorial check on the approved documentation scope";
   } else if (review !== `Journey verified: ${head}`)
     return "restore the verified journey head in Review";
+  return null;
+}
+
+function journeyFailure(state, head, { branch, base, review }) {
+  const q = state.quality;
+  if (!compact(q))
+    return /^(Journey verified|Editorial checked):/.test(review) ? "complete full review" : null;
+  const failure = receiptFailure(state, head, review);
+  if (failure) return failure;
   if (branch !== state.branch || (base && q.base !== base) || state.checkedBase !== q.base)
     return "refresh journey on this branch and base";
   if (!bounded(state)) return "journey needs a completed bounded verification";
