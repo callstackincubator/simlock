@@ -263,7 +263,7 @@ export class SimulatorCatalog {
         models.map((model) => [model, pairedVersions(catalog, findDeviceType(catalog, model))]),
       ),
       models,
-      runtimes: installedRuntimes.map((runtime) => runtime.version),
+      runtimes: [...new Set(installedRuntimes.map((runtime) => runtime.version))],
       slimCategories: resolveSlimCategories(this.#slim?.categories).categories.map(
         (category) => category.name,
       ),

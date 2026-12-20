@@ -13,6 +13,7 @@ import {
   Ring,
   RowMenu,
 } from "../../ds";
+import { useDeviceEnded } from "../../state/ended";
 import {
   agentKind,
   type DeviceRow,
@@ -58,8 +59,9 @@ export function LegacyWatchRedirect(props: {
 
 function StreamingBody(props: { readonly page: StreamingPageView; readonly workerId: string }) {
   const { page, workerId } = props;
-  const { device, offer, worker } = page;
-  const lease = device.lease;
+  const { device, gone, offer, worker } = page;
+  const lease = gone ? undefined : device.lease;
+  const ended = useDeviceEnded(workerId, device.id);
   return (
     <div className="page stream-page">
       <header className="page-head">
@@ -96,12 +98,18 @@ function StreamingBody(props: { readonly page: StreamingPageView; readonly worke
           />
         </div>
       </header>
+      {gone ? (
+        <p className="muted stream-gone">
+          {ended === undefined ? null : `${ended} `}This device is gone.{" "}
+          <Link to={worker.to}>Back to the worker</Link>
+        </p>
+      ) : null}
       <div className="stream-grid">
         <div className="stream-stage">
           <ScreenPanel
             workerId={workerId}
             deviceId={device.id}
-            state={device.status.word}
+            state={gone ? "gone" : device.status.word}
             offer={offer}
           />
         </div>

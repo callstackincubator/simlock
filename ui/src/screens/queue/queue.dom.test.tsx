@@ -113,7 +113,7 @@ describe("the Queue page", () => {
     expect(fleet).toHaveTextContent("1 of 1");
   });
 
-  it("drops a request that is granted while its drawer is open from the list, and the drawer says Request not waiting.", async () => {
+  it("drops a request that leaves the list with no end event held while its drawer is open, and the drawer says Request not waiting.", async () => {
     let requests = [request({ id: "req_b", requesterId: "agent-b", spec: IOS_16 })];
     const { events, user } = renderConsole({
       path: "/queue",
@@ -133,6 +133,137 @@ describe("the Queue page", () => {
     expect(screen.queryByText("agent-b")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  // why: the payloads are what each
+  // daemon emits for that end: a worker's own refusal carries `message` on a boot or provisioning
+  // failure, a gateway's `worker-failed` adds `code` and `worker`, a relayed event `workerId`.
+  it.each<{
+    ending: string;
+    mode: "gateway" | "worker";
+    workerId?: string;
+    name: string;
+    payload: Record<string, unknown>;
+    says: string;
+  }>([
+    {
+      ending: "failed boot",
+      mode: "worker",
+      name: "lease.rejected",
+      payload: {
+        message: "Boot timed out after 120 s\nxcrun simctl boot",
+        reason: "boot-timeout",
+        requester: "agent-b",
+      },
+      says: "Request failed: boot-timeout · Boot timed out after 120 s",
+    },
+    {
+      ending: "failed provisioning",
+      mode: "worker",
+      name: "lease.rejected",
+      payload: {
+        message: "emulator terminated by SIGSEGV",
+        reason: "unresolvable-spec",
+        requester: "agent-b",
+      },
+      says: "Request failed: unresolvable-spec · emulator terminated by SIGSEGV",
+    },
+    {
+      ending: "timed out",
+      mode: "worker",
+      name: "lease.rejected",
+      payload: { reason: "timeout", requester: "agent-b" },
+      says: "Request failed: timeout",
+    },
+    {
+      ending: "cancelled",
+      mode: "worker",
+      name: "lease.rejected",
+      payload: { reason: "cancelled", requester: "agent-b" },
+      says: "Request cancelled.",
+    },
+    {
+      ending: "granted",
+      mode: "worker",
+      name: "lease.granted",
+      payload: {
+        deviceId: "dev_1",
+        leaseId: "lse_1",
+        platform: "ios",
+        requester: "agent-b",
+        source: "warm",
+      },
+      says: "Request granted.",
+    },
+    {
+      ending: "failed on a worker",
+      mode: "gateway",
+      name: "lease.rejected",
+      payload: {
+        code: "PROVISION_FAILED",
+        message: "emulator terminated by SIGSEGV",
+        reason: "worker-failed",
+        requester: "agent-b",
+        worker: "wrk_a",
+      },
+      says: "Request failed: worker-failed · PROVISION_FAILED · emulator terminated by SIGSEGV",
+    },
+    {
+      ending: "granted by a worker",
+      mode: "gateway",
+      name: "request.granted",
+      payload: { leaseId: "wrk_a.lse_1", worker: "wrk_a", workerLeaseId: "lse_1" },
+      says: "Request granted.",
+    },
+    {
+      ending: "a worker's own request, failed boot",
+      mode: "gateway",
+      workerId: "wrk_a",
+      name: "lease.rejected",
+      payload: {
+        message: "Boot timed out after 120 s",
+        reason: "boot-timeout",
+        requester: "agent-b",
+        workerId: "wrk_a",
+      },
+      says: "Request failed: boot-timeout · Boot timed out after 120 s",
+    },
+  ])(
+    "says how a request ended ($ending) on a $mode console once it leaves the list while its drawer is open",
+    async ({ mode, name, payload, says, workerId }) => {
+      let requests = [
+        request({
+          id: "req_b",
+          requesterId: "agent-b",
+          spec: IOS_16,
+          ...(workerId === undefined ? {} : { workerId }),
+        }),
+      ];
+      const { events, user } = renderConsole({
+        mode,
+        path: "/queue",
+        routes: {
+          "/v1/lease-requests": () => ({ body: { requests } }),
+          "/v1/workers": { body: { workers: [worker({ id: "wrk_a", label: "worker-a" })] } },
+        },
+      });
+      await screen.findByRole("table");
+      await user.click(within(row("agent-b")).getByRole("link"));
+      const drawer = screen.getByRole("dialog", { name: "agent-b" });
+      expect(within(drawer).getByText("Request", { selector: "dt" })).toBeVisible();
+
+      requests = [];
+      events.push(name, event(name, { requestId: "req_b", ...payload }));
+      events.push(
+        "lease.rejected",
+        event("lease.rejected", { reason: "no-wait", requestId: "req_other", requester: "x" }),
+      );
+      events.push("queue.changed", event("queue.changed", { depth: 0 }));
+
+      expect(await screen.findByText("No requests are waiting.")).toBeVisible();
+      expect(await within(drawer).findByText(says)).toBeVisible();
+      expect(within(drawer).queryByText("Request not waiting.")).not.toBeInTheDocument();
+    },
+  );
 
   it("says a request id that was never waiting is not waiting", async () => {
     renderConsole({ path: "/queue/req_none" });

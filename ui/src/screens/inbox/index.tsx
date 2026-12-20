@@ -70,7 +70,7 @@ export function InboxScreen() {
                   })
                 }
               >
-                <InboxDrawerBody shown={page.shown} />
+                <InboxDrawerBody shown={page.shown} ended={page.ended} />
               </Drawer>
             )}
           </>
@@ -141,9 +141,18 @@ function InboxActions(props: { readonly row: InboxRow; readonly actions: InboxRo
 
 // why: an address can name an item the daemon has since cleared; the drawer says so instead of
 // keeping the details it last held.
-function InboxDrawerBody({ shown }: { readonly shown: InboxPage["shown"] }) {
+function InboxDrawerBody(props: {
+  readonly shown: InboxPage["shown"];
+  readonly ended: string | undefined;
+}) {
+  const { ended, shown } = props;
   if (typeof shown !== "object") {
-    return <p className="muted drawer-note">This is no longer in the Inbox.</p>;
+    return (
+      <>
+        {ended === undefined ? null : <p className="muted drawer-note">{ended}</p>}
+        <p className="muted drawer-note">This is no longer in the Inbox.</p>
+      </>
+    );
   }
   return (
     <div className="inbox-drawer">

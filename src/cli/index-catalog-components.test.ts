@@ -133,6 +133,178 @@ describe("CLI: catalog", () => {
     });
   });
 
+  it("prints the tags every virtual device of a platform carries, each running Android backend among them, before the models, nothing when there are none, escapes a control character, and --json carries them as sent", async () => {
+    const entryOf = (platform: "android" | "ios", virtualTags?: string[]) => ({
+      classDefaults: {},
+      modelAliases: {},
+      modelClasses: {},
+      modelRuntimes: {},
+      models: [],
+      platform,
+      runtimes: [],
+      ...(virtualTags === undefined ? {} : { virtualTags }),
+    });
+    const run = async (arguments_: string[], entry: ReturnType<typeof entryOf>) => {
+      const output = outputCapture();
+      const environment = output.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({ getCatalog: () => Promise.resolve({ platforms: [entry] }) }),
+      });
+      await expect(runCli(arguments_, environment)).resolves.toBe(0);
+      return output.stdout;
+    };
+    const redroidWorker = entryOf("android", ["avd", "redroid"]);
+
+    expect({
+      android: await run(["catalog", "--platform", "android"], redroidWorker),
+      ios: await run(["catalog", "--platform", "ios"], entryOf("ios", ["bank-network"])),
+      none: await run(["catalog", "--platform", "android"], entryOf("android")),
+      empty: await run(["catalog", "--platform", "android"], entryOf("android", [])),
+      escaped: await run(["catalog", "--platform", "android"], entryOf("android", ["a\u001b[31m"])),
+    }).toEqual({
+      android: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Virtual device tags: avd, redroid",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      ios: [
+        "Platform: ios",
+        "  Runtimes: (none) (default: (none))",
+        "  Modes served: slim, full",
+        "  Virtual device tags: bank-network",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      none: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      empty: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+      escaped: [
+        "Platform: android",
+        "  Runtimes: (none) (default: (none))",
+        "  Virtual device tags: a\\u001b[31m",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+    });
+    expect(
+      JSON.parse(await run(["catalog", "--platform", "android", "--json"], redroidWorker)),
+    ).toEqual({ platforms: [{ ...redroidWorker, virtualTags: ["avd", "redroid"] }] });
+  });
+
+  it("marks each level only an automated test device image carries, and names the iOS slim categories --except accepts", async () => {
+    const run = async (arguments_: string[], entry: Record<string, unknown>) => {
+      const output = outputCapture();
+      const environment = output.environmentWith({
+        connectAdmin: async () =>
+          fakeClient({
+            getCatalog: () =>
+              Promise.resolve({
+                platforms: [
+                  {
+                    classDefaults: {},
+                    modelAliases: {},
+                    modelClasses: {},
+                    models: [],
+                    runtimes: [],
+                    ...entry,
+                  },
+                ],
+              } as never),
+          }),
+      });
+      await expect(runCli(arguments_, environment)).resolves.toBe(0);
+      return output.stdout;
+    };
+    const android = {
+      modelRuntimes: { "Pixel 8": ["34", "35", "36"], "Pixel 9": ["35"] },
+      models: ["Pixel 8", "Pixel 9"],
+      platform: "android",
+      runtimes: ["34", "35", "36"],
+    };
+
+    expect({
+      withTagOnly: await run(["catalog", "--platform", "android"], {
+        ...android,
+        tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
+      }),
+      withNone: await run(["catalog", "--platform", "android"], android),
+      markedForOneModel: await run(["catalog", "--platform", "android"], {
+        ...android,
+        tagOnlyRuntimes: { "Pixel 8": ["35"] },
+      }),
+      markedUnderDefaultTag: await run(["catalog", "--platform", "android"], {
+        ...android,
+        defaultImageTag: "google_atd",
+        images: [{ abi: "x86_64", runtime: "35", tag: "google_atd" }],
+        tagOnlyRuntimes: { "Pixel 8": ["35"], "Pixel 9": ["35"] },
+      }),
+      slim: await run(["catalog", "--platform", "ios"], {
+        modelRuntimes: {},
+        platform: "ios",
+        slimCategories: ["mdm", "store"],
+      }),
+    }).toEqual({
+      withTagOnly: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35 (needs --image-tag), 36",
+        "      Pixel 9: 35 (needs --image-tag)",
+        "",
+      ].join("\n"),
+      withNone: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35, 36",
+        "      Pixel 9: 35",
+        "",
+      ].join("\n"),
+      markedForOneModel: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35 (needs --image-tag), 36",
+        "      Pixel 9: 35",
+        "",
+      ].join("\n"),
+      markedUnderDefaultTag: [
+        "Platform: android",
+        "  Runtimes: 34, 35, 36 (default: (none))",
+        "  Default image tag: google_atd",
+        "  Models:",
+        "    (no class):",
+        "      Pixel 8: 34, 35 (needs --image-tag), 36",
+        "      Pixel 9: 35 (needs --image-tag)",
+        "  Images (runtime, tag, ABI):",
+        "    35 google_atd x86_64",
+        "",
+      ].join("\n"),
+      slim: [
+        "Platform: ios",
+        "  Runtimes: (none) (default: (none))",
+        "  Modes served: slim, full",
+        "  Slim categories (--except takes these): mdm, store",
+        "  Models: (none)",
+        "",
+      ].join("\n"),
+    });
+  });
+
   it("prints each model with the runtimes it pairs with", async () => {
     const output = outputCapture();
     const environment = output.environmentWith({

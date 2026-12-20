@@ -28,6 +28,7 @@ import {
   unknownDevice,
   unknownLease,
   unknownWorker,
+  viewerGone,
 } from "./refusal.js";
 import type { StreamLink, StreamTarget } from "./service.js";
 
@@ -108,7 +109,9 @@ export function createWorkerStreamLink(options: WorkerStreamLinkOptions): Stream
       },
       (error: unknown) => {
         forget();
-        for (const waiter of entry.waiters.splice(0)) waiter.reject(error);
+        for (const waiter of entry.waiters.splice(0)) {
+          waiter.reject(waiter.signal.aborted ? viewerGone() : error);
+        }
       },
     );
     return entry;
@@ -187,10 +190,6 @@ async function open(
 function closedOnce(feed: ScreenFeed): ScreenFeed {
   let closing: Promise<void> | undefined;
   return { body: feed.body, close: () => (closing ??= feed.close()) };
-}
-
-function viewerGone(): StreamRefusalError {
-  return streamUnavailable("The viewer went away before the picture started");
 }
 
 function refusalFor(error: unknown): StreamRefusalError {

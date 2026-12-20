@@ -1,0 +1,68 @@
+{
+  "defaultProfile": "balanced",
+  "aliases": { "codex": "openai", "gemini": "antigravity" },
+  "adapters": {
+    "claudeAgent": { "effortOption": "effort" },
+    "codex": { "effortOption": "reasoningEffort" },
+    "opencode": { "effortOption": "variant", "executionIdentityOptional": true },
+    "antigravity": { "effortOption": "thought_level", "executedModelIncludesEffort": true },
+    "pi": { "effortOption": "thinking" }
+  },
+  "models": {
+    "haiku": { "adapter": "claudeAgent", "id": "claude-haiku-5-5", "local": "haiku" },
+    "sonnet": { "adapter": "claudeAgent", "id": "claude-sonnet-5-5", "local": "sonnet" },
+    "opus": { "adapter": "claudeAgent", "id": "claude-opus-5-5", "local": "opus" },
+    "luna": { "adapter": "codex", "id": "gpt-6-luna" },
+    "sol": { "adapter": "codex", "id": "gpt-6.2-sol" },
+    "astra": { "adapter": "codex", "id": "gpt-6.3-astra" },
+    "copilot-sol": { "adapter": "opencode", "id": "github-copilot/gpt-6.2-sol" },
+    "copilot-astra": { "adapter": "opencode", "id": "github-copilot/gpt-6.3-astra" },
+    "hydrogen": { "adapter": "antigravity", "id": "gemini-4-hydrogen" },
+    "neon": { "adapter": "antigravity", "id": "gemini-4-neon" },
+    "carbon": { "adapter": "antigravity", "id": "gemini-4-carbon" },
+    "apex": { "adapter": "pi", "id": "callstack/apex-20261215", "efforts": ["high"] }
+  },
+  "families": {
+    "fast": ["luna", "haiku", "apex", "copilot-sol", "hydrogen"],
+    "workhorse": ["sonnet", "sol", "copilot-sol", "neon"],
+    "frontier": ["opus", "astra", "apex", "copilot-astra", "carbon"],
+    "checker": ["sol", "sonnet", "copilot-sol", "neon"]
+  },
+  "tiers": {
+    "orchestrator": { "family": "workhorse", "effort": "low" },
+    "economy": { "family": "fast", "effort": "low" },
+    "standard": { "family": "workhorse", "effort": "medium" },
+    "advanced": { "family": "frontier", "effort": "high" },
+    "verification": { "family": "checker", "effort": "high", "distinctFrom": "standard" }
+  },
+  "profiles": {
+    "balanced": { "providers": ["claudeAgent", "codex"] },
+    "mixed": { "providers": ["claudeAgent", "codex"], "tiers": { "advanced": ["codex"] } },
+    "claude": { "providers": ["claudeAgent"] },
+    "openai": { "providers": ["codex"] },
+    "copilot": { "providers": ["opencode"] },
+    "antigravity": { "providers": ["antigravity", "pi"] }
+  },
+  "roles": {
+    "dispatch": "economy",
+    "parent": "orchestrator",
+    "planning": "advanced",
+    "owner": "advanced",
+    "decision": "advanced",
+    "integration": "advanced",
+    "acceptance": "verification",
+    "verify": "verification",
+    "discovery": "economy",
+    "docs": "standard",
+    "implementer": "standard",
+    "bug-triager": "advanced",
+    "hardware-verifier": "standard",
+    "spec-explorer": "economy",
+    "spec-checker": "advanced",
+    "reviewer": "standard",
+    "spec-reviewer": "standard",
+    "claims-reviewer": "standard",
+    "code-reviewer": "advanced"
+  },
+  "efforts": { "hardware-verifier": "low", "spec-explorer": "medium" }
+}
