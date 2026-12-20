@@ -93,10 +93,13 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
   let candidate = head;
   let reports = 0;
   let candidateBase = base;
-  const pins = (sha: string, at = base) => {
+  const pins = (sha: string, at = base, paths = ["src/cli/list.ts"]) => {
     candidate = sha;
     candidateBase = at;
-    return file("shas", `head ${sha}\nbase ${at}\nmerge-base ${at}\nbase-ref main`);
+    return file(
+      "shas",
+      `head ${sha}\nbase ${at}\nmerge-base ${at}\nbase-ref main\n${paths.map((path) => "path " + path).join("\n")}`,
+    );
   };
   const shas = pins(head);
   let assigned: {
@@ -148,7 +151,7 @@ run: pass  ci: unchecked
 ${extra}`,
     );
   const start = (profile = "balanced") => {
-    const first = step("--route", profile);
+    const first = step("--route", profile, "--flow", "full");
     expect(first.error).toBe("");
     const build = worker("build", first.data.revision);
     return worker("audit", build.data.revision);
@@ -330,7 +333,7 @@ describe("T3 delivery", () => {
   });
   it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
     const d = cli();
-    const first = d.step("--route", "balanced", "--flow", "journey").data;
+    const first = d.step().data;
     expect(first.action).toMatchObject({
       type: "delegate",
       stage: "build",
@@ -383,6 +386,130 @@ describe("T3 delivery", () => {
     expect(d.step().data.action.type).toBe("finish");
     d.pins("3".repeat(40));
     expect(d.step().data.action.stage).toBe("verify");
+  });
+
+  it("keeps a documentation repair inside the agreed scope and stops on a source edit", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced").data;
+    const paths = ["docs/internal/EVENTS.md", "src/bus/index.test.ts"];
+    d.pins(head, base, paths);
+    const built = d.worker("build", first.revision, head, "", true).data;
+    expect(built.action.stage).toBe("verify");
+    const fix = d.step("--result", d.result(built.action, "defect")).data;
+    expect(fix.action.request.task).toContain("Documentation and regression tests only");
+    const moved = "2".repeat(40);
+    d.pins(moved, base, [...paths, "src/bus/index.ts"]);
+    const stopped = d.worker("fix", fix.revision, moved, "", true).data;
+    expect(stopped.action).toMatchObject({
+      type: "park",
+      reason: expect.stringContaining("scope"),
+    });
+    expect(d.step("--restart").data.action.type).toBe("park");
+  });
+
+  it("does not infer documentation scope from an unfinished build", () => {
+    const d = cli();
+    const first = d.step().data;
+    d.pins(head, base, ["docs/internal/EVENTS.md"]);
+    const partial = d.worker(
+      "build",
+      first.revision,
+      head,
+      "remaining:\n  B2: report the event",
+      true,
+    );
+    expect(partial.data?.action.request?.task, partial.error).toContain("mode: build");
+    expect(partial.data.action.request.task).not.toContain(
+      "Documentation and regression tests only",
+    );
+  });
+
+  it("requires author evidence on the editorial head, then rechecks a moved candidate", () => {
+    const d = cli();
+    const first = d.step("--scope", "editorial").data;
+    const pages = ["website/src/content/docs/docs/reference/events.mdx"];
+    d.pins(head, base, pages);
+    const done = d.worker("build", first.revision, head, "editorial: checked", true).data;
+    expect(done.action.type).toBe("finish");
+    expect(done.action.commands.join(" ")).toContain(`Editorial checked: ${head}`);
+    expect(d.route("metrics", "7").data.attempts).toBe(1);
+    expect(d.step().data.action.type).toBe("finish");
+    d.pins("4".repeat(40), base, pages);
+    expect(d.step().data.action.stage).toBe("verify");
+  });
+
+  it("requires verification without author evidence or with tests and stops on agent instructions", () => {
+    for (const [path, evidence, expected] of [
+      ["docs/internal/EVENTS.md", "", "verify"],
+      ["src/bus/index.test.ts", "editorial: checked", "verify"],
+      ["docs/internal/agent-rules/delivery.md", "editorial: checked", "park"],
+    ] as const) {
+      const d = cli();
+      const first = d.step("--scope", "editorial").data;
+      d.pins(head, base, [path]);
+      const built = d.worker("build", first.revision, head, evidence, true).data;
+      expect(built.action.stage ?? built.action.type).toBe(expected);
+      if (expected === "park") expect(d.step("--restart").data.action.type).toBe("park");
+    }
+  });
+
+  it("expands a routine build that actually touches a public surface", () => {
+    const d = cli();
+    const first = d.step().data;
+    d.pins(head, base, ["src/bus/index.ts"]);
+    const built = d.worker("build", first.revision, head, "", true).data;
+    expect(built.action.stage).toBe("audit");
+    expect(d.worker("audit", built.revision).data.action.stage).toBe("acceptance");
+  });
+
+  it("accepts a corrected checklist for the same bound worker after a report refusal", () => {
+    const d = cli();
+    const first = d.step("--route", "balanced", "--flow", "full").data;
+    const built = d.worker("build", first.revision).data;
+    const report = `issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
+Assessment: complete
+audit: stale 0  replaced 0  donewhen 2/3  probed 3/3  covered 0/0
+open:
+  `;
+    expect(d.submit(built.revision, report + "none").error).toContain("donewhen");
+    const fixed = d.submit(built.revision, report + "Done when 3 needs clarification");
+    expect(fixed.data?.action.stage, fixed.error).toBe("acceptance");
+    expect(d.route("metrics", "7").data.attempts).toBe(3);
+  });
+
+  it("captures T3 replies, binds only the printed assignment and advances from the private result", () => {
+    const d = cli();
+    const hook = (tool: string, input: object, response: object) =>
+      d.call(
+        JSON.stringify({
+          hook_event_name: "PostToolUse",
+          tool_name: "mcp__t3-code__" + tool,
+          tool_input: input,
+          tool_response: response,
+        }),
+        "t3-capture",
+      );
+    const caps = hook("orchestrator_capabilities", {}, { structuredContent: capabilities });
+    expect(caps.error).toBe("");
+    const path = (reply: typeof caps) =>
+      JSON.parse(reply.data.hookSpecificOutput.additionalContext).file;
+    expect(JSON.parse(readFileSync(path(caps), "utf8"))).toEqual(capabilities);
+    expect(
+      path(hook("orchestrator_capabilities", {}, { content: JSON.stringify(capabilities) })),
+    ).toBe(path(caps));
+    const action = d.start().data.action;
+    const taskId = "task-" + action.id;
+    const launch = { content: [{ type: "text", text: JSON.stringify({ taskId }) }] };
+    expect(hook("delegate_task", { ...action.request, task: "wrong" }, launch).error).toContain(
+      "assignment",
+    );
+    expect(d.route("status", action.id).data.taskId).toBeNull();
+    expect(hook("delegate_task", action.request, launch).error).toBe("");
+    expect(d.route("status", action.id).data.taskId).toBe(taskId);
+    const raw = readFileSync(d.result(action), "utf8");
+    const task = hook("task_status", { taskId }, { content: [{ type: "text", text: raw }] });
+    expect(JSON.parse(readFileSync(path(task), "utf8"))).toEqual(JSON.parse(raw));
+    expect(d.step("--result", path(task)).data.action.stage).toBe("discovery");
   });
 
   it("requests replacement copy only for observed drift, then verifies the repair independently", () => {
@@ -864,7 +991,7 @@ describe("T3 delivery", () => {
 
   it("rejects a wrong worker head or a missing audit before preparing a delegate", () => {
     const d = cli();
-    const first = d.step("--route", "balanced");
+    const first = d.step("--route", "balanced", "--flow", "full");
     expect(d.worker("build", first.data.revision, "3".repeat(40)).error).toContain("head");
     expect(d.step().data.action.type).toBe("resume");
     d.step("--retire", first.data.action.id, "--reason", "rejected build reconciled");

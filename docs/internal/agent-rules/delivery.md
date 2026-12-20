@@ -263,8 +263,10 @@ is open, done means closed as completed.
 
 14. **Review before ready.** Every PR starts in draft. The bounded T3
     journey path uses a fresh verifier and a head-bound receipt instead of
-    separate lenses. Editorial corrections can use the narrow author check
-    in `make-change`. Otherwise follow [the review protocol](../../../.agents/skills/review/REVIEW.md): independent spec, code and
+    separate lenses. Direct documentation changes and standalone T3
+    issues can use the narrow author check in `make-change` for spelling
+    or formatting alone. Issue work needs the planner's receipt on the
+    checked head and base. Otherwise follow [the review protocol](../../../.agents/skills/review/REVIEW.md): independent spec, code and
     claims lenses on a pinned commit, rules and briefs from the PR base, and
     at most one full round, two later checks (four when a review called
     the change high-risk) and one close-out by the coordinator alone, as

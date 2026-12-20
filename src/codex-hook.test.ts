@@ -83,8 +83,9 @@ describe("codex-hook.mjs", () => {
       .join("\n")
       .match(/node \.agents\/scripts\/worker-role\.mjs enter [\w-]+/)?.[0];
     expect(enter).toBeDefined();
-    const event = { cwd: worktree, session_id: "opaque", agent_type: "default", agent_id: "child" };
-    const before = (command: string, agent_id = "child") =>
+    const child = `opaque-${process.pid}-${Date.now()}`;
+    const event = { cwd: worktree, session_id: "opaque", agent_type: "default", agent_id: child };
+    const before = (command: string, agent_id = child) =>
       hook({
         ...event,
         agent_id,
@@ -100,6 +101,20 @@ describe("codex-hook.mjs", () => {
       hook({ ...event, hook_event_name: "SubagentStop", last_assistant_message: "done" }).context,
     ).toContain("without your report");
   });
+  it("returns the private catalog path for a T3 capabilities call", () => {
+    const capabilities = { parentThreadId: "parent", providers: [] };
+    const result = hook({
+      cwd: worktree,
+      hook_event_name: "PostToolUse",
+      tool_name: "mcp__t3_code__orchestrator_capabilities",
+      tool_input: {},
+      tool_response: { structuredContent: capabilities },
+    });
+    const saved = JSON.parse(result.context);
+    expect(saved.flag).toBe("--caps");
+    expect(JSON.parse(readFileSync(saved.file, "utf8"))).toEqual(capabilities);
+  });
+
   it("refuses a Codex patch of a tracked file in a main checkout that worktrees share, and lets the same patch through in a worktree with the rules of the path", () => {
     const allowed = edit(worktree, "src/core/a.ts");
     expect(allowed.status).toBe(0);

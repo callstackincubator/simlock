@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+// PostToolUse for T3. Capture catalogs and completed bound task replies privately.
+// Bind a launch only when its clientRequestId and prompt match the journal.
+// Without a hook, pipe the original tool response to t3-capture.mjs caps or result.
+// Prints the file for --caps or --result. Never launches, polls or advances a delivery.
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { attempt, attemptId, bind, directory, once, ownerOf, revision } from "./journal.mjs";
+
+function unwrap(value) {
+  if (typeof value === "string") return unwrap(JSON.parse(value));
+  if (value?.structuredContent) return value.structuredContent;
+  if (typeof value?.content === "string" && !value.taskId) return unwrap(value.content);
+  const blocks = Array.isArray(value) ? value : value?.content;
+  if (Array.isArray(blocks) && blocks.length === 1 && blocks[0]?.type === "text")
+    return JSON.parse(blocks[0].text);
+  return value;
+}
+
+function capture(flag, value) {
+  const dir = join(directory(), "transport");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, revision(value) + ".json");
+  once(file, JSON.stringify(value), "conflicting T3 capture");
+  return { flag, file };
+}
+
+function store(kind, value, input) {
+  if (kind === "caps") {
+    const catalogs = Array.isArray(value) ? value : [value];
+    if (!catalogs.length || !catalogs.every((item) => Array.isArray(item?.providers)))
+      throw new Error("supply the original capabilities result");
+    return capture("--caps", value);
+  }
+  if (kind === "bind" && input) {
+    const id = input.clientRequestId;
+    if (!attemptId(id)) return null;
+    const row = attempt(id);
+    if (row.promptHash !== revision(input.task)) throw new Error("launch differs from assignment");
+    return bind(id, value.taskId);
+  }
+  if (kind !== "result" || !value?.taskId || (input && input.taskId !== value.taskId))
+    throw new Error("supply the matching task_status response");
+  const owner = ownerOf(value.taskId);
+  if (!owner || value.workState !== "result_available") {
+    if (input) return null;
+    throw new Error("need a bound task with an available result");
+  }
+  return { id: owner, ...capture("--result", value) };
+}
+
+function post(event) {
+  const name = event.tool_name?.split("__").at(-1);
+  const kind = { orchestrator_capabilities: "caps", delegate_task: "bind", task_status: "result" }[
+    name
+  ];
+  if (!kind || event.tool_response?.isError) return;
+  const result = store(kind, unwrap(event.tool_response), event.tool_input);
+  if (!result) return;
+  console.log(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext: JSON.stringify(result),
+      },
+    }),
+  );
+}
+
+try {
+  const input = JSON.parse(readFileSync(0, "utf8"));
+  if (input.hook_event_name === "PostToolUse") post(input);
+  else console.log(JSON.stringify(store(process.argv[2], unwrap(input))));
+} catch (error) {
+  console.error("t3-capture: " + error.message);
+  process.exitCode = 1;
+}

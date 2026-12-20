@@ -26,6 +26,15 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "mcp__t3_code__orchestrator_capabilities|mcp__t3_code__delegate_task|mcp__t3_code_direct__delegate_task|mcp__t3_code__task_status",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.agents/scripts/codex-hook.mjs\"; [ -f \"$f\" ] && exec node \"$f\"; exit 0"
+          }
+        ]
+      },
+      {
         "matcher": "Bash|apply_patch",
         "hooks": [
           {

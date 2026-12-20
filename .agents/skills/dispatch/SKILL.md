@@ -117,7 +117,10 @@ One top-level thread per issue or stack, never the work itself.
    thread's worktree is the one every stage works in: `bug/<n>`,
    `refactor/<n>`, `change/<n>`. When
    `git ls-remote --exit-code --heads origin <branch>` finds that branch,
-   the base is `origin/<branch>`, so the run resumes what was pushed.
+   keep its pushed work. For a resumed delivery whose branch differs from
+   `origin/main` under `.agents` or `.claude`, launch the orchestrator in a
+   fresh worktree from `origin/main` on the same clone. The builder resumes
+   the issue worktree. Otherwise resume from `origin/<branch>`.
 4. **Message**, by the line's section and action in the inbox. An
    unattended start (step 5 of the run) ends with `Nobody is watching this
    run: ask nothing in a dialog, post questions on the issue.`

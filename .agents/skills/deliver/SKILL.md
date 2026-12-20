@@ -123,9 +123,11 @@ the script parks for everything else.
 git fetch -q origin && git diff --quiet HEAD origin/main -- .claude .agents
 ```
 
-Exit 1: this checkout's agents and skills are behind `main`, and the
-session loaded the old ones. Stop and tell the maintainer to run
-`git pull --ff-only` and start a new session.
+On a difference, run the orchestrator from a clean checkout at
+`origin/main` with current instructions. Keep the issue worktree for
+the builder. Preserve all local edits and reconcile any previous writer
+before resuming. Never fast-forward a diverged issue branch by force.
+A failed fetch leaves freshness unknown.
 
 ```bash
 git status --porcelain -- .claude .agents docs/internal/agent-rules
@@ -179,13 +181,14 @@ Leave device checks and setup to the hardware stage on the designated spare.
 
 ## 2. Deliver one issue
 
-Claim it: `node .agents/scripts/claim.mjs <N>`; a refusal says why the
-issue is not yours to take (rules 1 and 2): stop there. Then `node
-.agents/scripts/deliver-step.mjs <N>`, with `--base <branch>` for a
+Start with `node .agents/scripts/deliver-step.mjs <N> --claim` and the
+T3 flags when applicable. A claim refusal stops delivery (rules 1 and 2).
+Omit `--claim` after assignment. Use `--base <branch>` for a
 stacked task (step 3), `--also <n,n>` for bundled bugs, `--no-hardware`
-when the run has it. A PR that has no `State:` line in its `### Status`
-yet: pass the last stage's report with `--report`, and read the latest
-`## Handoff`; never build again or restart review at round 1.
+when the run has it. For an existing PR without a `State:` line in its
+`### Status`, read the latest `## Handoff` and claim separately with
+`node .agents/scripts/claim.mjs <N>`. Resume with the original transport
+and the last stage's `--report`. Never rebuild or restart review at round 1.
 
 The build or audit's `hardware:` line names the required device proof. Do
 not clear a device obligation to get a shorter route.

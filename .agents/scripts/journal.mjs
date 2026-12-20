@@ -55,11 +55,20 @@ export function once(path, text, reason) {
   if (readFileSync(path, "utf8") !== text) throw new Error(reason);
 }
 
+const ownerFile = (taskId) => join(directory(), revision(taskId) + ".owner");
+
+export function ownerOf(taskId) {
+  const file = ownerFile(taskId);
+  if (!existsSync(file)) return null;
+  const id = readFileSync(file, "utf8");
+  return taskFor(id) === taskId ? id : null;
+}
+
 export function bind(id, taskId) {
   if (!taskId || taskId.startsWith("--")) throw new Error("supply the T3 taskId");
   const row = attempt(id);
   if (taskFor(id) && taskFor(id) !== taskId) throw new Error("attempt already bound");
-  once(join(directory(), revision(taskId) + ".owner"), id, "task already bound to another attempt");
+  once(ownerFile(taskId), id, "task already bound to another attempt");
   once(pathOf(id) + ".task", taskId, "attempt already bound");
   return { id: row.id, taskId };
 }

@@ -99,7 +99,7 @@ const LONE_ISSUE = { "issues/7": { body: "" }, "issues/7/parent": null };
 
 // why: two commits of our own, so a case about ancestry does not read this clone's history,
 // which CI's unit job fetches one commit deep.
-function scratchRepo(): { dir: string; head: string; older: string } {
+function scratchRepo(path = "a"): { dir: string; head: string; older: string } {
   const dir = mkdtempSync(join(tmpdir(), "pr-body-repo-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
@@ -107,11 +107,12 @@ function scratchRepo(): { dir: string; head: string; older: string } {
       encoding: "utf8",
     }).trim();
   git("init", "-q");
-  writeFileSync(join(dir, "a"), "1\n");
-  git("add", "a");
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), "1\n");
+  git("add", path);
   git("commit", "-qm", "one");
   const older = git("rev-parse", "HEAD");
-  writeFileSync(join(dir, "a"), "2\n");
+  writeFileSync(join(dir, path), "2\n");
   git("commit", "-qam", "two");
   return { dir, head: git("rev-parse", "HEAD"), older };
 }
@@ -202,6 +203,38 @@ describe("pr-body-check.mjs", { timeout: 60_000 }, () => {
     expect(verify("task/12", "docs-only").status).toBe(1);
     expect(verify("docs/typo", "full").status).toBe(1);
   });
+  it("checks a routed editorial receipt against the branch, base and actual pages", () => {
+    const checkPage = (path: string, receipt = true) => {
+      const { dir, head, older } = scratchRepo(path);
+      const state = {
+        branch: "bug/7",
+        done: "verified",
+        checkedBase: older,
+        commit: head,
+        quality: {
+          flow: "journey",
+          scope: "editorial",
+          head,
+          base: older,
+          owed: "gate",
+          editorial: receipt ? quality.acceptance : undefined,
+        },
+      };
+      const body = valid
+        .replace("Closes #12", "Closes #7")
+        .replace("Implement: done", `Routing: balanced\nState: ${JSON.stringify(state)}`)
+        .replace(COUNTS, `Editorial checked: ${head}`);
+      return fromGitHub(
+        { body, head: { ref: "bug/7", sha: head }, base: { sha: older } },
+        { cwd: dir, routes: LONE_ISSUE },
+      );
+    };
+    expect(checkPage("docs/internal/EVENTS.md")).toEqual({ status: 0, lines: [] });
+    expect(checkPage("docs/internal/EVENTS.md", false).status).toBe(1);
+    expect(checkPage("docs/internal/adr/policy.md").status).toBe(1);
+    expect(checkPage("src/bus/index.ts").status).toBe(1);
+  });
+
   it("holds routed deliveries without acceptance and docs on the PR head", () => {
     const head = "a".repeat(40);
     const checkAt = (sha: string, docs = quality.docs) =>

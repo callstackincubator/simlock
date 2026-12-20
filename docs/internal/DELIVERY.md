@@ -122,7 +122,7 @@ it is counted, and delivered in the same run.
 
 `gh issue list --label fast-track --state all` lists every bug and
 request that took the fast track. What counts as a component is
-`componentOf` in `.agents/scripts/fast-track.mjs`, and the held paths are
+`sourceComponents` in `.agents/scripts/surface-paths.mjs`, and the held paths are
 the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
 
 ## A feature
@@ -192,9 +192,14 @@ proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
 still protect every path ([testing rules](agent-rules/testing.md)).
-In [T3 journey mode](../../.agents/skills/deliver/t3.md) the builder
-self-audits and records the observed outcome instead of counting spec lines.
-Full and shadow runs keep a separate audit. Hooks and CI run the wider checks
+Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
+The builder self-audits. One fresh verifier checks the outcome and affected
+claims. A spelling or formatting correction on documentation pages can
+finish with author checks alone. A factual correction gets independent
+verification even if the diff contains only documentation. The planner
+holds a documentation repair that grows into production changes.
+Consequential work gets full review. Explicit shadow trials retain the
+full checks and measure a separate verifier. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
 
 What you will see:
@@ -219,7 +224,7 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes direct editorial checks,
+- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes editorial checks,
   the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through

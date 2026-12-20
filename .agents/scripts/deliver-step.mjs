@@ -4,7 +4,11 @@
 // start an issue and once after every stage report.
 //
 // --flow shadow compares a combined verifier with full checks. --flow journey uses that
-// verifier for bounded changes, escalating consequential work. Omit for the full path.
+// verifier. New standalone T3 bugs and tasks default to journey. Use --flow full for risk.
+// --scope docs restricts the diff to documentation and regression tests. --scope editorial
+// allows a checked spelling or formatting correction on that exact head to skip verification.
+// --claim claims the issue before starting. --caps alone selects the machine's T3 profile.
+// Offline --shas-file fixtures can supply repeated "path <file>" lines for scope checks.
 //   --json             emit one object with the action, original lines, identity and commit pins.
 //   --route <profile>  start T3 delivery with a profile from model-routing.json, or move a running
 //                      one: later stages use it, journaled attempts keep theirs. Keep --json and
@@ -125,6 +129,7 @@ import {
   startQuality,
   workerReply,
 } from "./delivery-quality.mjs";
+import { defaultProfile } from "./model-policy.mjs";
 import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
@@ -261,6 +266,7 @@ const short = (sha) => (sha ?? "").slice(0, 7);
 const implementWord = (s) => (s.pr === null ? "build running" : `${s.mode ?? "build"} done`);
 
 function reviewWord(s) {
+  if (s.quality?.editorial) return `editorial at ${short(s.commit)}, checked`;
   if (compact(s.quality) && s.quality.verify) return `journey at ${short(s.commit)}, passed`;
   if (s.round === null) return "not run";
   if (!s.complete && s.done === "review") return `${roundName(s.round)} incomplete`;
@@ -568,10 +574,11 @@ function ledgerLine(state, env) {
 }
 
 function finish(state, env, hold) {
+  const receipt = state.quality?.editorial ? "Editorial checked" : "Journey verified";
   const commands = [
     "tick every Done when line in the PR body",
     compact(state.quality)
-      ? `set ## Review to two lines: Journey verified: ${state.commit}\nAssessment: complete`
+      ? `set ## Review to two lines: ${receipt}: ${state.commit}\nAssessment: complete`
       : ledgerLine(state, env),
     `gh pr ready ${state.pr}`,
   ];
@@ -669,6 +676,13 @@ const PLAN = {
       return implementer(state, env, "build", extra, "implement, the remaining Tests lines");
     }
     if (state.pr === null) return park("the build reported no PR");
+    if (compact(state.quality) && state.quality.editorial) {
+      state.done = "verified";
+      state.audited = true;
+      state.commit = env.shas.head;
+      state.checkedBase = env.shas.base;
+      return afterReviewPass(state, env);
+    }
     return unfinished(state) ?? implementer(state, env, "audit", [], "audit, then review round 1");
   },
   refactor(state, env) {
@@ -1280,12 +1294,24 @@ function changing(raw, asked) {
   return raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0;
 }
 
+function candidatePaths(inputs) {
+  if (inputsFrom() === SOURCES.offline)
+    return [...inputs.shas.matchAll(/^path (.+)$/gm)].map((match) => match[1]);
+  const { mergeBase, head } = parseShas(inputs.shas);
+  if (![mergeBase, head].every((sha) => /^[0-9a-f]{40}$/.test(sha)))
+    throw new Error("fetch the candidate and merge base before checking scope");
+  const diff = run("git", ["diff", "--name-only", "-z", "--no-renames", mergeBase, head, "--"]);
+  if (diff.status !== 0) throw new Error(said(diff.stderr));
+  return diff.stdout.split("\0").filter(Boolean);
+}
+
 function routingFor(inputs, asked, raw) {
   const stored = readState(inputs.status);
   const current = revision(stored);
   const expect = option("--expect");
   if (expect && expect !== current) throw new Error("stale revision, resume without a report");
-  const profile = option("--route") ?? stored?.quality?.profile;
+  const caps = option("--caps");
+  const profile = option("--route") ?? stored?.quality?.profile ?? (caps ? defaultProfile() : null);
   const requested = [
     "--result",
     "--retire",
@@ -1294,6 +1320,7 @@ function routingFor(inputs, asked, raw) {
     "--feature",
     "--plan",
     "--flow",
+    "--scope",
   ].some((flag) => process.argv.includes(flag));
   if (!profile && !requested) return null;
   if (!profile) throw new Error("use --route on the first step of a new delivery");
@@ -1304,7 +1331,9 @@ function routingFor(inputs, asked, raw) {
     expect,
     profile,
     flow: option("--flow"),
-    caps: option("--caps"),
+    caps,
+    scope: option("--scope"),
+    paths: () => candidatePaths(inputs),
     feature: option("--feature"),
     plan: option("--plan"),
     integrate: process.argv.includes("--integrate"),
@@ -1346,8 +1375,21 @@ function main() {
   const source = file === null ? null : realpathSync(file);
   let inputs;
   let out;
+  let claimed = false;
   try {
     inputs = read(argv[0], raw);
+    if (argv.includes("--claim")) {
+      if (
+        inputsFrom() === SOURCES.offline ||
+        raw ||
+        option("--result") ||
+        issueOf(inputs.branch) !== Number(argv[0])
+      )
+        throw new Error("claim only a live issue before its first step");
+      const claim = node("claim.mjs", argv[0]);
+      if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
+      claimed = true;
+    }
     const store = dirname(pendingFile(argv[0]));
     out = answerTo({
       n: argv[0],
@@ -1358,7 +1400,7 @@ function main() {
     });
   } catch (error) {
     fail(
-      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${option("--result") ? "delivery status unchanged" : "nothing was written"}`,
+      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${claimed ? "claim succeeded, retry without --claim" : option("--result") ? "delivery status unchanged" : "nothing was written"}`,
     );
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
