@@ -318,17 +318,14 @@ describe("EventBus", () => {
     );
   });
 
-  it.each(CATALOGS)(
-    "lists lease-engine, cleanup-reaper and nuke among the device.deleted initiators in %s",
-    (doc) => {
-      const markdown = readFileSync(join(REPO_ROOT, doc), "utf8");
-      const row = markdown.split("\n").find((line) => line.startsWith("| `device.deleted` |"));
-      expect(row).toBeDefined();
-      for (const initiator of ["lease-engine", "cleanup-reaper", "nuke"]) {
-        expect(row, initiator).toContain(`\`${initiator}\``);
-      }
-    },
-  );
+  it("lists lease-engine, cleanup-reaper and nuke among the device.deleted initiators in docs/internal/EVENTS.md", () => {
+    const markdown = readFileSync(join(REPO_ROOT, "docs/internal/EVENTS.md"), "utf8");
+    const row = markdown.split("\n").find((line) => line.startsWith("| `device.deleted` |"));
+    expect(row).toBeDefined();
+    for (const initiator of ["lease-engine", "cleanup-reaper", "nuke"]) {
+      expect(row, initiator).toContain(`\`${initiator}\``);
+    }
+  });
 
   it("names every event `subject.past-tense-fact`, lowercase and dot-separated", () => {
     const misshapen = Object.keys(EVENT_NAMES).filter((name) => {

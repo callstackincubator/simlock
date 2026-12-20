@@ -84,7 +84,7 @@ describe("the events catalogs' device initiators", () => {
     expect(initiators.filter((value) => !productionSources.includes(`"${value}"`))).toEqual([]);
   });
 
-  it("list every initiator src emits for device.deleted and device.shutdown, when a row lists any", () => {
+  it("list every initiator in EMITTED for device.deleted and device.shutdown, when a row lists any", () => {
     const missing = Object.fromEntries(
       CATALOGS.flatMap((path) => {
         const catalog = read(path);
