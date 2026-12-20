@@ -79,12 +79,12 @@ const productionSources = execFileSync("git", ["ls-files", "-z", "src/core", "sr
   .join("\n");
 
 describe("the events catalogs' device initiators", () => {
-  it("are each a string literal in the device code", () => {
+  it("required of them are each a string literal under src/core and src/leasing", () => {
     const initiators = [...new Set(Object.values(EMITTED).flat())];
     expect(initiators.filter((value) => !productionSources.includes(`"${value}"`))).toEqual([]);
   });
 
-  it("list every initiator in EMITTED for device.deleted and device.shutdown, when a row lists any", () => {
+  it("list every initiator in EMITTED for device.deleted and device.shutdown in EVENTS.md, and on the website when a row lists any", () => {
     const missing = Object.fromEntries(
       CATALOGS.flatMap((path) => {
         const catalog = read(path);
@@ -92,9 +92,11 @@ describe("the events catalogs' device initiators", () => {
           const note = initiatorNote(catalog, event);
           if (note === undefined) return [`${path} ${event}`, ["<no row>"]];
           const listed = listedValues(note);
+          // why: the website may describe the field without listing values; EVENTS.md holds the full list.
+          const mayListNone = path.startsWith("website/") && listed.length === 0;
           return [
             `${path} ${event}`,
-            listed.length === 0 ? [] : emitted.filter((value) => !listed.includes(value)),
+            mayListNone ? [] : emitted.filter((value) => !listed.includes(value)),
           ];
         });
       }),
