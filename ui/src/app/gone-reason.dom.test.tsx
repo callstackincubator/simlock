@@ -40,7 +40,7 @@ const DELETED_WORDS: readonly { readonly initiator: string; readonly says: strin
   },
   {
     initiator: "baseline-replaced",
-    says: "The device was deleted because a newer version of its baseline replaced the one it was made from.",
+    says: "The device was deleted because its baseline was removed or replaced by a newer version.",
   },
   { initiator: "cleanup-reaper", says: "The device was deleted." },
   { initiator: "an-initiator-from-a-newer-daemon", says: "The device was deleted." },
