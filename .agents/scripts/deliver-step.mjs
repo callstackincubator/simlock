@@ -7,7 +7,8 @@
 // verifier. New standalone T3 bugs and tasks default to journey. Use --flow full for risk.
 // --scope docs restricts the diff to documentation and regression tests. --scope editorial
 // allows a checked spelling or formatting correction on that exact head to skip verification.
-// --claim claims the issue before starting. --caps alone selects the machine's T3 profile.
+// --claim claims the issue before starting and includes cleanup warnings in the output lines.
+// --caps alone selects the machine's T3 profile.
 // Offline --shas-file fixtures can supply repeated "path <file>" lines for scope checks.
 //   --json             emit one object with the action, original lines, identity and commit pins.
 //   --route <profile>  start T3 delivery with a profile from model-routing.json, or move a running
@@ -549,13 +550,17 @@ function ledgerLine(state, env) {
 }
 
 function finish(state, env, hold) {
-  const receipt = state.quality?.editorial ? "Editorial checked" : "Journey verified";
+  const editorial = state.quality?.editorial;
+  const receipt = editorial ? "Editorial checked" : "Journey verified";
+  const preflight = editorial
+    ? `node .agents/scripts/pr-body-check.mjs ${state.pr} --merge-target && `
+    : "";
   const commands = [
     "tick every Done when line in the PR body",
     compact(state.quality)
       ? `set ## Review to two lines: ${receipt}: ${state.commit}\nAssessment: complete`
       : ledgerLine(state, env),
-    `gh pr ready ${state.pr}`,
+    `${preflight}gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
   // stack's gate goes through it again.
@@ -1316,7 +1321,7 @@ function incoming(inputs, asked, raw, source) {
 }
 
 function claimIssue(argv, inputs, raw) {
-  if (!argv.includes("--claim")) return false;
+  if (!argv.includes("--claim")) return null;
   if (
     inputsFrom() === SOURCES.offline ||
     raw ||
@@ -1326,13 +1331,14 @@ function claimIssue(argv, inputs, raw) {
     throw new Error("claim only a live issue before its first step");
   const claim = node("claim.mjs", argv[0]);
   if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
-  return true;
+  return claim.stderr.trim().split("\n").filter(Boolean);
 }
 
-function stepError(error, claimed) {
+function stepError(error, claimNotes) {
   const reason =
     error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr));
-  if (claimed) return reason + "; claim succeeded, retry without --claim";
+  if (claimNotes)
+    return [...claimNotes, reason + "; claim succeeded, retry without --claim"].join("\n");
   return reason + (option("--result") ? "; delivery status unchanged" : "; nothing was written");
 }
 
@@ -1352,10 +1358,10 @@ function main() {
   const source = file === null ? null : realpathSync(file);
   let inputs;
   let out;
-  let claimed = false;
+  let claimNotes = null;
   try {
     inputs = read(argv[0], raw);
-    claimed = claimIssue(argv, inputs, raw);
+    claimNotes = claimIssue(argv, inputs, raw);
     const store = dirname(pendingFile(argv[0]));
     out = answerTo({
       n: argv[0],
@@ -1365,11 +1371,11 @@ function main() {
       ...asked,
     });
   } catch (error) {
-    fail(stepError(error, claimed));
+    fail(stepError(error, claimNotes));
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);
-  const lines = [...notes, ...out.lines];
+  const lines = [...(claimNotes ?? []), ...notes, ...out.lines];
   const { issue, branch, pr, shas, action } = out;
   console.log(
     argv.includes("--json")

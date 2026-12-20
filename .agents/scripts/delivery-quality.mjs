@@ -454,7 +454,7 @@ function requiresFullReview(paths) {
     surfaceHits(paths).length ||
     sourceComponents(paths).length > 1 ||
     paths.some((path) =>
-      /^(?:\.(?:agents|claude|codex|github)\/|docs\/internal\/agent-rules\/)|(?:^|\/)AGENTS\.md$/.test(
+      /^(?:\.(?:agents|claude|codex|github)\/|docs\/internal\/agent-rules\/)|(?:^|\/)(?:AGENTS|CLAUDE)\.md$/.test(
         path,
       ),
     )

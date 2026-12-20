@@ -74,8 +74,10 @@ coordinator's profile from the journal.
 The [T3 capture hook](../../.agents/scripts/t3-capture.mjs) saves raw catalogs
 and bound results under the issuing clone's private journal. It binds
 only a matching assignment. The host still owns delegation and completion
-wakes. A rejected checklist can be corrected on the bound task before
-its receipt becomes final.
+wakes. The planner leaves a rejected checklist uncommitted. For a completed
+task follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
+Same-task correction requires a host that can continue the task and return
+a fresh result.
 
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a

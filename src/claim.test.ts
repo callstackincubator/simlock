@@ -66,6 +66,7 @@ if ((method === "POST" || method === "DELETE") && (r = /^issues\/(\d+)\/assignee
 }
 if (method === "DELETE" && (r = /^issues\/(\d+)\/labels\/(\w+)$/.exec(at))) {
   fs.appendFileSync(d + "/calls", "DELETE " + r[1] + " label " + r[2] + "\n");
+  if (world.keepQueued) process.exit(1);
   out([]);
 }
 process.stderr.write("fake gh: unexpected: " + args.join(" ") + "\n");
@@ -79,6 +80,7 @@ function claim(
     raceWith?: string[];
     paused?: string;
     refused?: string;
+    keepQueued?: boolean;
   },
   ...args: string[]
 ) {
@@ -157,6 +159,11 @@ describe("claim.mjs", { timeout: 30_000 }, () => {
     const issues = { 5: { state: "open", labels: ["bug:ready", "queued"] } };
 
     expect(claim({ issues }, "5").calls).toBe("POST 5 -f assignees[]=me\nDELETE 5 label queued\n");
+    const started = claim({ issues, pulls: {}, keepQueued: true }, "5", "--claim");
+    expect(started.status).toBe(0);
+    const { action, lines } = JSON.parse(started.out);
+    expect(lines).toContain("claim: #5 keeps its queued label: remove it by hand");
+    expect(action.type).toBe("spawn");
   });
 
   it("takes a task whose dependency is a reviewed task of the same feature", () => {

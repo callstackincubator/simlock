@@ -423,13 +423,8 @@ describe("T3 delivery", () => {
     const d = cli();
     const first = d.step().data;
     d.pins(head, base, ["docs/internal/EVENTS.md"]);
-    const partial = d.worker(
-      "build",
-      first.revision,
-      head,
-      "remaining:\n  B2: report the event",
-      true,
-    );
+    const remaining = "remaining:\n  B2: report the event";
+    const partial = d.worker("build", first.revision, head, remaining, true);
     expect(partial.data?.action.request?.task, partial.error).toContain("mode: build");
     expect(partial.data.action.request.task).not.toContain(
       "Documentation and regression tests only",
@@ -444,6 +439,9 @@ describe("T3 delivery", () => {
     const done = d.worker("build", first.revision, head, "editorial: checked", true).data;
     expect(done.action.type).toBe("finish");
     expect(done.action.commands.join(" ")).toContain(`Editorial checked: ${head}`);
+    expect(done.action.commands).toContain(
+      "node .agents/scripts/pr-body-check.mjs 9 --merge-target && gh pr ready 9",
+    );
     expect(d.route("metrics", "7").data.attempts).toBe(1);
     expect(d.step().data.action.type).toBe("finish");
     d.pins("4".repeat(40), base, pages);
@@ -465,10 +463,11 @@ describe("T3 delivery", () => {
     }
   });
 
-  it("expands a routine build that actually touches a public surface", () => {
+  const protectedPaths = ["src/bus/index.ts", "CLAUDE.md", "src/bus/CLAUDE.md"];
+  it.each(protectedPaths)("expands a routine build touching %s", (path) => {
     const d = cli();
     const first = d.step().data;
-    d.pins(head, base, ["src/bus/index.ts"]);
+    d.pins(head, base, [path]);
     const built = d.worker("build", first.revision, head, "", true).data;
     expect(built.action.stage).toBe("audit");
     expect(d.worker("audit", built.revision).data.action.stage).toBe("acceptance");
