@@ -3,6 +3,17 @@
 // decides a delivery's next stage, so the orchestrator walks no path by hand. Run it once to
 // start an issue and once after every stage report.
 //
+// --flow shadow compares a combined verifier with full checks. --flow journey uses that
+// verifier for bounded changes, escalating consequential work. Omit for the full path.
+//   --json             emit one object with the action, original lines, identity and commit pins.
+//   --route <profile>  start T3 delivery with a profile from model-routing.json, or move a running
+//                      one: later stages use it, journaled attempts keep theirs. Keep --json and
+//                      --caps <capabilities.json> on every call. Local reports require
+//                      --expect <revision>. A delegate action goes to T3 once, resume
+//                      reconciles a previous launch. Bind via model-router.mjs, then use
+//                      --result <task_status.json> or --retire <id> --reason <text> after cancellation.
+//   --feature <issue>  plan milestones once. Later tasks reuse --plan <owner attempt ID>.
+//   --integrate        require combined proof on the final synced feature head.
 //   --report <file>    the report of the stage that just ended: the agent's output file (the
 //                      `<output-file>` of its notification, a transcript), the gate's output
 //                      file, or a text file holding either. Without it: the first build of an
@@ -17,7 +28,8 @@
 //   --fix <line>       start a fix run with this line now, whatever the path says next (a Done
 //                      when line nothing proves, a maintainer's answer, `stack: merge
 //                      origin/<parent>` after a sync conflict); the check already owed follows,
-//                      else a fix-check. Repeat it.
+//                      else a fix-check. Repeat per line. A resume keeps these requests
+//                      until the fix report arrives.
 //   --base <branch>    the build starts from this branch, and the PR waits in its feature's
 //                      stack instead of the gate. `--stacked` says only the latter.
 //   --also <n,n>       more bugs bundled into the PR (coding rule 3).
@@ -32,7 +44,7 @@
 // `### Status` (two lines for a reader, the open Fix and Ledger lines, one `State:` line), and
 // prints one answer:
 //
-//   spawn: <agent type>      then `description:` and, under `prompt:`, the whole prompt: start
+//   spawn: general-purpose   then description, role, model, effort and the prompt: start
 //                            that agent in the background with exactly these
 //   park: <reason>           park the issue
 //   decide: <question>       decide it, then run the same command again with --decision
@@ -78,7 +90,7 @@
 // versions wrote it, is read the same way, and this run's write cleans it. A findings file that is
 // not on this machine is a `note:`, and no prompt names it.
 //
-// A report counts once per file: the same `--report` file again prints the same answer. The
+// A report counts once per file. The latest can be repeated, an older one is rejected. The
 // delivery is the one the command names, never the one a report claims: a report of another
 // issue or PR is refused. Before the PR exists, the state is kept in this checkout's git
 // directory, under `deliver-step/<issue>.md` (`--state-dir <d>` moves it); it is deleted when the
@@ -105,185 +117,25 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import {
+  compact,
+  finishQuality,
+  needsRefresh,
+  qualityFix,
+  startQuality,
+  workerReply,
+} from "./delivery-quality.mjs";
+import { revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
-import { CLOSE_OUT, EXTERNAL, checkAfterFixes, kindOf, laterChecks } from "./review-cap.mjs";
-import { parsed } from "./transcripts.mjs";
+import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
+import { parseReport, readReport } from "./delivery-reports.mjs";
+export { parseReport, readReport };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
   "usage: deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]... [--fix <line>]... [--base <branch>] [--stacked] [--also <n,n>] [--no-hardware] [--hardware <lines>]";
-const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
 const LANE_RUNS = 6;
 const FIX_RUNS = 2;
-const REVIEW_KEYS = [
-  "Assessment",
-  "Risk",
-  "Spec review",
-  "Fix",
-  "Ledger",
-  "Out of scope",
-  "Notes",
-  "Rejected",
-  "Spec needs",
-  "Rerun",
-  "Why",
-  "Findings file",
-];
-const IMPLEMENTER_KEYS = [
-  "Assessment",
-  "tests",
-  "remaining",
-  "audit",
-  "fixes",
-  "run",
-  "hardware",
-  "flaky",
-  "assumptions",
-  "open",
-];
-// why: in a list a line that starts with "none" is an empty list; in a sentence it is a word.
-const PROSE = new Set(["Assessment"]);
-const HARDWARE_KEYS = ["Ran", "Lines", "Evidence"];
-// why: some reviewers list under Fix a finding they then call fixed and verified.
-const FIXED = /\bfixed in [0-9a-f]{7,40}\b/i;
-
-// why: an agent's output file is its transcript; the report is its last text, and a reviewer's
-// lens runs are its Agent calls. Any other file is the report's text, lens runs unknown.
-export function readReport(raw) {
-  const records = raw.split("\n").map(parsed);
-  if (records.find(Boolean)?.type === undefined) return { text: clean(raw), lenses: null };
-  const blocks = records
-    .filter((r) => r?.type === "assistant")
-    .flatMap((r) => (Array.isArray(r.message?.content) ? r.message.content : []));
-  const texts = blocks.filter((b) => b.type === "text" && b.text?.trim());
-  return {
-    text: clean(texts.at(-1)?.text ?? ""),
-    lenses: blocks.filter((b) => b.type === "tool_use" && LENSES.has(b.input?.subagent_type))
-      .length,
-  };
-}
-
-// why: a notification's text arrives HTML-escaped, and a block is often inside a code fence.
-function clean(text) {
-  const entities = { "&gt;": ">", "&lt;": "<", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
-  return text
-    .replace(/\r/g, "")
-    .replace(/&(?:gt|lt|quot|#39|amp);/g, (e) => entities[e])
-    .split("\n")
-    .filter((l) => !/^\s*```/.test(l))
-    .join("\n");
-}
-
-// why: a key's value is the rest of its line and the lines under it, to the next key; an
-// implementer's block ends at its first line that is neither a key nor indented.
-function sections(text, keys, from, indentedOnly) {
-  const out = Object.fromEntries(keys.map((k) => [k, []]));
-  const keyOf = (line) => keys.find((k) => line.startsWith(`${k}:`));
-  let current = null;
-  for (const line of text.split("\n").slice(from)) {
-    const key = keyOf(line);
-    if (key !== undefined) {
-      current = key;
-      pushItem(out[key], line.slice(key.length + 1), PROSE.has(key));
-    } else if (indentedOnly && !/^\s{2,}\S/.test(line)) {
-      current = null;
-    } else if (current !== null) {
-      pushItem(out[current], line, PROSE.has(current));
-    }
-  }
-  return out;
-}
-
-function pushItem(list, raw, prose) {
-  const item = raw.trim().replace(/^- /, "");
-  if (item !== "" && (prose || !/^none\b/i.test(item))) list.push(item);
-}
-
-const headerAt = (text, shape) => text.split("\n").findIndex((l) => shape.test(l));
-const complete = (assessment) => /^complete\b/.test(assessment[0] ?? "");
-// why: an implementer report says it is incomplete in so many words; one with no Assessment
-// line claims nothing missing.
-const claimsComplete = (assessment) => !/^incomplete\b/.test(assessment[0] ?? "");
-
-const REPORTS = [
-  {
-    kind: "implementer",
-    shape: /^issue: #?\d+\b.*\bmode: /,
-    read(text, at) {
-      const head = text.split("\n")[at];
-      const word = (key) => new RegExp(`\\b${key}: #?(\\S+)`).exec(head)?.[1] ?? null;
-      const s = sections(text, IMPLEMENTER_KEYS, at + 1, true);
-      const cycles = /\bcycles: (\d+)\/(\d+)/.exec(text);
-      return {
-        mode: word("mode"),
-        issue: Number(word("issue")),
-        branch: word("branch"),
-        pr: /^\d+$/.test(word("pr") ?? "") ? Number(word("pr")) : null,
-        complete: claimsComplete(s.Assessment),
-        assessment: s.Assessment[0] ?? "",
-        built: cycles === null ? null : Number(cycles[1]),
-        remaining: s.remaining,
-        hardware: /^(?:none|n\/a)\b/i.test(s.hardware[0] ?? "none") ? "" : s.hardware.join(", "),
-        fixes: s.fixes,
-        open: s.open,
-      };
-    },
-  },
-  {
-    kind: "review",
-    shape: /^PR: #\d+\s+Round:/,
-    read(text, at) {
-      const head = text.split("\n")[at];
-      const s = sections(text, REVIEW_KEYS, at + 1, false);
-      return {
-        pr: Number(/^PR: #(\d+)/.exec(head)[1]),
-        round: /\bRound:\s*(?:round\s*)?(1|2|fix-check)/.exec(head)?.[1] ?? null,
-        commit: /\bCommit:\s*([0-9a-f]{7,40})/.exec(head)?.[1] ?? null,
-        complete: complete(s.Assessment),
-        assessment: s.Assessment.join(" "),
-        fixes: s.Fix.map((l) => l.replace(/^Fix:\s*/, "")).filter((l) => !FIXED.test(l)),
-        ledger: s.Ledger,
-        specNeeds: s["Spec needs"],
-        rerun: /^(round 2|fix-check)/.exec(s.Rerun[0] ?? "")?.[1] ?? "none",
-        highRisk: /^(?:Risk:\s*)?high\b/i.test(s.Risk[0] ?? ""),
-        findings: s["Findings file"][0] ?? null,
-      };
-    },
-  },
-  {
-    kind: "hardware",
-    shape: /^PR: #\d+\s+Hardware:/,
-    read(text, at) {
-      const head = text.split("\n")[at];
-      const s = sections(text, HARDWARE_KEYS, at + 1, false);
-      return {
-        pr: Number(/^PR: #(\d+)/.exec(head)[1]),
-        result: /Hardware:\s*(pass|fail|busy|unavailable)/.exec(head)?.[1] ?? "unavailable",
-        detail: /Hardware:\s*\w+\s*(.*)$/.exec(head)?.[1] ?? "",
-        ran: s.Ran[0] ?? "",
-        lines: s.Lines.join(", "),
-        evidence: s.Evidence,
-      };
-    },
-  },
-  {
-    kind: "gate",
-    shape: /^(?:merged #\d+|not merged: )/,
-    read(text) {
-      const lines = text.split("\n");
-      const merged = lines.find((l) => /^merged #\d+/.test(l));
-      return { merged: merged ?? null, refusal: lines.find((l) => l.startsWith("not merged: ")) };
-    },
-  },
-];
-
-export function parseReport(text) {
-  for (const { kind, shape, read } of REPORTS) {
-    const at = headerAt(text, shape);
-    if (at !== -1) return { kind, ...read(text, at) };
-  }
-  return null;
-}
 
 export function parseShas(text) {
   const value = (key) => new RegExp(`^${key} (\\S+)`, "m").exec(text)?.[1] ?? "unknown";
@@ -327,6 +179,7 @@ const EMPTY = {
   also: null,
   noHardware: false,
   last: null,
+  consumed: [],
   done: null,
   mode: null,
   built: 0,
@@ -359,6 +212,7 @@ const EMPTY = {
   findings: null,
   next: null,
   fixRuns: 0,
+  requestedFixes: [],
   lane: { runs: 0, fails: 0, fixes: 0, ok: false, known: [] },
   hw: null,
   gate: { red: 0, fixes: 0, refusal: null, merged: null },
@@ -395,6 +249,8 @@ function statusText(state, answer) {
   return [
     `Implement: ${implementWord(state)}  Review: ${reviewWord(state)}  Hardware: ${hardwareWord(state)}  Gate: ${gateWord(state, answer)}`,
     `Next: ${answer.summary}`,
+    ...optional("Observed", state.observed),
+    ...optional("Routing", state.quality?.profile),
     ...block("Fix", fixes),
     ...block("Ledger", ledger),
     `State: ${JSON.stringify(Object.fromEntries(kept))}`,
@@ -405,6 +261,7 @@ const short = (sha) => (sha ?? "").slice(0, 7);
 const implementWord = (s) => (s.pr === null ? "build running" : `${s.mode ?? "build"} done`);
 
 function reviewWord(s) {
+  if (compact(s.quality) && s.quality.verify) return `journey at ${short(s.commit)}, passed`;
   if (s.round === null) return "not run";
   if (!s.complete && s.done === "review") return `${roundName(s.round)} incomplete`;
   const open = s.fixes.length === 0 ? "passed" : `${s.fixes.length} fixes open`;
@@ -414,6 +271,7 @@ function reviewWord(s) {
 function hardwareWord(s) {
   if (s.hardware === "" || s.hardware === "none") return "n/a";
   if (s.lane.ok) return "pass";
+  if (s.quality && !s.hw) return `lines ${s.hardware} not run`;
   return s.lane.runs === 0 ? `lines ${s.hardware} not run` : `${s.hw?.result}, ${s.lane.runs} runs`;
 }
 
@@ -433,7 +291,7 @@ const fewerRemaining = (state, r) =>
 // why: what each mode's report adds to the state beside the fields every report sets.
 const BY_MODE = {
   build: (state, r) => {
-    const progress = r.built === null ? fewerRemaining(state, r) : r.built > state.built;
+    const progress = r.observed ? r.observed !== state.observed : buildProgress(state, r);
     return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
   },
   refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
@@ -441,9 +299,12 @@ const BY_MODE = {
     audited: true,
     hardware: state.hardware === "" ? r.hardware : state.hardware,
   }),
-  fix: (state) => ({ fixes: [], fixRuns: state.fixRuns + 1 }),
+  fix: (state) => ({ fixes: [], requestedFixes: [], fixRuns: state.fixRuns + 1 }),
   "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
 };
+
+const buildProgress = (state, r) =>
+  r.built === null ? fewerRemaining(state, r) : r.built > state.built;
 
 // why: what an incomplete check's lenses found and where, so its second run, or the fix run after a park,
 // starts from it. `commit` stays the last complete check's: the next check still covers the delta
@@ -490,6 +351,8 @@ const ABSORB = {
             .map((l) => l.slice(0, 160))
             .slice(0, 5),
       remaining: r.remaining,
+      ...(r.observed && { observed: r.observed }),
+      ...(r.hardware && { hardware: r.hardware }),
       stuck: 0,
       ...BY_MODE[r.mode]?.(state, r),
     };
@@ -506,11 +369,12 @@ const ABSORB = {
       fixRuns: 0,
     };
     if (!r.complete) return { ...next, ...leftBy(state, r, lenses) };
+    const commit = state.quality ? shas.head : r.commit;
     const trigger = r.round === "fix-check" ? `:${state.next?.trigger ?? "review"}` : "";
     return {
       ...next,
-      rounds: [...state.rounds, `${r.round}${trigger}:${r.commit}`],
-      commit: r.commit,
+      rounds: [...state.rounds, `${r.round}${trigger}:${commit}`],
+      commit,
       checkedBase: state.reviewBase ?? shas.base,
       rerun: r.rerun,
       // why: one check that saw ownership, destruction or a trust boundary keeps the PR high risk.
@@ -529,13 +393,14 @@ const ABSORB = {
       lane: { ...state.lane, fixes: 0, ok: state.lane.ok && r.fixes.length === 0 },
     };
   },
-  hardware(state, r) {
+  hardware(state, r, lenses, shas) {
     const lane = { ...state.lane };
     const own = r.result === "fail" && laneReach(r).length > 0;
     if (r.result === "pass" || r.result === "fail") lane.runs += 1;
     // why: a run that failed only on tests triage showed are not the PR's spends none of its six.
     if (own) lane.fails += 1;
     if (r.result === "pass" || (r.result === "fail" && !own && allPass(r))) lane.ok = true;
+    if (state.quality && lane.ok) lane.head = shas.head;
     return { ...state, done: "hardware", open: [], hw: r, lane };
   },
   gate(state, r) {
@@ -644,17 +509,8 @@ function fixRun(state, env, fixes, next) {
   return { ...answer, state: { next } };
 }
 
-// why: only the part a check left out runs again, and only on the commit the rest was covered at;
-// after a fix run or a merge the whole round is owed.
-function missing(state, env) {
-  const { partial } = state;
-  if (state.done !== "review" || !partial?.commit) return [];
-  return env.shas.head.startsWith(partial.commit) ? [`missing: ${partial.missing}`] : [];
-}
-
 function reviewer(state, env, round, trigger) {
   const later = round !== "1";
-  const moved = later && state.checkedBase !== null && state.checkedBase !== env.shas.base;
   const carries = later || state.partial !== null;
   return {
     type: "spawn",
@@ -665,10 +521,7 @@ function reviewer(state, env, round, trigger) {
       ...identity(state),
       `round: ${round}`,
       ...shaLines(env.shas),
-      ...(later ? optional("previous", state.commit) : []),
-      ...kindOf(state, round, trigger),
-      ...(moved ? [`previous-base: ${state.checkedBase}`] : []),
-      ...missing(state, env),
+      ...reviewScope(state, env, round, trigger),
       ...(carries ? optional("findings", env.findingsAt(state.findings)) : []),
       ...(carries ? list("resolution-ledger", state.ledger) : []),
     ],
@@ -686,6 +539,7 @@ function verifier(state) {
       ledgerTag(state, "hardware", null),
       `pr: ${state.pr}`,
       `branch: ${state.branch}`,
+      ...optional("head", state.quality?.head),
       `lines: ${state.hardware}`,
       `attempt: ${state.lane.runs + 1}`,
       ...list("known", state.lane.known),
@@ -709,13 +563,16 @@ function ledgerLine(state, env) {
     : state.branch?.startsWith("refactor/")
       ? " --skipped spec"
       : "";
-  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}`;
+  const routed = state.quality?.workers ? " --routed" : "";
+  return `node .agents/scripts/review-ledger.mjs ${state.pr} --issue ${state.issue} --findings ${/\s/.test(findings) ? `"${findings}"` : findings} ${rounds}${skipped}${routed}`;
 }
 
 function finish(state, env, hold) {
   const commands = [
     "tick every Done when line in the PR body",
-    ledgerLine(state, env),
+    compact(state.quality)
+      ? `set ## Review to two lines: Journey verified: ${state.commit}\nAssessment: complete`
+      : ledgerLine(state, env),
     `gh pr ready ${state.pr}`,
   ];
   // why: a stacked PR that was never at the gate joins its stack; one sent back from the
@@ -797,6 +654,7 @@ function noCycle(state, remaining) {
 }
 
 const PLAN = {
+  verified: afterReviewPass,
   start(state, env) {
     if (state.adr) return reviewer(state, env, "1", "review");
     const mode = state.branch.startsWith("refactor/") ? "refactor" : "build";
@@ -857,6 +715,7 @@ const PLAN = {
   },
   hardware(state, env) {
     const hw = state.hw;
+    if (!hw) return afterReviewPass(state, env);
     if (hw.result === "busy" || hw.result === "unavailable")
       return finish(state, env, `needs-hardware: the lane is ${hw.result} ${hw.detail}`.trim());
     if (hw.result === "fail" && laneReach(hw).length > 0) return afterLaneFail(state, env);
@@ -964,7 +823,12 @@ function askedFixRun(state, env, fixes) {
 
 // why: one step: fold the report in, unless this report was folded in already, then plan.
 const testsOf = (lines) => lines.filter((l) => !l.startsWith("  "));
-const isNew = (report, digest, before) => report !== null && digest !== before.last;
+function isNew(report, digest, before) {
+  if (report === null || digest === before.last) return false;
+  if (before.consumed.includes(digest))
+    throw new Error("report already consumed, resume without --report");
+  return true;
+}
 const digestOf = (source) =>
   createHash("sha1")
     .update(source ?? `${Date.now()}:${Math.random()}`)
@@ -1006,6 +870,17 @@ function keptFile(store, name) {
   return process.platform === "win32" ? path.replaceAll("\\", "/") : path;
 }
 
+// why: a push or stack sync can move an already approved PR without a fix report.
+// Keep the previous commit as the starting point for the outstanding review.
+function nextAction(state, env, restart) {
+  const requested = state.quality?.fix ? qualityFix(state.quality.fix) : [];
+  requested.push(...state.requestedFixes);
+  if (requested.length) return askedFixRun(state, env, requested);
+  const answer = planned(state, env, restart);
+  if (!needsRefresh(answer, state, env.shas)) return answer;
+  return reviewer(state, env, state.commit ? "fix-check" : "1", "merge");
+}
+
 // why: a report is the same one again only when it comes from the same file (an agent's output
 // file, a gate run's output file): two runs that print the same text are two reports.
 export function step(before, input) {
@@ -1014,9 +889,15 @@ export function step(before, input) {
   const digest = report === null ? null : digestOf(source);
   const fresh = isNew(report, digest, before);
   const state = fresh
-    ? { ...ABSORB[report.kind](start, report, lenses, env.shas), last: digest, decisions }
+    ? {
+        ...ABSORB[report.kind](start, report, lenses, env.shas),
+        last: digest,
+        consumed: [...start.consumed, ...[start.last].filter(Boolean)],
+        decisions,
+      }
     : { ...start, decisions: [...start.decisions, ...decisions] };
-  const answer = fixes.length > 0 ? askedFixRun(state, env, fixes) : planned(state, env, restart);
+  state.requestedFixes = [...new Set([...state.requestedFixes, ...fixes])];
+  const answer = nextAction(state, env, restart);
   const reran = fresh && env.triage.stale === null ? testsOf(env.triage.unknown) : [];
   const { state: patch = {}, ...rest } = withDecisions(answer, state.decisions);
   return {
@@ -1036,10 +917,17 @@ function withDecisions(answer, decisions) {
 }
 
 export function render(answer) {
+  if (["delegate", "resume"].includes(answer.type))
+    return [answer.type + ": " + answer.stage + " " + answer.id];
   if (answer.type === "spawn")
     return [
       `spawn: ${answer.agent}`,
       `description: ${answer.description}`,
+      `role: ${answer.role}`,
+      `profile: ${answer.profile}`,
+      `provider: ${answer.driverKind}`,
+      `model: ${answer.model}`,
+      `effort: ${answer.effort}`,
       "prompt:",
       ...answer.prompt,
     ];
@@ -1169,25 +1057,45 @@ export function answerTo(input) {
   const triage = parseTriage(clean(input.triage ?? ""));
   const env = { shas: parseShas(input.shas ?? ""), triage, findingsAt: findings.at };
   readable(reported?.pr ?? stored.pr, env.shas);
-  const { state: after, answer } = step(stacking(clean(findings.state), env), {
-    report: clean(findings.report),
-    source,
+  const current = stacking(clean(findings.state), env);
+  const routing = input.routing;
+  const held = routedHold(current, routing, findings.report, env.shas, {
     lenses,
-    decisions: clean(decisions),
-    fixes: clean(fixes),
-    restart,
-    env,
+    source,
+    raw: input.raw,
   });
+  const { state: after, answer: native } = held
+    ? { state: current, answer: held }
+    : step(current, {
+        report: clean(findings.report),
+        source,
+        lenses,
+        decisions: clean(decisions),
+        fixes: clean(fixes),
+        restart,
+        env,
+      });
   const { state, copy, lost } = findings.settled(after);
+  const answer = held ?? finishQuality(state, native, env.shas, routing);
   const merged = answer.type === "done";
   return {
     pr: state.pr,
     issue: state.issue,
+    action: answer,
+    branch: state.branch,
+    shas: env.shas,
     lines: [...lostNote(merged ? null : lost), ...notesFor(env, state.pr), ...render(answer)],
     status: statusText(state, answer),
     copy,
     merged,
   };
+}
+
+function routedHold(state, routing, report, shas, details) {
+  if (!routing) return null;
+  const { lenses, source, raw } = details;
+  const text = raw ? readReport(raw).text : "";
+  return startQuality(state, { ...routing, lenses, source, text }, report, shas);
 }
 
 const lostNote = (lost) =>
@@ -1293,6 +1201,7 @@ function read(n, raw) {
   const from = inputsFrom();
   const where = from.where(n);
   const issue = issueOf(where.branch) || Number(n);
+  lock(issue);
   const reported = raw === null ? null : parseReport(readReport(raw).text);
   const pending = existsSync(pendingFile(issue)) ? readFileSync(pendingFile(issue), "utf8") : "";
   const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
@@ -1348,6 +1257,79 @@ function writeStatus(pr, text) {
     fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
 }
 
+// why: two callbacks for one issue can arrive in different worktrees of the same clone.
+function lock(issue) {
+  const path = pendingFile(issue) + ".lock";
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, String(process.pid), { flag: "wx" });
+  process.once("exit", () => rmSync(path, { force: true }));
+}
+
+function startingCommit(stored, asked) {
+  if (inputsFrom() === SOURCES.offline) return fromFile("--shas-file");
+  const base = stored?.base ?? asked.flags.base ?? "main";
+  return (
+    "head " +
+    execFileSync("git", ["rev-parse", "--verify", "origin/" + base + "^{commit}"], {
+      encoding: "utf8",
+    }).trim()
+  );
+}
+
+function changing(raw, asked) {
+  return raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0;
+}
+
+function routingFor(inputs, asked, raw) {
+  const stored = readState(inputs.status);
+  const current = revision(stored);
+  const expect = option("--expect");
+  if (expect && expect !== current) throw new Error("stale revision, resume without a report");
+  const profile = option("--route") ?? stored?.quality?.profile;
+  const requested = [
+    "--result",
+    "--retire",
+    "--route",
+    "--integrate",
+    "--feature",
+    "--plan",
+    "--flow",
+  ].some((flag) => process.argv.includes(flag));
+  if (!profile && !requested) return null;
+  if (!profile) throw new Error("use --route on the first step of a new delivery");
+  if (!process.argv.includes("--json")) throw new Error("use --json for T3 delivery");
+  if (inputs.pr === null) inputs.shas = startingCommit(stored, asked);
+  return {
+    current,
+    expect,
+    profile,
+    flow: option("--flow"),
+    caps: option("--caps"),
+    feature: option("--feature"),
+    plan: option("--plan"),
+    integrate: process.argv.includes("--integrate"),
+    result: option("--result"),
+    retire: option("--retire"),
+    reason: option("--reason"),
+    restart: asked.restart,
+    changed: changing(raw, asked),
+  };
+}
+
+function incoming(inputs, asked, raw, source) {
+  const routing = routingFor(inputs, asked, raw);
+  const worker = workerReply(readState(inputs.status), routing, parseShas(inputs.shas));
+  if (!worker) return { routing, raw, source };
+  const reported = parseReport(readReport(worker.text).text);
+  if (reported?.pr && reported.pr !== inputs.pr)
+    throw new Error("worker report names a different PR than the issue branch");
+  return {
+    raw: worker.text,
+    source: worker.id,
+    routing: { ...routing, worker, result: null, expect: routing.current },
+  };
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (!/^\d+$/.test(argv[0] ?? "")) fail(USAGE, 2);
@@ -1367,15 +1349,35 @@ function main() {
   try {
     inputs = read(argv[0], raw);
     const store = dirname(pendingFile(argv[0]));
-    out = answerTo({ n: argv[0], raw, source, store, ...inputs, ...asked });
+    out = answerTo({
+      n: argv[0],
+      ...incoming(inputs, asked, raw, source),
+      store,
+      ...inputs,
+      ...asked,
+    });
   } catch (error) {
     fail(
-      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; nothing was written`,
+      `${error.stderr === undefined ? error.message.split("\n")[0] : said(String(error.stderr))}; ${option("--result") ? "delivery status unchanged" : "nothing was written"}`,
     );
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
   write(out);
-  console.log([...notes, ...out.lines].join("\n"));
+  const lines = [...notes, ...out.lines];
+  const { issue, branch, pr, shas, action } = out;
+  console.log(
+    argv.includes("--json")
+      ? JSON.stringify({
+          issue,
+          branch,
+          pr,
+          shas,
+          action,
+          lines,
+          revision: revision(readState(out.status)),
+        })
+      : lines.join("\n"),
+  );
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

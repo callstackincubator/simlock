@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  statSync,
   readFileSync,
   utimesSync,
   writeFileSync,
@@ -103,6 +104,7 @@ function machine({ installed = true }: { installed?: boolean } = {}) {
   const env = {
     ...process.env,
     SIMLOCK_SLOW_LOCK: join(dir, "lane.lock"),
+    SIMLOCK_DEVICE_HOST: "spare",
     SIMLOCK_SLOW_TMP: join(dir, "lane"),
     SIMLOCK_SLOW_MIN_FREE_GIB: "0",
     SIMLOCK_SLOW_WORKER_LOCK: join(dir, "worker.lock"),
@@ -220,6 +222,36 @@ function laneWith({ dir, runWith }: ReturnType<typeof machine>, xcrun: string) {
 }
 
 describe("scripts/slow-e2e.sh", () => {
+  it("an unassigned host refuses unattended starts before checking the named revision", () => {
+    const { runWith, lock } = machine();
+    const host = { SIMLOCK_DEVICE_HOST: "daily" };
+    expect(runWith(host, "--commit", "absent").status).toBe(69);
+    expect(runWith(host, "host").stderr).toContain("spare");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("direct Vitest runs can use fakes but cannot start a slow suite without a reservation", () => {
+    const source = (file: string) => readFileSync(join(dirname(SCRIPT), "..", file), "utf8");
+    const specimen = [
+      'import { it } from "vitest";',
+      'import "./helpers/setup.js";',
+      'it("can run", () => {});',
+    ].join("\n");
+    const result = laneVitestRun({
+      "dist/cli/main.js": "",
+      "dist/daemon/main.js": "",
+      "dist/mcp/main.js": "",
+      "dist/e2e/index.js": "",
+      "e2e/helpers/setup.ts": source("e2e/helpers/setup.ts"),
+      "e2e/helpers/repo-root.ts": source("e2e/helpers/repo-root.ts"),
+      "e2e/fast.test.ts": specimen,
+      "e2e/slow-device.test.ts": specimen,
+    });
+    expect(result.log).toMatch(/SLOW END passed .*e2e\/fast.test.ts/);
+    expect(result.log).toContain("Real devices require a reservation");
+    expect(result.exit).toBe("1");
+  });
+
   it("status says idle before any run", () => {
     const { run } = machine();
 
@@ -286,7 +318,9 @@ describe("scripts/slow-e2e.sh", () => {
 
       const { log, status } = await lane.run();
 
-      expect(readFileSync(log, "utf8")).toMatch(
+      const output = readFileSync(log, "utf8");
+      expect(output).toMatch(/SLOW LOAD [^\n]+\n[^\n]*SLOW END skipped/);
+      expect(output).toMatch(
         APPLE_SILICON
           ? /SLOW PLATFORM ios missing: xcrun simctl lists no iOS runtime\n.*SLOW PLATFORM android present\n/
           : /SLOW PLATFORM ios missing: not an Apple-silicon Mac\n.*SLOW PLATFORM android present\n/,
@@ -297,7 +331,7 @@ describe("scripts/slow-e2e.sh", () => {
         "",
       ]);
       expect(host.runWith(lane.env, "status").status).toBe(0);
-      const parsed = parseLog(readFileSync(log, "utf8")) as {
+      const parsed = parseLog(output) as {
         args: string[];
         loads: unknown[];
         platforms: Record<string, unknown>;
@@ -448,6 +482,55 @@ describe("scripts/slow-e2e.sh", () => {
     }
   });
 
+  forks(
+    "a release holds the machine across calls and a stale owner cannot disturb its successor",
+    () => {
+      const host = machine();
+      const { env } = laneWith(host, "#!/bin/sh\n");
+      const run = (...args: string[]) => host.runWith(env, ...args);
+      const first = run("reserve", "release", "rc-check");
+      const token = first.stdout.trim();
+      expect(first.status, first.stderr).toBe(0);
+      expect(token).toMatch(/^[a-f0-9]{32}$/);
+      const status = run("status").stdout;
+      expect(status).toContain("running:");
+      expect(status).toContain("release");
+      expect(status).toContain("rc-check");
+      expect(status).toContain("started");
+      expect(status).toContain("heartbeat");
+      expect(status).not.toContain(token);
+      const home = join(host.lane, "simlock-e2e-abc");
+      mkdirSync(home, { recursive: true });
+      expect(run("check", "--fix").status).toBe(0);
+      for (const args of [
+        ["e2e/slow-ios-smoke.test.ts"],
+        ["reserve", "debug", "other"],
+        ["clean"],
+        ["stop"],
+        ["stop", token],
+        ["release", "wrong"],
+        ["heartbeat", "wrong"],
+      ]) {
+        expect(run(...args).status, args.join(" ")).toBe(75);
+      }
+      expect(existsSync(home)).toBe(true);
+      const beat = join(host.lock, "heartbeat");
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(beat, old, old);
+      expect(run("heartbeat", token).status).toBe(0);
+      expect(statSync(beat).mtimeMs).toBeGreaterThan(old.getTime());
+      utimesSync(beat, new Date(0), new Date(0));
+      expect(run("heartbeat", token).status).toBe(75);
+      const next = run("reserve", "debug", "next");
+      expect(next.status, next.stderr).toBe(0);
+      expect(run("release", token).status).toBe(75);
+      expect(run("status").stdout).toContain("next");
+      expect(run("release", next.stdout.trim()).status).toBe(0);
+      expect(run("clean").status).toBe(0);
+      expect(existsSync(home)).toBe(false);
+    },
+  );
+
   forks("clean is refused while a run holds the lock", () => {
     const { lock, run } = machine();
     const runner = idleNode(process.env);
@@ -496,7 +579,9 @@ describe("scripts/slow-e2e.sh", () => {
       writeFileSync(join(lock, "pid"), String(runner));
       writeFileSync(join(lock, "log"), log);
 
-      const result = run("stop");
+      expect(run("stop").status).toBe(75);
+      expect(alive(runner)).toBe(true);
+      const result = run("stop", "--force");
 
       expect(result.stdout).toContain(`stopped run ${runner}, log ${log}`);
       expect(alive(runner)).toBe(false);
@@ -732,6 +817,30 @@ describe("scripts/slow-e2e.sh", () => {
     },
   );
 
+  forks("only the starting agent can stop its detached run with its receipt", async () => {
+    const host = machine();
+    const { env } = laneWith(host, "#!/bin/sh\n");
+    const bin = join(host.dir, "bin");
+    const ready = join(host.dir, "ready");
+    writeFakeCommand(
+      bin,
+      "pnpm",
+      `#!/bin/sh\n"${SCRIPT}" verify || exit 1\n: > "${ready}"\nexec sleep 60\n`,
+    );
+    const run = (...args: string[]) => host.runWith(env, ...args);
+    const start = run("e2e/slow-ios-smoke.test.ts");
+    expect(start.status, start.stderr).toBe(0);
+    await until(() => existsSync(ready) || existsSync(start.stdout.trim() + ".exit"));
+    expect(existsSync(ready)).toBe(true);
+    const token = /^owner: ([a-f0-9]{32})$/m.exec(start.stderr)?.[1];
+    expect(token).toBeDefined();
+    expect(run("stop", "other").status).toBe(75);
+    expect(run("status").stdout).toContain("running:");
+    expect(run("stop", token!).status).toBe(0);
+    expect(readFileSync(start.stdout.trim() + ".exit", "utf8")).toBe("143\n");
+    expect(existsSync(host.lock)).toBe(false);
+  });
+
   forks(
     "a run whose lock stop removes while it installs agent-device exits 75 saying so and starts no lane",
     async () => {
@@ -745,7 +854,7 @@ describe("scripts/slow-e2e.sh", () => {
 
       const starting = start({ ...fakeCommandEnv(bin), TMPDIR: join(dir, "tmp") });
       await until(() => existsSync(`${gate}.started-1`));
-      const stopped = run("stop");
+      const stopped = run("stop", "--force");
       writeFileSync(`${gate}.open-1`, "");
       const ended = await starting.done;
 

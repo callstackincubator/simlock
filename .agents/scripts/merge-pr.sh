@@ -8,8 +8,8 @@
 # nothing. Gates, in order, for each: the PR is open and not a draft; it carries no needs-hardware label;
 # fast-track.mjs's exit check passes for every bug it fixes, the one its `bug/<n>` branch names and
 # each its body closes (delivery rule 17); its body
-# passes pr-body-check.mjs (a `## Review` section with its counts line, no "spec needs" line,
-# the agent footer); external-findings.mjs counts no CodeRabbit finding nobody answered, as its
+# passes pr-body-check.mjs (a `## Review` section with current proof, no "spec needs" line,
+# the agent footer, routed quality checks and feature integration on the top PR); external-findings.mjs counts no CodeRabbit finding nobody answered, as its
 # review threads stand at that moment (the gate waits for no review; a read of the threads that
 # GitHub refuses stops nothing and prints `merge-pr: #<pr> review threads not read, ...` on
 # stderr); every CI check passed or was skipped; from a `refactor/<n>` branch,
@@ -145,7 +145,9 @@ holds() {
     node "$(dirname "$0")/fast-track.mjs" "$bug" --pr "$pr" ||
       fail "PR #$pr is held by the fast track (above)"
   done
-  node "$(dirname "$0")/pr-body-check.mjs" "$pr" || fail "PR #$pr body fails pr-body-check.mjs (above)"
+  position=--merge-member
+  if [ "$pr" = "$target" ]; then position=--merge-target; fi
+  node "$(dirname "$0")/pr-body-check.mjs" "$pr" "$position" || fail "PR #$pr body fails pr-body-check.mjs (above)"
   # why: nothing else makes anyone read what the review bot found. A read GitHub refuses (a cloud
   # session's proxy refuses GraphQL) must not leave every PR unmergeable, so it only says so.
   if unanswered=$(GH_REPO=$nwo node "$(dirname "$0")/external-findings.mjs" "$pr" --count 2>&1); then

@@ -25,6 +25,7 @@ export type AndroidBackend = Pick<
   | "ensureSeed"
   | "settlesSeedsEarly"
   | "needsSeedMake"
+  | "defaultSeedImageTag"
   | "saveSource"
   | "saveRefusal"
   | "leaseEnvironment"
