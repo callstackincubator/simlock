@@ -33,6 +33,8 @@ const provider = (driverKind: string, models: string[]) => ({
   })),
 });
 const capabilities = {
+  parentThreadId: "parent",
+  environmentId: "host",
   inheritedProviderInstanceId: "claudeAgent",
   providers: [
     provider("claudeAgent", ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]),
@@ -68,7 +70,7 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
     return {
       code: out.status,
       error: out.stderr,
-      data: out.status === 0 ? JSON.parse(out.stdout) : null,
+      data: out.status === 0 && out.stdout ? JSON.parse(out.stdout) : null,
     };
   }
   const run = (script: string, ...args: string[]) => call("", script, ...args);
@@ -113,6 +115,16 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
     return reply;
   };
   const route = (...args: string[]) => run("model-router", ...args);
+  const capture = (tool: string, tool_input: object, tool_response: object) =>
+    call(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        tool_name: "mcp__t3-code__" + tool,
+        tool_input,
+        tool_response,
+      }),
+      "t3-capture",
+    );
   const submit = (revision: string, text: string) =>
     step(
       ...(existsSync(status) ? [] : ["--pr", "9"]),
@@ -127,7 +139,7 @@ function cli(profileDefault = "balanced", limits: Record<string, string> = {}) {
       `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: ${sha.slice(0, 7)}
 Assessment: complete
 ${journey ? "observed: queued, released and reacquired" : "tests: 2/2  cycles: 2/2"}
-audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+audit: stale 0  replaced 0  donewhen 2/2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ${extra}`,
@@ -273,6 +285,7 @@ Findings file: ${findings}`;
     },
     run,
     call,
+    capture,
     checked,
     hardware,
     route,
@@ -290,6 +303,91 @@ Findings file: ${findings}`;
 }
 
 describe("T3 delivery", () => {
+  it("continues the builder and keeps the auditor independent with the same draft checks", () => {
+    const d = cli();
+    const first = d.step("--flow", "full").data.action;
+    const partial = d.result(first, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${first.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: incomplete
+tests: 1/2  cycles: 1/2
+remaining:
+  Finish the lease`,
+    });
+    const next = d.step("--pr", "9", "--result", partial).data;
+    const { continuation, request } = next.action;
+    expect(continuation.threadId).toBe("builder");
+    expect(request.task).toContain("Finish the lease");
+    const send = (threadId: string, taskId: string, clientRequestId: string, message: string) =>
+      d.capture("t3_thread_send", { threadId, clientRequestId, message }, { taskId });
+    expect(send("someone else", "wrong", next.action.id, request.task).error).toContain(
+      "only the worker",
+    );
+    expect(send("builder", "task-" + next.action.id, next.action.id, request.task).error).toBe("");
+    const audit = d.worker("build", next.revision).data;
+    expect(audit.action.stage).toBe("audit");
+    expect(audit.action.continuation).toBeUndefined();
+    const invalid = `attempt: ${audit.action.id}
+issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
+Assessment: complete`;
+    const draft = d.route("check", audit.action.id, d.file("reply", invalid));
+    expect(draft.error).toContain("audit:");
+    const reply = JSON.parse(
+      readFileSync(
+        d.result(audit.action, "pass", { childThreadId: "auditor", summary: invalid }),
+        "utf8",
+      ),
+    );
+    const answer = (value: object) => d.step("--result", d.file("reply", JSON.stringify(value)));
+    const id = audit.action.id;
+    expect(send("auditor", "early", id + "-correction", "fix it").error).toContain("worker");
+    expect(answer(reply).error).toContain(`threadId=auditor mode=queue clientRequestId=${id}`);
+    expect(send("auditor", "again", id + "-correction", "fix it").error).toBe("");
+    expect(answer(reply).error).toContain("matching taskId");
+    const summary = invalid + "\naudit: stale 0  replaced 0  donewhen 2/2  covered 0/0";
+    const accepted = answer({ ...reply, taskId: "again", summary });
+    expect(accepted.error).toBe("");
+    expect(accepted.data.action.stage).toBe("acceptance");
+    expect(d.route("metrics", "7").data).toMatchObject({ continued: 1, corrected: 1, retired: 0 });
+  });
+
+  it("charges a continued worker's second attempt only for the turns after its assignment", () => {
+    const d = cli();
+    const first = d.step("--flow", "full").data.action;
+    const partial = d.result(first, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${first.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: incomplete — the release path`,
+    });
+    const next = d.step("--pr", "9", "--result", partial).data.action;
+    expect(next.continuation.threadId).toBe("builder");
+    expect(next.request.task).toContain("the release path");
+    const said = (content: string) => ({ type: "user", message: { content } });
+    const turn = (id: string, output_tokens: number) => ({
+      type: "assistant",
+      message: { id, usage: { input_tokens: 0, output_tokens }, content: [] },
+    });
+    const transcript = [
+      said(first.request.task),
+      turn("a", 100),
+      said(next.request.task),
+      turn("b", 7),
+      said("Supply only what is missing"),
+      turn("c", 5),
+    ];
+    const file = d.file("t.jsonl", transcript.map((item) => JSON.stringify(item)).join("\n"));
+    const stop = d.call(JSON.stringify({ transcript_path: file }), "meter-stop");
+    expect(stop.error).toBe("");
+    d.route("usage", first.id, file);
+    const rows = d.route("metrics", "7").data.rows;
+    expect(rows.map((row: { usage: { counts: object } }) => row.usage.counts)).toMatchObject([
+      { output: 100 },
+      { output: 12 },
+    ]);
+  });
+
   it("one builder and a fresh verifier repair a bounded change, then recheck a moved head", () => {
     const d = cli();
     const first = d.step().data;

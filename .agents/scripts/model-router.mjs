@@ -21,6 +21,7 @@ import {
   attach,
   capturedResult,
   journal,
+  ownerOf,
   attempt,
   bind,
   reserve,
@@ -35,7 +36,7 @@ import { entry } from "./worker-role.mjs";
 import { headerOf } from "./delivery-metrics-index.mjs";
 export { attempt, attemptId, revision } from "./journal.mjs";
 import { option } from "./cli-args.mjs";
-import { reportOf, reviewWorkers } from "./delivery-reports.mjs";
+import { reportOf, reviewWorkers, runGuard } from "./delivery-reports.mjs";
 import {
   catalog,
   defaultProfile,
@@ -117,6 +118,20 @@ function checkAttempts(input, target) {
     );
 }
 
+// why: only the issuing parent can resume its worker. Changed routes, missing local
+// receipts and new reviews need fresh context. Keep audit and implementation separate.
+function previousWorker(row) {
+  if (row.worker !== "implementer" || !row.parentThreadId || !row.predecessor) return null;
+  const prior = journal().find((item) => item.id === row.predecessor);
+  if (!prior?.childThreadId || prior.outcome !== "reported" || !taskFor(prior.id)) return null;
+  const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
+  if (keys.some((key) => prior[key] !== row[key])) return null;
+  if ((prior.stage === "audit") !== (row.stage === "audit")) return null;
+  if (revision(prior.target) !== revision(row.target)) return null;
+  if (/^context: exhausted\b/m.test(prior.report?.text ?? "")) return null;
+  return prior.childThreadId;
+}
+
 export function prepare(input, context, caps, worker) {
   const { stage, profile } = input;
   if (!worker && !Object.hasOwn(verdicts, stage)) throw new Error("unknown delivery specialist");
@@ -138,6 +153,8 @@ export function prepare(input, context, caps, worker) {
     started: Date.now(),
     outcome: "prepared",
   };
+  const threadId = previousWorker(row);
+  if (threadId) row.continueThread = threadId;
   let task = worker ? workerTask(worker, row) : taskText(row, context);
   if (target.driverKind === "codex") task += "\n" + entry(id);
   reserve({
@@ -155,11 +172,17 @@ export function prepare(input, context, caps, worker) {
     mode: "async",
     isolation: worker ? "shared" : "worktree",
   };
-  return { type: "delegate", stage, id, request, summary: "await " + stage };
+  const action = { type: "delegate", stage, id, request, summary: "await " + stage };
+  if (threadId) action.continuation = { threadId, mode: "queue" };
+  return action;
 }
 
-function workerTask(worker, { id, head, base, issue, branch, pr, stage }) {
+function workerTask(worker, { id, head, base, issue, branch, pr, stage, continueThread }) {
   const lines = [...worker.prompt];
+  if (continueThread)
+    lines.push(
+      "Where this thread holds your earlier stage of this issue, build on what you know: read the lines above for what changed and open a file again only when it moved.",
+    );
   lines.push(
     `Assigned revision: ${head}; base: ${base}. Reconcile unexpected changes before acting.`,
   );
@@ -251,7 +274,45 @@ function checkReply(row, summary) {
     )
       throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
   }
+  if (["implementer", "reviewer"].includes(row.worker) && !row.replay) {
+    const { report } = reportOf(checked.text);
+    runGuard({ worker: { ...row, role: row.worker }, text: checked.text }, report);
+    if (row.journey && report.kind === "implementer") checkJourneyReport(report, checked.text);
+  }
   return checked;
+}
+
+export function checkJourneyReport(report, text) {
+  if (!report.complete) return;
+  if (!report.observed || !/^hardware: \S/m.test(text) || !/^run: pass\b/m.test(text))
+    throw new Error("journey needs observed outcome, hardware scope and passing run");
+}
+
+// why: reject an invalid checklist before fetching the candidate. Only the locked
+// planner can accept a result, check the live head and consume the binding.
+export function preflightResult(path) {
+  const result = read(path);
+  const id = result.taskId && ownerOf(result.taskId);
+  if (!id) throw new Error("bind the matching taskId first");
+  const row = attempt(id);
+  if (row.worker !== "implementer" || row.outcome !== "prepared") return;
+  settled(row, result);
+  if (result.status !== "completed" || row.correction) return;
+  try {
+    checkReply(row, result.summary);
+  } catch (error) {
+    throw askCorrection(row, result.childThreadId, error);
+  }
+}
+
+// why: the worker that wrote a refused report still holds the evidence. Ask it once, on the same
+// attempt; a second refusal is recorded as rejected and needs a fresh one.
+function askCorrection(row, threadId, error) {
+  if (!threadId || !row.parentThreadId) return error;
+  save({ ...row, correction: { threadId, reason: error.message } });
+  return new Error(
+    `report refused: ${error.message}. Ask its writer once: t3_thread_send threadId=${threadId} mode=queue clientRequestId=${row.id}-correction, with this refusal and "Supply only what is missing, then send the whole corrected report" as the message. Then pass that task's result`,
+  );
 }
 
 function verified(row, result) {

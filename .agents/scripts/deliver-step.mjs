@@ -77,8 +77,10 @@
 // the next fix run, or get one of their own. A check that reports `Assessment: incomplete` runs
 // once more: for what it left out (`missing:`) when a lens ran and the head has not moved, else
 // whole. A gate that refuses for external findings nobody answered (merge-pr.sh) gets one
-// fix-check with `external: true`, whose findings get a fix run and the close-out. An implementer report that says it is incomplete, a spec need, or a build that built no
-// cycle since its last run is a `decide:`; one that counts none built one when it lists fewer lines. It parks on the second such build in a row, a check
+// fix-check with `external: true`, whose findings get a fix run and the close-out. A build or audit that stopped unfinished
+// with nothing under `open` goes on once. An implementer report that says it is incomplete, a spec
+// need, or a build that built no cycle since its last run is a `decide:` otherwise; one that counts
+// none built one when it lists fewer lines. It parks on the second such build in a row, a check
 // incomplete twice, findings open past the cap, a lane that cannot run or gave up, and at
 // the gate: red CI after the one fix run the gate gets (an `unknown` failure first gets one more
 // gate run), a conflict after its one fix run, and anything else the gate refuses. A stacked PR
@@ -132,7 +134,8 @@ import {
   workerReply,
 } from "./delivery-quality.mjs";
 import { defaultProfile } from "./model-policy.mjs";
-import { revision } from "./model-router.mjs";
+import { recordStep } from "./journal.mjs";
+import { preflightResult, revision } from "./model-router.mjs";
 import { projectDirs, reportedPaths, withoutLocalPaths } from "./local-paths.mjs";
 import { CLOSE_OUT, EXTERNAL, checkAfterFixes, reviewScope, laterChecks } from "./review-cap.mjs";
 import {
@@ -280,14 +283,18 @@ const BY_MODE = {
   refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
   audit: (state, r) => ({
     audited: true,
+    stuck: r.complete ? 0 : (state.mode === "audit" ? state.stuck : 0) + 1,
     hardware: state.hardware === "" ? r.hardware : state.hardware,
   }),
   fix: (state) => ({ fixes: [], requestedFixes: [], fixRuns: state.fixRuns + 1 }),
   "hardware-fix": (state, r) => ({ lane: laneAfterFix(state.lane, r.open) }),
 };
 
-const buildProgress = (state, r) =>
-  r.built === null ? fewerRemaining(state, r) : r.built > state.built;
+// why: a build that is incomplete and lists nothing left gives no sign that it moved on.
+const buildProgress = (state, r) => {
+  if (r.built !== null) return r.built > state.built;
+  return fewerRemaining(state, r) && (r.complete || r.remaining.length > 0);
+};
 
 // why: what an incomplete check's lenses found and where, so its second run, or the fix run after a park,
 // starts from it. `commit` stays the last complete check's: the next check still covers the delta
@@ -625,6 +632,19 @@ function unfinished(state) {
   );
 }
 
+// why: a worker that stopped with nothing open has only more of the same work left, so nobody
+// weighs it. Once: a second such report in a row is a decision, or a park.
+const carriesOn = (state) =>
+  !state.complete &&
+  state.stuck < 2 &&
+  state.decisions.length === 0 &&
+  state.blockers.length === 0 &&
+  state.open.length === 0;
+const leftOver = (state) =>
+  state.remaining.length === 0 && carriesOn(state)
+    ? [state.assessment.replace(/^incomplete\s*[—:-]*\s*/, "") || "the rest of the assignment"]
+    : state.remaining;
+
 // why: a choice taken on a spec need is a line somebody builds before the next check.
 const decided = (state, needs = state.open) =>
   state.decisions.length === 0 ? [] : needs.map((n) => n.replace(/^spec needs:\s*/i, "spec: "));
@@ -649,9 +669,9 @@ const PLAN = {
     return implementer(state, env, mode, [], "implement");
   },
   build(state, env) {
-    const remaining = [...state.remaining, ...decided(state)];
-    if (remaining.length > 0 && !state.progress && state.decisions.length === 0)
-      return noCycle(state, remaining);
+    const remaining = [...leftOver(state), ...decided(state)];
+    const stands = !state.progress && !carriesOn(state) && state.decisions.length === 0;
+    if (remaining.length > 0 && stands) return noCycle(state, remaining);
     if (remaining.length > 0) {
       const extra = list("remaining", remaining);
       return implementer(state, env, "build", extra, "implement, the remaining Tests lines");
@@ -671,6 +691,10 @@ const PLAN = {
     return unfinished(state) ?? PLAN.audit(state, env);
   },
   audit(state, env) {
+    if (carriesOn(state)) {
+      const extra = list("remaining", leftOver(state));
+      return implementer(state, env, "audit", extra, "audit, the rest of it");
+    }
     const stop = unfinished(state);
     if (stop !== null) return stop;
     const fixes = [...decided(state), ...ciFixes(state, env).lines];
@@ -1100,12 +1124,12 @@ function github(n) {
     );
   const issue = api(`issues/${n}`);
   if (issue.pull_request !== undefined)
-    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref };
+    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref, body: issue.body ?? "" };
   const kind = issue.labels.map((l) => /^(bug|task|refactor):/.exec(l.name)?.[1]).find(Boolean);
   if (kind === undefined) fail(`#${n} has no bug:, task: or refactor: label, so no branch`);
   const branch = `${kind}/${n}`;
   const open = api(`pulls?head=${nwo.split("/")[0]}:${branch}&state=open`);
-  return { pr: open[0]?.number ?? null, branch };
+  return { pr: open[0]?.number ?? null, branch, body: open[0]?.body ?? "" };
 }
 
 // why: before the PR exists nothing holds these, so a flag given on any call is taken.
@@ -1142,15 +1166,24 @@ function pendingFile(issue) {
 }
 
 // why: a section that is not there is a PR no step has run on; any other failure is no answer.
-function prStatus(pr) {
-  const out = node("issue-body.mjs", String(pr), "--pr", "get-section", "### Status");
+// `body` is what this step already read of the PR; the write reads it again before it changes it.
+function prStatus(pr, body) {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
+  const file = join(dir, "body.md");
+  if (body !== null) writeFileSync(file, body);
+  const from = body === null ? [] : ["--body-file", file];
+  const out = node("issue-body.mjs", String(pr), "--pr", ...from, "get-section", "### Status");
+  rmSync(dir, { recursive: true, force: true });
   if (out.status === 0) return out.stdout;
   if (/no section headed/.test(out.stderr)) return "";
   return fail(`could not read #${pr}'s ### Status: ${said(out.stderr)}; run this again`);
 }
 
-// why: exit 3 is a stale answer ci-triage still prints; any other failure is no answer.
-function ciTriage(pr) {
+// why: triage sorts failures of the head, and what it says of an older commit nobody acts on. So
+// while no check of the head failed it has nothing to add, and costs half a dozen requests.
+// Exit 3 is a stale answer ci-triage still prints; any other failure is no answer.
+function ciTriage(pr, shas) {
+  if (/^failed 0$/m.test(shas)) return "none\n";
   const out = node("ci-triage.mjs", String(pr));
   if (out.status === 0 || out.status === 3) return out.stdout;
   return fail(`ci-triage.mjs ${pr} failed: ${said(out.stderr)}; run this again`);
@@ -1173,22 +1206,36 @@ const SOURCES = {
 };
 const inputsFrom = () => SOURCES[option("--status-file") === null ? "github" : "offline"];
 
+// why: the times a step spends on GitHub go to timings.jsonl beside the attempts, which
+// `model-router.mjs metrics <issue>` prints, so a slow step is measured and not guessed at.
+const spent = {};
+function timed(name, work) {
+  const start = performance.now();
+  try {
+    return work();
+  } finally {
+    spent[name] = Math.round(performance.now() - start);
+  }
+}
+
 function read(n, raw) {
   const from = inputsFrom();
-  const where = from.where(n);
+  const where = timed("where", () => from.where(n));
   const issue = issueOf(where.branch) || Number(n);
   lock(issue);
   const reported = raw === null ? null : parseReport(readReport(raw).text);
   const pending = existsSync(pendingFile(issue)) ? readFileSync(pendingFile(issue), "utf8") : "";
   const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
-  if (pr === null) return { ...where, status: pending, shas: "", triage: "" };
-  const status = from.status(pr);
+  const found = { branch: where.branch, pr, published: null };
+  if (pr === null) return { ...found, status: pending, shas: "", triage: "" };
+  const status = timed("status", () => from.status(pr, where.pr === null ? null : where.body));
+  const shas = timed("shas", () => from.shas(pr));
   return {
-    branch: where.branch,
-    pr,
+    ...found,
+    published: status.trim(),
     status: readState(status) === null ? pending : status,
-    shas: from.shas(pr),
-    triage: from.triage(pr),
+    shas,
+    triage: timed("triage", () => from.triage(pr, shas)),
   };
 }
 
@@ -1201,7 +1248,7 @@ function rerunJobs(triage) {
 
 // why: the state lives in the PR's Status once the PR exists, in this checkout's pending file
 // before; a park keeps it, so a restart still knows the delivery's flags.
-function write(out) {
+function write(out, published) {
   const pending = pendingFile(out.issue);
   keepFindings(out);
   if (out.pr === null) {
@@ -1210,7 +1257,7 @@ function write(out) {
   }
   const statusFile = option("--status-file");
   if (statusFile !== null) writeFileSync(statusFile, `${out.status}\n`);
-  else writeStatus(out.pr, out.status);
+  else if (out.status.trim() !== published) writeStatus(out.pr, out.status);
   rmSync(pending, { force: true });
   if (out.merged) rmSync(keptFile(dirname(pending), keptName(out.pr)), { force: true });
 }
@@ -1361,6 +1408,8 @@ function main() {
   let out;
   let claimNotes = null;
   try {
+    const result = option("--result");
+    if (result) preflightResult(result);
     inputs = read(argv[0], raw);
     claimNotes = claimIssue(argv, inputs, raw);
     const store = dirname(pendingFile(argv[0]));
@@ -1375,7 +1424,17 @@ function main() {
     fail(stepError(error, claimNotes));
   }
   const notes = inputsFrom() === SOURCES.github ? rerunJobs(inputs.triage) : [];
-  write(out);
+  timed("write", () => write(out, inputs.published));
+  const { stage = null, type } = out.action;
+  recordStep({
+    at: new Date().toISOString(),
+    issue: out.issue,
+    pr: out.pr,
+    answer: type,
+    stage,
+    ms: Math.round(performance.now()),
+    spent,
+  });
   const lines = [...(claimNotes ?? []), ...notes, ...out.lines];
   const { issue, branch, pr, shas, action } = out;
   console.log(

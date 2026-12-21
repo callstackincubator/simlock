@@ -39,8 +39,11 @@ Done when line nothing proves, a maintainer's answer, a sync conflict.
 Never invoke the stage skills from here: a skill waits for an earlier run
 of itself.
 
-Every stage is a fresh assignment. Use a direct message only for a question
-to a running worker or for a missing report, where supported.
+Every stage is an assignment of its own. The script says when the worker
+that did the last stage takes the next one (T3's `continuation`); the
+auditor never built what it audits, and a reviewer is always fresh. Use a
+direct message only for a question to a running worker or for a missing or
+refused report, where supported.
 
 You are woken when an agent finishes. Never poll, sleep or read an
 agent's transcript while it runs. The helpers a stage agent starts report

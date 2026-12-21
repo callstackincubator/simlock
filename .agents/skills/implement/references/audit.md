@@ -6,7 +6,8 @@ actual PR inputs. After fixes it also supplies `previous` (last reviewed
 commit): audit `git diff <previous> <head>` and affected contracts/classes,
 not the whole PR again. Missing inputs mean incomplete assessment. Run the
 stale-reference sweep with that same explicit range. Recheck affected Done
-when and assumptions; retain earlier evidence for unaffected claims.
+when and assumptions; retain earlier evidence for unaffected claims. With
+`remaining`, prove only what it names.
 
 **Audit `git diff <merge-base> <head>`** as someone who has not seen the spec:
 
@@ -63,8 +64,11 @@ edited after its `test:` commit:
   into that test. One that imports a module's internal file instead of its
   `index.ts` has the `why:` reason rule 6 asks for, or moves to the
   surface, even when `index.ts` exports the same name.
-- Probe each distinct promise, including later effects in a shared
-  scenario. Reuse strict probes for the same fault. Break the code (flip the
+- Read every one. Probe only where reading leaves a doubt or a miss is
+  costly: a strict area, the regression test of a bug, a safety, ownership
+  or data-loss promise, or an assertion you suspect a wrong implementation
+  also passes. A test the build saw fail on its named assertion is proven:
+  don't probe it again. For a probe, break the code (flip the
   condition, drop the filter, delete the call, move the constant either
   way, return early, or swap a rule for a near one: sort by another key,
   drop the tie-break, take the first instead of the lowest, drop one side
@@ -74,8 +78,9 @@ edited after its `test:` commit:
   the text was found, not `sed -i`): a break that never applied proves
   nothing. Restore the code. A test that stays green
   through the fault it claims to catch needs a better assertion.
-  Report `probed <p>/<t>` on the
-  `audit:` line: `t` tests added or changed, `p` probed.
+  Report `probed <p>`, the count you ran; no number is owed. An
+  assertion you doubted and could not settle goes under `open`, by name.
+  Never delete or weaken a test to change a count.
 - A test comparing two outputs also asserts one of them against a literal.
 
 Run the "Project checks" in `toolchain.md` that the diff triggers. Then the

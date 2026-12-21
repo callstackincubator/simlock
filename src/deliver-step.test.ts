@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { fakeCommandEnv, writeFakeCommand } from "./test-support/fake-command.js";
+
 // @ts-expect-error why: a plain script with no types
 import { answerTo } from "../.agents/scripts/deliver-step.mjs";
 
@@ -107,6 +109,66 @@ function delivery(branch = "task/7", from: { n?: string; pr?: number } = {}) {
     return tag === null ? lines[0] : `spawn: ${role} ${tag[1]} ${tag[2]}`;
   };
   return { answer, next, status: () => status };
+}
+
+const ONLINE_GH = String.raw`#!/usr/bin/env node
+const fs = require("node:fs");
+const d = process.env.FAKE_GH_DIR;
+const args = process.argv.slice(2);
+const line = args.join(" ");
+fs.appendFileSync(d + "/calls", line + "\n");
+const { head, conclusion } = JSON.parse(fs.readFileSync(d + "/pr.json", "utf8"));
+const out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
+const body = () => fs.readFileSync(d + "/body", "utf8");
+if (line.startsWith("run list")) out([]);
+const at = args[3].replace("repos/o/r/", "");
+const filtered = args.includes("-q");
+if (args[2] === "PATCH") { fs.writeFileSync(d + "/body", JSON.parse(fs.readFileSync(args.at(-1), "utf8")).body); out({}); }
+if (at === "issues/7") out({ labels: [{ name: "task:ready" }] });
+if (at === "issues/9") out({ pull_request: {}, body: body() });
+if (at === "pulls?head=o:task/7&state=open") out([{ number: 9, body: body() }]);
+if (at === "pulls/9") out(filtered ? head + " main true true open\n" : { head: { ref: "task/7", sha: head }, base: { ref: "main" } });
+if (at.endsWith("/check-runs")) out(conclusion + "\n");
+if (at.endsWith("/status") || at.startsWith("stacks?")) out("");
+if (at === "actions/runs") out({ workflow_runs: [] });
+process.stderr.write("fake gh: unexpected: " + line + "\n");
+process.exit(9);
+`;
+
+// why: the script against GitHub: a real origin that holds the PR's ref, and a gh that answers
+// from files and notes each call.
+function online() {
+  const dir = mkdtempSync(join(tmpdir(), "deliver-step-online-"));
+  const file = (name: string, text: string) => {
+    writeFileSync(join(dir, name), text);
+    return join(dir, name);
+  };
+  const work = join(dir, "work");
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: existsSync(work) ? work : dir, encoding: "utf8" }).stdout.trim();
+  git("init", "-q", "-b", "main", work);
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x");
+  git("init", "-q", "--bare", join(dir, "origin"));
+  git("remote", "add", "origin", join(dir, "origin"));
+  git("push", "-q", "origin", "main", "main:refs/pull/9/head");
+  const head = git("rev-parse", "main");
+  const pr = (conclusion: string) => file("pr.json", JSON.stringify({ head, conclusion }));
+  pr("pass");
+  file("body", "Closes #7\n\n*Written by an agent.*\n");
+  file("calls", "");
+  writeFakeCommand(dir, "gh", ONLINE_GH);
+  return {
+    file,
+    fail: () => pr("fail"),
+    calls: () => readFileSync(join(dir, "calls"), "utf8"),
+    body: () => readFileSync(join(dir, "body"), "utf8"),
+    run: (...args: string[]) =>
+      spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7", ...args], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_DIR: dir, GH_REPO: "o/r" },
+      }),
+  };
 }
 
 const implementer = (mode: string, rest = "") =>
@@ -254,6 +316,44 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
       "spawn: reviewer review fix-check",
       "park: R1 still open after its fix, past the cap",
     ]);
+  });
+
+  it("goes on once with a build or audit that stopped with nothing open, and asks when it does so again", () => {
+    const d = delivery();
+    const stopped = (mode: string, open = "") => ({
+      report: `issue: 7  branch: task/7  pr: 9  mode: ${mode}  head: 1111111\nAssessment: incomplete — the release path\n${open}run: pass  ci: unchecked\n`,
+    });
+    const build = d.answer(stopped("build"));
+    expect(build).toContain("stage=build");
+    expect(build).toContain("remaining:\n  the release path");
+    expect(d.next(stopped("build"))).toContain("decide: the build reports incomplete");
+
+    const e = delivery();
+    e.answer({ report: BUILD });
+    expect(e.next(stopped("audit"))).toBe("spawn: implementer audit -");
+    expect(e.next(stopped("audit"))).toContain("decide: the audit reports incomplete");
+    const blocked = delivery();
+    expect(blocked.next(stopped("build", "open:\n  the emulator image is missing\n"))).toContain(
+      "decide: the build reports incomplete",
+    );
+  });
+
+  it("reads failed runs only when a check of the head failed, and writes a Status only when it changed", () => {
+    const g = online();
+    const built = g.run("--report", g.file("build", BUILD));
+    expect(built.stderr).toBe("");
+    expect(built.stdout).toContain("stage=audit");
+    expect(g.calls()).not.toMatch(/run list|actions\/runs/);
+    expect(g.body()).toContain("Closes #7\n\n### Status\n\nImplement: build done");
+    const writes = () => g.calls().split("PATCH").length - 1;
+    expect(writes()).toBe(1);
+
+    expect(g.run().stdout).toBe(built.stdout);
+    expect(writes()).toBe(1);
+
+    g.fail();
+    expect(g.run().stdout).toBe(built.stdout);
+    expect(g.calls()).toContain("run list --branch task/7");
   });
 
   it("ends a passed review with the commands that are left: the ledger with its rounds, ready, the gate", () => {

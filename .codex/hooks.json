@@ -26,7 +26,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__t3_code__orchestrator_capabilities|mcp__t3_code__delegate_task|mcp__t3_code_direct__delegate_task|mcp__t3_code__task_status",
+        "matcher": "mcp__t3_code__orchestrator_capabilities|mcp__t3_code__delegate_task|mcp__t3_code__t3_thread_send|mcp__t3_code_direct__delegate_task|mcp__t3_code__task_status",
         "hooks": [
           {
             "type": "command",

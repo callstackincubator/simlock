@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -43,8 +44,11 @@ export function save(record) {
   renameSync(temp, path);
 }
 export const attempt = (id) => read(pathOf(id));
-export const taskFor = (id) =>
-  existsSync(pathOf(id) + ".task") ? readFileSync(pathOf(id) + ".task", "utf8") : null;
+// why: a corrected report comes back as a new task on the same attempt, and only it counts then.
+export const taskFor = (id) => {
+  const file = [".correction", ".task"].map((kind) => pathOf(id) + kind).find(existsSync);
+  return file ? readFileSync(file, "utf8") : null;
+};
 
 // why: older captures have only a content hash. Recover only an unambiguous original reply.
 export function capturedResult(id) {
@@ -91,6 +95,33 @@ export function bind(id, taskId) {
   once(ownerFile(taskId), id, "task already bound to another attempt");
   once(pathOf(id) + ".task", taskId, "attempt already bound");
   return { id: row.id, taskId };
+}
+
+// why: one correction per attempt, and only after the planner refused the report and asked for it.
+export function bindCorrection(id, taskId) {
+  const row = attempt(id);
+  if (!row.correction || row.outcome !== "prepared") throw new Error("no correction was asked for");
+  once(ownerFile(taskId), id, "task already bound to another attempt");
+  once(pathOf(id) + ".correction", taskId, "attempt already corrected once");
+  return { id, taskId };
+}
+
+const timingsFile = () => join(directory(), "..", "timings.jsonl");
+
+export function recordStep(record) {
+  mkdirSync(directory(), { recursive: true, mode: 0o700 });
+  appendFileSync(timingsFile(), JSON.stringify(record) + "\n", { mode: 0o600 });
+}
+
+function steps(issue, pr) {
+  if (!existsSync(timingsFile())) return [];
+  return readFileSync(timingsFile(), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((step) =>
+      issue ? String(step.issue) === String(issue) : String(step.pr) === String(pr),
+    );
 }
 
 export function attach(id, record) {
@@ -209,6 +240,10 @@ export function metrics(issue, pr, replay = false) {
   return {
     ...summarize(rows),
     rows,
+    continued: rows.filter((row) => row.continueThread).length,
+    corrected: rows.filter((row) => row.correction).length,
+    retired: rows.filter((row) => row.outcome === "retired").length,
+    steps: steps(issue, pr),
     unconfirmedModels: rows.filter((row) => row.ended && !row.executedModel).length,
     shadow: summarize(shadow),
     authoritativeTokens: completeSum(
