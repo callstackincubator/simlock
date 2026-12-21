@@ -76,11 +76,16 @@ with the methods, and no backend answers for a kind it does not serve.
 
 ### 3. A backend is one folder, and it brings everything of its own
 
-A backend is `src/drivers/<platform>/<backend>/`, entered through its
-index. It brings its config keys, its start and stop, the table of its
+A backend is `src/drivers/<platform>/backends/<backend>/`, entered through
+its index, and nothing else is in `backends/`. It brings its config keys, its start and stop, the table of its
 devices' data, its prerequisites, and the components it owns and how their
 ids are recognised. A light definition file holds what is read without
 loading the backend's code.
+
+Where a file goes has one test. Code that would be useless without one
+backend is in that backend's folder. Code that several backends use is the
+driver's, in `src/drivers/<platform>/` beside `backends/`, as Android's
+screen, input and device profiles are.
 
 It receives what it needs from its driver as named services, such as a
 process runner or the shared adb server. It never receives the driver, and
@@ -146,5 +151,8 @@ id named in code outside its folder and the registration lists.
   methods can disagree, and every method becomes optional.
 - **One driver per backend in the core.** Rejected in ADR 0102 for the
   number of lookups that would have to choose a backend. That still holds.
+- **Backend folders directly under the platform's**, as `redroid/` is
+  today. They would sit among the shared folders, so neither a reader nor
+  a check could tell which folders are backends.
 - **Clean up Android only.** x86Sim would then be a second iOS driver,
   with its special cases in the core, leasing and the gateway.
