@@ -25,7 +25,8 @@ async function runDaemonStatus(
   const environment = output.environmentWith({
     daemonHome: { role: testCase.role, dataDirectory: "/simlock", gatewayPresent: false },
     connectExistingAdmin: async () => {
-      if (!testCase.running) throw new Error("connect ECONNREFUSED");
+      if (!testCase.running)
+        throw new IpcError("connection-refused", "connect ECONNREFUSED", undefined);
       return fakeClient();
     },
     service: {
@@ -183,10 +184,9 @@ function rowsOf(failure: keyof typeof UNREACHABLE): (keyof typeof DAEMON_COMMAND
 
 describe("CLI: daemon status (ADR 0003 §11)", () => {
   it.each([
-    { name: "the socket cannot be reached at all", error: () => new Error("connect ECONNREFUSED") },
     {
-      name: "a transport-kind SimlockError (connection lost)",
-      error: () => simlockError("DAEMON_CONNECTION_LOST"),
+      name: "the socket refuses the connection",
+      error: () => new IpcError("connection-refused", "connect ECONNREFUSED", undefined),
     },
   ])("reports stopped when $name", async ({ error }) => {
     const output = outputCapture();
@@ -360,7 +360,7 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
     const environment = output.environmentWith({
       daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
       connectExistingAdmin: async () => {
-        throw new Error("connect ECONNREFUSED");
+        throw new IpcError("connection-refused", "connect ECONNREFUSED", undefined);
       },
       service: {
         manager: {

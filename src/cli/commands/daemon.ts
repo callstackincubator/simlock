@@ -71,6 +71,7 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
       | { readonly code: string; readonly message: string }
       | undefined;
     if (refusal === undefined) {
+      if (!(await environment.isDaemonAbsent(error))) throw error;
       status = undefined;
     } else {
       if (json) {
