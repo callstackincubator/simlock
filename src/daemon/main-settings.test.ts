@@ -4,6 +4,7 @@ import { FakeDriver } from "../driver-api/testing.js";
 import { createConnectionPair } from "../ports/link/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
 import { resolveDaemonSocketPath } from "../ports/service/index.js";
 import { startOnFreePort } from "../test-support/loopback-port.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
@@ -975,6 +976,28 @@ describe("old setting names in config.json", () => {
     expect(lines.filter((line) => line.includes("Unknown config key"))).toEqual([]);
   });
 
+  it("a gateway with limits logs the one info line, then ignores capacity", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/cfg");
+    await filesystem.writeFileAtomic(
+      "/cfg/config.json",
+      JSON.stringify({ limits: { maxRunning: 2 } }),
+    );
+    const sink = new MemoryLogSink();
+    await startGateway({
+      configPath: "/cfg/config.json",
+      filesystem,
+      logger: new JsonLinesLogger({ clock: new FakeClock(1_000), level: "debug", sink }),
+    });
+
+    expect(
+      records(sink).filter((line) => line.includes("config.json:") || line.includes("Ignoring")),
+    ).toEqual([
+      "info: config.json: limits is now capacity.config.limits",
+      'warn: Ignoring "capacity": it configures a worker, and this daemon runs in gateway mode.',
+    ]);
+  });
+
   it("refuses a start's wrong value under an old name by the new name and says where the file sets it", async () => {
     await expect(worker({ limits: { maxRunning: 0 } })).rejects.toThrow(
       'Invalid config value for "capacity.config.limits.maxRunning": expected a positive integer (config.json sets it as limits.maxRunning)',
@@ -992,9 +1015,13 @@ describe("old setting names in config.json", () => {
 
   it("shows the new names' rows while the file still has old names", async () => {
     const { read } = await worker({ limits: { maxRunning: 2 } });
+    const machine = (await (await worker({})).read()).rows.find((row) => row.key === "capacity");
 
     const capacity = (await read()).rows.find((row) => row.key === "capacity");
     expect(capacity).toMatchObject({ inFile: true });
+    // why: the default is what the machine would run with no `capacity`, so the file's 2 is not in it.
+    expect(capacity?.default).toEqual(machine?.default);
+    expect(JSON.stringify(capacity?.default)).not.toContain('"maxRunning":2');
   });
 
   it("carries the old names over in the change's own write, keeps the old file once, and reports what it dropped", async () => {
