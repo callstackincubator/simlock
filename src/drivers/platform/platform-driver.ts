@@ -445,12 +445,16 @@ class PlatformDriver<Services> implements Driver {
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number;
   estimate(estimate: DriverEstimate, spec: DeviceSpec): number | Promise<number> {
     // why: an estimate is only a number, and status and doctor ask it of a device whose backend is not running: the default backend answers it then, instead of failing the read.
-    if (spec.physical) {
-      const physical = this.#physicalOrThrow(undefined);
-      return estimate.operation === "boot" && estimate.device !== undefined
-        ? physical.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec)
-        : physical.estimate(estimate, spec);
-    }
+    const owner = spec.physical
+      ? this.#physicalOrThrow(undefined)
+      : this.#estimatingPart(estimate, spec);
+    return estimateOn(owner, estimate, spec);
+  }
+
+  #estimatingPart(
+    estimate: DriverEstimate,
+    spec: DeviceSpec,
+  ): NonNullable<PlatformBackend["virtual"]> {
     const id =
       (estimate.operation === "boot" ? estimate.device?.backend : undefined) ??
       spec.backend ??
@@ -458,12 +462,8 @@ class PlatformDriver<Services> implements Driver {
     const backend =
       (id === undefined ? undefined : this.#loadedBackend(id)) ??
       (this.#defaultId === undefined ? undefined : this.#loadedBackend(this.#defaultId));
-    if (backend?.virtual === undefined) {
-      throw new BackendNotRunningError(this.#platform, id ?? "");
-    }
-    return estimate.operation === "boot" && estimate.device !== undefined
-      ? backend.virtual.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec)
-      : backend.virtual.estimate(estimate, spec);
+    if (backend?.virtual === undefined) throw new BackendNotRunningError(this.#platform, id ?? "");
+    return backend.virtual;
   }
 
   /** why: a read that must not throw: a device of a backend not running, or of one without `cpuRoot`, has no root. */
@@ -578,7 +578,6 @@ class PlatformDriver<Services> implements Driver {
 
   /** why: a display listing (`partial`) keeps what the default backend lists and leaves out only an engine's, and says why; a listing that is not `partial` rejects while an engine cannot be read. */
   async #listAll(partial: boolean) {
-    const found: Awaited<ReturnType<Driver["listComponents"]>>[number][] = [];
     const modules = this.#order
       .map((id) => this.#modules.get(id)!)
       .filter((module) => module.definition.virtual?.components !== undefined)
@@ -586,32 +585,41 @@ class PlatformDriver<Services> implements Driver {
         (left, right) =>
           Number(right.definition.default === true) - Number(left.definition.default === true),
       );
-    for (const module of modules) {
-      const id = module.definition.id;
-      const isDefault = module.definition.default === true;
-      const backend = this.#runningBackend(id) ?? (isDefault ? this.#loadedBackend(id) : undefined);
-      if (backend?.virtual?.components === undefined) {
-        if (!isDefault && this.#listed.has(id) && !partial) {
-          throw new BackendNotRunningError(this.#platform, id);
-        }
-        if (isDefault && !partial) throw new BackendNotRunningError(this.#platform, id);
-        continue;
+    const lists = [];
+    for (const module of modules) lists.push(await this.#listOf(module, partial));
+    return lists.flat();
+  }
+
+  async #listOf(module: BackendModule<Services>, partial: boolean) {
+    const id = module.definition.id;
+    const isDefault = module.definition.default === true;
+    const backend = this.#runningBackend(id) ?? (isDefault ? this.#loadedBackend(id) : undefined);
+    const components = backend?.virtual?.components;
+    if (backend === undefined || components === undefined) {
+      if (!partial && (isDefault || this.#listed.has(id))) {
+        throw new BackendNotRunningError(this.#platform, id);
       }
-      try {
-        found.push(...(await backend.virtual.components.list()));
-      } catch (error: unknown) {
-        if (backend.check === undefined) throw error;
-        if (error instanceof BackendRejectedError) this.#supervisor.markDown(id, error);
-        if (!partial) throw error;
-        if (!(error instanceof BackendRejectedError)) {
-          this.#logger?.warn("A driver could not list its installed components", {
-            error: stableError(error),
-            platform: this.#platform,
-          });
-        }
-      }
+      return [];
     }
-    return found;
+    try {
+      return await components.list();
+    } catch (error: unknown) {
+      return this.#componentsUnreadable(id, backend, error, partial);
+    }
+  }
+
+  /** why: a backend without an engine fails as it does; one with an engine that cannot be read is out of service from this call on, and a display listing leaves it out. */
+  #componentsUnreadable(id: string, backend: PlatformBackend, error: unknown, partial: boolean) {
+    if (backend.check === undefined) throw error;
+    if (error instanceof BackendRejectedError) this.#supervisor.markDown(id, error);
+    if (!partial) throw error;
+    if (!(error instanceof BackendRejectedError)) {
+      this.#logger?.warn("A driver could not list its installed components", {
+        error: stableError(error),
+        platform: this.#platform,
+      });
+    }
+    return [];
   }
 
   /** why: a receipt names its owner: the backend whose definition recognises it, else the default's. */
@@ -800,6 +808,17 @@ class PlatformDriver<Services> implements Driver {
     for (const entry of this.#loaded()) await entry.backend.dispose?.();
     return this.#shared.dispose?.();
   }
+}
+
+/** why: the boot estimate names its device and the others do not, which the overloads of `estimate` keep apart. */
+function estimateOn(
+  owner: { readonly estimate: Driver["estimate"] },
+  estimate: DriverEstimate,
+  spec: DeviceSpec,
+): number | Promise<number> {
+  return estimate.operation === "boot" && estimate.device !== undefined
+    ? owner.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec)
+    : owner.estimate(estimate, spec);
 }
 
 function named(reading: DriverReality, backend: string): DriverReality {

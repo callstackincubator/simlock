@@ -10,11 +10,7 @@ import type { DeviceDataTable } from "./driver.js";
  */
 export { FakeDriver, fakeDeviceDataTable } from "./fake-driver.js";
 export type { FakeDriverOptions, FakePhysicalDevice } from "./fake-driver.js";
-export {
-  backendContract,
-  type BackendContractOptions,
-  type BackendContractSubject,
-} from "./test-backend-contract.js";
+export { backendContract } from "./test-backend-contract.js";
 export { driverContract, type DriverContractSubject } from "./test-driver-contract.js";
 
 export function describeDeviceDataTable(

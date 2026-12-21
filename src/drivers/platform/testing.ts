@@ -45,7 +45,7 @@ export interface TestBackendModule extends BackendModule<unknown> {
 const DATA_KEYS = new Set(["serial", "testBackend"]);
 
 /** why: what a test backend stores of its devices, in its own table. */
-export interface TestBackendData {
+interface TestBackendData {
   readonly serial: string;
   readonly testBackend: string;
 }
