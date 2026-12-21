@@ -2,15 +2,15 @@
 // A bounded journey may replace audit and review until the verifier escalates. Keep the native planner's
 // outstanding check and budgets intact. A new head invalidates every candidate observation.
 // The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
-import { spawnSync } from "node:child_process";
+import { runGuard } from "./delivery-reports.mjs";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import {
   attempt,
   attemptId,
   complete,
   inspectResult,
+  checkJourneyReport,
   prepare,
   retire,
   revision,
@@ -86,6 +86,9 @@ function matchesDeviceRun(input, report, head) {
   return /\bcommit ([a-f0-9]{40})\b/.exec(report.ran)?.[1] === head;
 }
 
+// why: a routed worker's report passed these checks when model-router.mjs read it.
+const unrouted = (input, check) => (input.worker ? undefined : check());
+
 function guard(input, report, state, shas) {
   if (report.kind === "gate") return;
   if (
@@ -100,30 +103,7 @@ function guard(input, report, state, shas) {
   if (report.branch && report.branch !== state.branch) throw new Error("wrong worker branch");
   if (!matchesHead(input, report, state.quality.head, shas.head))
     throw new Error("worker report does not match the candidate head");
-  runGuard(input, report);
-}
-
-function runGuard(input, report) {
-  const agent_type = {
-    implementer: "implementer",
-    review: "reviewer",
-    hardware: "hardware-verifier",
-  }[report.kind];
-  const check = spawnSync(
-    process.execPath,
-    [fileURLToPath(new URL("report-guard.mjs", import.meta.url))],
-    {
-      encoding: "utf8",
-      input: JSON.stringify({
-        agent_type,
-        assignment: input.worker,
-        agent_transcript_path: input.source,
-        last_assistant_message: input.text,
-      }),
-    },
-  );
-  if (check.status !== 0 || check.stdout.trim())
-    throw new Error(check.stdout.trim() || "report guard unavailable");
+  unrouted(input, () => runGuard(input, report));
 }
 
 function sameDelivery(q, input) {
@@ -445,6 +425,10 @@ export function startQuality(state, input, reported, shas) {
   if (input.worker) {
     if (!reported) throw new Error("supply the requested worker report");
     input.worker.commit();
+    if (input.worker.role === "implementer") {
+      const key = reported.mode === "audit" ? "auditor" : "builder";
+      q[key] = input.worker.id;
+    }
   }
   checkScope(state, input, reported);
   if (reported?.mode === "fix") {
@@ -531,8 +515,7 @@ function checkJourney(state, input, report) {
   if (state.branch.startsWith("refactor/") || state.adr)
     throw new Error("use full for refactors and ADRs");
   if (report?.kind !== "implementer" || !report.complete) return;
-  if (!report.observed || !/^hardware: \S/m.test(input.text) || !/^run: pass\b/m.test(input.text))
-    throw new Error("journey needs observed outcome, hardware scope and passing run");
+  unrouted(input, () => checkJourneyReport(report, input.text));
   if (report.hardware || deviceRequired(state)) expand(state);
 }
 
@@ -642,6 +625,8 @@ export function finishQuality(state, answer, shas, input) {
     base: shas.base,
     prior: fingerprint(state),
     previous: state.commit,
+    journey: compact(q),
+    predecessor: stage === "audit" ? q.auditor : q.builder,
     round: q.owed.split(":")[1],
     partial: next.prompt.some((line) => line.startsWith("missing: ")),
     refresh: next.prompt.some((line) => line.startsWith("scope: full — changed base")),

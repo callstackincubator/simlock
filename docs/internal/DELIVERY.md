@@ -180,14 +180,16 @@ what the routine landed.
 
 ## What `deliver` does, and when it stops
 
-`deliver` writes no code. It hands each stage to a fresh general worker with a
+`deliver` writes no code. It hands each stage to a general worker with a
 [generated assignment](../../.agents/skills/deliver/references/launch.md) and
-reasons only over the report each returns. The implementer works one user journey at a time.
+reasons only over the report each returns. On T3 the builder is resumed for
+the rest of a build and for fixes, and an auditor for the rest of its audit;
+an audit never goes to the builder, and a review always starts fresh. The implementer works one user journey at a time.
 A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
-still protect every path ([testing rules](agent-rules/testing.md)).
+also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
 Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
 The builder self-audits. One fresh verifier checks the outcome and affected
 claims. A spelling or formatting correction on documentation pages can

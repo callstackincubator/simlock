@@ -95,10 +95,9 @@ coordinator's profile from the journal.
 The [T3 capture hook](../../.agents/scripts/t3-capture.mjs) saves raw catalogs
 and bound results under the issuing clone's private journal. It binds
 only a matching assignment. The host still owns delegation and completion
-wakes. The planner leaves a rejected checklist uncommitted. For a completed
-task follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
-Same-task correction requires a host that can continue the task and return
-a fresh result.
+wakes. The planner refuses an implementer's incomplete checklist before it
+reads GitHub and asks the worker that wrote it for one correction. After a
+second refusal follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
 
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a
@@ -177,6 +176,11 @@ retain their original report transport.
 Local assignments and gates use revision-bound reports on routed runs.
 One issue lock serializes updates. Pending work resumes by ID. A requested
 repair survives interruption until the matching report arrives.
+
+A build, fix or audit continues the thread of the last one of its kind when
+the parent, profile, model and kit commit are the same and the worker did not
+report `context: exhausted`. It is still an attempt of its own, with its own
+ID, task and usage. `previousWorker` in `model-router.mjs` holds the rule.
 
 The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,
@@ -324,7 +328,7 @@ run: pass  ci: unchecked
 issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
 Assessment: complete
 tests: 2/2  cycles: 2/2
-audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+audit: stale 0  replaced 0  donewhen 2/2  probed 2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ```

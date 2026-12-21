@@ -11,7 +11,7 @@ rule or accepted ADR needs explicit maintainer authorization to amend it.
 3. Update both event catalogs when an event changes (`add-event`).
 4. Exercise changed use cases through real collaborators, including relevant
    failure, recovery and later state. Extend existing scenarios first.
-   Cover every strict path (`write-tests`).
+   In a strict area, cover each path whose loss does harm (testing rule 3).
 5. Check invariants across their entire scope.
 6. Enforce each decision in one place.
 7. Give external APIs a port and a fake.

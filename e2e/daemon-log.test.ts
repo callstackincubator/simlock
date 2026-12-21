@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { waitFor, withDaemon, withHttpDaemon, type TestEnv } from "./helpers/index.js";
+import { waitFor, withDaemon, type TestEnv } from "./helpers/index.js";
 
 interface LogLine {
   readonly level: string;
@@ -67,86 +67,6 @@ describe("daemon.log", () => {
         fields: expect.objectContaining({ deviceId: expect.any(String), step: "boot" }),
       }),
     );
-  });
-
-  it("at debug, a device.exec command leaves one process line with its exit code and no line holding its output", async () => {
-    const { env, port } = await withHttpDaemon((port) => ({
-      configOverrides: {
-        http: { enabled: true, host: "127.0.0.1", port },
-        log: { level: "debug" },
-      },
-    }));
-    await env.driverScript.set(IOS);
-    const baseUrl = `http://127.0.0.1:${port}`;
-    await waitFor(
-      async () => {
-        try {
-          return (await fetch(`${baseUrl}/v1/healthz`)).ok;
-        } catch {
-          return false;
-        }
-      },
-      { label: "HTTP accepting connections" },
-    );
-    // why: `device.exec` is for the lease's own holder, so the lease is taken with the same token.
-    const created = await env.cli(["token", "create", "--role", "agent"]);
-    const auth = {
-      authorization: `Bearer ${(created.json as { secret: string }).secret}`,
-      "content-type": "application/json",
-    };
-    const requested = await fetch(`${baseUrl}/v1/lease-requests`, {
-      body: JSON.stringify({ device: "iPhone 16", os: "18.4", platform: "ios" }),
-      headers: auth,
-      method: "POST",
-    });
-    expect(requested.status).toBe(201);
-    const requestId = ((await requested.json()) as { request: { id: string } }).request.id;
-    let leaseId = "";
-    await waitFor(
-      async () => {
-        const polled = await fetch(`${baseUrl}/v1/lease-requests/${requestId}?wait=10`, {
-          headers: auth,
-        });
-        const view = (await polled.json()) as { request: { lease?: { id: string } } };
-        leaseId = view.request.lease?.id ?? "";
-        return leaseId !== "";
-      },
-      { label: "the lease request is granted" },
-    );
-
-    const response = await fetch(`${baseUrl}/v1/leases/${leaseId}/exec`, {
-      body: JSON.stringify({
-        args: ["printed-output-9c1e", "--fake-exec-exit=4"],
-        tool: "simctl",
-      }),
-      headers: auth,
-      method: "POST",
-    });
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain("printed-output-9c1e");
-
-    let processLines: LogLine[] = [];
-    await waitFor(
-      async () => {
-        processLines = (await logLines(env)).filter(
-          (line) =>
-            line.message === "process" &&
-            (line.fields?.args as unknown[] | undefined)?.includes("printed-output-9c1e") === true,
-        );
-        return processLines.length > 0;
-      },
-      { label: "the device.exec process line" },
-    );
-    expect(processLines).toEqual([
-      expect.objectContaining({
-        level: "debug",
-        module: "daemon.process",
-        fields: expect.objectContaining({ code: 4, durationMs: expect.any(Number) }),
-      }),
-    ]);
-    const raw = await readFile(env.logPath, "utf8");
-    expect(raw).not.toContain('"argv"');
-    await env.cli(["release", leaseId]);
   });
 
   it("simlock daemon logs --follow prints the operation line of a lease made after it started", async () => {

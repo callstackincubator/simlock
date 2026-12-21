@@ -45,8 +45,8 @@ function withWorker(
 
 const SELECT_OLDEST_SQL = "SELECT timestamp FROM events ORDER BY timestamp, seq, rowid LIMIT 1";
 
-export function configureDatabase(database: SqliteDatabase): void {
-  database.exec(`PRAGMA busy_timeout=${BUSY_TIMEOUT_MS}`);
+export function configureDatabase(database: SqliteDatabase, busyTimeoutMs: number): void {
+  database.exec(`PRAGMA busy_timeout=${busyTimeoutMs}`);
   database.exec("PRAGMA auto_vacuum=INCREMENTAL");
   database.exec("PRAGMA journal_mode=WAL");
   database.exec("PRAGMA synchronous=NORMAL");

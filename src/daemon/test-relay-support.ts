@@ -29,7 +29,6 @@ import { removeDirectory } from "../test-support/remove-directory.js";
 import { errorMessage } from "../shared/error-message/index.js";
 
 export const MIB = 1024 * 1024;
-export const KIB = 1024;
 
 export const relayAdminSession: DispatchSession = {
   manageEventSubscription: () => undefined,

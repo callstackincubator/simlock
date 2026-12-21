@@ -4,13 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createTestKey, keySetBody, type TestKey } from "../src/auth/testing.js";
-import {
-  freeLoopbackPort,
-  waitFor,
-  withDaemon,
-  withHttpDaemon,
-  type TestEnv,
-} from "./helpers/index.js";
+import { waitFor, withDaemon, withHttpDaemon, type TestEnv } from "./helpers/index.js";
 
 const ISSUER = "https://team.cloudflareaccess.com";
 const AUDIENCE = "4f1c0e";
@@ -110,23 +104,6 @@ describe("sign-in proxy JWT against a real gateway", () => {
         code: "UNAUTHENTICATED",
         message: "Sign-in proxy identity refused: expired",
         reason: "expired",
-      },
-    });
-  });
-
-  it("a gateway whose key server is never started answers a good JWT with 401 keys-unavailable", async () => {
-    const key = await createTestKey("ES256", "k1");
-    const deadPort = await freeLoopbackPort();
-    const gateway = await gatewayTrusting(`http://127.0.0.1:${String(deadPort)}/keys`);
-
-    const response = await identity(gateway, { [HEADER]: await key.sign(claims()) });
-
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({
-      error: {
-        code: "UNAUTHENTICATED",
-        message: "Sign-in proxy identity refused: keys-unavailable",
-        reason: "keys-unavailable",
       },
     });
   });

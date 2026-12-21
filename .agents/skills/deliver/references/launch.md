@@ -1,7 +1,7 @@
 # Launch a worker
 
-A role names the job. Always start a fresh general worker with only the
-generated assignment. Never load the launcher skill in the child or fork
+A role names the job. Start a fresh general worker with only the
+generated assignment, unless the planner's action has a `continuation`. Never load the launcher skill in the child or fork
 the parent's conversation. A builder cannot verify its own work.
 
 For a planner action use the printed request directly. For standalone

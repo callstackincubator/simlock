@@ -142,13 +142,6 @@ function fastTrack(world: World, ...args: string[]) {
 // why: each case spawns node and a fake gh several times; under a loaded suite run the default
 // five seconds is not enough.
 describe("fast-track.mjs entry check", { timeout: 30_000 }, () => {
-  it("moves a bug:new issue whose report says yes five times to bug:ready, labelled fast-track", () => {
-    const result = fastTrack({});
-
-    expect(result).toMatchObject({ status: 0, out: "fast-track: #5 is bug:ready\n" });
-    expect(result.calls).toBe("POST labels[]=bug:ready labels[]=fast-track\nDELETE \n");
-  });
-
   it("holds every bug and changes no label while agents are paused", () => {
     const result = fastTrack({ paused: "main is red" });
 

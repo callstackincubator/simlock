@@ -46,7 +46,6 @@ export {
   bootingAt,
   seedStages,
   makingTheSeed,
-  makingTheSeedAgain,
   writeSeedFiles,
   androidFilesystem,
   makingASeedFrom,
