@@ -703,6 +703,7 @@ export class AndroidDriver implements Driver {
       idGenerator: idGeneratorFor(options),
       ownedRoot: this.#deviceRoot,
       processRunner: options.processRunner,
+      redroidBackendOptions: () => this.redroidBackendOptions(),
       sdk: this.#sdk,
       tcpProbe: options.tcpProbe,
     };

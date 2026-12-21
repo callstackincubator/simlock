@@ -60,7 +60,7 @@ export const redroidModule: BackendModule<AndroidServices> = {
     services.adbServer.keepWhile(async (attached) => connectedRedroidSerials(attached).length > 0);
     return {
       start: async () => {
-        const options: RedroidBackendOptions = services.driver.redroidBackendOptions();
+        const options: RedroidBackendOptions = services.redroidBackendOptions();
         return redroidPlatformBackend(await startRedroidBackend(options));
       },
     };

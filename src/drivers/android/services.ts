@@ -6,6 +6,7 @@ import type { SqliteDatabase } from "../../ports/storage/index.js";
 import type { TcpProbe } from "../../ports/tcp/index.js";
 import type { AndroidDriverConfig } from "./definition.js";
 import type { AndroidDriver } from "./index.js";
+import type { RedroidBackendOptions } from "./redroid/index.js";
 import type { AndroidSdkPaths } from "./sdk-paths.js";
 
 /** why: ADR 0131 I11: Simlock's own adb server, which the platform starts and a backend uses by name: its program, its port, the environment that reaches it, and a way to ask that it outlive the daemon. */
@@ -28,6 +29,8 @@ export interface AndroidNamedServices {
   readonly idGenerator: IdGenerator;
   readonly ownedRoot: string;
   readonly processRunner: ProcessRunner;
+  /** why: what the Redroid backend starts over: this driver's adb, adb server, clock and ports, and the one holder of its tunnels, which every start shares. */
+  redroidBackendOptions(): RedroidBackendOptions;
   readonly sdk: AndroidSdkPaths;
   readonly tcpProbe: TcpProbe;
 }
