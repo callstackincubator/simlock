@@ -228,7 +228,8 @@ export type ServiceReport = ServiceState & {
 
 export function serviceLine(service: ServiceReport): string {
   if (service.state === "not-installed") return "Service: not installed";
-  const who = `(${service.manager}, ${service.name})`;
+  const kind = "atBoot" in service && service.atBoot === true ? " at boot" : "";
+  const who = `(${service.manager}${kind}, ${service.name})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
     return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run simlock daemon install`;

@@ -32,6 +32,8 @@ async function runDaemonStatus(
       platform: manager === undefined ? "linux" : "darwin",
       user: () => "me",
       checkConfig: async () => {},
+      home: "/Users/me",
+      iosHeadless: async () => true,
       definition: async () =>
         serviceDefinition({
           role: testCase.role,
@@ -137,6 +139,20 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         service: { state: "installed", manager: "launchd", name: worker, path: plist(worker) },
       },
       {
+        label: "installed at boot, running",
+        role: "worker",
+        running: true,
+        state: { state: "installed", path: "/Library/LaunchDaemons/x.plist", atBoot: true },
+        line: `Service: installed (launchd at boot, ${worker})`,
+        service: {
+          state: "installed",
+          manager: "launchd",
+          name: worker,
+          path: "/Library/LaunchDaemons/x.plist",
+          atBoot: true,
+        },
+      },
+      {
         label: "not loaded, running",
         role: "worker",
         running: true,
@@ -225,6 +241,8 @@ describe("CLI: daemon status (ADR 0003 §11)", () => {
         platform: "darwin",
         user: () => "me",
         checkConfig: async () => {},
+        home: "/Users/me",
+        iosHeadless: async () => true,
         definition: async () =>
           serviceDefinition({
             role: "worker",

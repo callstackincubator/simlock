@@ -62,6 +62,10 @@ export interface CliServiceAccess {
   readonly definition: () => Promise<ServiceDefinition>;
   /** why: install checks the config the daemon will load before it registers a service that would restart a daemon refusing it. */
   readonly checkConfig: () => Promise<void>;
+  /** why: ADR 0134 §1: the home a LaunchDaemon gives the daemon, which launchd would not set. */
+  readonly home: string;
+  /** why: ADR 0134 §6: a worker that shows simulators in a window needs the screen, so `install --at-boot` refuses it. */
+  readonly iosHeadless: () => Promise<boolean>;
 }
 
 /** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is `--token` else `SIMLOCK_TOKEN`, and may be missing. */
