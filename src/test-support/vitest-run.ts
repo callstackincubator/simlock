@@ -57,15 +57,3 @@ export function colorEnv(color: boolean): NodeJS.ProcessEnv {
   delete env["CI"];
   return color ? { ...env, FORCE_COLOR: "1" } : env;
 }
-
-export const HOOK_FAILS = {
-  "e2e/slow-a.test.ts": [
-    'import { beforeAll, describe, it } from "vitest";',
-    'describe("lease (iOS)", () => {',
-    '  beforeAll(() => { throw new Error("daemon did not start"); });',
-    '  it("one", () => {});',
-    "});",
-    'describe("plain", () => { it("ok", () => {}); });',
-    "",
-  ].join("\n"),
-};

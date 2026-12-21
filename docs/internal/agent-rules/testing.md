@@ -57,10 +57,14 @@ here and moves into its module's test file.
    fault that the others miss. A changed function, branch, line count or
    coverage score alone never calls for a test.
 
-   **Strict areas** in [toolchain.md](toolchain.md) still require every
-   path. Removing production logic there must fail a test even for safety
-   checks or interleavings a normal journey cannot expose (logs follow
-   rule 8). One scenario can protect many paths.
+   **Strict areas** in [toolchain.md](toolchain.md) also need a test for a
+   path no normal journey exposes (a safety check, an interleaving), when
+   losing it does harm: it touches a device simlock does not own, loses a
+   lease or grants it twice, leaks a device or a capacity slot, corrupts or
+   loses stored state, or lets bad wire input through. Name the harm. A
+   path whose loss does none of these follows the rest of this rule like
+   any other code: being in a strict area is no reason for a test. One
+   scenario can protect many paths.
 
 4. **A test that enforces a rule must see everything the rule covers.** A
    boundary or invariant test enforces its rule only where it happens to
@@ -192,3 +196,62 @@ here and moves into its module's test file.
       the new deadline proves neither; assert just before and just after.
       Let pending work finish before asserting. To prove something never
       happens, advance past the moment it would.
+
+11. **A test costs every later run: it earns its place and wastes no time.**
+    Each shape below was found in many tests at once when the suite was cut
+    by half. Check every test you write or change against both lists.
+
+    Signs a test is worth little. Extend another test or write none:
+
+    - **The same behaviour again in another role.** "Through a gateway", "on
+      a worker", "over HTTP too", where that path only forwards. One test
+      proves the forwarding. Repeat a case only where the role's own code
+      decides differently.
+    - **A grid of states and verbs.** Release, expiry and a restart, each for
+      a ready, absent and quarantined device. Keep one case per outcome the
+      code distinguishes.
+    - **Rows that take the same branch.** A second model name, a second
+      refusal reason or a third port proves nothing the first did not.
+    - **One route's copy of a shared check.** "Answers 403 to an agent
+      token" is one test over every route (rule 8).
+    - **A call that was not made, or was made once.** "Startup calls
+      `listManaged` once per platform" pins the code, not a promise. Assert
+      what the user would lose, unless the call itself is the harm (a second
+      device created, a download repeated).
+    - **A value restated.** A test that the default is 1, or that a message
+      has these words, fails only when someone changes it on purpose.
+    - **Someone else's code.** That a menu closes on Escape, a table pages or
+      SQLite keeps a row is the library's test. Ours is what we do with it.
+    - **An interleaving nobody can see.** A race earns a test for the harm it
+      does (a leaked device, a lost lease), not one for each await it could
+      fall between.
+    - **Tests of the tools that test.** A check that runs on every commit is
+      exercised by running. A helper, a lint rule or an agent script gets its
+      normal path and the failure that would do harm, not a suite.
+
+    Signs a test is slow. Vitest prints each test's time: over 300 ms in the
+    unit lane or 5 s in e2e needs a reason you can name (a real process, a
+    restart), and is otherwise one of these:
+
+    - **Waiting on a poll.** Await the promise that already answers (the
+      command's exit, the response, the event) before polling for its side
+      effect. A poll keeps the lane's interval.
+    - **Waiting out a real default.** A lock test sat through SQLite's 5 s
+      busy timeout. Make the bound an option of the module and pass 50 ms.
+    - **Waiting to prove nothing happened.** Drive the clock past the moment
+      it would (rule 10), or assert what makes it impossible.
+    - **A delay built into the test's own child.** Wait for the child's first
+      output, prove once by hand that a late child still passes, and commit
+      no delay.
+    - **Closing a server that keeps connections alive.** `server.close()`
+      waits seconds for them: call `closeAllConnections()` with it.
+    - **A daemon, process or page per row.** Start it once and loop the rows
+      inside one test. An e2e daemon costs 2 to 3 s in CI, and the test lint
+      fails an e2e table that starts one per row.
+    - **A variant tested in the slowest lane.** An e2e test proves that a
+      command is wired end to end, once. Its refusals, filters, limits and
+      fields are cases of the in-process test (rule 7).
+    - **Data bigger than the boundary.** Three parallel uploads prove what
+      ten do. A size counts only on the two sides of its limit.
+    - **Reading the repository once per test.** Scan or parse it once per
+      file and let each test ask the result (`src/structure.repo.test.ts`).

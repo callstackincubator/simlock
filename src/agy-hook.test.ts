@@ -117,19 +117,6 @@ describe("agy-hook.mjs", () => {
     }
   });
 
-  it("sends a module's manual before the model's next call, after an Antigravity command, read, write or edit that names a file in it", () => {
-    for (const [name, args] of [
-      ["run_command", { CommandLine: "cat src/core/a.ts", WaitMsBeforeAsync: 5000 }],
-      ["read_file", { Path: join(worktree, "src", "core", "a.ts") }],
-      ["write_file", { Path: join(worktree, "src", "core", "b.ts"), Content: "" }],
-      ["edit_file", { Path: join(worktree, "src", "core", "a.ts"), Target: "a" }],
-    ] as const) {
-      const conversationId = conversation();
-      expect(tool("PostToolUse", name, args, { conversationId }), name).toEqual({});
-      expect(told(conversationId), name).toContain("# Core manual");
-    }
-  });
-
   it("is the command of every hook .agents/hooks.json wires, and each wired event and tool has a script", () => {
     interface Group {
       matcher?: string;

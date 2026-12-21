@@ -1,0 +1,21 @@
+id: daemon-per-row
+language: TypeScript
+severity: error
+message: >-
+  every row starts and stops a daemon of its own, 2 to 3 s each in CI: start one and loop the rows
+  inside one test, or say what state each row needs fresh in a "why:" comment above (testing 11)
+files:
+  - "e2e/**/*.test.ts"
+ignores:
+  - "e2e/slow-*"
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: call_expression
+        has: { field: function, regex: "^(it|test|describe)(\\.\\w+)*\\.each$" }
+    - has:
+        stopBy: end
+        kind: call_expression
+        has: { field: function, regex: "^with(Http|Shared)?Daemon$" }

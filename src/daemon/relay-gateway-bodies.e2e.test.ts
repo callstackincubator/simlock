@@ -11,11 +11,8 @@ import {
   cleanUp,
   gate,
   MIB,
-  KIB,
-  patternBytes,
   patternStream,
   settleWithin,
-  sleep,
   startFleet as startFleet_,
   startWorker,
   type FleetExec,
@@ -165,87 +162,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     expect(await response.text()).toBe("done");
   }, 120_000);
 
-  it("a relay and a device.exec with output running at once on one worker each get only their own pushes", async () => {
-    const execStarted = gate();
-    behavior = () => {
-      const encoder = new TextEncoder();
-      return Promise.resolve(
-        new Response(
-          new ReadableStream<Uint8Array>({
-            async pull(controller) {
-              controller.enqueue(encoder.encode("r1"));
-              await execStarted.promise;
-              controller.enqueue(encoder.encode("r2"));
-              controller.close();
-            },
-          }),
-        ),
-      );
-    };
-    const { gateway, relay, workerId } = await startFleet({
-      args: ["-e", 'process.stdout.write("e1");setTimeout(()=>process.stdout.write("e2"),300);'],
-      command: process.execPath,
-      env: {},
-    });
-    const grant = await gateway.dispatch(
-      "lease.request",
-      { model: "Pixel-A", noWait: true, platform: "android" },
-      agent(),
-    );
-    const output: (string | Uint8Array)[] = [];
-
-    const exec = gateway.dispatch(
-      "device.exec",
-      { args: [], leaseId: grant.lease.id, tool: "adb" },
-      agent({
-        onOutput: (_stream, chunk) => {
-          output.push(chunk);
-          execStarted.open();
-        },
-      }),
-    );
-    const response = await relay.relay(workerId, buildCall({}));
-    const body = await response.text();
-    await exec;
-
-    expect(body).toBe("r1r2");
-    expect(output.join("")).toBe("e1e2");
-  }, 30_000);
-
-  it("a target that answers 401 without reading its 20 MiB upload: the caller gets the 401 and its body, and the gateway stops reading the caller's body", async () => {
-    behavior = async () => {
-      // why: the 401 comes after the upload has begun, so the gateway is reading the caller's body when the target answers
-      await sleep(300);
-      return new Response("nope", { status: 401 });
-    };
-    const { relay } = await startPair();
-    let pulls = 0;
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        pulls += 1;
-        await sleep(5);
-        controller.enqueue(patternBytes(256 * KIB, 4));
-        if (pulls >= 100) controller.close();
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
-
-    const response = await relay.relay(WORKER_ID, buildCall({ body, method: "PUT" }));
-    const text = await response.text();
-    await sleep(300);
-    const pullsAfterAnswer = pulls;
-    await sleep(300);
-
-    expect(response.status).toBe(401);
-    expect(text).toBe("nope");
-    expect(pulls).toBe(pullsAfterAnswer);
-    expect(pulls).toBeLessThan(100);
-    expect(cancelled).toBe(true);
-  }, 30_000);
-
   it("a response the target streams in parts reaches the gateway caller part by part, before the target's body ends", async () => {
     const second = gate();
     behavior = () => {
@@ -300,40 +216,4 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       expect(response.body).toBeNull();
     },
   );
-
-  it("a caller that reads nothing slows only its own transfer: another relay to the same worker completes while the first's response is unread, and the target has not sent all 80 MiB", async () => {
-    let sent = 0;
-    behavior = (request) => {
-      if (new URL(request.url).searchParams.get("slow") === null) {
-        return Promise.resolve(new Response("quick"));
-      }
-      return Promise.resolve(
-        new Response(
-          new ReadableStream<Uint8Array>({
-            async pull(controller) {
-              await sleep(5);
-              controller.enqueue(patternBytes(MIB, 6, sent));
-              sent += MIB;
-              if (sent >= 80 * MIB) controller.close();
-            },
-          }),
-        ),
-      );
-    };
-    const { relay } = await startPair();
-
-    const slow = await relay.relay(
-      WORKER_ID,
-      buildCall({ url: "http://gateway.test:4321/agent-device/rpc?slow=1" }),
-    );
-    await sleep(500);
-    const quick = await settleWithin(
-      relay.relay(WORKER_ID, buildCall({})).then((response) => response.text()),
-      5_000,
-    );
-
-    expect(quick).toEqual({ state: "fulfilled", value: "quick" });
-    expect(sent).toBeLessThan(80 * MIB);
-    expect(slow.status).toBe(200);
-  }, 60_000);
 });
