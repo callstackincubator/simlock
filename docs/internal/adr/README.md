@@ -157,4 +157,4 @@ the status is stale.
 | [0123](0123-a-lease-that-makes-a-new-seed-stops-a-running-background-settle.md) | A lease that makes a new seed stops a running background settle | Accepted; narrows 0090 §2 |
 | [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted; narrows 0005 §31 and 0009 §5 |
 | [0127](0127-a-pull-request-runs-the-unit-tests-in-more-shards-and-leaves-out-those-its-change-cannot-affect.md) | A pull request runs the unit tests in more shards, and leaves out those its change cannot affect | Accepted; narrows 0087 §1 and 0096 §1 |
-| [0133](0133-simslim-slims-the-ios-simulators-and-ships-inside-simlock.md) | simslim slims the iOS simulators, and ships inside Simlock | Proposed; supersedes 0060; narrows 0066 §2, §6, 0082 §1, 0083 §1, §2, §3, §5 and 0105 §1, §3 |
+| [0133](0133-simslim-slims-the-ios-simulators-and-ships-inside-simlock.md) | simslim slims the iOS simulators, and ships inside Simlock | Accepted — not yet implemented; supersedes 0060; narrows 0066 §2, §6, 0082 §1, 0083 §1, §2, §3, §5 and 0105 §1, §3 |

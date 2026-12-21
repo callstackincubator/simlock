@@ -1,6 +1,6 @@
 # 0133. simslim slims the iOS simulators, and ships inside Simlock
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-21
 - **Issue:** [#2703](https://github.com/callstackincubator/simlock/issues/2703).
   Commands, limits, messages and cases are in the feature.
