@@ -39,6 +39,7 @@ export const longSecret = "slk_test_agent_long";
 
 export const notAvailable = "agent-device is not available on this simlock: ";
 export const agentTokenOnly = "refused: agent-device through simlock needs an agent token";
+export const queueTimeoutMessage = "timed out waiting for a device; nothing was leased";
 export const defaultTtlMs = 600_000;
 export const maxTtlMs = 1_800_000;
 export { sleep };
@@ -301,7 +302,7 @@ export function send(rig: Rig, path: string, options: SendOptions = {}): Promise
   });
 }
 
-function rpcBody(method: string, params: Record<string, unknown>, id: unknown = 1): string {
+export function rpcBody(method: string, params: Record<string, unknown>, id: unknown = 1): string {
   return JSON.stringify({ id, jsonrpc: "2.0", method, params });
 }
 

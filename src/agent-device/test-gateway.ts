@@ -39,9 +39,12 @@ export const principals = { one: "tok_one", two: "tok_two" } as const;
 
 export const notAvailable = "agent-device is not available on this simlock: ";
 export const noWorker = "no worker connected to this gateway can serve agent-device";
+export const holderCannot = "the worker holding this lease cannot serve agent-device";
+export const missingMessage =
+  "No worker connected to this gateway can serve agent-device for this request";
 export const tooOld = "refused: this agent-device is too old to use through a gateway; update it";
 // why: shorter than the gateway's 10 s call timeout, so the read can finish once the fake clock moves past it.
-const slowCatalogMs = 8_000;
+export const slowCatalogMs = 8_000;
 export const phoneSerial = "R58Y61A60HN";
 const defaultTtlMs = 600_000;
 export const gatewayMaxTtlMs = 1_800_000;
@@ -354,7 +357,7 @@ export async function viewOf(rig: Rig, label: string) {
 }
 
 // why: a worker is usable for a gateway request only once its view carries capacity, capabilities and a catalog that has been read. A worker whose dial failed redials on the rig's fake clock, which only moves when this wait moves it; set-up asks for that (`redial`) after about two seconds without a connection, as `untilRedialed` does. Every other caller leaves the clocks alone, so a test that gives a worker its own clock or a slow dial keeps its timing.
-async function untilRead(rig: Rig, member: Member, redial = false): Promise<void> {
+export async function untilRead(rig: Rig, member: Member, redial = false): Promise<void> {
   let polls = 0;
   await vi.waitFor(
     async () => {
@@ -365,6 +368,29 @@ async function untilRead(rig: Rig, member: Member, redial = false): Promise<void
       expect(view?.capacity).toBeDefined();
       expect(view?.capabilities).toBeDefined();
       expect(view?.catalogReadAt).toBeDefined();
+    },
+    { timeout: 10_000 },
+  );
+}
+
+export async function turn(
+  rig: Rig,
+  member: Member,
+  state: "available" | "unavailable",
+): Promise<void> {
+  member.fake.setUnavailable(state === "available" ? undefined : "down");
+  const worker = await member.daemon;
+  await vi.waitFor(
+    async () => {
+      // why: a refused request is a lease event on the worker, which makes the gateway read it again.
+      await worker
+        .dispatch(
+          "lease.request",
+          { model: "Nope", noWait: true, platform: member.spec.platform ?? "ios" },
+          sessionFor("poke"),
+        )
+        .catch(() => undefined);
+      expect((await viewOf(rig, member.label))?.capabilities?.[0]?.state).toBe(state);
     },
     { timeout: 10_000 },
   );
@@ -412,7 +438,7 @@ export function rpcBody(method: string, params: Record<string, unknown>, id: unk
   return JSON.stringify({ id, jsonrpc: "2.0", method, params });
 }
 
-function rpc(
+export function rpc(
   target: { readonly origin: string },
   method: string,
   params: Record<string, unknown>,
@@ -692,6 +718,25 @@ export function first(rig: Rig): Member {
   const member = rig.members[0];
   if (member === undefined) throw new Error("the rig has no worker");
   return member;
+}
+
+// why: on a gateway, `lease.list` skips a lease whose worker view is missing for a moment (a reconnect, a starting worker), so the test cuts one lease from exactly one answer to stand for that.
+export function leaveOutOfNextListing(
+  daemon: DaemonServer,
+  leaseId: string,
+): { cut: () => number } {
+  const target = daemon as unknown as { dispatch: RawDispatch };
+  const original = target.dispatch.bind(target);
+  let cut = 0;
+  target.dispatch = async (operation, input, session) => {
+    const result = await original(operation, input, session);
+    if (operation !== "lease.list" || cut > 0) return result;
+    const { leases } = result as { leases: readonly { id: string }[] };
+    if (!leases.some((lease) => lease.id === leaseId)) return result;
+    cut += 1;
+    return { ...(result as object), leases: leases.filter((lease) => lease.id !== leaseId) };
+  };
+  return { cut: () => cut };
 }
 
 // why: the gateway closes the worker's socket as a network drop does; the worker redials only when its clock moves.

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { STARTUP_READ_LIMIT_MS } from "../core/index.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import {
@@ -130,6 +131,28 @@ describe("CLI: auto-launch's handshake cut short by the launched daemon (#684)",
       error: {
         code: "DAEMON_STARTUP_FAILED",
         message: "The daemon could not start: listen EADDRINUSE: address already in use :::7777",
+      },
+    });
+  });
+
+  it("daemon start's wait for health to leave starting ends past the daemon's startup-read cap with DAEMON_STARTUP_FAILED, leaving the daemon running", async () => {
+    const daemon = new HelloThenDeathIpc("starting");
+    const clock = new FakeClock(0);
+    const launcher = new FakeDaemonLauncher(() => daemon.startListening());
+    const output = outputCapture({ ...realCliEnvironmentPorts(), ipc: daemon, clock, launcher });
+    const run = runCli(["daemon", "start", "--token", "probe"], output.environmentWith());
+    await advanceUntil(clock, run, { withinMs: 150_000, stepMs: 5_000 });
+    expect(
+      clock.now(),
+      "the wait outlasts the daemon's own startup read by 30 s",
+    ).toBeGreaterThanOrEqual(STARTUP_READ_LIMIT_MS + 30_000);
+    expect(await run).toBe(1);
+    expect(daemon.frameTypes, "the CLI sends the daemon no stop").not.toContain("daemon.stop");
+    expect(daemon.deaths, "the daemon is not stopped by the CLI").toBe(0);
+    expect(JSON.parse(output.stderr)).toMatchObject({
+      error: {
+        code: "DAEMON_STARTUP_FAILED",
+        message: expect.stringContaining("still starting"),
       },
     });
   });

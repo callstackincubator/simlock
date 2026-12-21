@@ -111,6 +111,19 @@ describe("the Daemon card", () => {
     expect(view.callsTo("GET", "/v1/settings")).toHaveLength(0);
   });
 
+  it("refreshes the viewer's running configuration after a config.changed event", async () => {
+    let shutdownAfterMs = 1234;
+    const view = renderConsole({
+      path: "/settings",
+      role: "viewer",
+      routes: { "/v1/config": () => ({ body: { idle: { shutdownAfterMs } } }) },
+    });
+    expect(await screen.findByText("1234")).toBeVisible();
+    shutdownAfterMs = 4321;
+    view.events.push("config.changed", event("config.changed", {}));
+    expect(await screen.findByText("4321")).toBeVisible();
+  });
+
   it.each([
     [403, "FORBIDDEN", "Your token cannot read this daemon's settings."],
     [404, "NOT_FOUND", "This daemon is too old to report its settings."],
@@ -153,6 +166,30 @@ const CASES: readonly Case[] = [
     change: (dialog: HTMLElement, user: User) => user.click(within(dialog).getByRole("switch")),
     now: { apply: "restart", key: "metrics.enabled", kind: "boolean", saved: true },
     sent: false,
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      paste(user, within(dialog).getByRole("textbox"), "mac-2"),
+    now: { apply: "restart", key: "gateway.label", kind: "string", saved: "mac-1" },
+    sent: "mac-2",
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      user.selectOptions(within(dialog).getByRole("combobox"), "debug"),
+    now: {
+      apply: "restart",
+      key: "log.level",
+      kind: "enum",
+      saved: "info",
+      values: ["debug", "info", "warn"],
+    },
+    sent: "debug",
+  },
+  {
+    change: (dialog: HTMLElement, user: User) =>
+      paste(user, within(dialog).getByRole("textbox"), '["0.2.0"]'),
+    now: { apply: "restart", key: "update.skipVersions", kind: "json", saved: ["0.1.0"] },
+    sent: ["0.2.0"],
   },
 ];
 
@@ -309,6 +346,49 @@ describe("a Daemon setting the daemon does not save", () => {
       expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
     },
   );
+});
+
+describe("Use default", () => {
+  it("on an inFile row sends null and closes the dialog, and is absent on another", async () => {
+    const inFile = settingsRow({
+      default: 1_800_000,
+      inFile: true,
+      running: 60_000,
+      saved: 60_000,
+    });
+    const other = settingsRow({ key: "idle.deleteAfterMs", inFile: false });
+    const { calls, user } = renderConsole({
+      path: "/settings",
+      routes: {
+        "/v1/settings": { body: settingsAnswer([inFile, other]) },
+        "PATCH /v1/settings": {
+          body: {
+            ...settingsAnswer([{ ...inFile, inFile: false, running: 1_800_000 }, other]),
+            removed: [],
+          },
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Edit idle.deleteAfterMs" }));
+    const absent = await screen.findByRole("dialog", { name: "idle.deleteAfterMs" });
+    expect(within(absent).queryByRole("button", { name: "Use default" })).toBeNull();
+    await user.click(within(absent).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "idle.deleteAfterMs" })).toBeNull(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Edit idle.shutdownAfterMs" }));
+    const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
+    await user.click(within(dialog).getByRole("button", { name: "Use default" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "idle.shutdownAfterMs" })).toBeNull(),
+    );
+    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
+      { "idle.shutdownAfterMs": null },
+    ]);
+  });
 });
 
 describe("a secret Daemon setting", () => {
@@ -506,6 +586,10 @@ describe("the Daemon card of a worker joined to a fleet", () => {
 });
 
 const MOVES = "After the restart, the console moves to the new address.";
+const STOPS =
+  "After the restart, this console stops. Turn it back on with simlock config set http.enabled true.";
+const SIGN_IN =
+  "After the restart, the console asks for the new sign-in. A wrong value locks every person out.";
 
 interface LockOut {
   readonly name: string;
@@ -515,6 +599,9 @@ interface LockOut {
   readonly sent: unknown;
   readonly viaDefault?: true;
 }
+
+const useDefault = (dialog: HTMLElement, user: User) =>
+  user.click(within(dialog).getByRole("button", { name: "Use default" }));
 
 const LOCK_OUTS: readonly LockOut[] = [
   {
@@ -530,6 +617,100 @@ const LOCK_OUTS: readonly LockOut[] = [
     name: "http.host",
     now: { key: "http.host", kind: "string", running: "127.0.0.1", saved: "127.0.0.1" },
     sent: "0.0.0.0",
+  },
+  {
+    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
+    asks: { body: STOPS, title: "Turn HTTP off?" },
+    name: "http.enabled false",
+    now: { key: "http.enabled", kind: "boolean", running: true, saved: true },
+    sent: false,
+  },
+  {
+    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
+    name: "http.enabled true",
+    now: { key: "http.enabled", kind: "boolean", running: false, saved: false },
+    sent: true,
+  },
+  {
+    act: (dialog, user) => paste(user, within(dialog).getByRole("textbox"), '{"user":"a"}'),
+    asks: { body: SIGN_IN, title: "Change sign-in?" },
+    name: "http.proxyAuth",
+    now: { key: "http.proxyAuth", kind: "json", running: {}, saved: {} },
+    sent: { user: "a" },
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: MOVES, title: "Change http.host?" },
+    name: "Use default on http.host",
+    now: {
+      default: "127.0.0.1",
+      inFile: true,
+      key: "http.host",
+      kind: "string",
+      running: "0.0.0.0",
+      saved: "0.0.0.0",
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: MOVES, title: "Change http.port?" },
+    name: "Use default on http.port",
+    now: {
+      default: 8080,
+      inFile: true,
+      key: "http.port",
+      kind: "number",
+      running: 9000,
+      saved: 9000,
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: SIGN_IN, title: "Change sign-in?" },
+    name: "Use default on http.proxyAuth",
+    now: {
+      default: {},
+      inFile: true,
+      key: "http.proxyAuth",
+      kind: "json",
+      running: { user: "a" },
+      saved: { user: "a" },
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    asks: { body: STOPS, title: "Turn HTTP off?" },
+    name: "Use default on http.enabled whose default is false",
+    now: {
+      default: false,
+      inFile: true,
+      key: "http.enabled",
+      kind: "boolean",
+      running: true,
+      saved: true,
+    },
+    sent: null,
+  },
+  {
+    act: useDefault,
+    viaDefault: true,
+    name: "Use default on http.enabled whose default is true",
+    now: {
+      default: true,
+      inFile: true,
+      key: "http.enabled",
+      kind: "boolean",
+      running: false,
+      saved: false,
+    },
+    sent: null,
   },
 ];
 
