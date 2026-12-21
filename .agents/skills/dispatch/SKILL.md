@@ -38,22 +38,22 @@ Nobody is watching this run. Ask nothing.
    `request:new` when it asks for behaviour that does not exist. A
    question, spam, or unclear: leave it; step 6 asks about it. Add
    nothing else.
-5. **Start work**, at most two threads a run, each as "Starting a thread"
-   says. `node .agents/scripts/paused.mjs` prints a line: agents are
+5. **Fill available delivery slots** as "Starting a thread" says.
+   Reconcile current work before counting slots. For each host request
+   up to its remaining capacity. Count each accepted start immediately. `node .agents/scripts/paused.mjs` prints a line: agents are
    paused, start nothing and put that line in the post. Otherwise, in
    this order:
    - each `## run` line whose action starts `queued:`, oldest first;
-   - what `node .agents/scripts/runnable.mjs --next` prints as `run
-     #<n>`, again after each start, until it prints `held:`;
-   - when neither started anything, the oldest `## untriaged` bug that
-     `node .agents/scripts/runnable.mjs --bug <n>` answers `run`.
+   - distinct `run #<n>` lines from `node .agents/scripts/runnable.mjs --slots <free>`
+     for the remaining picker slots, skipping work already launched;
+   - eligible `## untriaged` bugs oldest first while slots remain, checking
+     `node .agents/scripts/runnable.mjs --bug <n>` for each.
 6. **Write the Asks that are missing.**
    `node .agents/scripts/ask.mjs missing < <file>` prints `write: #<a>
    #<b>`: items that wait on the maintainer with no Ask. A PR whose
    inbox line says `review it` is screened instead, with no sub-agent:
    `node .agents/scripts/screen-pr.mjs <n> --ask` (it asks nothing about
-   a PR from this repository's own branch: start its review thread, as
-   one of this run's two). For each other number start one sub-agent,
+   a PR from this repository's own branch: start its review thread). For each other number start one sub-agent,
    together, using the selected profile's standard tier as in
    `.agents/skills/deliver/references/launch.md`. Give each this prompt and wait for
    them:
@@ -78,6 +78,9 @@ Nobody is watching this run. Ask nothing.
 ## Starting a thread
 
 One top-level thread per issue or stack, never the work itself.
+For attended dispatch follow [the agreed limits](../chief-of-staff/SKILL.md#keep-agreed-slots-filled).
+Pass each machine's `deliveryLimit` and availability to the picker.
+Only concurrent deliveries per machine count. Do not cap starts or merges by run or time period.
 
 1. **Machines.** Read this machine and each linked one with T3 Code's
    tools: `t3_environment_read` (its `label` and `machine`),

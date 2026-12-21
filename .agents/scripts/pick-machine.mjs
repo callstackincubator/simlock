@@ -8,6 +8,8 @@
 // Run device-host.mjs there, put its JSON in that machine's hostProbe field and retry. The host
 // checks again before reserving. No attended override, machine name or manual role flag.
 //
+// Optional deliveryLimit is the agreed simultaneous delivery count for that environment.
+// Zero blocks new starts. A missing limit uses the default of two.
 // Optional availability: available (default), draining, reserved or offline. Only available starts.
 // stdin: `{ "machines": [{ label, environmentId, projectId, reachable, deliveries, machine }] }`,
 // one entry per machine T3 Code knows: this one and each linked one. `projectId` is that
@@ -21,13 +23,13 @@
 // <label> — <why>` line per machine that takes no more. A start goes to the machine with the
 // fewest deliveries (the ones this run just gave it count), preserving the spare on ties, then the least busy processor, then
 // the most free memory. A machine takes none when it is not reachable, has no project, runs
-// MAX_DELIVERIES, has under MIN_DISK_GB free (the slow lane needs the disk), or reports any
+// its delivery limit, has under MIN_DISK_GB free (the slow lane needs the disk), or reports any
 // pressure but `none`. Exit 0 either way; 2 on input it cannot read.
 import { readFileSync } from "node:fs";
 import { optedIn } from "./device-host.mjs";
 import { parseArgs } from "node:util";
 
-const MAX_DELIVERIES = 2;
+const DEFAULT_DELIVERIES = 2;
 const MIN_DISK_GB = 15;
 const PROBE_TTL_MS = 5 * 60_000;
 
@@ -67,7 +69,7 @@ function held(m, hardware) {
 
 function loadReason(m) {
   if (!Number.isFinite(m.machine?.diskFreeGb)) return "no load report";
-  if (m.deliveries >= MAX_DELIVERIES) return `runs ${m.deliveries} deliveries`;
+  if (m.deliveries >= m.deliveryLimit) return `runs ${m.deliveries} deliveries`;
   if (m.machine.diskFreeGb < MIN_DISK_GB) return `${m.machine.diskFreeGb} GiB of disk free`;
   const pressed = Object.entries(m.machine.pressure ?? {}).find(([, level]) => level !== "none");
   return pressed === undefined ? null : `under ${pressed[0]} pressure (${pressed[1]})`;
@@ -82,6 +84,13 @@ const lighter = (a, b) =>
   b.machine.memoryAvailableGb - a.machine.memoryAvailableGb ||
   a.label.localeCompare(b.label);
 
+function readMachine(input) {
+  const { deliveries, deliveryLimit = DEFAULT_DELIVERIES } = input;
+  if (![deliveries, deliveryLimit].every((n) => Number.isSafeInteger(n) && n >= 0))
+    throw new Error("supply nonnegative integer deliveries and deliveryLimit");
+  return { ...input, deliveryLimit };
+}
+
 function main() {
   const { values } = parseArgs({
     options: {
@@ -93,7 +102,7 @@ function main() {
   const starts = Number(values.starts);
   let machines;
   try {
-    machines = JSON.parse(readFileSync(0, "utf8")).machines.map((m) => ({ ...m }));
+    machines = JSON.parse(readFileSync(0, "utf8")).machines.map(readMachine);
     discover(machines, values.local, values.hardware);
   } catch (error) {
     process.stderr.write(`pick-machine: cannot read the machines on stdin: ${error.message}\n`);

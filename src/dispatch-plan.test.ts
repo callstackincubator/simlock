@@ -35,6 +35,7 @@ function plan(changes: object) {
 
 it("starts from main once, leaves the existing branch to the builder and refuses another host's catalog", () => {
   const launch = plan({});
+  expect(launch.request.notifyOnCompletion).toBe(true);
   expect(launch.builderWorktree).toBe("/issue");
   expect(launch.action).toBe("launch");
   expect(launch.request.workspaceStrategy).toEqual({

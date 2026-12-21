@@ -361,8 +361,8 @@ is open, done means closed as completed.
     The gate (rule 15) runs the script on the fix's PR
     and refuses one that changes source in more than one component,
     touches the protocol version or an ADR, or carries a
-    `## Decision taken` comment, or is the ninth fast-track PR merged in
-    24 hours; it always refuses the fix of an issue whose author cannot write to the repo, whatever its labels. Size holds nothing, and neither does a surface file inside the one
+    `## Decision taken` comment. Earlier merges never hold a fix.
+    The gate always refuses the fix of an issue whose author cannot write to the repo, whatever its labels. Size holds nothing, and neither does a surface file inside the one
     component.
     An `Assumption:` line is a minor decision and passes. A held PR stays
     open and ready: the maintainer merges it, or removes `fast-track` and

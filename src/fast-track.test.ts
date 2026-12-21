@@ -328,34 +328,12 @@ describe("fast-track.mjs exit check", { timeout: 30_000 }, () => {
     );
   });
 
-  it("holds the ninth fix of a fast-tracked bug in 24 hours, and passes the eighth", () => {
-    const day = (count: number): Merged[] => [
-      { ref: "bug/100", hoursAgo: 25 },
-      { ref: "bug/101", hoursAgo: 2, labels: ["bug:ready"] },
-      { ref: "task/102", hoursAgo: 2 },
-      { ref: "bug/103" },
-      ...Array.from({ length: count }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: i + 1 })),
+  it("passes a qualifying fix regardless of recent fast-track merges by branch or closing reference", () => {
+    const merged: Merged[] = [
+      ...Array.from({ length: 10 }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: 1 })),
+      { ref: "chore/x", hoursAgo: 1, closes: 300, labels: ["fast-track"] },
     ];
-
-    expect(fastTrack({ ...tracked, merged: day(7) }, "--pr", "9").status).toBe(0);
-    const ninth = fastTrack({ ...tracked, merged: day(8) }, "--pr", "9");
-    expect(ninth.status).toBe(1);
-    expect(ninth.out).toContain(
-      "8 fast-track fixes merged in the last 24 hours (#200, #201, #202, #203, #204, #205, #206, #207), the most a day takes. " +
-        "Remove the fast-track label from #5",
-    );
-  });
-
-  it("counts a merge whose body closes a fast-track bug, whatever its branch", () => {
-    const day = (closed: string[]): Merged[] => [
-      ...Array.from({ length: 7 }, (_, i) => ({ ref: `bug/${200 + i}`, hoursAgo: i + 1 })),
-      { ref: "chore/x", hoursAgo: 1, closes: 300, labels: closed },
-    ];
-
-    expect(fastTrack({ ...tracked, merged: day(["bug:ready"]) }, "--pr", "9").status).toBe(0);
-    const ninth = fastTrack({ ...tracked, merged: day(["fast-track"]) }, "--pr", "9");
-    expect(ninth.status).toBe(1);
-    expect(ninth.out).toContain("(#200, #201, #202, #203, #204, #205, #206, #300)");
+    expect(fastTrack({ ...tracked, merged }, "--pr", "9").status).toBe(0);
   });
 
   it("does not count merges for a bug the maintainer set ready", () => {

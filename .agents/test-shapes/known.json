@@ -129,7 +129,7 @@
     "src/red-main.test.ts": 2,
     "src/refactor-check.test.ts": 1,
     "src/review-inputs.test.ts": 1,
-    "src/runnable.test.ts": 2,
+    "src/runnable.test.ts": 1,
     "src/state/state.test.ts": 1
   }
 }
