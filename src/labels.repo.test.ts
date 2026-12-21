@@ -18,17 +18,13 @@ const labels = JSON.parse(readFileSync(LABELS, "utf8")) as readonly Label[];
 // sync on the first label it refuses, so one bad entry silently leaves every later label
 // uncreated.
 describe(".github/labels.json", () => {
-  it.each(labels.map((label) => [label.name, label] as const))(
-    "%s is a label GitHub accepts: name up to 50 characters, description up to 100, a six-digit hex color",
-    (_name, label) => {
+  it("defines unique labels within GitHub's limits", () => {
+    for (const label of labels) {
       expect(label.name.length).toBeGreaterThan(0);
       expect(label.name.length).toBeLessThanOrEqual(50);
       expect(label.description.length).toBeLessThanOrEqual(100);
       expect(label.color).toMatch(/^[0-9a-f]{6}$/i);
-    },
-  );
-
-  it("names each label once", () => {
+    }
     const names = labels.map((label) => label.name.toLowerCase());
     expect(new Set(names).size).toBe(names.length);
   });

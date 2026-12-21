@@ -2,7 +2,7 @@
 // it, splitting it by heading, and walking the Depends on graph of a feature's tasks.
 //
 // `node .agents/scripts/spec-body.mjs task-skeleton <feature> <task> [--world <f>]` prints the
-// task template with what the feature's design tables already say filled in. <task> is the
+// legacy task template with what the feature's design tables already say filled in. <task> is the
 // name the Task cells use: `T2` before the task is posted, its issue number after. Filled in:
 // `Part of`, Rows (each row whose Task cell names the task, and each Existing code row whose
 // Handled by names the task or one of its rows, or every one when the feature has one task),
@@ -353,9 +353,12 @@ function skeletonParts(rows, task) {
 export function taskSkeleton(feature, task) {
   const parts = skeletonParts(designRows(splitBody(feature.body)), task);
   if (parts.tests.length === 0) return null;
-  const template = readFileSync(join(ROOT, "docs", "internal", "templates", "task.md"), "utf8");
+  const template = readFileSync(
+    join(ROOT, "docs", "internal", "templates", "legacy-task.md"),
+    "utf8",
+  );
   const fill = (text, pattern, lines) => {
-    if (!pattern.test(text)) throw new Error(`task.md no longer matches ${pattern}`);
+    if (!pattern.test(text)) throw new Error(`legacy-task.md no longer matches ${pattern}`);
     return text.replace(pattern, (_all, head) => `${head}${lines.join("\n")}`);
   };
   let out = template.replace(/\r/g, "").replace(/^<!--[\s\S]*?-->\n+/, "");

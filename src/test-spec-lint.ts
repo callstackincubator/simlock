@@ -4,20 +4,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect } from "vitest";
-
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const SCRIPT = join(ROOT, ".agents", "scripts", "spec-lint.mjs");
 
-export const SHA = execFileSync("git", ["rev-parse", "HEAD"], {
+const SHA = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: ROOT,
   encoding: "utf8",
 }).trim();
 
 export const FOOTER = "*Written by an agent.*";
 
-export const FENCE = "```";
+const FENCE = "```";
 
 export function write(name: string, text: string): string {
   const file = join(mkdtempSync(join(tmpdir(), "spec-lint-")), name);
@@ -66,11 +64,6 @@ export function lintTask(body: string, parent: string | null = FEATURE) {
   ]);
 }
 
-export const swap = (from: string, to: string) => (body: string) => {
-  expect(body).toContain(from);
-  return body.replace(from, to);
-};
-
 export const TASK = `Part of #50.
 
 ## Scope
@@ -104,7 +97,7 @@ Searches: \`loadConfig\` (2 hits).
 
 ### Tests
 
-Seam: \`loadConfig\`, modelled on \`src/diff-kind.test.ts\`.
+Seam: \`loadConfig\`, modelled on \`src/core/config/config-capacity.test.ts\`.
 
 - B1: an operator's config is read: a number or an object accepted, a bad value refused.
 - B2: an operator sees the path of a config that does not parse.
@@ -201,7 +194,7 @@ ${FOOTER}
 
 export const FEATURE = feature(["#100", "#102"]);
 
-export const SOCKET_TASK = `### Rows
+const SOCKET_TASK = `### Rows
 
 Behaviours: B3. Interfaces: I1.
 

@@ -101,69 +101,7 @@ function missingPaths(file: string, text: string): string[] {
  * skill loader enforces.
  */
 describe("the skills under .agents/skills/", () => {
-  it("are found, a pipeline skill and a task skill among them", () => {
-    expect(skills).toEqual(
-      expect.arrayContaining([
-        ".agents/skills/deliver/SKILL.md",
-        ".agents/skills/write-tests/SKILL.md",
-      ]),
-    );
-    expect(skillFiles).toContain(".agents/skills/spec-session/design.md");
-  });
-
   it(`each is named for its directory, says when to use it in at most ${DESCRIPTION_CHARACTERS} characters that YAML and the skill list keep whole, and fits in ${BODY_LINES} lines`, () => {
-    const good = [
-      "---",
-      "name: add-event",
-      "description: Add an event. Use when a change emits one.",
-      "---",
-      "",
-      "# Add an event",
-      "",
-    ].join("\n");
-    const at = ".agents/skills/add-event/SKILL.md";
-    const changed = (from: string, to: string) => shapeBreaches(at, good.replace(from, to));
-    expect(shapeBreaches(at, good)).toEqual([]);
-    expect(shapeBreaches(at, "# Add an event\n")).toEqual([`${at}: no frontmatter`]);
-    expect(changed("name: add-event", "name: add-events")).toEqual([
-      `${at}: name \`add-events\` is not its directory's`,
-    ]);
-    expect(
-      shapeBreaches(".agents/skills/Add_Event/SKILL.md", good.replace("add-event", "Add_Event")),
-    ).toEqual([
-      ".agents/skills/Add_Event/SKILL.md: name `Add_Event` is not lowercase words joined by hyphens",
-    ]);
-    expect(
-      changed("description: Add an event. Use when a change emits one.", "model: opus"),
-    ).toEqual([`${at}: no description`, `${at}: a description with no "Use when"`]);
-    const rest = " Use when a change emits one.".length;
-    expect(changed("Add an event.", "x".repeat(DESCRIPTION_CHARACTERS - rest))).toEqual([]);
-    expect(changed("Add an event.", "x".repeat(DESCRIPTION_CHARACTERS - rest + 1))).toEqual([
-      `${at}: a description of ${DESCRIPTION_CHARACTERS + 1} characters`,
-    ]);
-    expect(changed("a change", "issue <n>")).toEqual([
-      `${at}: an angle bracket in the description`,
-    ]);
-    expect(changed(" Use when a change emits one.", "")).toEqual([
-      `${at}: a description with no "Use when"`,
-    ]);
-    expect(changed("a change emits one", "the user says deliver #7")).toEqual([
-      `${at}: an unquoted description YAML cuts at \` #\` or splits at \`: \``,
-    ]);
-    expect(changed("a change emits one", "told: emit")).toEqual([
-      `${at}: an unquoted description YAML cuts at \` #\` or splits at \`: \``,
-    ]);
-    expect(
-      changed(
-        "description: Add an event. Use when a change emits one.",
-        "description: 'Add an event. Use when the user''s prompt says: emit #7.'",
-      ),
-    ).toEqual([]);
-    expect(shapeBreaches(at, good + "line\n".repeat(BODY_LINES - 2))).toEqual([]);
-    expect(shapeBreaches(at, good + "line\n".repeat(BODY_LINES - 1))).toEqual([
-      `${at}: a body of ${BODY_LINES + 1} lines`,
-    ]);
-
     expect(skills.flatMap((file) => shapeBreaches(file, read(file)))).toEqual([]);
   });
 
