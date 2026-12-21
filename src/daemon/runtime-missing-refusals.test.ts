@@ -958,6 +958,18 @@ const underNever: readonly { readonly row: string; readonly message: string }[] 
     row: "redroid, class, exact level whose image is missing",
     message: `Runtime missing for android 34 ${DISABLED}`,
   },
+  {
+    row: "redroid, model, no level, no image",
+    message: `No Redroid image is installed for Pixel 8 ${DISABLED}`,
+  },
+  {
+    row: "redroid, model, no level, no image, downloads allowed",
+    message: `No Redroid image is installed for Pixel 8 ${DISABLED}`,
+  },
+  {
+    row: "redroid, model, no level, only a level below the model's range installed",
+    message: `No Redroid image is installed for Pixel 8 ${DISABLED}`,
+  },
 ];
 
 describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy never", () => {
