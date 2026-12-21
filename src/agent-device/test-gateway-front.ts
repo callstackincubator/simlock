@@ -9,7 +9,7 @@ import {
   fleetLeases,
 } from "./test-gateway.js";
 
-export const LEASE_HEADER = "x-agent-device-lease-id";
+const LEASE_HEADER = "x-agent-device-lease-id";
 
 export const notYoursOnGateway = (n: number): string =>
   `refused: lease ${hex(n)} is not one of yours on this gateway`;

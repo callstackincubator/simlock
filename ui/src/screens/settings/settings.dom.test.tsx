@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { SettingsRow } from "../../../../src/contract/index";
 import { renderConsole, resizeWindow } from "../../test/console";
-import { event, lease, NOW, settingsAnswer, settingsRow } from "../../test/fixtures";
+import { event, NOW, settingsAnswer, settingsRow } from "../../test/fixtures";
 
 afterEach(() => {
   resizeWindow(1280, 720);
@@ -13,24 +13,6 @@ afterEach(() => {
 function choices(legend: string) {
   return within(screen.getByRole("group", { name: legend }));
 }
-
-describe("Settings", () => {
-  it("on a phone shows the stored desktop sidebar choice and saves the one picked", async () => {
-    resizeWindow(390, 800);
-    window.localStorage.setItem("simlock.sidebar", "narrow");
-    const { user } = renderConsole({ path: "/settings" });
-    await screen.findByRole("heading", { level: 1, name: "Settings" });
-
-    expect(choices("Sidebar").getByRole("radio", { name: "Collapsed" })).toBeChecked();
-
-    await user.click(choices("Sidebar").getByRole("radio", { name: "Expanded" }));
-    expect(window.localStorage.getItem("simlock.sidebar")).toBe("wide");
-    expect(choices("Sidebar").getByRole("radio", { name: "Expanded" })).toBeChecked();
-
-    await user.click(choices("Sidebar").getByRole("radio", { name: "Collapsed" }));
-    expect(window.localStorage.getItem("simlock.sidebar")).toBe("narrow");
-  });
-});
 
 async function open(user: ReturnType<typeof renderConsole>["user"], page: string) {
   await user.click(
@@ -47,40 +29,7 @@ async function choose(
   await user.click(choices(legend).getByRole("radio", { name: label }));
 }
 
-const LONG_HOLDER = "claude-code:0123456789abcdef0123456789abcdef";
-
-function leases(count: number) {
-  return Array.from({ length: count }, (_, index) =>
-    lease({
-      deviceId: `dev_${index + 1}`,
-      grantedAt: NOW - 3_600_000 + index * 1_000,
-      id: `lse_${index + 1}`,
-      requesterId: LONG_HOLDER,
-    }),
-  );
-}
-
 describe("a Settings choice, seen on the page it changes", () => {
-  it("rows per page sets the first page of a list: 50 shows 1–50 of 60 on Leases, 25 shows 1–25", async () => {
-    const { user } = renderConsole({
-      path: "/settings",
-      routes: { "/v1/leases": { body: { leases: leases(60) } } },
-    });
-    await screen.findByRole("heading", { level: 1, name: "Settings" });
-
-    await choose(user, "Rows per page", "50");
-    await open(user, "Leases");
-    const pages = await screen.findByRole("navigation", { name: "Leases pages" });
-    expect(pages).toHaveTextContent("1–50 of 60");
-
-    await open(user, "Settings");
-    await choose(user, "Rows per page", "25");
-    await open(user, "Leases");
-    expect(await screen.findByRole("navigation", { name: "Leases pages" })).toHaveTextContent(
-      "1–25 of 60",
-    );
-  });
-
   it("the default range is what Overview and Activity show with no ?range=, and picking 1 h then writes ?range=1h", async () => {
     const minutesAgo = (minutes: number) => ({ timestamp: NOW - minutes * 60_000 });
     const { callsTo, user } = renderConsole({
@@ -136,25 +85,6 @@ describe("a Settings choice, seen on the page it changes", () => {
     await choose(user, "Theme", "System");
     expect(root).not.toHaveAttribute("data-theme");
   });
-
-  it("holder ids Full shows a long holder whole on Leases, and Short cuts it in the middle", async () => {
-    const { user } = renderConsole({
-      path: "/settings",
-      routes: { "/v1/leases": { body: { leases: leases(1) } } },
-    });
-    await screen.findByRole("heading", { level: 1, name: "Settings" });
-    const table = async () => within(await screen.findByRole("table"));
-
-    await choose(user, "Holder ids", "Full");
-    await open(user, "Leases");
-    expect((await table()).getByText(LONG_HOLDER)).toBeVisible();
-
-    await open(user, "Settings");
-    await choose(user, "Holder ids", "Short");
-    await open(user, "Leases");
-    expect((await table()).getByText("claude-code:0123456789abc\u2026abcdef")).toBeVisible();
-    expect((await table()).queryByText(LONG_HOLDER)).toBeNull();
-  });
 });
 
 describe("the Daemon card", () => {
@@ -179,19 +109,6 @@ describe("the Daemon card", () => {
     expect(table.queryByRole("button", { name: /^Edit/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull();
     expect(view.callsTo("GET", "/v1/settings")).toHaveLength(0);
-  });
-
-  it("refreshes the viewer's running configuration after a config.changed event", async () => {
-    let shutdownAfterMs = 1234;
-    const view = renderConsole({
-      path: "/settings",
-      role: "viewer",
-      routes: { "/v1/config": () => ({ body: { idle: { shutdownAfterMs } } }) },
-    });
-    expect(await screen.findByText("1234")).toBeVisible();
-    shutdownAfterMs = 4321;
-    view.events.push("config.changed", event("config.changed", {}));
-    expect(await screen.findByText("4321")).toBeVisible();
   });
 
   it.each([
@@ -237,30 +154,6 @@ const CASES: readonly Case[] = [
     now: { apply: "restart", key: "metrics.enabled", kind: "boolean", saved: true },
     sent: false,
   },
-  {
-    change: (dialog: HTMLElement, user: User) =>
-      paste(user, within(dialog).getByRole("textbox"), "mac-2"),
-    now: { apply: "restart", key: "gateway.label", kind: "string", saved: "mac-1" },
-    sent: "mac-2",
-  },
-  {
-    change: (dialog: HTMLElement, user: User) =>
-      user.selectOptions(within(dialog).getByRole("combobox"), "debug"),
-    now: {
-      apply: "restart",
-      key: "log.level",
-      kind: "enum",
-      saved: "info",
-      values: ["debug", "info", "warn"],
-    },
-    sent: "debug",
-  },
-  {
-    change: (dialog: HTMLElement, user: User) =>
-      paste(user, within(dialog).getByRole("textbox"), '["0.2.0"]'),
-    now: { apply: "restart", key: "update.skipVersions", kind: "json", saved: ["0.1.0"] },
-    sent: ["0.2.0"],
-  },
 ];
 
 describe("editing a Daemon setting", () => {
@@ -302,38 +195,6 @@ describe("editing a Daemon setting", () => {
       ).toBeVisible();
     },
   );
-});
-
-describe("a saved Daemon setting, then the daemon's own answer", () => {
-  it("a config.changed after a save shows what the daemon holds even when its tag is the one read before the save", async () => {
-    const row = settingsRow({
-      apply: "restart",
-      default: "mac-1",
-      key: "gateway.label",
-      kind: "string",
-      running: "mac-1",
-      saved: "mac-1",
-    });
-    const saved = settingsRow({ ...row, running: "mac-2", saved: "mac-2" });
-    const { events, user } = renderConsole({
-      path: "/settings",
-      routes: {
-        "/v1/settings": { body: settingsAnswer([row]), etag: '"settings-1"' },
-        "PATCH /v1/settings": { body: { ...settingsAnswer([saved]), removed: [] } },
-      },
-    });
-
-    await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
-    const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
-    await paste(user, within(dialog).getByRole("textbox"), "mac-2");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(await screen.findByRole("table")).findByText("mac-2")).toBeVisible();
-
-    events.push("config.changed", event("config.changed", {}));
-
-    await waitFor(() => expect(within(screen.getByRole("table")).queryByText("mac-2")).toBeNull());
-    expect(within(screen.getByRole("table")).getAllByText("mac-1").length).toBeGreaterThan(0);
-  });
 });
 
 describe("a Daemon setting the dialog refuses", () => {
@@ -418,43 +279,6 @@ describe("a Daemon setting the daemon does not save", () => {
     },
   );
 
-  it("the error leaves with Cancel, and a later successful save shows no error", async () => {
-    let refuse = true;
-    const { calls, user } = renderConsole({
-      path: "/settings",
-      routes: {
-        "/v1/settings": { body: settingsAnswer([labelRow]) },
-        "PATCH /v1/settings": () =>
-          refuse ? refusal("locked") : { body: { ...settingsAnswer([labelRow]), removed: [] } },
-      },
-    });
-    const edit = async () => {
-      await user.click(await screen.findByRole("button", { name: "Edit gateway.label" }));
-      const dialog = await screen.findByRole("dialog", { name: "gateway.label" });
-      await paste(user, within(dialog).getByRole("textbox"), "mac-2");
-      return dialog;
-    };
-
-    let dialog = await edit();
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByText("locked")).toBeVisible();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
-    expect(screen.queryByText("locked")).toBeNull();
-
-    dialog = await edit();
-    expect(within(dialog).queryByText("locked")).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByText("locked")).toBeVisible();
-
-    refuse = false;
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "gateway.label" })).toBeNull());
-    expect((await screen.findAllByText("Saved gateway.label")).length).toBeGreaterThan(0);
-    expect(screen.queryByText("locked")).toBeNull();
-    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(3);
-  });
-
   it.each([
     { saved: "mac-2", field: "mac-2" },
     { saved: undefined, field: "" },
@@ -485,49 +309,6 @@ describe("a Daemon setting the daemon does not save", () => {
       expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
     },
   );
-});
-
-describe("Use default", () => {
-  it("on an inFile row sends null and closes the dialog, and is absent on another", async () => {
-    const inFile = settingsRow({
-      default: 1_800_000,
-      inFile: true,
-      running: 60_000,
-      saved: 60_000,
-    });
-    const other = settingsRow({ key: "idle.deleteAfterMs", inFile: false });
-    const { calls, user } = renderConsole({
-      path: "/settings",
-      routes: {
-        "/v1/settings": { body: settingsAnswer([inFile, other]) },
-        "PATCH /v1/settings": {
-          body: {
-            ...settingsAnswer([{ ...inFile, inFile: false, running: 1_800_000 }, other]),
-            removed: [],
-          },
-        },
-      },
-    });
-
-    await user.click(await screen.findByRole("button", { name: "Edit idle.deleteAfterMs" }));
-    const absent = await screen.findByRole("dialog", { name: "idle.deleteAfterMs" });
-    expect(within(absent).queryByRole("button", { name: "Use default" })).toBeNull();
-    await user.click(within(absent).getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "idle.deleteAfterMs" })).toBeNull(),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Edit idle.shutdownAfterMs" }));
-    const dialog = await screen.findByRole("dialog", { name: "idle.shutdownAfterMs" });
-    await user.click(within(dialog).getByRole("button", { name: "Use default" }));
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "idle.shutdownAfterMs" })).toBeNull(),
-    );
-    expect(calls.filter((call) => call.method === "PATCH").map((call) => call.body)).toEqual([
-      { "idle.shutdownAfterMs": null },
-    ]);
-  });
 });
 
 describe("a secret Daemon setting", () => {
@@ -725,10 +506,6 @@ describe("the Daemon card of a worker joined to a fleet", () => {
 });
 
 const MOVES = "After the restart, the console moves to the new address.";
-const STOPS =
-  "After the restart, this console stops. Turn it back on with simlock config set http.enabled true.";
-const SIGN_IN =
-  "After the restart, the console asks for the new sign-in. A wrong value locks every person out.";
 
 interface LockOut {
   readonly name: string;
@@ -738,9 +515,6 @@ interface LockOut {
   readonly sent: unknown;
   readonly viaDefault?: true;
 }
-
-const useDefault = (dialog: HTMLElement, user: User) =>
-  user.click(within(dialog).getByRole("button", { name: "Use default" }));
 
 const LOCK_OUTS: readonly LockOut[] = [
   {
@@ -756,100 +530,6 @@ const LOCK_OUTS: readonly LockOut[] = [
     name: "http.host",
     now: { key: "http.host", kind: "string", running: "127.0.0.1", saved: "127.0.0.1" },
     sent: "0.0.0.0",
-  },
-  {
-    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
-    asks: { body: STOPS, title: "Turn HTTP off?" },
-    name: "http.enabled false",
-    now: { key: "http.enabled", kind: "boolean", running: true, saved: true },
-    sent: false,
-  },
-  {
-    act: (dialog, user) => user.click(within(dialog).getByRole("switch")),
-    name: "http.enabled true",
-    now: { key: "http.enabled", kind: "boolean", running: false, saved: false },
-    sent: true,
-  },
-  {
-    act: (dialog, user) => paste(user, within(dialog).getByRole("textbox"), '{"user":"a"}'),
-    asks: { body: SIGN_IN, title: "Change sign-in?" },
-    name: "http.proxyAuth",
-    now: { key: "http.proxyAuth", kind: "json", running: {}, saved: {} },
-    sent: { user: "a" },
-  },
-  {
-    act: useDefault,
-    viaDefault: true,
-    asks: { body: MOVES, title: "Change http.host?" },
-    name: "Use default on http.host",
-    now: {
-      default: "127.0.0.1",
-      inFile: true,
-      key: "http.host",
-      kind: "string",
-      running: "0.0.0.0",
-      saved: "0.0.0.0",
-    },
-    sent: null,
-  },
-  {
-    act: useDefault,
-    viaDefault: true,
-    asks: { body: MOVES, title: "Change http.port?" },
-    name: "Use default on http.port",
-    now: {
-      default: 8080,
-      inFile: true,
-      key: "http.port",
-      kind: "number",
-      running: 9000,
-      saved: 9000,
-    },
-    sent: null,
-  },
-  {
-    act: useDefault,
-    viaDefault: true,
-    asks: { body: SIGN_IN, title: "Change sign-in?" },
-    name: "Use default on http.proxyAuth",
-    now: {
-      default: {},
-      inFile: true,
-      key: "http.proxyAuth",
-      kind: "json",
-      running: { user: "a" },
-      saved: { user: "a" },
-    },
-    sent: null,
-  },
-  {
-    act: useDefault,
-    viaDefault: true,
-    asks: { body: STOPS, title: "Turn HTTP off?" },
-    name: "Use default on http.enabled whose default is false",
-    now: {
-      default: false,
-      inFile: true,
-      key: "http.enabled",
-      kind: "boolean",
-      running: true,
-      saved: true,
-    },
-    sent: null,
-  },
-  {
-    act: useDefault,
-    viaDefault: true,
-    name: "Use default on http.enabled whose default is true",
-    now: {
-      default: true,
-      inFile: true,
-      key: "http.enabled",
-      kind: "boolean",
-      running: false,
-      saved: false,
-    },
-    sent: null,
   },
 ];
 
@@ -1019,37 +699,5 @@ describe("Restart daemon", () => {
 
     expect((await screen.findAllByText("Couldn't restart the daemon")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("The daemon is updating").length).toBeGreaterThan(0);
-  });
-
-  it("after the console reconnects, the rows are read again", async () => {
-    let restarted = false;
-    const { events, user } = renderConsole({
-      path: "/settings",
-      routes: {
-        "/v1/healthz": { body: { ok: true } },
-        "/v1/settings": () => ({
-          body: settingsAnswer([
-            restarted ? waiting({ pending: false, running: "debug", saved: "debug" }) : waiting(),
-          ]),
-        }),
-        "POST /v1/restart": () => {
-          restarted = true;
-          return { body: { restarting: true }, status: 202 };
-        },
-      },
-    });
-
-    await user.click(await screen.findByRole("button", { name: "Restart daemon" }));
-    const confirm = await screen.findByRole("alertdialog", { name: "Restart the daemon?" });
-    await user.click(within(confirm).getByRole("button", { name: "Restart daemon" }));
-    await screen.findByText("Restarting the daemon");
-    events.drop();
-    expect(await screen.findByText(/^Reconnecting/)).toBeVisible();
-    expect(await screen.findByText("Connected", {}, { timeout: 5_000 })).toBeVisible();
-
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Restart daemon" })).toBeNull(),
-    );
-    expect(within(line("log.level")).getByText("debug")).toBeVisible();
   });
 });

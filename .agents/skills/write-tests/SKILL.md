@@ -83,6 +83,11 @@ tests are built: the fakes, the helpers, what stays in another lane.
   helper module keeps outlives the file: empty it per test, with
   `onTestFinished` where the helper makes it or a `beforeEach` in each
   file, never with a hook the helper registers when it loads.
+- Spend no time the claim does not need (rule 11): await the answer
+  instead of polling, start one daemon or process for all rows, keep one
+  row per outcome, and pass a short bound instead of waiting out a real
+  one. Read the time Vitest prints: over 300 ms in the unit lane or 5 s in
+  e2e needs a reason you can name.
 - The claim goes in the title, never in a comment. A comment starts with
   `why:` or the commit hook rejects it (architecture rule 17).
 

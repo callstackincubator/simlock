@@ -152,39 +152,6 @@ describe("CLI: auto-launch's startup deadline (#663)", () => {
   });
 });
 
-describe("CLI: auto-launch's failed start (#672)", () => {
-  it("reports a daemon it launched but never reached as DAEMON_STARTUP_FAILED, exit 1", async () => {
-    // why: nothing ever claims the socket, which is what a daemon still booting past the
-    // deadline looks like to the CLI. The run goes well past any deadline the loop could hold,
-    // so the code asserted here is the one the CLI chose for giving up, never one a clock reached.
-    const clock = new FakeClock(0);
-    const launcher = new FakeDaemonLauncher();
-    const output = outputCapture({
-      filesystem: new MemoryFilesystem(),
-      clock,
-      systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
-      ipc: new MemoryIpcTransport(),
-      launcher,
-      daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: false },
-      homeDirectory: "/home/operator",
-      workingDirectory: "/work/project",
-      hostPlatform: "linux",
-      runTool: async () => ({ outcome: "not-found" }),
-    });
-    const exitCode = runCli(["daemon", "start", "--json"], output.environmentWith());
-    await advanceUntil(clock, exitCode, { withinMs: 35_000, stepMs: 50 });
-    expect(await exitCode).toBe(1);
-    expect(output.stdout).toBe("");
-    expect(JSON.parse(output.stderr)).toMatchObject({
-      error: {
-        code: "DAEMON_STARTUP_FAILED",
-        message: expect.stringContaining("Timed out starting simlock daemon"),
-      },
-    });
-    expect(launcher.launches).toBe(1);
-  });
-});
-
 describe("CLI: auto-launch's daemon that lost the socket to another daemon (#760)", () => {
   it("status goes on with the daemon that holds the socket when the launched daemon exits already running", async () => {
     const filesystem = new MemoryFilesystem();

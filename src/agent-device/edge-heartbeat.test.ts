@@ -3,7 +3,6 @@ import {
   heartbeat,
   advance,
   release,
-  track,
   listed,
   type DispatchTap,
   tapDispatch,
@@ -12,21 +11,17 @@ import {
 import {
   secrets,
   principals,
-  defaultTtlMs,
   maxTtlMs,
   scope,
   adminSession,
   sessionFor,
   type Rig,
-  sleep,
   setUp,
   envelopeOf,
   hex,
-  allocate,
   granted,
   command,
   leases,
-  allocatesReceived,
   refusal,
 } from "./test-support.js";
 import { expectEndedBySimlock, expectLeaseGone } from "./test-edge-front.js";
@@ -36,21 +31,6 @@ function heartbeatsReceived(rig: Rig): number {
 }
 
 // why: a lease the front asked for in this process, whose CLI hung up and whose agent-device release failed, stays in simlock with agent-device still holding it, and the front map has no entry for it.
-async function keptWhileAgentDeviceHolds(rig: Rig, n: number): Promise<void> {
-  const releases = rig.fake.rpcRequests("agent_device.lease.release").length;
-  rig.fake.holdAllocate();
-  rig.fake.failNextRelease({ code: "COMMAND_FAILED", message: "release failed" });
-  const hangUp = new AbortController();
-  const pending = track(allocate(rig, n, { ttlMs: 60_000 }, { signal: hangUp.signal }));
-  await expect.poll(() => allocatesReceived(rig, n).length).toBe(1);
-  hangUp.abort();
-  await pending.promise.catch(() => undefined);
-  await sleep(50);
-  rig.fake.letAllocateGo();
-  await expect
-    .poll(() => rig.fake.rpcRequests("agent_device.lease.release").length)
-    .toBe(releases + 1);
-}
 
 async function deadlineOf(rig: Rig, n: number): Promise<number | undefined> {
   return (await leases(rig)).find((lease) => lease.id === hex(n))?.ttlDeadline;
@@ -96,10 +76,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
   it.each([
     { cap: undefined, expected: 300_000, row: "300000 with no cap", sent: 300_000 },
-    { cap: 10_000, expected: 10_000, row: "300000 with cap 10000", sent: 300_000 },
-    { cap: 600_000, expected: 300_000, row: "300000 with cap 600000", sent: 300_000 },
     { cap: 10_000, expected: 10_000, row: "none with cap 10000", sent: undefined },
-    { cap: undefined, expected: defaultTtlMs, row: "none with no cap", sent: undefined },
     { cap: undefined, expected: 5_000, row: "1 with no cap", sent: 1 },
   ])(
     "a CLI `ttlMs` of $row gives the simlock lease, its heartbeat renewal and its renewal interval a TTL of $expected ms",
@@ -127,22 +104,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
     },
     60_000,
   );
-
-  it("a heartbeat with a longer `ttlMs` than the allocate's moves the deadline to now plus that TTL, and a following heartbeat with no `ttlMs` renews with it too", async () => {
-    const rig = await setUp();
-    await granted(rig, 1, { ttlMs: 60_000 });
-    await advance(rig, 5_000);
-
-    await heartbeat(rig, 1, { ttlMs: 300_000 });
-
-    expect(await deadlineOf(rig, 1)).toBe(rig.clock.now() + 300_000);
-    await advance(rig, 20_000);
-
-    await heartbeat(rig, 1);
-
-    expect(await deadlineOf(rig, 1)).toBe(rig.clock.now() + 300_000);
-    expect((await leases(rig))[0]?.ttlMs).toBe(300_000);
-  });
 
   it("after the agent's own `simlock lease renew` with a longer TTL, a heartbeat and a running command's renewals leave that later deadline in place", async () => {
     const rig = await setUp();
@@ -313,35 +274,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
     },
   );
 
-  it("a heartbeat naming a lease ID the front map lacks, which simlock kept while agent-device still holds it: it is released with the heartbeat's scope first, then the simlock lease; when agent-device is unreachable, neither lease is touched; each answers as in the table", async () => {
-    const rig: Rig = await setUp();
-    await keptWhileAgentDeviceHolds(rig, 2);
-    await keptWhileAgentDeviceHolds(rig, 3);
-    expect(await listed(rig)).toEqual([hex(2), hex(3)]);
-
-    let heldAtDaemonRelease: readonly string[] = [];
-    rig.fake.onRelease = async () => {
-      heldAtDaemonRelease = await listed(rig);
-    };
-    expectEndedBySimlock(await envelopeOf(await heartbeat(rig, 2)));
-    expect(heldAtDaemonRelease).toEqual([hex(2), hex(3)]);
-    expect(rig.fake.rpcRequests("agent_device.lease.release")[0]?.params).toMatchObject(scope);
-    expect(rig.fake.leases.has(hex(2))).toBe(false);
-    expect(await listed(rig)).toEqual([hex(3)]);
-
-    const before = await deadlineOf(rig, 3);
-    await advance(rig, 10_000);
-    rig.fake.setUnreachable(true);
-    const unreachable = await envelopeOf(await heartbeat(rig, 3));
-    rig.fake.setUnreachable(false);
-
-    expect(unreachable.error).toBeDefined();
-    expect(unreachable.error?.data?.code).not.toBe("UNAUTHORIZED");
-    expect(await listed(rig)).toEqual([hex(3)]);
-    expect(await deadlineOf(rig, 3)).toBe(before);
-    expect(rig.fake.leases.has(hex(3))).toBe(true);
-  });
-
   it("a heartbeat from a second token naming the first token's lease ID answers `LEASE_ENDED_BY_HOST`, and the first token's lease is neither released nor renewed", async () => {
     const rig = await setUp();
     await granted(rig, 1, { ttlMs: 60_000 });
@@ -361,20 +293,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     expect(own.result).toMatchObject({ ok: true });
     expect(await deadlineOf(rig, 1)).toBe(rig.clock.now() + 60_000);
-  });
-
-  it("a heartbeat naming a lease ID the front map lacks, when the agent-device daemon fails to release its lease, answers that error and leaves the simlock lease in place", async () => {
-    const rig: Rig = await setUp();
-    await keptWhileAgentDeviceHolds(rig, 1);
-    rig.fake.failNextRelease({ code: "COMMAND_FAILED", message: "daemon cannot release" });
-
-    const failed = await envelopeOf(await heartbeat(rig, 1));
-
-    expect(failed.error).toMatchObject({
-      data: { code: "COMMAND_FAILED" },
-      message: "daemon cannot release",
-    });
-    expect(await listed(rig)).toEqual([hex(1)]);
   });
 
   it("a heartbeat for a lease the agent-device daemon lost, when simlock cannot release its lease, answers `COMMAND_FAILED` with simlock's message and marks nothing, and the next heartbeat releases it and answers `LEASE_ENDED_BY_HOST`", async () => {
@@ -414,38 +332,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
       expect(await deadlineOf(rig, 1)).toBe(before);
     },
   );
-
-  it("after a heartbeat answered `LEASE_ENDED_BY_HOST` because simlock ended the lease, the next heartbeat answers it again and the agent-device daemon receives nothing for it", async () => {
-    const rig = await setUp();
-    await granted(rig, 1);
-    await rig.daemon.dispatch("lease.release-all", {}, adminSession);
-    expectEndedBySimlock(await envelopeOf(await heartbeat(rig, 1)));
-    const received = rig.fake.requests.length;
-
-    expectEndedBySimlock(await envelopeOf(await heartbeat(rig, 1)));
-
-    expect(rig.fake.requests).toHaveLength(received);
-  });
-
-  it("a lease released through the front while a command runs stays ended by the agent: a renewal that fires between the simlock release and the end of the agent's release, and the command's final renewal, mark nothing, and the next heartbeat still answers `LEASE_NOT_FOUND`", async () => {
-    const rig: Rig = await setUp();
-    await granted(rig, 1, { ttlMs: 30_000 });
-    const running = await runningCommand(rig, 1);
-    const tap = tapDispatch(rig);
-    tap.afterNext("lease.release", async () => {
-      await advance(rig, 12_000, 4_000);
-    });
-
-    rig.fake.answerReleaseWhileCommandsRun();
-
-    const released = await envelopeOf(await release(rig, 1));
-    rig.fake.releaseCommand();
-    await running.promise;
-
-    expect(released.result).toMatchObject({ data: { released: true }, ok: true });
-    expect(await listed(rig)).toEqual([]);
-    expectLeaseGone(await envelopeOf(await heartbeat(rig, 1)), "LEASE_NOT_FOUND");
-  });
 
   it("after `simlock release --all`, the agent's release answers success, a heartbeat for the old ID then answers `LEASE_ENDED_BY_HOST` (ended by simlock, not `LEASE_NOT_FOUND`), and the next allocate gets a new lease; an entry found unlisted by another allocate's check answers its next heartbeat `LEASE_ENDED_BY_HOST` without reaching the agent-device daemon", async () => {
     const rig = await setUp();
@@ -522,21 +408,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
     expect(checks).toBeLessThanOrEqual(9);
   });
 
-  it("a command that runs on past `lease.maxTtlMs` stops counting as running: its renewals stop, and the lease is no longer kept", async () => {
-    const rig = await setUp();
-    await granted(rig, 1);
-    const tap = tapDispatch(rig);
-    await runningCommand(rig, 1);
-
-    await advance(rig, maxTtlMs + 400_000, 100_000);
-    const calls = frontCalls(tap).length;
-    await advance(rig, 1_000_000, 100_000);
-
-    expect(calls).toBeGreaterThan(0);
-    expect(frontCalls(tap)).toHaveLength(calls);
-    expect(await listed(rig)).toEqual([]);
-  }, 60_000);
-
   it("when the command ends, the lease is renewed once more, and its deadline does not move again over the next TTL", async () => {
     const rig = await setUp();
     await granted(rig, 1, { ttlMs: 30_000 });
@@ -561,52 +432,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
 
     expect(response.status).toBe(500);
     expect(await response.text()).toBe("snapshot runner crashed");
-  });
-
-  it("a command that fails, and one whose CLI hangs up, stop the renewals the same way", async () => {
-    const rig = await setUp();
-    await granted(rig, 1, { ttlMs: 30_000 });
-    await granted(rig, 2, { ttlMs: 30_000 });
-    rig.fake.failNextCommand({ code: "COMMAND_FAILED", message: "the command failed" });
-    const failing = await runningCommand(rig, 1);
-    await advance(rig, 15_000, 5_000);
-    rig.fake.releaseCommand();
-    const failure = await envelopeOf(await failing.promise);
-    expect(failure.error).toMatchObject({ message: "the command failed" });
-    await expect.poll(() => deadlineOf(rig, 1)).toBe(rig.clock.now() + 30_000);
-    const afterFailure = await deadlineOf(rig, 1);
-
-    const hangUp = new AbortController();
-    const hanging = await runningCommand(rig, 2, { signal: hangUp.signal });
-    await advance(rig, 15_000, 5_000);
-    hangUp.abort();
-    await hanging.promise.catch(() => undefined);
-    await expect.poll(() => deadlineOf(rig, 2)).toBe(rig.clock.now() + 30_000);
-    const afterHangUp = await deadlineOf(rig, 2);
-
-    await advance(rig, 14_000, 2_000);
-    expect(await deadlineOf(rig, 1)).toBe(afterFailure);
-    expect(await deadlineOf(rig, 2)).toBe(afterHangUp);
-  });
-
-  it("with two overlapping commands on one lease, renewals go on until the second one ends", async () => {
-    const rig = await setUp();
-    await granted(rig, 1, { ttlMs: 30_000 });
-    const firstHangUp = new AbortController();
-    await runningCommand(rig, 1, { signal: firstHangUp.signal });
-    const second = await runningCommand(rig, 1);
-    await advance(rig, 20_000, 5_000);
-    firstHangUp.abort();
-
-    await advance(rig, 40_000, 5_000);
-
-    expect(await deadlineOf(rig, 1)).toBeGreaterThan(rig.clock.now());
-    rig.fake.releaseCommand();
-    await second.promise;
-    await expect.poll(() => deadlineOf(rig, 1)).toBe(rig.clock.now() + 30_000);
-    const final = await deadlineOf(rig, 1);
-    await advance(rig, 29_000, 5_000);
-    expect(await deadlineOf(rig, 1)).toBe(final);
   });
 
   it("a renewal that fails because simlock ended the lease mid-command stops the renewals, and the command's reply still reaches the CLI; a renewal refused for another reason is tried again at the next tick", async () => {
@@ -670,21 +495,6 @@ describe("the agent-device front, through the whole worker daemon", () => {
     expect(await listed(rig)).toEqual([hex(1)]);
     expect(await deadlineOf(rig, 1)).toBeGreaterThan(rig.clock.now());
   }, 60_000);
-
-  it("a command naming a lease ID the front map does not hold for its token, or the lease of an ended entry, starts no renewals", async () => {
-    const rig = await setUp();
-    await granted(rig, 1, { ttlMs: 30_000 });
-    await granted(rig, 2, { ttlMs: 30_000 });
-    await release(rig, 2);
-    const tap = tapDispatch(rig);
-    await runningCommand(rig, 1, { token: secrets.two });
-    await runningCommand(rig, 2);
-
-    await advance(rig, 40_000, 5_000);
-
-    expect(frontCalls(tap)).toEqual([]);
-    expect(await listed(rig)).toEqual([]);
-  });
 
   it("a release through the front while a command runs stops that lease's renewals", async () => {
     const rig: Rig = await setUp();

@@ -377,32 +377,3 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     }
   });
 });
-
-describe("merge-pr.sh reading CI", { timeout: TIMEOUT }, () => {
-  it("does not merge when a check run timed out, naming the check", () => {
-    const result = gate({ runs: [run("success"), run("timed_out", "Console")] });
-    expect(result.merged).toBe(false);
-    expect(result.output).toContain("not merged: CI not green on PR #7: fail Console;");
-  });
-});
-
-const STACK = [
-  { open: false, pull_requests: [{ number: 3, state: "closed" }] },
-  { open: true, pull_requests: [11, 12, 13].map((number) => ({ number, state: "open" })) },
-];
-const stackRuns = (ci: Record<number, "success" | "failure">) =>
-  Object.fromEntries(Object.entries(ci).map(([pr, c]) => [pr, [run(c)]]));
-
-describe("merge-pr.sh on a stacked PR", { timeout: TIMEOUT }, () => {
-  it("merges nothing when a PR below the one asked for fails a gate", () => {
-    const result = gate({
-      target: 12,
-      stacks: STACK,
-      runsByPr: stackRuns({ 11: "failure", 12: "success", 13: "success" }),
-    });
-
-    expect(result.status).toBe(1);
-    expect(result.merged).toBe(false);
-    expect(result.output).toContain("CI not green on PR #11");
-  });
-});

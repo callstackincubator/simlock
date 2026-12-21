@@ -46,6 +46,7 @@ export interface Rig {
     readonly maxBytes?: number;
     readonly projections?: readonly HistoryProjectionDefinition[];
     readonly beforeRebuild?: (isStopped: () => boolean) => Promise<void>;
+    readonly busyTimeoutMs?: number;
   }): ReturnType<typeof createEventHistory>;
 }
 
@@ -90,6 +91,9 @@ export async function rig(
         ...(overrides.beforeRebuild === undefined
           ? {}
           : { beforeRebuild: overrides.beforeRebuild }),
+        ...(overrides.busyTimeoutMs === undefined
+          ? {}
+          : { busyTimeoutMs: overrides.busyTimeoutMs }),
       }),
     logs,
     sqlite,

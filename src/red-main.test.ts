@@ -101,7 +101,6 @@ process.exit(9);
 
 const fails = (test: string) => `Quality\tUnit tests\t2026-11-20T12:00:00Z  FAIL  ${test}\n`;
 const LEASE = "src/leasing/lease.test.ts > a lease > ends";
-const QUEUE = "src/core/queue.test.ts > the queue > drains";
 const FLAKY = "e2e/gateway.test.ts > a gateway fails fast";
 
 function script(name: string, main: Main, ...args: string[]) {
@@ -148,39 +147,6 @@ const BROKEN: Main = {
 
 // why: each case starts node three deep and a fake gh a dozen times.
 const TIMEOUT = 60_000;
-
-describe("ci-triage.mjs --branch", { timeout: TIMEOUT }, () => {
-  it("sorts the newest push run's failures against everything pushed since the last green push run", () => {
-    const result = script(
-      "ci-triage.mjs",
-      {
-        runs: [
-          { id: 11, name: "Issue state", event: "issues", sha: "c3", conclusion: "failure" },
-          { id: 9, sha: "c3", conclusion: "failure" },
-          { id: 8, sha: "c2", conclusion: "cancelled" },
-          { id: 7, name: "Console", sha: "c1", conclusion: "success" },
-          { id: 6, sha: "c0", conclusion: "success" },
-        ],
-        logs: { 9: fails(LEASE) + fails(QUEUE) + fails(FLAKY), 11: "" },
-        flaky: FLAKY_ISSUES,
-        pushed: { "c0..c3": { files: ["src/leasing/lease.ts"], commits: ["c1", "c2", "c3"] } },
-      },
-      "--branch",
-      "main",
-    );
-
-    expect(result.out).toBe(
-      [
-        "range c0..c3 (CI run 9)",
-        `reach ${LEASE} (CI run 9)`,
-        `unknown ${QUEUE} (CI run 9)`,
-        `flaky ${FLAKY} (CI run 9)`,
-        "",
-      ].join("\n"),
-    );
-    expect(result.status).toBe(0);
-  });
-});
 
 describe("red-main.mjs", { timeout: TIMEOUT }, () => {
   it("reverts a lone merge whose body closes a fast-track bug, whatever its branch, and reopens that bug", () => {

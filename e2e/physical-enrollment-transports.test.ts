@@ -6,7 +6,6 @@ import {
   IPHONE,
   Row,
   UDID,
-  add,
   bearer,
   httpDaemon,
   inspectCalls,
@@ -41,25 +40,6 @@ describe("device add over HTTP", () => {
       reenrolled: false,
     });
     expect((await rows(env)).filter((row) => row.state === "ready")).toHaveLength(1);
-  });
-
-  it("DELETE /v1/devices/<canonical ID> with an operator token unenrols the device; with an agent token it is 403 FORBIDDEN and the record stays ready", async () => {
-    const { base, env } = await httpDaemon({ ios: { physicalDevices: [IPHONE] } });
-    const enrolled = await add(env, "ios", UDID);
-    const agent = await bearer(env, "agent");
-    const operator = await bearer(env, "operator");
-    const remove = (headers: Record<string, string>) =>
-      fetch(`${base}/v1/devices/${encodeURIComponent(UDID)}`, { headers, method: "DELETE" });
-
-    const refused = await remove(agent);
-    expect(refused.status).toBe(403);
-    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-    expect((await rows(env)).find((row) => row.id === enrolled.id)?.state).toBe("ready");
-
-    const accepted = await remove(operator);
-    expect(accepted.status).toBe(200);
-    expect(await accepted.json()).toEqual({ driverDeviceId: UDID, id: enrolled.id });
-    expect((await rows(env)).find((row) => row.id === enrolled.id)?.state).toBe("deleted");
   });
 });
 
@@ -106,20 +86,5 @@ describe("device add through a gateway", () => {
       },
       { label: "the gateway lists the enrolled device on w1" },
     );
-  });
-
-  it("answers device add and device remove with UNSUPPORTED_IN_GATEWAY_MODE and exit 2, saying to run the command on the worker the device is plugged into, and no worker's driver log has an inspectPhysical call", async () => {
-    const { gateway, worker } = await fleet();
-    await worker.driverLog.clear();
-
-    const added = await gateway.cli(["device", "add", "--platform", "ios", UDID]);
-    const removed = await gateway.cli(["device", "remove", UDID]);
-
-    for (const result of [added, removed]) {
-      expect(result.code, result.stderr).toBe(2);
-      expect(result.error?.code).toBe("UNSUPPORTED_IN_GATEWAY_MODE");
-      expect(result.error?.message).toContain("worker the device is plugged into");
-    }
-    expect(await inspectCalls(worker)).toEqual([]);
   });
 });

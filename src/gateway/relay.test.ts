@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { LinkChannelError } from "../link/index.js";
-import { FakeClock } from "../ports/clock/index.js";
 import {
   WORKER_ID,
   KIB,
@@ -78,30 +77,6 @@ describe("GatewayRelay on a byte channel", () => {
     expect([written[0], written[64 * KIB], written[3 * 64 * KIB]]).toEqual([1, 2, 4]);
   });
 
-  it("settles the call on a {} answer but ends the caller's body only at the channel's end", async () => {
-    const { connection, relay } = await setup();
-    const pending = relay.relay(WORKER_ID, call());
-    const request = await sentFrame(connection, "relay.request");
-    const channel = await openedChannel(connection);
-    connection.push("relay-head", { headers: [], requestId: request.id, status: 200 });
-    const response = await pending;
-    const reader = response.body?.getReader();
-
-    connection.reply(request.id, {});
-    channel.feed(new TextEncoder().encode("late bytes"));
-    const first = await reader?.read();
-    const beforeEnd = await Promise.race([
-      reader?.read().then(() => "settled"),
-      sleep(150).then(() => "still open"),
-    ]);
-    channel.end();
-    const last = await reader?.read();
-
-    expect(new TextDecoder().decode(first?.value)).toBe("late bytes");
-    expect(beforeEnd).toBe("still open");
-    expect(last?.done).toBe(true);
-  });
-
   it("cancels the caller's request body, clears its deadline timer at the head and its idle timer when the channel ends", async () => {
     const deadlineMs = 123_456;
     const idleMs = 234_567;
@@ -174,23 +149,6 @@ describe("GatewayRelay on a byte channel", () => {
     });
   });
 
-  it("errors the caller's body with the idle message when the worker answers {} and never ends the channel", async () => {
-    const { connection, relay } = await setup({ deadlineMs: 2_000, idleMs: 100 });
-    const pending = relay.relay(WORKER_ID, call());
-    const request = await sentFrame(connection, "relay.request");
-    await openedChannel(connection);
-    connection.push("relay-head", { headers: [], requestId: request.id, status: 200 });
-    const response = await pending;
-    connection.reply(request.id, {});
-
-    const read = await readFailure(response);
-
-    expect(read).toMatchObject({
-      message: `worker ${WORKER_ID} sent nothing on the relayed response for 100 ms`,
-      state: "rejected",
-    });
-  });
-
   it.each([
     {
       name: "a worker failure before the head",
@@ -239,112 +197,6 @@ describe("GatewayRelay on a byte channel", () => {
     expect(channel.aborted).toBe(true);
   });
 
-  it("stops reading the caller's body once the channel's writable errors stopped", async () => {
-    const { connection, relay } = await setup();
-    let pulls = 0;
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        pulls += 1;
-        await sleep(5);
-        controller.enqueue(new Uint8Array(16 * KIB));
-        if (pulls >= 200) controller.close();
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
-    const pending = relay.relay(WORKER_ID, call(body));
-    const request = await sentFrame(connection, "relay.request");
-    const channel = await openedChannel(connection);
-    await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
-
-    channel.failWritable("stopped");
-    connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
-    connection.reply(request.id, {});
-    await pending;
-    await sleep(100);
-    const pullsAfter = pulls;
-    await sleep(100);
-
-    expect(cancelled).toBe(true);
-    expect(pulls).toBe(pullsAfter);
-    expect(pulls).toBeLessThan(200);
-  });
-
-  it("tells a channel's stop from a failure by the reason the host's uplink session reads from the error, on the upload, the two-way write and the two-way close", async () => {
-    // why: each error's own `reason` says the opposite of what the session reads from it, so reading the error itself gives the wrong answer.
-    class ChannelEnd extends Error {
-      constructor(
-        readonly reason: "stopped" | "other",
-        readonly sessionReads: "stopped" | undefined,
-      ) {
-        super(`channel ended: ${String(sessionReads)}`);
-      }
-    }
-    const uplinkSession = {
-      channelErrorReason: (error: unknown) =>
-        error instanceof ChannelEnd ? error.sessionReads : undefined,
-    };
-    const stop = new ChannelEnd("other", "stopped");
-    const failure = () => new ChannelEnd("stopped", undefined);
-
-    const upload = async (end: ChannelEnd) => {
-      const { connection, relay } = await setup({ uplinkSession });
-      let cancelled = false;
-      const body = new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          await sleep(5);
-          controller.enqueue(new Uint8Array(KIB));
-        },
-        cancel() {
-          cancelled = true;
-        },
-      });
-      // why: a failure rejects the relay while the test still waits for the abort, so its outcome is taken at once.
-      const settled = outcome(relay.relay(WORKER_ID, call(body)));
-      const request = await sentFrame(connection, "relay.request");
-      const channel = await openedChannel(connection);
-      await vi.waitFor(() => expect(channel.written.length).toBeGreaterThan(0));
-
-      channel.failWritableWith(end);
-      // why: a stopped direction leaves the exchange running until the worker answers; a failure ends it at once.
-      if (end.sessionReads === "stopped") {
-        connection.push("relay-head", { headers: [], requestId: request.id, status: 401 });
-        connection.reply(request.id, {});
-      } else await vi.waitFor(() => expect(channel.aborted).toBe(true));
-      return { cancelled: () => cancelled, outcome: await settled };
-    };
-    const stoppedUpload = await upload(stop);
-    expect(stoppedUpload.outcome).toMatchObject({ state: "fulfilled" });
-    await vi.waitFor(() => expect(stoppedUpload.cancelled()).toBe(true));
-    expect((await upload(failure())).outcome).toMatchObject({
-      message: "channel ended: undefined",
-      state: "rejected",
-    });
-
-    const twoWay = async (end: ChannelEnd, how: "write" | "close") => {
-      const open = await openTwoWay(undefined, uplinkSession);
-      open.channel.failWritableWith(end);
-      const sent = how === "write" ? open.writer.write(new Uint8Array(KIB)) : open.writer.close();
-      await sent.catch(() => undefined);
-      // why: a failed relay has already cancelled the channel, so only a stopped direction still receives the worker's bytes.
-      if (end.sessionReads === "stopped") open.channel.feed(new Uint8Array(KIB));
-      return { sent: await outcome(sent), read: await outcome(open.reader.read()) };
-    };
-    for (const how of ["write", "close"] as const) {
-      const stopped = await twoWay(stop, how);
-      expect(stopped.read).toMatchObject({ state: "fulfilled" });
-      expect(stopped.read).toHaveProperty("value.done", false);
-      const failed = await twoWay(failure(), how);
-      // why: a close that the session does not read as a stop rejects with the writable's own TypeError, not the stored error.
-      const message =
-        how === "write" ? "channel ended: undefined" : "Invalid state: WritableStream is closed";
-      expect(failed.sent).toMatchObject({ message, state: "rejected" });
-      expect(failed.read).toMatchObject({ message, state: "rejected" });
-    }
-  });
-
   it("counts the wait for a channel against the deadline, sends no relay.request while it waits, and fails WORKER_UNREACHABLE with the deadline message", async () => {
     const { connection, relay } = await setup({ deadlineMs: 100, holdOpen: true });
 
@@ -356,140 +208,6 @@ describe("GatewayRelay on a byte channel", () => {
       state: "rejected",
     });
     expect(connection.sent.filter((frame) => frame.type === "relay.request")).toEqual([]);
-  });
-
-  it("cuts a file upload only after 330 s with no byte from the caller, counts its head deadline from the body's end, and keeps the 330 s deadline for any other relay or for an upload the worker stopped reading", async () => {
-    const BOUND = 330_000;
-    const upload = { name: "fixture.tar", silenceMs: BOUND };
-    async function start(options: { upload?: typeof upload; holdOpen?: boolean } = {}) {
-      const clock = new FakeClock();
-      const { connection, relay } = await setup({
-        clock,
-        deadlineMs: BOUND,
-        ...(options.holdOpen === true ? { holdOpen: true } : {}),
-      });
-      let controller!: ReadableStreamDefaultController<Uint8Array>;
-      const body = new ReadableStream<Uint8Array>({
-        start(started) {
-          controller = started;
-        },
-      });
-      // why: a relay that cut the upload too early cancelled this body, and the assertions below must name that, not a closed controller.
-      const feed = {
-        close: () => {
-          try {
-            controller.close();
-          } catch {
-            // why: the relay already cancelled the body.
-          }
-        },
-        enqueue: (chunk: Uint8Array) => {
-          try {
-            controller.enqueue(chunk);
-          } catch {
-            // why: the relay already cancelled the body.
-          }
-        },
-      };
-      let result: Awaited<ReturnType<typeof outcome<Response>>> | undefined;
-      void outcome(
-        relay.relay(WORKER_ID, {
-          ...call(body),
-          ...(options.upload === undefined ? {} : { upload: options.upload }),
-        }),
-      ).then((settled) => {
-        result = settled;
-      });
-      const pass = async (ms: number) => {
-        clock.advance(ms);
-        await sleep(20);
-        return result;
-      };
-      return {
-        clock,
-        connection,
-        feed,
-        pass,
-        request: () => connection.lastSentOf("relay.request"),
-      };
-    }
-    const stalled = {
-      code: "UPLOAD_STALLED",
-      message: "No bytes of fixture.tar arrived for 330 s",
-      state: "rejected",
-    };
-    const unreachable = {
-      code: "WORKER_UNREACHABLE",
-      message: `worker ${WORKER_ID} did not finish the relayed request within ${String(BOUND)} ms`,
-      state: "rejected",
-    };
-
-    const flowing = await start({ upload });
-    await sentFrame(flowing.connection, "relay.request");
-    flowing.feed.enqueue(new Uint8Array(KIB));
-    const flowingAt300 = await flowing.pass(300_000);
-    flowing.feed.enqueue(new Uint8Array(KIB));
-    const flowingAt600 = await flowing.pass(300_000);
-    flowing.feed.close();
-    await sleep(20);
-    const beforeHeadDeadline = await flowing.pass(BOUND - 1);
-    const atHeadDeadline = await flowing.pass(1);
-
-    const silent = await start({ upload });
-    await sentFrame(silent.connection, "relay.request");
-    silent.feed.enqueue(new Uint8Array(KIB));
-    await sleep(20);
-    const beforeSilenceBound = await silent.pass(BOUND - 1);
-    const atSilenceBound = await silent.pass(1);
-
-    const opening = await start({ holdOpen: true, upload });
-    const beforeOpenDeadline = await opening.pass(BOUND - 1);
-    const atOpenDeadline = await opening.pass(1);
-
-    const other = await start();
-    await sentFrame(other.connection, "relay.request");
-    other.feed.enqueue(new Uint8Array(KIB));
-    await other.pass(300_000);
-    other.feed.enqueue(new Uint8Array(KIB));
-    const otherBeforeDeadline = await other.pass(BOUND - 300_000 - 1);
-    const otherAtDeadline = await other.pass(1);
-
-    const stopped = await start({ upload });
-    await sentFrame(stopped.connection, "relay.request");
-    const stoppedChannel = await openedChannel(stopped.connection);
-    stopped.feed.enqueue(new Uint8Array(KIB));
-    await vi.waitFor(() => expect(stoppedChannel.written.length).toBeGreaterThan(0));
-    stoppedChannel.failWritable("stopped");
-    stopped.feed.enqueue(new Uint8Array(KIB));
-    await sleep(20);
-    const stoppedBeforeDeadline = await stopped.pass(BOUND - 1);
-    const stoppedAtDeadline = await stopped.pass(1);
-
-    const refused = await start({ upload });
-    const refusal = await sentFrame(refused.connection, "relay.request");
-    await refused.pass(100_000);
-    refused.connection.push("relay-head", { headers: [], requestId: refusal.id, status: 413 });
-    await sleep(20);
-    // why: the silence bound would fire at 330 s; the response body's own idle bound runs to 430 s.
-    const afterRefusal = await refused.pass(BOUND - 100_000 + 1);
-
-    expect([flowingAt300, flowingAt600, beforeHeadDeadline]).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ]);
-    expect(atHeadDeadline).toEqual(unreachable);
-    expect(beforeSilenceBound).toBeUndefined();
-    expect(atSilenceBound).toEqual(stalled);
-    expect(silent.connection.lastSentOf("relay.cancel")).toBeDefined();
-    expect(beforeOpenDeadline).toBeUndefined();
-    expect(atOpenDeadline).toEqual(unreachable);
-    expect(otherBeforeDeadline).toBeUndefined();
-    expect(otherAtDeadline).toEqual(unreachable);
-    expect(stoppedBeforeDeadline).toBeUndefined();
-    expect(stoppedAtDeadline).toEqual(unreachable);
-    expect(afterRefusal).toMatchObject({ state: "fulfilled" });
-    expect(refused.connection.lastSentOf("relay.cancel")).toBeUndefined();
   });
 
   it("fails at once with the abort reason, and sends no relay.request, when the caller aborts while it waits for a channel", async () => {

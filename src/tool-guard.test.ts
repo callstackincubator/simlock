@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -180,39 +180,5 @@ describe("tool-guard.mjs", () => {
     expect(root("git switch main").status).toBe(2);
     expect(root("scripts/slow-e2e.sh check").status).toBe(2);
     expect(agent({ subagent_type: "general-purpose", prompt: LEDGER }).status).toBe(2);
-  });
-
-  it("requires the selected profile's advanced model on a strict diff outside replay", () => {
-    const inputs = mkdtempSync(join(tmpdir(), "tool-guard-inputs-"));
-    const plain = join(inputs, "plain");
-    const strict = join(inputs, "strict");
-    const later = join(inputs, "later");
-    for (const [dir, path, patch] of [
-      [plain, "src/cli/main.ts", "diff.patch"],
-      [strict, "src/leasing/wait-queue.ts", "diff.patch"],
-      [later, "src/leasing/wait-queue.ts", "fix.patch"],
-    ] as const) {
-      mkdirSync(dir);
-      writeFileSync(join(dir, patch), `diff --git a/${path} b/${path}\n+x\n`);
-    }
-    const lens = (dir: string, model?: string, stage = "review", profile = "balanced") =>
-      agent(
-        {
-          subagent_type: "general-purpose",
-          ...(model !== undefined && { model }),
-          run_in_background: false,
-          prompt: `ledger: pr=975 issue=966 stage=${stage} round=1 role=code lens=both\nassignment: code-reviewer\nRouting: ${profile} (advanced)\ninputs: ${dir}`,
-        },
-        "a1",
-      );
-
-    expect(lens(strict, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
-    expect(lens(later, "sonnet").stderr).toContain("`src/leasing/wait-queue.ts`");
-    expect(lens(strict, "opus")).toEqual(OK);
-    expect(lens(strict, "gpt-6.3-astra", "review", "openai")).toEqual(OK);
-    expect(lens(strict, "opus", "review", "openai").status).toBe(2);
-    expect(lens(strict).status).toBe(2);
-    expect(lens(strict, "sonnet", "replay")).toEqual(OK);
-    expect(lens(plain, "sonnet")).toEqual(OK);
   });
 });

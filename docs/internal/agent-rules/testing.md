@@ -192,3 +192,37 @@ here and moves into its module's test file.
       the new deadline proves neither; assert just before and just after.
       Let pending work finish before asserting. To prove something never
       happens, advance past the moment it would.
+
+11. **A test costs every later run, so it spends no time it does not need.**
+    Vitest prints each test's time. A unit test over 300 ms, or an e2e test
+    over 5 s, has a reason you can name (a real process, a restart), or one
+    of these shapes, each found in many tests at once:
+
+    - **Waiting on a poll.** Await the promise that already answers (the
+      command's exit, the response, the event) before polling for its side
+      effect. A forty-row table spent 2 s of its 2 s polling for output it
+      was about to be handed. A poll keeps the lane's interval.
+    - **Waiting out a real default.** A lock test sat through SQLite's 5 s
+      busy timeout. The bound is an option of the module: the test passes
+      50 ms, and one assertion holds the default.
+    - **Waiting to prove nothing happened.** Drive the clock past the moment
+      it would (rule 10), or assert what makes it impossible. Never sit
+      through ten real seconds.
+    - **Closing a server that keeps connections alive.** `server.close()`
+      waits seconds for them: call `closeAllConnections()` with it.
+    - **A daemon, process or page per row.** Start it once and loop the rows
+      inside one test. An e2e daemon costs 2 to 3 s in CI, and the test lint
+      fails an e2e table that starts one per row.
+    - **Rows that take the same branch.** Keep one row per outcome. A second
+      model name, a second refusal reason or a third port proves nothing the
+      first did not.
+    - **A variant tested in the slowest lane.** An e2e test proves that a
+      command is wired end to end, once. Its refusals, filters, limits and
+      fields are cases of the in-process test (rule 7).
+    - **Data bigger than the boundary.** Three parallel uploads prove what
+      ten do. A size counts only on the two sides of its limit.
+    - **Tests of the tools that test.** A check that runs on every commit is
+      exercised by running. A helper, a lint rule or an agent script gets its
+      normal path and the failure that would do harm, not a suite.
+    - **Reading the repository once per test.** Scan or parse it once per
+      file and let each test ask the result (`src/structure.repo.test.ts`).

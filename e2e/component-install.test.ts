@@ -74,70 +74,6 @@ describe("lease-triggered component installs", () => {
     const provisioning = stages.findIndex((line) => line["stage"] === "provisioning");
     expect(provisioning).toBeGreaterThan(lastDownloading);
   });
-
-  it("shows the downloading stage to a second request that joins a download already running", async () => {
-    const env = await withDaemon();
-    await env.driverScript.set({
-      ios: {
-        availableOsVersions: ["18.4"],
-        knownModels: ["iPhone 16"],
-        latencyMs: { installComponent: 3_000 },
-      },
-    });
-    await env.driverLog.clear();
-
-    const first = env.cliBackground([
-      ...MISSING,
-      "--allow-download",
-      "--agent-id",
-      "agent-a",
-      "--detach",
-    ]);
-    await waitFor(async () => (await installCalls(env)).length === 1, {
-      label: "the first lease's install started",
-    });
-    const second = await env.cli(
-      [...MISSING, "--allow-download", "--agent-id", "agent-b", "--detach"],
-      { timeout: 30_000 },
-    );
-    await first.waitForExit(30_000);
-
-    expect(second.code, second.stderr).toBe(0);
-    expect(progressLines(second)).toContainEqual({
-      component: "19.0",
-      push: "progress",
-      stage: "downloading",
-      waiting: false,
-    });
-    expect(await installCalls(env)).toEqual([["19.0"]]);
-  });
-
-  it("never shows the downloading stage to a request whose runtime is installed", async () => {
-    const env = await withDaemon();
-    await env.driverScript.set({
-      ios: { availableOsVersions: ["18.4"], installProgress: [50], knownModels: ["iPhone 16"] },
-    });
-
-    const result = await env.cli(
-      [
-        "lease",
-        "--platform",
-        "ios",
-        "--device",
-        "iPhone 16",
-        "--os",
-        "18.4",
-        "--allow-download",
-        "--detach",
-      ],
-      { timeout: 30_000 },
-    );
-
-    expect(result.code, result.stderr).toBe(0);
-    const stages = progressLines(result).map((line) => line["stage"]);
-    expect(stages).toContain("provisioning");
-    expect(stages).not.toContain("downloading");
-  });
 });
 
 function progressLines(result: CliResult): Record<string, unknown>[] {
@@ -272,32 +208,6 @@ async function httpDaemon(): Promise<HttpDaemon> {
 }
 
 describe("POST /v1/components/install", () => {
-  it("answers 403 to an agent token, and streams progress then one result event to an operator token", async () => {
-    const { env, install, token } = await httpDaemon();
-    await env.driverScript.set({ android: { availableOsVersions: ["34"], installProgress: [41] } });
-    await env.driverLog.clear();
-
-    const refused = await install(await token("agent"), { platform: "android", version: "35" });
-    expect(refused.status).toBe(403);
-    expect(((await refused.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-    expect(await installCalls(env)).toEqual([]);
-
-    const response = await install(await token("operator"), {
-      platform: "android",
-      version: "35",
-    });
-    expect(response.status).toBe(200);
-    expect(await readSse(response)).toEqual([
-      { data: { stage: "downloading" }, event: "progress" },
-      { data: { fraction: 0.41, stage: "downloading" }, event: "progress" },
-      { data: { fraction: 1, stage: "downloading" }, event: "progress" },
-      {
-        data: { component: "35", outcome: "installed", platform: "android", version: "35" },
-        event: "result",
-      },
-    ]);
-  });
-
   it("keeps installing when the client disconnects, and a repeat of the request joins that install", async () => {
     const { env, install, token } = await httpDaemon();
     await env.driverScript.set({

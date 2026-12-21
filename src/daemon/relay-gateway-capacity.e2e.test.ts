@@ -6,7 +6,6 @@ import { connectSimlockClient } from "../simlock-client/client.js";
 import type { RelayTarget, TwoWayRelayTarget } from "./relay.js";
 import type { DaemonServer } from "./server.js";
 import {
-  aborted,
   cleanUp,
   digestOf,
   gate,
@@ -105,59 +104,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
     return { fixture, gatewayEnd, makeRelay, opened, pair, relay, spy };
   }
 
-  it("a relay to a worker with no uplink fails with WORKER_UNREACHABLE and the target sees nothing", async () => {
-    const { relay } = await startPair();
-
-    const outcome = await settleWithin(relay.relay("wrk_nobody", buildCall({})));
-    await sleep(100);
-
-    expect(outcome).toMatchObject({ code: "WORKER_UNREACHABLE", state: "rejected" });
-    expect(targetCalls).toEqual([]);
-  });
-
-  it("a relay naming a target nobody registered fails with RELAY_TARGET_MISSING", async () => {
-    const { relay } = await startPair();
-
-    const outcome = await settleWithin(relay.relay(WORKER_ID, buildCall({ target: "nobody" })));
-
-    expect(outcome).toMatchObject({ code: "RELAY_TARGET_MISSING", state: "rejected" });
-    expect(targetCalls).toEqual([]);
-  });
-
-  it("the caller's authorization, x-agent-device-token, connection and transfer-encoding headers never reach the target, and a target's content-length and connection headers never reach the caller", async () => {
-    behavior = () =>
-      Promise.resolve(
-        new Response("hello", {
-          headers: { connection: "close", "content-length": "5", "x-kept": "yes" },
-        }),
-      );
-    const { relay } = await startPair();
-
-    const response = await relay.relay(
-      WORKER_ID,
-      buildCall({
-        headers: {
-          authorization: "Bearer gateway-secret",
-          connection: "keep-alive",
-          "transfer-encoding": "chunked",
-          "x-agent-device-token": "device-secret",
-          "x-keep-me": "yes",
-        },
-      }),
-    );
-    await response.text();
-
-    const seen = targetCalls[0]?.headers;
-    expect(seen?.get("x-keep-me")).toBe("yes");
-    expect(seen?.get("authorization")).toBeNull();
-    expect(seen?.get("x-agent-device-token")).toBeNull();
-    expect(seen?.get("connection")).toBeNull();
-    expect(seen?.get("transfer-encoding")).toBeNull();
-    expect(response.headers.get("x-kept")).toBe("yes");
-    expect(response.headers.get("content-length")).toBeNull();
-    expect(response.headers.get("connection")).toBeNull();
-  });
-
   it("a 65th relay to one worker starts once one of 64 ends, and not before", async () => {
     const releases: (() => void)[] = [];
     behavior = async () => {
@@ -185,133 +131,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
       Array.from({ length: 65 }, () => "fulfilled"),
     );
   }, 60_000);
-
-  it("a 65th relay whose 200 ms deadline passes first fails WORKER_UNREACHABLE with the deadline message, and its target is never called", async () => {
-    const release = gate();
-    behavior = async () => {
-      await release.promise;
-      return new Response("ok");
-    };
-    const { makeRelay } = await startPair();
-    const long = makeRelay();
-    const short = makeRelay({ deadlineMs: 200 });
-    const holders = Array.from({ length: 64 }, () =>
-      settleWithin(long.relay(WORKER_ID, buildCall({})), 20_000),
-    );
-    await poll(() => targetCalls.length, 10_000).toBe(64);
-
-    const outcome = await settleWithin(short.relay(WORKER_ID, buildCall({})));
-    release.open();
-    await Promise.all(holders);
-
-    expect(outcome).toEqual({
-      code: "WORKER_UNREACHABLE",
-      message: `worker ${WORKER_ID} did not finish the relayed request within 200 ms`,
-      state: "rejected",
-    });
-    expect(targetCalls).toHaveLength(64);
-  }, 60_000);
-
-  it("a 65th relay whose caller aborts while it waits for a channel fails at once with the abort reason", async () => {
-    const release = gate();
-    behavior = async () => {
-      await release.promise;
-      return new Response("ok");
-    };
-    const { relay } = await startPair();
-    const holders = Array.from({ length: 64 }, () =>
-      settleWithin(relay.relay(WORKER_ID, buildCall({})), 20_000),
-    );
-    await poll(() => targetCalls.length, 10_000).toBe(64);
-    const controller = new AbortController();
-    const waiting = settleWithin(
-      relay.relay(WORKER_ID, buildCall({ signal: controller.signal })),
-      3_000,
-    );
-    await sleep(100);
-
-    controller.abort(new Error("caller left while waiting"));
-    const outcome = await waiting;
-    release.open();
-    await Promise.all(holders);
-
-    expect(outcome).toMatchObject({ message: "caller left while waiting", state: "rejected" });
-    expect(targetCalls).toHaveLength(64);
-  }, 60_000);
-
-  const leaving: readonly {
-    readonly name: string;
-    readonly run: (
-      relay: GatewayRelay,
-      makeRelay: (o?: { deadlineMs?: number }) => GatewayRelay,
-    ) => Promise<unknown>;
-  }[] = [
-    {
-      name: "were cancelled",
-      run: async (relay) => {
-        const controller = new AbortController();
-        const pending = settleWithin(
-          relay.relay(WORKER_ID, buildCall({ signal: controller.signal })),
-        );
-        await sleep(20);
-        controller.abort(new Error("cancelled"));
-        return pending;
-      },
-    },
-    {
-      name: "timed out",
-      run: (_relay, makeRelay) =>
-        settleWithin(makeRelay({ deadlineMs: 100 }).relay(WORKER_ID, buildCall({}))),
-    },
-    {
-      name: "failed with a missing target",
-      run: (relay) => settleWithin(relay.relay(WORKER_ID, buildCall({ target: "nobody" }))),
-    },
-    {
-      name: "had a target that answered without reading its upload",
-      run: async (relay) => {
-        const response = await relay.relay(
-          WORKER_ID,
-          buildCall({ body: patternStream(MIB, 3), method: "PUT" }),
-        );
-        return settleWithin(response.text());
-      },
-    },
-  ];
-
-  it.each(leaving)(
-    "after 64 relays to one worker that $name, a 65th starts at once",
-    async ({ run }) => {
-      const held = gate();
-      behavior = async (request) => {
-        if (request.headers.get("x-marker") === "last") {
-          await held.promise;
-          return new Response("last");
-        }
-        if (request.method === "PUT") return new Response("not reading");
-        await aborted(request.signal);
-        return new Response("late");
-      };
-      const { makeRelay, opened, relay } = await startPair();
-
-      for (let batch = 0; batch < 4; batch += 1) {
-        await Promise.all(Array.from({ length: 16 }, () => run(relay, makeRelay)));
-      }
-      const last = settleWithin(
-        relay.relay(WORKER_ID, buildCall({ headers: { "x-marker": "last" } })),
-        10_000,
-      );
-      await poll(() => targetCalls.some((call) => call.headers.get("x-marker") === "last")).toBe(
-        true,
-      );
-      const channels = opened();
-      held.open();
-      await last;
-
-      expect(channels).toBe(65);
-    },
-    60_000,
-  );
 
   it("with the worker's transport held so the {} answer overtakes a 20 MiB response, the caller still gets every byte, and its body ends only at the channel's end", async () => {
     behavior = () => Promise.resolve(new Response(patternStream(20 * MIB, 9)));

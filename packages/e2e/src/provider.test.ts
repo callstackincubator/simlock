@@ -1104,6 +1104,8 @@ describe("createProvider acquire runs setup", () => {
 
     const refused = await execFarm(json(500, ""));
     const url = refused.url;
+    // why: a kept-alive connection holds `close` back for seconds.
+    for (const server of servers) server.closeAllConnections();
     await Promise.all(
       servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))),
     );
