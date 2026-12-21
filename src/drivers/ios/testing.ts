@@ -5,7 +5,6 @@ export {
   defaultSetListed,
   image,
   imagesListed,
-  listDevicesInvocation,
   listFixture,
   listInvocation,
 } from "./test-index.js";
