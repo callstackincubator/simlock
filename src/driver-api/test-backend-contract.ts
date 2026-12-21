@@ -14,6 +14,8 @@ export interface BackendContractSubject extends DriverContractSubject {
   readonly backend: PlatformBackend;
   /** why: a value the backend's `data` owns, as one of its devices stores it; absent for a backend with no device data of its own. */
   readonly dataExample?: unknown;
+  /** why: a second value the backend's `data` owns that differs from `dataExample`, so a second write is seen to replace the first and not be ignored. */
+  readonly dataReplacement?: unknown;
 }
 
 export interface BackendContractOptions extends Omit<
@@ -73,20 +75,25 @@ export function backendContract(name: string, options: BackendContractOptions): 
 
       if (options.parts.virtual === true) {
         it("names its own id on every spec it resolves and every device it lists, and round-trips each component id and receipt through its definition", async () => {
-          const { driver, module, request } = made(subject);
+          const { backend, driver, module, request } = made(subject);
           const id = module.definition.id;
           const spec = await driver.resolveSpec(request);
           const components = module.definition.virtual?.components;
           const listed = await driver.listComponents();
 
           expect(spec.backend, "the spec's backend").toBe(id);
+          // why: the platform driver writes the backend's id on what it lists, so the backend's own answer is read: it names no other backend.
           expect(
-            (await driver.listManaged()).devices.filter((device) => device.backend !== id),
-            "listed devices that name another backend",
+            (await backend.virtual!.listManaged()).devices.filter(
+              (device) => device.backend !== undefined && device.backend !== id,
+            ),
+            "devices the backend itself lists that name another backend",
           ).toEqual([]);
-          for (const component of listed.filter((entry) =>
-            components?.ownsReceipt(entry.receipt),
-          )) {
+          expect(listed, "the backend lists a component to round-trip").not.toEqual([]);
+          for (const component of listed) {
+            expect(components?.ownsReceipt(component.receipt), "the backend owns its receipt").toBe(
+              true,
+            );
             const componentId = components!.idFor(component.version);
             expect(components!.owns(componentId), `${componentId} is owned`).toBe(true);
             expect(components!.versionOf(componentId), `${componentId}'s version`).toBe(
@@ -98,18 +105,22 @@ export function backendContract(name: string, options: BackendContractOptions): 
 
       const data = (): BackendModule["data"] => made(subject).module.data;
       it("reads back the device data it wrote, replaces it on a second write, and answers nothing for an id it never wrote", async () => {
-        const { dataExample, module } = made(subject);
+        const { dataExample, dataReplacement, module } = made(subject);
         if (module.data === undefined) {
           expect(dataExample, "an example for a backend with no data").toBeUndefined();
           return;
         }
+        expect(dataReplacement, "a replacement that differs from the example").not.toStrictEqual(
+          dataExample,
+        );
         const state = await openMemoryState(module.tables ?? []);
 
         expect(module.data.owns(dataExample), "the backend owns its own example").toBe(true);
         data()!.write(state.database, "dev_one", dataExample);
         expect(data()!.read(state.database, "dev_one")).toStrictEqual(dataExample);
-        data()!.write(state.database, "dev_one", dataExample);
-        expect(data()!.read(state.database, "dev_one")).toStrictEqual(dataExample);
+        expect(module.data.owns(dataReplacement), "the backend owns its replacement").toBe(true);
+        data()!.write(state.database, "dev_one", dataReplacement);
+        expect(data()!.read(state.database, "dev_one")).toStrictEqual(dataReplacement);
         expect(data()!.read(state.database, "dev_never")).toBeUndefined();
         expect(module.data.owns({ somebodyElse: true }), "another backend's data").toBe(false);
       });

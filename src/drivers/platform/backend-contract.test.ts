@@ -40,6 +40,7 @@ for (const platform of ["android", "ios"] as const) {
         return {
           backend: await module.open(undefined).start(),
           dataExample: { serial: "dev_1", testBackend: "probe" },
+          dataReplacement: { serial: "dev_2", testBackend: "probe" },
           dispose: async () => driver.dispose?.(),
           driver,
           module,

@@ -59,6 +59,13 @@ backendContract("android redroid backend", {
         port: 5700,
         serial: "127.0.0.1:5700",
       },
+      dataReplacement: {
+        container: "simlock-01234567-dev1",
+        image: `${REDROID_REPOSITORY}:${REDROID_IMAGE_TAGS["34"]}`,
+        imageId: "sha256:bb",
+        port: 5701,
+        serial: "127.0.0.1:5701",
+      },
       dispose: async () => driver.dispose?.(),
       driver,
       // why: Redroid's rows sit in the table the Android platform has always kept, not in one of the backend's own.
