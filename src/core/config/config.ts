@@ -115,7 +115,7 @@ export async function loadConfigWithDefaults({
 }
 
 export function configFromLayers(fromFile: unknown, options: ConfigLayerOptions): LoadedConfig {
-  // why: ADR 0132 §2: every read carries the old names over first, so nothing below reads one; `fromFile` is kept as it was read, so a refusal can say where the file sets a value (I6).
+  // why: ADR 0132 §3: every read carries the old names over first, so nothing below reads one; `fromFile` is kept as it was read, so a refusal can say where the file sets a value (I6).
   const { driverSections, modules } = options;
   const migrated = migrateConfig(fromFile, { driverSections, modules });
   const migratedOverrides = migrateConfig(options.overrides ?? {}, { driverSections, modules });

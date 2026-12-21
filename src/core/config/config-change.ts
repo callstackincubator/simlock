@@ -26,7 +26,7 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
-/** why: ADR 0132 §6: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
+/** why: ADR 0132 §7: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
 function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
   const alone: Record<string, unknown> = {};
   const place = (key: string, value: unknown): void => {
@@ -67,7 +67,7 @@ export function checkChangeKeys(change: ConfigChange, options: MigrationEntries)
       }
     }
   });
-  // why: ADR 0132 §6: an old name can no longer be set or cleared, and that is known from the keys alone.
+  // why: ADR 0132 §7: an old name can no longer be set or cleared, and that is known from the keys alone.
   refuseOldNames(change, options);
 }
 
@@ -109,7 +109,7 @@ export function applyConfigChange(
   readonly migrated: MigratedConfig;
 } {
   if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
-  // why: ADR 0132 §5: the old names are carried over in the same write, so the change is made on the new names.
+  // why: ADR 0132 §4: the old names are carried over in the same write, so the change is made on the new names.
   const migrated = migrateConfig(file, options);
   const copy = structuredClone(migrated.file as Record<string, unknown>);
   const removed = migrated.dropped.map((drop) => drop.key);

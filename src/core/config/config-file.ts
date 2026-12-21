@@ -19,7 +19,7 @@ function hasCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === code;
 }
 
-/** why: ADR 0132 §5: the one writer of `config.json`. A link is followed and stays; the old text is kept first, once, beside the link, and a backup already there is the older file and is kept as it was. */
+/** why: ADR 0132 §5 and §6: the one writer of `config.json`. A link is followed and stays; the old text is kept first, once, beside the link, and a backup already there is the older file and is kept as it was. */
 export async function saveConfigFile(
   filesystem: Filesystem,
   { configPath, original, file, carried, version }: SaveConfigFileInput,
