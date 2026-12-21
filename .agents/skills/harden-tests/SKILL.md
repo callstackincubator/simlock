@@ -48,13 +48,15 @@ then restore the source. Cite that proof and skip the duplicate. Group
 remaining mutants by the scenario that would expose them.
 
 An alive mutant alone is no reason for a test, and a score is no target.
-Kill first by a stronger assertion in a test that exists. A run adds at
-most five new tests: keep the five worst harms and list the rest under
-Not killed as `over the limit`. The suite must not grow back a little
-each week.
+Kill first by a stronger assertion in a test that exists; any number of
+groups may go that way. Of the groups that need a new test, take the five
+worst: a run adds at most five, so the suite does not grow back a little
+each week. List the rest under Not killed as `over the limit`.
 
-Dead code goes in one `bug:new` issue listing each line and why, linked
-from the PR body.
+The next run starts from this PR's commit and never sees those lines again.
+So one `bug:new` issue, linked from the PR body, lists each line over the
+limit that does a harm rule 3 lists, with the harm, and each line of dead
+code with why.
 If no test change remains, report the evidence and `PR: none` and stop.
 
 ## 3. Kill
@@ -91,7 +93,7 @@ gh api -X POST repos/<owner>/<repo>/pulls -f title="test(harden): kill the mutan
 The body: `<base>..<head>`, the mutant and survivor counts, the number of
 files `mutate.txt` says it skipped, the number of tests added, then one line
 per survivor under Killed, Equivalent, Low value and Not killed, each with
-its reason, the dead-code issue's link, and `*Written by an agent.*`.
+its reason, the issue's link, and `*Written by an agent.*`.
 
 ## 4. Review and merge
 
