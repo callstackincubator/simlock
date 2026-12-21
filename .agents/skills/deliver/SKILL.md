@@ -158,7 +158,8 @@ Read the promise once for T3 risk selection. Avoid rereading issue or PR
 text and never read it to see a state
 `deliver-step.mjs` already printed.
 
-- `task:ready` whose Depends on allow (delivery rule 1), `bug:ready`,
+- A task with an open feature parent starts under that feature (step 3).
+- Standalone `task:ready` whose Depends on allow (delivery rule 1), `bug:ready`,
   `refactor:ready`: one issue; go to step 2. Several bugs the maintainer
   asked for in one PR (coding rule 3): claim each, deliver the first, and
   pass `--also <the others>`.
@@ -190,7 +191,7 @@ Omit `--claim` after assignment. Use `--base <branch>` for a
 stacked task (step 3), `--also <n,n>` for bundled bugs, `--no-hardware`
 when the run has it. For an existing PR without a `State:` line in its
 `### Status`, read the latest `## Handoff` and claim separately with
-`node .agents/scripts/claim.mjs <N>`. Resume with the original transport
+`node .agents/scripts/claim.mjs <N>`, adding `--feature <parent>` for a feature task. Resume with the original transport
 and the last stage's `--report`. Never rebuild or restart review at round 1.
 
 The build or audit's `hardware:` line names the required device proof. Do

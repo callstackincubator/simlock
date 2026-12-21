@@ -117,13 +117,31 @@ const d = process.env.FAKE_GH_DIR;
 const args = process.argv.slice(2);
 const line = args.join(" ");
 fs.appendFileSync(d + "/calls", line + "\n");
-const { head, conclusion } = JSON.parse(fs.readFileSync(d + "/pr.json", "utf8"));
+const { head, conclusion, ready } = JSON.parse(fs.readFileSync(d + "/pr.json", "utf8"));
 const out = (v) => { process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
 const body = () => fs.readFileSync(d + "/body", "utf8");
 if (line.startsWith("run list")) out([]);
+if (line === "api user -q .login") out("me");
+if (args[1] === "graphql") {
+  const task = (number, subIssues = [], prs = []) => ({
+    number, state: "OPEN", body: number === 8 ? "## Depends on\n- #7" : "",
+    labels: { nodes: [{ name: number === 10 ? "feature:planned" : "task:ready" }] },
+    assignees: { nodes: number === 7 ? [{login:"me"}] : [] },
+    subIssues: { nodes: subIssues }, closedByPullRequestsReferences: { nodes: prs }
+  });
+  out({ data: { repository: {
+    i10: task(10, [{number:7},{number:8}]),
+    i7: task(7, [], [{number:9,state:"OPEN",isDraft:false}]), i8: task(8)
+  } } });
+}
 const at = args[3].replace("repos/o/r/", "");
 const filtered = args.includes("-q");
 if (args[2] === "PATCH") { fs.writeFileSync(d + "/body", JSON.parse(fs.readFileSync(args.at(-1), "utf8")).body); out({}); }
+if (at === "actions/variables/AGENTS_PAUSED") { process.stderr.write("HTTP 404"); process.exit(1); }
+if (at === "issues/8") out({ state: "open", labels: [{ name: "task:ready" }], assignees: [], body: "## Depends on\n- #7" });
+if (at === "issues/8/assignees") out({assignees:[{login:"me"}]});
+if (at === "issues/8/parent" || at === "issues/7/parent") out({number:10});
+if (at === "pulls?head=o:task/8&state=open") out([]);
 if (at === "issues/7") out({ labels: [{ name: "task:ready" }] });
 if (at === "issues/9") out({ pull_request: {}, body: body() });
 if (at === "pulls?head=o:task/7&state=open") {
@@ -131,7 +149,7 @@ if (at === "pulls?head=o:task/7&state=open") {
   if (fs.existsSync(d + "/body-next")) fs.renameSync(d + "/body-next", d + "/body");
   out(pulls);
 }
-if (at === "pulls/9") out(filtered ? head + " main true true open\n" : { head: { ref: "task/7", sha: head }, base: { ref: "main" } });
+if (at === "pulls/9") out(filtered ? head + " main " + !ready + " true open\n" : { head: { ref: "task/7", sha: head }, base: { ref: "main" } });
 if (at.endsWith("/check-runs")) out(conclusion + "\n");
 if (at.endsWith("/status") || at.startsWith("stacks?")) out("");
 if (at === "actions/runs") out({ workflow_runs: [] });
@@ -163,15 +181,25 @@ function online() {
   writeFakeCommand(dir, "gh", ONLINE_GH);
   return {
     file,
+    head,
+    dir,
+    ready: () => {
+      git("push", "-q", "origin", "main:refs/heads/task/7");
+      file("pr.json", JSON.stringify({ head, conclusion: "pass", ready: true }));
+    },
     fail: () => pr("fail"),
     calls: () => readFileSync(join(dir, "calls"), "utf8"),
     body: () => readFileSync(join(dir, "body"), "utf8"),
     run: (...args: string[]) =>
-      spawnSync(process.execPath, [join(SCRIPTS, "deliver-step.mjs"), "7", ...args], {
-        cwd: work,
-        encoding: "utf8",
-        env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_DIR: dir, GH_REPO: "o/r" },
-      }),
+      spawnSync(
+        process.execPath,
+        [join(SCRIPTS, "deliver-step.mjs"), args.includes("--advance") ? "9" : "7", ...args],
+        {
+          cwd: work,
+          encoding: "utf8",
+          env: { ...process.env, ...fakeCommandEnv(dir), FAKE_GH_DIR: dir, GH_REPO: "o/r" },
+        },
+      ),
   };
 }
 
@@ -307,6 +335,65 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     g.fail();
     expect(g.run().stdout).toBe(built.stdout);
     expect(g.calls()).toContain("run list --branch task/7");
+  });
+
+  it("starts the next feature task on the ready branch with the original owner plan", () => {
+    const g = online();
+    const plan = "10000000-0000-4000-8000-000000000001";
+    const combined = "10000000-0000-4000-8000-000000000002";
+    const { head } = g;
+    const quality = {
+      head,
+      base: head,
+      profile: "openai",
+      feature: 10,
+      plan,
+      combined,
+      owed: "gate",
+    };
+    const state = {
+      issue: 7,
+      pr: 9,
+      branch: "task/7",
+      commit: head,
+      checkedBase: head,
+      stacked: true,
+      quality,
+    };
+    g.file("body", "### Status\nState: " + JSON.stringify(state));
+    mkdirSync(join(g.dir, "attempts"));
+    g.file(
+      "attempts/" + plan + ".json",
+      JSON.stringify({
+        id: plan,
+        stage: "owner",
+        feature: 10,
+        outcome: "plan",
+        report: { detail: "preserve leases" },
+      }),
+    );
+    const provider = {
+      driverKind: "codex",
+      providerInstanceId: "codex",
+      constraints: [],
+      canRunChildTask: true,
+      models: [{ id: "gpt-6.2-sol", options: [{ id: "reasoningEffort", values: ["medium"] }] }],
+    };
+    const caps = g.file(
+      "caps",
+      JSON.stringify({ providers: [provider], inheritedProviderInstanceId: "codex" }),
+    );
+    const advance = () => g.run("--advance", "--state-dir", g.dir, "--json", "--caps", caps);
+    g.ready();
+    const next = advance();
+    expect(next.stderr).toBe("");
+    const { issue, action } = JSON.parse(next.stdout);
+    expect(issue).toBe(8);
+    expect(action.request.task).toContain("base: task/7");
+    expect(action.request.task).toContain("preserve leases");
+    expect(g.calls()).toContain("POST repos/o/r/issues/8/assignees");
+    g.fail();
+    expect(advance().status).toBe(1);
   });
 
   it("goes on from the Status a step wrote while this one was still finding the PR", () => {
