@@ -1006,6 +1006,7 @@ describe("old setting names in config.json", () => {
     });
     const old = await filesystem.readFile(configPath);
 
+    const atStart = records(sink).length;
     const first = await patch({ "log.level": "warn" });
 
     expect(first.status).toBe(200);
@@ -1018,6 +1019,15 @@ describe("old setting names in config.json", () => {
     const backup = `${configPath}.before-1.2.3`;
     expect(await filesystem.readFile(backup)).toBe(old);
     expect(((await filesystem.stat(backup)).mode ?? 0) & 0o777).toBe(0o600);
+    expect(
+      records(sink)
+        .slice(atStart)
+        .filter((line) => line.includes("config.json:")),
+    ).toEqual([
+      "info: config.json: ramBudget is now capacity.config.ramBudget",
+      "warn: config.json: limits.maxRunning was dropped: capacity.config.limits.maxRunning is set too",
+      "warn: config.json: eventLog.rotateBytes was dropped: it is no longer used",
+    ]);
     expect(records(sink)).toContain(
       `info: config.json now has the new setting names. The old file is ${backup}`,
     );

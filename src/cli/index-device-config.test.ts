@@ -1370,6 +1370,20 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
     expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
   });
 
+  it("adds no old name to a refusal of the setting the command names", async () => {
+    const { filesystem, output } = await setup({ limits: { maxRunning: 2 } });
+
+    const exit = await runCli(
+      ["config", "set", "capacity.config.limits.maxRunning", "0"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error.message).toContain("capacity.config.limits.maxRunning");
+    expect(JSON.parse(output.stderr).error.message).not.toContain("config.json sets it as");
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+
   it("keeps a link and writes its target, with no backup when the file has only new names", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/simlock");
