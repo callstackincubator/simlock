@@ -128,13 +128,14 @@ its registration lines, and nothing else.
   which exports the module. `definition.ts` holds the `BackendDefinition`
   (id, platform, `default`, and `virtual`, present only when the backend
   has a virtual part: its image-tag flag and its component ids; a backend
-  with phones alone has no `virtual`) and imports none of the folder's
+  with phones alone has no `virtual`; `deviceNoun` words a device of it in a
+  refusal that names none, as "a Redroid device") and imports none of the folder's
   code, so the config and the CLI load it alone.
 - The module holds `open(services)`, which starts the backend, and what
   the backend adds of its own: its `tables`, its `data` for `driverData`,
   its `prerequisites`. It takes the driver's services by name and never
   imports another backend.
-- The registration lines: the platform's module list (`src/drivers/android/modules.ts`),
+- The registration lines: the platform's module list (`src/drivers/<platform>/modules.ts`, for Android or iOS),
   the registry's `backendDefinitions` (`src/driver-registry/index.ts`) when it has a
   virtual part (a backend with phones alone, as `adb` is, is in the module list only),
   and the config entry in the same registry when it has settings.

@@ -32,6 +32,17 @@ describe("the backend registry the config loader reads", () => {
     );
   });
 
+  it("lists simctl in ios.virtualDevices, and refuses devicectl, which makes no simulator, and an unknown id, naming the one backend it knows", async () => {
+    const config = await load({ ios: { virtualDevices: ["simctl"] } });
+    expect(config.ios.virtualDevices).toEqual(["simctl"]);
+
+    for (const id of ["devicectl", "docker"]) {
+      await expect(load({ ios: { virtualDevices: [id] } }), id).rejects.toThrow(
+        `Invalid config value for "ios.virtualDevices": expected a backend this worker knows (simctl), not "${id}"`,
+      );
+    }
+  });
+
   it("declares exactly one default backend for each platform it registers", () => {
     const platforms = [...new Set(backendDefinitions.map((definition) => definition.platform))];
 

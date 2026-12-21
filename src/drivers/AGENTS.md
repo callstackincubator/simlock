@@ -14,6 +14,7 @@ What core may assume of a driver (`driver-api/driver.ts` `Driver`):
 
 What both drivers keep:
 
+- **Backends** (ADR 0131). Each driver is `drivers/platform` over its platform's backend modules (`modules.ts`): Android's `avd`, `redroid` and `adb` (phones), iOS's `simctl` and `devicectl` (phones). Every device, a phone too, names its backend in `spec.backend`, which the platform driver alone writes; the daemon names no driver class.
 - **Owned root** (ADR 0001). `create` calls `ensureOwnedRoot` (`drivers/device-root/`, a child with an index of its own): when nothing is there it creates the root with `.simlock-owned.json`; otherwise the marker must name this instance and platform; anything else refuses. The key is `drivers.<platform>.deviceRoot` (absolute). A refusal (`OwnedRootError`) skips that platform only and emits `driver.root-rejected`.
 - **Scope every command to the root.** Ownership is membership in the root, never a name prefix. iOS only: under `drivers.ios.deviceSet: "default"` (ADR 0048) simulators stay in Xcode's set with no owned root, and a device is this instance's only when its durable mark names the instance id.
 - **Opaque to core.** `address`, `driverData`, `deviceRoot`, `drivers.<platform>.*` and the keys a driver's definition file declares under `ios.*` or `android.*` are carried unread.

@@ -54,7 +54,7 @@ function savedPayload(entry: BaselineEntry) {
 
 /** why: one baseline version as a lease request reads it: the spec a copy has and the source it is copied from. */
 export interface CurrentBaseline {
-  /** why: the backend that saved the baseline's source, which a lease from it runs on; absent on iOS. */
+  /** why: the backend that saved the baseline's source, which a lease from it runs on; an iOS baseline names `simctl`, and one saved before the update has it from the baselines step that filled it. */
   readonly backend?: string;
   readonly imageTag?: string;
   readonly mode: "slim" | "full";

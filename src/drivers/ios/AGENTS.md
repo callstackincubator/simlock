@@ -1,6 +1,7 @@
 # iOS driver
 
 Does: simulators in an owned `simctl` device set, slimmed on request, and USB iPhones and iPads via `devicectl`.
+Backends: `simctl` (simulators, the default) and `devicectl` (iPhones and iPads) are the modules `modules.ts` lists; `ios.virtualDevices` is `true`, `false` or a list that names `simctl`, and an iOS lease takes no image tag.
 Flows: [device selection](../../../docs/internal/flows/device-selection.md), [drivers](../AGENTS.md), [input](input/AGENTS.md).
 
 ## Rules
