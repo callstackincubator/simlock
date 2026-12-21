@@ -46,7 +46,7 @@ describe("Doctor with a platform it cannot observe", () => {
     expect(registry.snapshot.devices[0]?.state).toBe("ready");
   });
 
-  it("fails with the first failure of a platform whose every backend failed to list its devices, and touches no registry device", async () => {
+  it("fails with the failure of a platform whose listing failed, and touches no registry device", async () => {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
     const registry = await loadRegistry(clock, eventBus);

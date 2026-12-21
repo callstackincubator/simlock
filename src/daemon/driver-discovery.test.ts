@@ -1375,6 +1375,123 @@ describe("discoverDrivers on a host with an Android SDK", () => {
     };
   }
 
+  /** why: a runner that answers every adb call with nothing, and `adb devices` with an emulator attached, as a worker on a host whose emulator outlived the last daemon. */
+  function runnerWithEmulatorAttached(): ScriptedProcessRunner {
+    return Object.assign(new ScriptedProcessRunner([]), {
+      run: async (_command: string, args: readonly string[]) => ({
+        code: 0,
+        stderr: "",
+        stdout: args[0] === "devices" ? "List of devices attached\nemulator-5554\tdevice\n" : "",
+      }),
+    });
+  }
+
+  async function ownedAndroidRoot(filesystem: MemoryFilesystem): Promise<void> {
+    await filesystem.mkdirp(ANDROID_ROOT);
+    await filesystem.writeFileAtomic(
+      join(ANDROID_ROOT, OWNED_ROOT_MARKER_FILE),
+      JSON.stringify({
+        instanceId: INSTANCE_ID,
+        owner: "simlock",
+        platform: "android",
+        schemaVersion: 1,
+      }),
+    );
+  }
+
+  // why: B6 (ADR 0131): a worker that does not list `avd` still keeps the emulator folder a record no longer names, for doctor to list, and its SDK components and estimates answer.
+  it.each([
+    ["lists no backend", [] as readonly string[]],
+    ["lists only a backend whose engine is down", ["down"] as readonly string[]],
+  ])(
+    "leaves an emulator folder of Simlock's root in place at the start of a worker that %s, and still answers for the SDK's components",
+    async (_name, listed) => {
+      const filesystem = await androidSdk();
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await ownedAndroidRoot(filesystem);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const leftover = join(ANDROID_ROOT, "simlock_left", "config.ini");
+      await filesystem.mkdirp(join(ANDROID_ROOT, "simlock_left"));
+      await filesystem.writeFileAtomic(leftover, "hw.lcd.density=420\n");
+      const down = testBackendModule({
+        clock: new FakeClock(),
+        engineDown: () => new BackendRejectedError("engine-unreachable", "the engine is down"),
+        id: "down",
+        platform: "android",
+      });
+
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038]), [4242], {
+        androidBackendModules: [...androidBackendModules, down],
+        androidVirtualDevices: listed,
+        processRunner: runnerWithEmulatorAttached(),
+      });
+      const driver = found.drivers.find((candidate) => candidate.platform === "android")!;
+
+      expect(await filesystem.exists(leftover), "the folder is there after the start").toBe(true);
+      expect(driver.backends!()).toEqual([]);
+      expect(driver.drainedBackends!()).toEqual([]);
+      await driver.dispose!();
+      expect(await filesystem.exists(leftover), "and after the stop").toBe(true);
+    },
+  );
+
+  it.each([
+    ["an emulator is attached", true, "no signal", []],
+    ["no emulator is attached", false, "a SIGTERM by its pid", [{ pid: 4242, signal: "SIGTERM" }]],
+  ] as const)(
+    "at the stop of a worker whose avd backend was listed and rejected as sdk-incomplete, when %s Simlock's adb server gets %s",
+    async (_name, attached, _outcome, signals) => {
+      const filesystem = await androidSdk(["emulator"]);
+      await filesystem.mkdirp(SIMLOCK_HOME);
+      await ownedAndroidRoot(filesystem);
+      await filesystem.writeFileAtomic(
+        join(SIMLOCK_HOME, "adb-server.json"),
+        JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
+      );
+      const supervisor = new FakeProcessSupervisor([4242]);
+      supervisor.answerCommandLine(4242, `${binaries.adb} -P 5038 nodaemon server`);
+      const runner = Object.assign(new ScriptedProcessRunner([]), {
+        run: async (_command: string, args: readonly string[]) => ({
+          code: 0,
+          stderr: "",
+          stdout:
+            args[0] === "devices"
+              ? `List of devices attached\n${attached ? "emulator-5554\tdevice\n" : ""}`
+              : "",
+        }),
+      });
+
+      const found = await discoverAndroid(filesystem, new FakeTcpProbe([5038, 5554]), [4242], {
+        androidVirtualDevices: ["avd"],
+        processRunner: runner,
+        processSupervisor: supervisor,
+      });
+      const driver = found.drivers.find((candidate) => candidate.platform === "android")!;
+
+      expect(found.backendRejections.map((rejection) => rejection.payload)).toEqual([
+        expect.objectContaining({ backend: "avd", reason: "sdk-incomplete" }),
+      ]);
+      expect(driver.backends!()).toEqual([]);
+      expect((await driver.listManaged()).unreadableBackends, "its devices are unreadable").toEqual(
+        ["avd"],
+      );
+      expect(await driver.listComponents(), "its components answer").toEqual(expect.any(Array));
+      expect(
+        driver.estimate(
+          { operation: "provision" },
+          { model: "Pixel 7", osVersion: "34", physical: false, platform: "android" },
+        ),
+        "an estimate answers",
+      ).toBeGreaterThan(0);
+      supervisor.markDead(4242);
+      await driver.dispose!();
+      expect(supervisor.signals).toEqual(signals);
+    },
+  );
+
   async function discoverAndroid(
     filesystem: MemoryFilesystem,
     tcpProbe: FakeTcpProbe,
@@ -1393,6 +1510,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         | "hostArch"
         | "logger"
         | "processRunner"
+        | "processSupervisor"
       >
     > = {},
   ) {
@@ -1415,7 +1533,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
           sink: new MemoryLogSink(),
         }),
       processRunner: overrides.processRunner ?? new ScriptedProcessRunner([]),
-      processSupervisor: new FakeProcessSupervisor(livePids),
+      processSupervisor: overrides.processSupervisor ?? new FakeProcessSupervisor(livePids),
       registry: await emptyRegistry(),
       simlockHome: SIMLOCK_HOME,
       tcpProbe,

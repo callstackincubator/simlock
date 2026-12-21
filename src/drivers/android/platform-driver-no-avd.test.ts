@@ -64,6 +64,11 @@ describe("the Android platform driver of a worker that does not run avd", () => 
         "default-image-tag-not-installed",
       ]);
       expect(driver.backends!()).toEqual([]);
+      expect(await driver.listCatalog(), "no model or runtime of its own").toMatchObject({
+        models: [],
+        runtimes: [],
+        virtualDevices: false,
+      });
       await expect(driver.resolveSpec({ model: "Pixel 5", platform: "android" })).rejects.toThrow(
         "The avd backend of android is not running",
       );

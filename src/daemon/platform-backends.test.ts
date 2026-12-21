@@ -103,6 +103,11 @@ describe("a worker over a module list with one backend more than the build's", (
       readonly devices: readonly { readonly id: string; readonly state: string }[];
     };
     expect(status.devices.find((device) => device.id === grant.device.id)?.state).toBe("leased");
+    // why: the component the leased device's backend serves counts that device, as the removal check reads it.
+    const components = (await first.daemon.dispatch("component.list", {}, ADMIN)) as {
+      readonly components: readonly { readonly devices: number; readonly version: string }[];
+    };
+    expect(components.components).toEqual([expect.objectContaining({ devices: 1, version: "34" })]);
     const installed = await first.daemon.dispatch(
       "component.install",
       { platform: "android", version: "probe-35" },

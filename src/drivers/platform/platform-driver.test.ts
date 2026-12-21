@@ -128,9 +128,30 @@ for (const platform of ["android", "ios"] as const) {
       });
       expect(
         (await first.driver.listManaged()).devices.map((device) => device.backend),
-        "a drained backend lists its devices",
+        "the running backend's device is listed",
       ).toEqual(["engine"]);
       expect(made.backend).toBe("engine");
+
+      // why: the device a backend made while the worker listed it is still its own once only a record names it: the drained backend lists it, and makes no other.
+      const earlier = backend(platform, { id: "earlier" });
+      const listing = await build(platform, [main, earlier], ["earlier"]);
+      const kept = await lease(listing.driver, platform, "earlier");
+      const draining = await build(platform, [main, earlier], [], { recorded: ["earlier"] });
+      expect(draining.driver.drainedBackends!()).toEqual(["earlier"]);
+      expect(
+        (await draining.driver.listManaged()).devices.map((device) => device.deviceId),
+        "a drained backend lists the device it made",
+      ).toEqual([kept.deviceId]);
+      const calls = () => earlier.fake.calls.map((call) => call.operation);
+      const before = calls().filter((operation) => operation === "provision").length;
+      await expect(
+        draining.driver.provision({
+          ...(await earlier.fake.resolveSpec({ model: MODEL[platform], platform })),
+          backend: "earlier",
+        }),
+        "a drained backend makes none",
+      ).rejects.toBeInstanceOf(BackendNotRunningError);
+      expect(calls().filter((operation) => operation === "provision")).toHaveLength(before);
     });
 
     it("names the default backend when a record names none, and refuses a device of a backend that does not run as BackendNotRunningError without calling another", async () => {
@@ -218,7 +239,11 @@ for (const platform of ["android", "ios"] as const) {
 describe("components, sources and the catalog of the platform driver", () => {
   it("sends a component to the backend whose definition owns its id, the rest to the default, and refuses an owner that does not run with its own words", async () => {
     const main = backend("android", { default: true, id: "main" });
-    const engine = backend("android", { componentPrefix: "engine-", id: "engine" });
+    const engine = backend("android", {
+      componentPrefix: "engine-",
+      id: "engine",
+      unknownComponent: true,
+    });
     const unlisted = await build("android", [main, engine], ["main"]);
     const listed = await build("android", [main, engine], ["main", "engine"]);
 
@@ -230,9 +255,14 @@ describe("components, sources and the catalog of the platform driver", () => {
     expect((await listed.driver.listComponents()).map((component) => component.version)).toContain(
       "18.0",
     );
-    await expect(unlisted.driver.findComponent("engine-34")).rejects.toBeInstanceOf(
-      BackendNotRunningError,
-    );
+    expect(
+      (await listed.driver.findComponent("18.0"))?.serves.backend,
+      "the rest to the default",
+    ).toBe("main");
+    await expect(
+      unlisted.driver.findComponent("engine-34"),
+      "an owner the worker does not list answers in its own words",
+    ).rejects.toThrow("Unknown component engine-34");
   });
 });
 

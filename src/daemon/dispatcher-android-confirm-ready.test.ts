@@ -85,6 +85,10 @@ describe("Dispatcher: a warm Android device on a worker that runs only a test ba
     expect(other.device.id, "a device that does not answer is not granted").not.toBe(
       silent.registered.id,
     );
+    expect(
+      silent.registry.snapshot.devices.find((device) => device.id === silent.registered.id)?.state,
+      "the device that did not answer is not leased",
+    ).not.toBe("leased");
   });
 
   it("confirms the ready device of a backend that started only at a later check", async () => {
@@ -100,5 +104,8 @@ describe("Dispatcher: a warm Android device on a worker that runs only a test ba
     const grant = await late.dispatcher.dispatch("lease.request", LEASE, session());
 
     expect(grant.device.id).not.toBe(late.registered.id);
+    expect(
+      late.registry.snapshot.devices.find((device) => device.id === late.registered.id)?.state,
+    ).not.toBe("leased");
   });
 });
