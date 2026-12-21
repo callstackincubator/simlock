@@ -86,6 +86,9 @@ function matchesDeviceRun(input, report, head) {
   return /\bcommit ([a-f0-9]{40})\b/.exec(report.ran)?.[1] === head;
 }
 
+// why: a routed worker's report passed these checks when model-router.mjs read it.
+const unrouted = (input, check) => (input.worker ? undefined : check());
+
 function guard(input, report, state, shas) {
   if (report.kind === "gate") return;
   if (
@@ -100,7 +103,7 @@ function guard(input, report, state, shas) {
   if (report.branch && report.branch !== state.branch) throw new Error("wrong worker branch");
   if (!matchesHead(input, report, state.quality.head, shas.head))
     throw new Error("worker report does not match the candidate head");
-  if (!input.worker) runGuard(input, report);
+  unrouted(input, () => runGuard(input, report));
 }
 
 function sameDelivery(q, input) {
@@ -512,7 +515,7 @@ function checkJourney(state, input, report) {
   if (state.branch.startsWith("refactor/") || state.adr)
     throw new Error("use full for refactors and ADRs");
   if (report?.kind !== "implementer" || !report.complete) return;
-  if (!input.worker) checkJourneyReport(report, input.text);
+  unrouted(input, () => checkJourneyReport(report, input.text));
   if (report.hardware || deviceRequired(state)) expand(state);
 }
 

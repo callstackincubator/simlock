@@ -109,22 +109,32 @@
 // body, `--shas-file <f>` and `--triage-file <f>` the two scripts' output, `--branch <kind/n>`
 // and `--pr <m>` the branch and its PR; then nothing is read from or written to GitHub. Exits 0 with an answer, 1 when it
 // cannot read its inputs, 2 on a usage error. The repo is GH_REPO, else the origin remote's.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { option, repository } from "./cli-args.mjs";
+import { option } from "./cli-args.mjs";
+import {
+  ciTriage,
+  fail,
+  github,
+  node,
+  prShas,
+  prStatus,
+  rerunJobs,
+  run,
+  said,
+  writeStatus,
+} from "./delivery-github.mjs";
 import {
   compact,
   finishQuality,
@@ -148,7 +158,6 @@ import {
 } from "./delivery-reports.mjs";
 export { parseReport, readReport, parseShas, parseTriage, issueOf };
 
-const HERE = dirname(fileURLToPath(import.meta.url));
 const USAGE =
   "usage: deliver-step.mjs <pr|issue> [--report <file>] [--decision <text>]... [--fix <line>]... [--base <branch>] [--stacked] [--also <n,n>] [--no-hardware] [--hardware <lines>]";
 const LANE_RUNS = 6;
@@ -959,25 +968,6 @@ export function render(answer) {
   return [`${answer.type}: ${answer.reason ?? answer.question}`];
 }
 
-function fail(message, code = 1) {
-  console.error(`deliver-step: ${message}`);
-  process.exit(code);
-}
-
-function run(cmd, args) {
-  const out = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { status: out.status, stdout: out.stdout ?? "", stderr: out.stderr ?? "" };
-}
-
-const node = (script, ...args) => run(process.execPath, [join(HERE, script), ...args]);
-
-// why: a script that failed prints a stack; the line a person acts on is its own message.
-function said(stderr) {
-  const lines = stderr.split("\n").map((l) => l.trim());
-  const own = lines.find((l) => /^(?:HTTP \d|gh: |[\w-]+\.mjs: )/.test(l));
-  return own ?? lines.find((l) => l !== "") ?? "no message";
-}
-
 export function newState(fields) {
   return { ...structuredClone(EMPTY), ...fields };
 }
@@ -1116,22 +1106,6 @@ function stacking(state, env) {
   return stacked && !state.stacked ? { ...state, stacked: true } : state;
 }
 
-function github(n) {
-  const nwo = repository();
-  const api = (path) =>
-    JSON.parse(
-      execFileSync("gh", ["api", "-X", "GET", `repos/${nwo}/${path}`], { encoding: "utf8" }),
-    );
-  const issue = api(`issues/${n}`);
-  if (issue.pull_request !== undefined)
-    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref, body: issue.body ?? "" };
-  const kind = issue.labels.map((l) => /^(bug|task|refactor):/.exec(l.name)?.[1]).find(Boolean);
-  if (kind === undefined) fail(`#${n} has no bug:, task: or refactor: label, so no branch`);
-  const branch = `${kind}/${n}`;
-  const open = api(`pulls?head=${nwo.split("/")[0]}:${branch}&state=open`);
-  return { pr: open[0]?.number ?? null, branch, body: open[0]?.body ?? "" };
-}
-
 // why: before the PR exists nothing holds these, so a flag given on any call is taken.
 function flags() {
   const base = option("--base");
@@ -1145,13 +1119,6 @@ function flags() {
   return Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null));
 }
 
-// why: sh scripts start through Git Bash on Windows, which has no shebang.
-function prShas(pr) {
-  const script = join(HERE, "pr-shas.sh");
-  const args = process.platform === "win32" ? ["bash", [script, pr]] : [script, [pr]];
-  return run(...args).stdout;
-}
-
 const fromFile = (name) => {
   const file = option(name);
   return file !== null && existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -1163,30 +1130,6 @@ function pendingFile(issue) {
   if (dir !== null) return resolve(dir, `${issue}.md`);
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], { encoding: "utf8" });
   return resolve(common.trim(), "deliver-step", `${issue}.md`);
-}
-
-// why: a section that is not there is a PR no step has run on; any other failure is no answer.
-// `body` is what this step already read of the PR; the write reads it again before it changes it.
-function prStatus(pr, body) {
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const file = join(dir, "body.md");
-  if (body !== null) writeFileSync(file, body);
-  const from = body === null ? [] : ["--body-file", file];
-  const out = node("issue-body.mjs", String(pr), "--pr", ...from, "get-section", "### Status");
-  rmSync(dir, { recursive: true, force: true });
-  if (out.status === 0) return out.stdout;
-  if (/no section headed/.test(out.stderr)) return "";
-  return fail(`could not read #${pr}'s ### Status: ${said(out.stderr)}; run this again`);
-}
-
-// why: triage sorts failures of the head, and what it says of an older commit nobody acts on. So
-// while no check of the head failed it has nothing to add, and costs half a dozen requests.
-// Exit 3 is a stale answer ci-triage still prints; any other failure is no answer.
-function ciTriage(pr, shas) {
-  if (/^failed 0$/m.test(shas)) return "none\n";
-  const out = node("ci-triage.mjs", String(pr));
-  if (out.status === 0 || out.status === 3) return out.stdout;
-  return fail(`ci-triage.mjs ${pr} failed: ${said(out.stderr)}; run this again`);
 }
 
 // why: offline, the PR's Status and the two scripts' output are files; the rest is the same.
@@ -1239,13 +1182,6 @@ function read(n, raw) {
   };
 }
 
-function rerunJobs(triage) {
-  return parseTriage(triage ?? "").reruns.map((id) => {
-    const done = run("gh", ["run", "rerun", id, "--failed"]).status === 0;
-    return `note: ${done ? "re-ran" : "could not re-run"} the failed jobs of run ${id}`;
-  });
-}
-
 // why: the state lives in the PR's Status once the PR exists, in this checkout's pending file
 // before; a park keeps it, so a restart still knows the delivery's flags.
 function write(out, published) {
@@ -1268,16 +1204,6 @@ function keepFindings({ copy }) {
   const text = readFileSync(copy.from);
   mkdirSync(dirname(copy.to), { recursive: true });
   writeFileSync(copy.to, text);
-}
-
-function writeStatus(pr, text) {
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const path = join(dir, "status.md");
-  writeFileSync(path, `${text}\n`);
-  const done = node("issue-body.mjs", String(pr), "--pr", "set-section", "### Status", path);
-  rmSync(dir, { recursive: true, force: true });
-  if (done.status !== 0)
-    fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
 }
 
 // why: two callbacks for one issue can arrive in different worktrees of the same clone.

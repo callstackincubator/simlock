@@ -124,12 +124,18 @@ function previousWorker(row) {
   if (row.worker !== "implementer" || !row.parentThreadId || !row.predecessor) return null;
   const prior = journal().find((item) => item.id === row.predecessor);
   if (!prior?.childThreadId || prior.outcome !== "reported" || !taskFor(prior.id)) return null;
-  const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
-  if (keys.some((key) => prior[key] !== row[key])) return null;
-  if ((prior.stage === "audit") !== (row.stage === "audit")) return null;
-  if (revision(prior.target) !== revision(row.target)) return null;
-  if (/^context: exhausted\b/m.test(prior.report?.text ?? "")) return null;
+  if (!sameRoute(prior, row) || /^context: exhausted\b/m.test(prior.report?.text ?? ""))
+    return null;
   return prior.childThreadId;
+}
+
+function sameRoute(prior, row) {
+  const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
+  return (
+    keys.every((key) => prior[key] === row[key]) &&
+    (prior.stage === "audit") === (row.stage === "audit") &&
+    revision(prior.target) === revision(row.target)
+  );
 }
 
 export function prepare(input, context, caps, worker) {
@@ -153,8 +159,7 @@ export function prepare(input, context, caps, worker) {
     started: Date.now(),
     outcome: "prepared",
   };
-  const threadId = previousWorker(row);
-  if (threadId) row.continueThread = threadId;
+  row.continueThread = previousWorker(row);
   let task = worker ? workerTask(worker, row) : taskText(row, context);
   if (target.driverKind === "codex") task += "\n" + entry(id);
   reserve({
@@ -173,9 +178,11 @@ export function prepare(input, context, caps, worker) {
     isolation: worker ? "shared" : "worktree",
   };
   const action = { type: "delegate", stage, id, request, summary: "await " + stage };
-  if (threadId) action.continuation = { threadId, mode: "queue" };
-  return action;
+  return continuing(action, row.continueThread);
 }
+
+const continuing = (action, threadId) =>
+  threadId ? { ...action, continuation: { threadId, mode: "queue" } } : action;
 
 function workerTask(worker, { id, head, base, issue, branch, pr, stage, continueThread }) {
   const lines = [...worker.prompt];
@@ -262,24 +269,26 @@ function report(row, summary) {
 function checkReply(row, summary) {
   if (!row.worker) return report(row, summary);
   const checked = workerReport(row, summary);
-  if (row.worker === "implementer") {
-    const parsed = reportOf(checked.text).report;
-    if (
-      parsed.kind !== "implementer" ||
-      parsed.issue !== row.issue ||
-      parsed.branch !== row.branch ||
-      parsed.mode !== row.stage ||
-      (row.pr && parsed.pr !== row.pr) ||
-      !/\bhead: [a-f0-9]{7,40}\b/.test(checked.text)
-    )
-      throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
-  }
+  if (row.worker === "implementer") checkHeader(row, checked.text);
   if (["implementer", "reviewer"].includes(row.worker) && !row.replay) {
     const { report } = reportOf(checked.text);
     runGuard({ worker: { ...row, role: row.worker }, text: checked.text }, report);
     if (row.journey && report.kind === "implementer") checkJourneyReport(report, checked.text);
   }
   return checked;
+}
+
+function checkHeader(row, text) {
+  const parsed = reportOf(text).report;
+  if (
+    parsed.kind !== "implementer" ||
+    parsed.issue !== row.issue ||
+    parsed.branch !== row.branch ||
+    parsed.mode !== row.stage ||
+    (row.pr && parsed.pr !== row.pr) ||
+    !/\bhead: [a-f0-9]{7,40}\b/.test(text)
+  )
+    throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
 }
 
 export function checkJourneyReport(report, text) {
