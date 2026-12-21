@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, posix } from "node:path";
 
 import type { Filesystem } from "../filesystem/index.js";
 import { DATA_DIRECTORY_MODE, type DaemonRole } from "./paths.js";
@@ -109,7 +109,7 @@ export function serviceDefinition(input: ServiceDefinitionInput): ServiceDefinit
     ],
     environment,
     logPath: join(input.dataDirectory, "daemon.log"),
-    ...(manager === "launchd" ? { bootPath: join(LAUNCH_DAEMONS, `${name}.plist`) } : {}),
+    ...(manager === "launchd" ? { bootPath: posix.join(LAUNCH_DAEMONS, `${name}.plist`) } : {}),
   };
 }
 
@@ -325,23 +325,35 @@ export class LaunchdServiceManager implements ServiceManager {
   }
 
   async state(definition: ServiceDefinition): Promise<ServiceState> {
-    const { filesystem } = this.options;
     const bootPath = await this.atBoot(definition);
-    const path = bootPath ?? definition.path;
-    if (bootPath === undefined && !(await filesystem.exists(path))) {
-      return { state: "not-installed" };
+    if (bootPath !== undefined) {
+      return this.stateOf(definition.name, bootPath, SYSTEM_DOMAIN, { atBoot: true });
     }
-    const kind = bootPath === undefined ? {} : { atBoot: true as const };
+    if (!(await this.options.filesystem.exists(definition.path))) return { state: "not-installed" };
+    return this.stateOf(definition.name, definition.path, this.domain(), {});
+  }
+
+  private async missingPaths(path: string): Promise<string[]> {
     const convertArgs = ["-convert", "json", "-o", "-", path];
     const converted = await this.run("plutil", convertArgs);
     if (converted.code !== 0) failure("plutil", convertArgs, converted);
-    const saved = savedPaths(converted.stdout);
     const missing: string[] = [];
-    for (const savedPath of saved) if (!(await filesystem.exists(savedPath))) missing.push(savedPath);
+    for (const saved of savedPaths(converted.stdout)) {
+      if (!(await this.options.filesystem.exists(saved))) missing.push(saved);
+    }
+    return missing;
+  }
+
+  private async stateOf(
+    name: string,
+    path: string,
+    domain: string,
+    kind: { readonly atBoot?: true },
+  ): Promise<ServiceState> {
+    const missing = await this.missingPaths(path);
     if (missing.length > 0) return { state: "broken", path, missing, ...kind };
-    const domain = bootPath === undefined ? this.domain() : SYSTEM_DOMAIN;
     // why: printing a job of the system domain needs no root, so status asks for no password.
-    const printed = await this.launchctl(["print", `${domain}/${definition.name}`]);
+    const printed = await this.launchctl(["print", `${domain}/${name}`]);
     return { state: printed.code === 0 ? "installed" : "not-loaded", path, ...kind };
   }
 
@@ -367,10 +379,14 @@ export class LaunchdServiceManager implements ServiceManager {
     if (loaded.code !== 0) failure("launchctl", bootstrapArgs, loaded);
   }
 
-  private async installAtBoot(definition: ServiceDefinition, account: AtBootAccount): Promise<void> {
+  private async installAtBoot(
+    definition: ServiceDefinition,
+    account: AtBootAccount,
+  ): Promise<void> {
     const { filesystem } = this.options;
     const { bootPath } = definition;
-    if (bootPath === undefined) throw new ServiceFailedError("This service has no LaunchDaemon path");
+    if (bootPath === undefined)
+      throw new ServiceFailedError("This service has no LaunchDaemon path");
     await this.authorize();
     const groupArgs = ["-gn", account.user];
     const group = await this.run("id", groupArgs);
@@ -386,7 +402,17 @@ export class LaunchdServiceManager implements ServiceManager {
       { mode: 0o600 },
     );
     try {
-      await this.checkedSudo(["install", "-o", "root", "-g", "wheel", "-m", "644", staged, bootPath]);
+      await this.checkedSudo([
+        "install",
+        "-o",
+        "root",
+        "-g",
+        "wheel",
+        "-m",
+        "644",
+        staged,
+        bootPath,
+      ]);
     } finally {
       await filesystem.rm(staged);
     }

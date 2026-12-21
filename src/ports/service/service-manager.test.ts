@@ -838,10 +838,23 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       const runner = new ScriptedProcessRunner([
         { match: { command: "sudo", args: ["-v"] }, result: ok() },
         { match: { command: "id", args: ["-gn", "me"] }, result: ok("staff\n") },
-        { match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] }, result: ok() },
+        {
+          match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
+          result: ok(),
+        },
         { match: sudo("launchctl", "bootout", `system/${definition.name}`), result: reply(113) },
         {
-          match: sudo("install", "-o", "root", "-g", "wheel", "-m", "644", /service-boot\.plist$/, bootPath),
+          match: sudo(
+            "install",
+            "-o",
+            "root",
+            "-g",
+            "wheel",
+            "-m",
+            "644",
+            /service-boot\.plist$/,
+            bootPath,
+          ),
           result: ok(),
         },
         { match: sudo("launchctl", "bootstrap", "system", bootPath), result: ok() },
@@ -854,7 +867,9 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       expect(runner.calls.map((call) => [call.command, ...call.args].join(" "))).toHaveLength(6);
       expect(runner.calls[0]?.options.timeoutMs, "the password prompt gets time").toBe(120_000);
       expect(await filesystem.exists(definition.path), "the agent's plist is gone").toBe(false);
-      expect(await filesystem.exists(`${root}/service-boot.plist`), "nothing staged is left").toBe(false);
+      expect(await filesystem.exists(`${root}/service-boot.plist`), "nothing staged is left").toBe(
+        false,
+      );
       const plist = parsePlist(filesystem.staged[0] ?? "") as { [key: string]: PlistValue };
       expect(plist).toMatchObject({
         Label: definition.name,
@@ -878,7 +893,10 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       { match: { command: "launchctl", args: ["bootout", /.*/] }, result: reply(113) },
       { match: sudo("launchctl", "bootout", /.*/), result: reply(113) },
       { match: sudo("install", /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, /.*/, bootPath), result: ok() },
-      { match: sudo("launchctl", "bootstrap", "system", bootPath), result: reply(5, "", "Bootstrap failed: 5: Input/output error") },
+      {
+        match: sudo("launchctl", "bootstrap", "system", bootPath),
+        result: reply(5, "", "Bootstrap failed: 5: Input/output error"),
+      },
       { match: sudo("rm", "-f", bootPath), result: ok() },
     ]);
 
@@ -889,7 +907,9 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
     }).install(definition, { atBoot: account });
 
     await expect(install).rejects.toThrow(ServiceFailedError);
-    await expect(install).rejects.toThrow(`sudo -n launchctl bootstrap system ${bootPath} failed: Bootstrap failed: 5`);
+    await expect(install).rejects.toThrow(
+      `sudo -n launchctl bootstrap system ${bootPath} failed: Bootstrap failed: 5`,
+    );
     expect(runner.calls.at(-1)?.args).toEqual(["-n", "rm", "-f", bootPath]);
   });
 
@@ -921,9 +941,24 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
     const printed = { command: "launchctl", args: ["print", `system/${definition.name}`] };
     const plist = ok(JSON.stringify({ ProgramArguments: ["/usr/bin/env", nodePath, mainPath] }));
     const cases = [
-      { label: "loaded", present: [nodePath, mainPath], print: ok(), state: { state: "installed", path: bootPath, atBoot: true } },
-      { label: "not loaded", present: [nodePath, mainPath], print: reply(113), state: { state: "not-loaded", path: bootPath, atBoot: true } },
-      { label: "Node gone", present: [mainPath], print: undefined, state: { state: "broken", path: bootPath, missing: [nodePath], atBoot: true } },
+      {
+        label: "loaded",
+        present: [nodePath, mainPath],
+        print: ok(),
+        state: { state: "installed", path: bootPath, atBoot: true },
+      },
+      {
+        label: "not loaded",
+        present: [nodePath, mainPath],
+        print: reply(113),
+        state: { state: "not-loaded", path: bootPath, atBoot: true },
+      },
+      {
+        label: "Node gone",
+        present: [mainPath],
+        print: undefined,
+        state: { state: "broken", path: bootPath, missing: [nodePath], atBoot: true },
+      },
     ];
     for (const testCase of cases) {
       const filesystem = new MemoryFilesystem();
@@ -937,7 +972,9 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
         { match: plutil, result: plist },
         ...(testCase.print === undefined ? [] : [{ match: printed, result: testCase.print }]),
       ]);
-      const state = await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).state(definition);
+      const state = await new LaunchdServiceManager({ runner, filesystem, uid: 501 }).state(
+        definition,
+      );
       expect(state, testCase.label).toEqual(testCase.state);
     }
   });
@@ -957,7 +994,9 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
     const refused = new ScriptedProcessRunner([
       { match: kickstart, result: reply(1, "", "sudo: a password is required") },
     ]);
-    const start = new LaunchdServiceManager({ runner: refused, filesystem, uid: 501 }).start(definition);
+    const start = new LaunchdServiceManager({ runner: refused, filesystem, uid: 501 }).start(
+      definition,
+    );
     await expect(start).rejects.toThrow(ServiceFailedError);
     await expect(start).rejects.toThrow(
       `sudo: a password is required. Start it with: sudo launchctl kickstart system/${definition.name}`,
@@ -971,7 +1010,10 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       { match: { command: "sudo", args: ["-v"] }, result: ok() },
       { match: sudo("launchctl", "bootout", `system/${definition.name}`), result: ok() },
       { match: sudo("rm", "-f", bootPath), result: ok() },
-      { match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] }, result: reply(113) },
+      {
+        match: { command: "launchctl", args: ["bootout", `gui/501/${definition.name}`] },
+        result: reply(113),
+      },
     ];
     for (const action of ["install", "uninstall"] as const) {
       const filesystem = new MemoryFilesystem();
@@ -980,7 +1022,12 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       const runner = new ScriptedProcessRunner([
         ...removal,
         ...(action === "install"
-          ? [{ match: { command: "launchctl", args: ["bootstrap", "gui/501", definition.path] }, result: ok() }]
+          ? [
+              {
+                match: { command: "launchctl", args: ["bootstrap", "gui/501", definition.path] },
+                result: ok(),
+              },
+            ]
           : []),
       ]);
       const manager = new LaunchdServiceManager({ runner, filesystem, uid: 501 });
@@ -991,7 +1038,9 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
         `sudo -n launchctl bootout system/${definition.name}`,
         `sudo -n rm -f ${bootPath}`,
       ]);
-      expect(await filesystem.exists(definition.path), `${action}: the agent's plist`).toBe(action === "install");
+      expect(await filesystem.exists(definition.path), `${action}: the agent's plist`).toBe(
+        action === "install",
+      );
     }
   });
 });
