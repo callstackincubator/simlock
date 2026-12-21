@@ -84,6 +84,29 @@ describe("AndroidDriver saveSource after a restart", () => {
     expect(world.copies()).toEqual([world.expectedCopy]);
   });
 
+  it("saves a device whose `reboot -p` ends adb with exit 255 and nothing printed, as on API 26", async () => {
+    const world = await restartedWorld((runner) => ({
+      ...runner,
+      run: async (command, args, options) => {
+        const result = await runner.run(command, args, options);
+        return args.join(" ").endsWith("shell reboot -p")
+          ? { code: 255, stderr: "", stdout: "" }
+          : result;
+      },
+    }));
+
+    const saving = world.save();
+    await advanceUntil(world.clock, () => world.clock.now() >= 10_000, {
+      stepMs: 1_000,
+      withinMs: 10_000,
+    });
+    world.table.set(lasting);
+    await advanceUntil(world.clock, saving, { stepMs: 1_000, withinMs: 5_000 });
+
+    await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
+    expect(world.copies()).toEqual([world.expectedCopy]);
+  });
+
   it.each([
     ["its process is recorded", {}, /(?:shell reboot -p|emu kill)$/],
     ["no process of it is recorded", { recorded: lasting }, /(?:shell reboot -p|emu kill)$/],

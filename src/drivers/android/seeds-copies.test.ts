@@ -351,6 +351,21 @@ describe("Seeds", () => {
       await vi.waitFor(() => expect(outcome, "the probe ended").toBe(reason));
     });
 
+    it("makes the seed when adb exits 255 with nothing printed at `reboot -p` and the emulator powers off, as on API 26", async () => {
+      const stage = seedStages();
+      const harness = await seedHarness(
+        makingTheSeed().map((step) =>
+          "args" in step.match && step.match.args?.includes("reboot")
+            ? { ...stage.powerOff, result: { code: 255, stderr: "", stdout: "" } }
+            : step,
+        ),
+      );
+
+      await expect(harness.seeds.provision(harness.spec)).resolves.toBeDefined();
+
+      expect(harness.runner.calls.some((call) => call.args.includes("reboot"))).toBe(true);
+    });
+
     it("removes a seed's folder and row and throws when making it fails at any step", async () => {
       const stage = seedStages();
       const serial = "emulator-5586";
@@ -378,6 +393,20 @@ describe("Seeds", () => {
             { ...stage.create, result: { code: 1, stderr: "no such package", stdout: "" } },
           ],
           message: "no such package",
+        },
+        {
+          expectations: [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            {
+              ...stage.powerOff,
+              result: { code: 255, stderr: "error: device offline", stdout: "" },
+            },
+          ],
+          message: "error: device offline",
         },
         {
           advance: 300_000,
