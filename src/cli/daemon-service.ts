@@ -1,4 +1,3 @@
-import { asDaemonRefusal } from "./errors.js";
 import { connectDaemonClient } from "./connect.js";
 import type { CliEnvironment } from "./types.js";
 
@@ -17,8 +16,8 @@ export async function stopRunningDaemon(
   try {
     client = await connectDaemonClient(environment, token, { launch: false });
   } catch (error: unknown) {
-    if ((await asDaemonRefusal(error)) !== undefined) throw error;
-    return false;
+    if (await environment.isDaemonAbsent(error)) return false;
+    throw error;
   }
   try {
     await client.stopDaemon();
