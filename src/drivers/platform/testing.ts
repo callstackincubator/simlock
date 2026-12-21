@@ -83,6 +83,7 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     ...device,
     driverData: { serial: device.deviceId, testBackend: id } satisfies TestBackendData,
   });
+  // fallow-ignore-next-line complexity -- one test harness builder; each option is a plain pass-through to a part of the fake backend.
   const backend = (): PlatformBackend => ({
     ...(fake.appFiles === undefined ? {} : { appFiles: fake.appFiles }),
     ...(fake.deviceTcp === undefined ? {} : { deviceTcp: fake.deviceTcp }),

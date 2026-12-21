@@ -26,7 +26,6 @@ import { CONTAINER_LIST_FORMAT, Docker, parseContainerRows, verifyEngine } from 
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 export { REDROID_IMAGE_TAGS };
-export { isRedroidComponent, redroidLevelOf, unknownRedroidComponent } from "./components.js";
 export { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./prerequisites.js";
 import { missingRedroidImage, noRedroidImage, redroidImageOutOfRange } from "./components.js";
 import { apiRangeMisfit } from "../image-fit.js";
@@ -57,12 +56,7 @@ export function connectedRedroidSerials(adbDevices: string): readonly string[] {
     .map((match) => match[1]!);
 }
 
-export {
-  isRedroidDriverData,
-  readRedroidDeviceData,
-  REDROID_DEVICE_DATA_MIGRATION,
-  writeRedroidDeviceData,
-} from "./device-data.js";
+export { REDROID_DEVICE_DATA_MIGRATION } from "./device-data.js";
 
 function dataOf(device: DriverDevice): RedroidDriverData {
   return device.driverData as RedroidDriverData;

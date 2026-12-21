@@ -1,10 +1,8 @@
 export type {
   BackendDefinition,
   BackendDeviceData,
-  BackendHost,
   BackendSeeds,
   BackendModule,
-  OpenedBackend,
   PlatformBackend,
 } from "./backend.js";
 export {

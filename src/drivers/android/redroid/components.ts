@@ -16,7 +16,6 @@ import { NO_SUCH_IMAGE, type Docker } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
 
 const COMPONENT_PREFIX = "redroid-";
-export { isRedroidComponent, redroidLevelOf } from "./definition.js";
 
 /** why: I12: the component verbs of a backend whose images are not Android SDK system images. */
 export type RedroidComponents = Pick<

@@ -685,6 +685,7 @@ export class OutOfProcessFakeDriver implements Driver {
   }
 
   /** Not through `#beforeCall`, so a test's call log holds only what the test caused. */
+  // fallow-ignore-next-line unused-class-member -- AndroidServices reads it through the AndroidDriver type, which FakeDriver stands in for.
   async toolVersions(): Promise<readonly DriverToolVersion[]> {
     return (await this.#readScript()).toolVersions ?? [];
   }

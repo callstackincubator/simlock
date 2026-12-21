@@ -28,7 +28,7 @@ export function isRedroidComponent(component: string): boolean {
 }
 
 /** why: the API level a `redroid-<API level>` component is the image of. */
-export function redroidLevelOf(component: string): string {
+function redroidLevelOf(component: string): string {
   return component.slice(COMPONENT_PREFIX.length);
 }
 

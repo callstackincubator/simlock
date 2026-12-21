@@ -50,6 +50,7 @@ export class FakeRedroidEngine implements ProcessRunner {
     throw new Error(`the fake engine streams no process: ${command} ${args.join(" ")}`);
   }
 
+  // fallow-ignore-next-line complexity -- a table of the fake engine's docker verbs; each branch is one verb the contract drives.
   #docker(args: readonly string[]): ProcessResult {
     const [verb = "", name = "", extra = ""] = args;
     switch (verb) {
@@ -112,6 +113,7 @@ export class FakeRedroidEngine implements ProcessRunner {
     );
   }
 
+  // fallow-ignore-next-line complexity -- a table of the fake engine's adb verbs; each branch is one verb the contract drives.
   #adb(command: string, args: readonly string[]): ProcessResult {
     if (command !== this.adb) {
       throw new Error(`the fake engine has no answer for: ${command} ${args.join(" ")}`);

@@ -11,7 +11,7 @@ import type { AndroidDriver } from "./index.js";
 import { redroidModule } from "./redroid/index.js";
 import type { AndroidServices } from "./services.js";
 
-export const ADB_BACKEND = "adb";
+const ADB_BACKEND = "adb";
 
 /** why: the channels and the lease environment both emulators and phones have, which the one driver already routes by the device it is given. */
 function sharedParts(driver: AndroidDriver): Omit<PlatformBackend, "virtual" | "physical"> {

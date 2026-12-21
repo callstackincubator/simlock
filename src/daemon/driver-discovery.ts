@@ -409,6 +409,7 @@ export function logAndroidDiagnostic(
  * A missing SDK is not a refusal at all: this host simply has no Android tooling, which is
  * ordinary and reported by the absence of the platform.
  */
+// fallow-ignore-next-line complexity -- one composition of the Android modules; each branch wires one callback.
 async function discoverAndroidDriver(
   options: DriverDiscoveryContext,
   logger: Logger,
