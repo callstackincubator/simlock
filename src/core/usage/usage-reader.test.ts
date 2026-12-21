@@ -103,7 +103,7 @@ describe("usage reader: requests, grants and samples", () => {
     expect(totals.bySource).toMatchObject({ booted: 1, provisioned: 1, warm: 1 });
   });
 
-  it("on a worker counts a probe it granted under requests and granted, and a probe it declined or still holds open under probes only, so requests are granted plus rejected plus still waiting in the totals, per platform, per worker and per requester, with no wait or turnaround sample for a probe and a declined probe under declined, not rejected", async () => {
+  it("on a worker counts a probe it granted under requests and granted, and a probe it declined or still holds open under probes but not requests (a declined one under declined too), so requests are granted plus rejected plus still waiting in the totals, per platform, per worker and per requester, with no wait or turnaround sample for a probe and a declined probe under declined, not rejected", async () => {
     const { rig, usage } = await setup();
     const tokA = "gw:gw-1:tok_a";
     const tokB = "gw:gw-1:tok_b";
