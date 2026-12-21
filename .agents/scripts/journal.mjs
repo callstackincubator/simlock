@@ -91,11 +91,16 @@ export function ownerOf(taskId) {
 export function bind(id, taskId) {
   if (!taskId || taskId.startsWith("--")) throw new Error("supply the T3 taskId");
   const row = attempt(id);
-  if (taskFor(id) && taskFor(id) !== taskId) throw new Error("attempt already bound");
+  if (taskFor(id) && taskFor(id) !== taskId) {
+    if (row.correction && row.outcome === "prepared") return bindCorrection(id, taskId);
+    throw new Error("attempt already bound");
+  }
   once(ownerFile(taskId), id, "task already bound to another attempt");
   once(pathOf(id) + ".task", taskId, "attempt already bound");
   return { id: row.id, taskId };
 }
+
+export const corrected = (id) => existsSync(pathOf(id) + ".correction");
 
 // why: one correction per attempt, and only after the planner refused the report and asked for it.
 export function bindCorrection(id, taskId) {

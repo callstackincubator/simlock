@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   attach,
   capturedResult,
+  corrected,
   journal,
   ownerOf,
   attempt,
@@ -132,9 +133,7 @@ function previousWorker(row) {
 function sameRoute(prior, row) {
   const keys = ["issue", "branch", "worker", "profile", "parentThreadId", "environmentId", "kit"];
   return (
-    keys.every((key) => prior[key] === row[key]) &&
-    (prior.stage === "audit") === (row.stage === "audit") &&
-    revision(prior.target) === revision(row.target)
+    keys.every((key) => prior[key] === row[key]) && revision(prior.target) === revision(row.target)
   );
 }
 
@@ -306,19 +305,21 @@ export function preflightResult(path) {
   const row = attempt(id);
   if (row.worker !== "implementer" || row.outcome !== "prepared") return;
   settled(row, result);
-  if (result.status !== "completed" || row.correction) return;
+  if (result.status !== "completed") return;
   try {
     checkReply(row, result.summary);
   } catch (error) {
+    if (corrected(id)) return;
     throw askCorrection(row, result.childThreadId, error);
   }
 }
 
 // why: the worker that wrote a refused report still holds the evidence. Ask it once, on the same
-// attempt; a second refusal is recorded as rejected and needs a fresh one.
+// attempt; a corrected report that is refused too is recorded as rejected and needs a fresh one.
+// The refused report passed again gets the same answer.
 function askCorrection(row, threadId, error) {
   if (!threadId || !row.parentThreadId) return error;
-  save({ ...row, correction: { threadId, reason: error.message } });
+  if (!row.correction) save({ ...row, correction: { threadId, reason: error.message } });
   return new Error(
     `report refused: ${error.message}. Ask its writer once: t3_thread_send threadId=${threadId} mode=queue clientRequestId=${row.id}-correction, with this refusal and "Supply only what is missing, then send the whole corrected report" as the message. Then pass that task's result`,
   );

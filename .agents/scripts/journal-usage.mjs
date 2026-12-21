@@ -2,7 +2,7 @@
 // identify the issued attempt, bound task, provider and model. Never infer a charge.
 import { revision, completeSum } from "./journal.mjs";
 import { measureRecords, records, weighted } from "./usage.mjs";
-import { parsed } from "./transcripts.mjs";
+import { asSent, parsed } from "./transcripts.mjs";
 import { estimate } from "./token-prices.mjs";
 import { matchesExecutedModel } from "./model-policy.mjs";
 
@@ -168,12 +168,17 @@ function listPrice(items, counts, turns) {
 export function promptTexts(item) {
   const value = prompt(item);
   const texts = Array.isArray(value) ? value.map((block) => block.text) : [value];
-  return texts.filter((text) => typeof text === "string");
+  return texts.filter((text) => typeof text === "string").map(asSent);
 }
 
-const ENTER = /worker-role\.mjs enter ([\da-f-]{36})/;
-const entered = (item) =>
-  item.type === "response_item" ? ENTER.exec(JSON.stringify(item.payload))?.[1] : undefined;
+// why: the command and nothing around it, in a call the worker made: a planner's launch of another
+// worker, a file it reads and a command's output quote such a line too.
+const ENTER = /["'`]node \.agents\/scripts\/worker-role\.mjs enter ([\da-f-]{36})["'`]/;
+function entered({ type, payload }) {
+  if (type !== "response_item") return undefined;
+  if (!["function_call", "custom_tool_call"].includes(payload?.type)) return undefined;
+  return ENTER.exec(payload.input ?? payload.arguments ?? "")?.[1];
+}
 
 // why: a continued worker's transcript also holds its other attempts, each from its own
 // assignment on. The first keeps what came before it, such as an opaque session's opening turn.

@@ -1,5 +1,6 @@
 // What deliver-step.mjs reads of a delivery's issue and PR on GitHub, and the two things it
-// writes there: the PR's `### Status`, and a rerun of failed jobs. A read that fails ends the step.
+// writes there: the PR's `### Status`, and a rerun of failed jobs. A read that fails ends the step,
+// but for prShas: pr-shas.sh prints `unknown` for what it could not read, and its caller judges it.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,12 +38,12 @@ export function github(n) {
     );
   const issue = api(`issues/${n}`);
   if (issue.pull_request !== undefined)
-    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref, body: issue.body ?? "" };
+    return { pr: Number(n), branch: api(`pulls/${n}`).head.ref };
   const kind = issue.labels.map((l) => /^(bug|task|refactor):/.exec(l.name)?.[1]).find(Boolean);
   if (kind === undefined) fail(`#${n} has no bug:, task: or refactor: label, so no branch`);
   const branch = `${kind}/${n}`;
   const open = api(`pulls?head=${nwo.split("/")[0]}:${branch}&state=open`);
-  return { pr: open[0]?.number ?? null, branch, body: open[0]?.body ?? "" };
+  return { pr: open[0]?.number ?? null, branch };
 }
 
 // why: sh scripts start through Git Bash on Windows, which has no shebang.
@@ -53,14 +54,8 @@ export function prShas(pr) {
 }
 
 // why: a section that is not there is a PR no step has run on; any other failure is no answer.
-// `body` is what this step already read of the PR; the write reads it again before it changes it.
-export function prStatus(pr, body) {
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const file = join(dir, "body.md");
-  if (body !== null) writeFileSync(file, body);
-  const from = body === null ? [] : ["--body-file", file];
-  const out = node("issue-body.mjs", String(pr), "--pr", ...from, "get-section", "### Status");
-  rmSync(dir, { recursive: true, force: true });
+export function prStatus(pr) {
+  const out = node("issue-body.mjs", String(pr), "--pr", "get-section", "### Status");
   if (out.status === 0) return out.stdout;
   if (/no section headed/.test(out.stderr)) return "";
   return fail(`could not read #${pr}'s ### Status: ${said(out.stderr)}; run this again`);

@@ -126,7 +126,11 @@ const filtered = args.includes("-q");
 if (args[2] === "PATCH") { fs.writeFileSync(d + "/body", JSON.parse(fs.readFileSync(args.at(-1), "utf8")).body); out({}); }
 if (at === "issues/7") out({ labels: [{ name: "task:ready" }] });
 if (at === "issues/9") out({ pull_request: {}, body: body() });
-if (at === "pulls?head=o:task/7&state=open") out([{ number: 9, body: body() }]);
+if (at === "pulls?head=o:task/7&state=open") {
+  const pulls = [{ number: 9, body: body() }];
+  if (fs.existsSync(d + "/body-next")) fs.renameSync(d + "/body-next", d + "/body");
+  out(pulls);
+}
 if (at === "pulls/9") out(filtered ? head + " main true true open\n" : { head: { ref: "task/7", sha: head }, base: { ref: "main" } });
 if (at.endsWith("/check-runs")) out(conclusion + "\n");
 if (at.endsWith("/status") || at.startsWith("stacks?")) out("");
@@ -328,6 +332,13 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     expect(build).toContain("remaining:\n  the release path");
     expect(d.next(stopped("build"))).toContain("decide: the build reports incomplete");
 
+    const journey = delivery();
+    const seen = (what: string) => stopped("build", `observed: ${what}\n`);
+    expect(journey.next(seen("queued"))).toBe("spawn: implementer build -");
+    expect(journey.next(seen("queued, then released"))).toContain(
+      "decide: the build reports incomplete",
+    );
+
     const e = delivery();
     e.answer({ report: BUILD });
     expect(e.next(stopped("audit"))).toBe("spawn: implementer audit -");
@@ -354,6 +365,18 @@ describe("deliver-step.mjs", { timeout: 120_000 }, () => {
     g.fail();
     expect(g.run().stdout).toBe(built.stdout);
     expect(g.calls()).toContain("run list --branch task/7");
+  });
+
+  it("goes on from the Status a step wrote while this one was still finding the PR", () => {
+    const g = online();
+    g.run("--report", g.file("build", BUILD));
+    const before = g.body();
+    const audited = g.run("--report", g.file("audit", AUDIT));
+    expect(audited.stdout).toContain("role: reviewer");
+    g.file("body-next", g.body());
+    g.file("body", before);
+
+    expect(g.run().stdout).toBe(audited.stdout);
   });
 
   it("ends a passed review with the commands that are left: the ledger with its rounds, ready, the gate", () => {

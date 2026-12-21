@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -325,7 +326,15 @@ remaining:
       "only the worker",
     );
     expect(send("builder", "task-" + next.action.id, next.action.id, request.task).error).toBe("");
-    const audit = d.worker("build", next.revision).data;
+    const built = d.result(next.action, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${next.action.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: complete
+tests: 2/2  cycles: 2/2
+run: pass  ci: unchecked`,
+    });
+    const audit = d.step("--expect", next.revision, "--result", built).data;
     expect(audit.action.stage).toBe("audit");
     expect(audit.action.continuation).toBeUndefined();
     const invalid = `attempt: ${audit.action.id}
@@ -342,8 +351,11 @@ Assessment: complete`;
     const answer = (value: object) => d.step("--result", d.file("reply", JSON.stringify(value)));
     const id = audit.action.id;
     expect(send("auditor", "early", id + "-correction", "fix it").error).toContain("worker");
-    expect(answer(reply).error).toContain(`threadId=auditor mode=queue clientRequestId=${id}`);
+    for (let time = 0; time < 2; time += 1)
+      expect(answer(reply).error).toContain(`threadId=auditor mode=queue clientRequestId=${id}`);
+    expect(d.route("bind", id, "again").error).toBe("");
     expect(send("auditor", "again", id + "-correction", "fix it").error).toBe("");
+    expect(d.route("bind", id, "third").error).toContain("corrected once");
     expect(answer(reply).error).toContain("matching taskId");
     const summary = invalid + "\naudit: stale 0  replaced 0  donewhen 2/2  covered 0/0";
     const accepted = answer({ ...reply, taskId: "again", summary });
@@ -364,7 +376,12 @@ Assessment: incomplete — the release path`,
     const next = d.step("--pr", "9", "--result", partial).data.action;
     expect(next.continuation.threadId).toBe("builder");
     expect(next.request.task).toContain("the release path");
-    const said = (content: string) => ({ type: "user", message: { content } });
+    const said = (text: string) => ({
+      type: "user",
+      message: {
+        content: `[T3 Code: the agent in T3 thread "planner" sent this message, not the user.]\n\n${text}`,
+      },
+    });
     const turn = (id: string, output_tokens: number) => ({
       type: "assistant",
       message: { id, usage: { input_tokens: 0, output_tokens }, content: [] },
@@ -382,6 +399,77 @@ Assessment: incomplete — the release path`,
     expect(stop.error).toBe("");
     d.route("usage", first.id, file);
     const rows = d.route("metrics", "7").data.rows;
+    expect(rows.map((row: { usage: { counts: object } }) => row.usage.counts)).toMatchObject([
+      { output: 100 },
+      { output: 12 },
+    ]);
+  });
+
+  it("lets a continued Codex worker enter its next assignment in its own session, and charges it from there", () => {
+    const d = cli();
+    const first = d.step("--route", "openai", "--flow", "full").data.action;
+    const partial = d.result(first, "pass", {
+      childThreadId: "builder",
+      summary: `attempt: ${first.id}
+issue: 7  branch: task/7  pr: 9  mode: build  head: 1111111
+Assessment: incomplete — the release path`,
+    });
+    const command = (id: string) => `node .agents/scripts/worker-role.mjs enter ${id}`;
+    const enter = (session_id: string, id: string) =>
+      d.call(
+        JSON.stringify({
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          session_id,
+          tool_input: { command: command(id) },
+        }),
+        "codex-hook",
+      );
+    const unrelated = { id: randomUUID() };
+    d.file(
+      `attempts/${unrelated.id}.ticket`,
+      JSON.stringify({ role: "implementer", started: Date.now() }),
+    );
+    expect(enter("builder", first.id).code).toBe(0);
+    const next = d.step("--pr", "9", "--result", partial).data.action;
+    expect(next.continuation.threadId).toBe("builder");
+    expect(enter("builder", unrelated.id).error).toContain("session already assigned");
+    expect(enter("builder", next.id).code).toBe(0);
+
+    const item = (payload: object) => ({ type: "response_item", payload });
+    const entered = (id: string) =>
+      item({
+        type: "custom_tool_call",
+        name: "exec",
+        input: `text(await tools.exec_command({cmd:"${command(id)}"}))`,
+      });
+    const turn = (output_tokens: number) => ({
+      type: "token_usage_record",
+      payload: { response_id: `resp_${output_tokens}`, usage: { input_tokens: 0, output_tokens } },
+    });
+    const transcript = [
+      entered(first.id),
+      turn(100),
+      entered(next.id),
+      turn(7),
+      item({
+        type: "function_call",
+        name: "delegate_task",
+        arguments: JSON.stringify({ task: `First run exactly: ${command(unrelated.id)}` }),
+      }),
+      turn(5),
+    ];
+    const file = d.file("t.jsonl", transcript.map((one) => JSON.stringify(one)).join("\n"));
+    const usage = [first, next].map(({ id }) => {
+      const stop = d.call(
+        JSON.stringify({ transcript_path: file, assignment: { id } }),
+        "meter-stop",
+      );
+      expect(stop.error).toBe("");
+      return id;
+    });
+    const rows = d.route("metrics", "7").data.rows;
+    expect(rows.map((row: { id: string }) => row.id)).toEqual(usage);
     expect(rows.map((row: { usage: { counts: object } }) => row.usage.counts)).toMatchObject([
       { output: 100 },
       { output: 12 },

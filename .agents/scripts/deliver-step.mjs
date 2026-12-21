@@ -286,7 +286,7 @@ const fewerRemaining = (state, r) =>
 // why: what each mode's report adds to the state beside the fields every report sets.
 const BY_MODE = {
   build: (state, r) => {
-    const progress = r.observed ? r.observed !== state.observed : buildProgress(state, r);
+    const progress = buildProgress(state, r);
     return { progress, stuck: progress ? 0 : state.stuck + 1, built: r.built ?? state.built };
   },
   refactor: (state, r) => ({ ...BY_MODE.build(state, r), stuck: 0, audited: true }),
@@ -1171,7 +1171,8 @@ function read(n, raw) {
   const pr = where.pr ?? (reported?.issue === issue ? reported.pr : null);
   const found = { branch: where.branch, pr, published: null };
   if (pr === null) return { ...found, status: pending, shas: "", triage: "" };
-  const status = timed("status", () => from.status(pr, where.pr === null ? null : where.body));
+  // why: read under the lock; a step that ended before it was taken has written a newer Status.
+  const status = timed("status", () => from.status(pr));
   const shas = timed("shas", () => from.shas(pr));
   return {
     ...found,
