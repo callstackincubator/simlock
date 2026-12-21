@@ -15,12 +15,14 @@ const NAMED_ANYWHERE = ["redroid"] as const;
 const NAMED_AS_BACKEND = ["avd", "simctl", "devicectl", "adb"] as const;
 
 const IDS = [...NAMED_ANYWHERE, ...NAMED_AS_BACKEND].join("|");
+// why: any identifier that holds "backend" in its name, in any case: `backend`, `defaultBackend`, `AVD_BACKEND`.
+const BACKEND_NAME = "\\w*[Bb][Aa][Cc][Kk][Ee][Nn][Dd]\\w*";
 const BACKEND_THEN_ID = new RegExp(
-  `\\bbackend\\w*\\s*(?:===|!==|==|!=|:|=|\\?\\?)\\s*["'\`](${IDS})["'\`]`,
+  `\\b${BACKEND_NAME}\\s*(?:===|!==|==|!=|:|=|\\?\\?)\\s*["'\`](${IDS})["'\`]`,
   "g",
 );
 const ID_THEN_BACKEND = new RegExp(
-  `["'\`](${IDS})["'\`]\\s*(?:===|!==|==|!=)\\s*[\\w.?!]*\\bbackend\\w*\\b`,
+  `["'\`](${IDS})["'\`]\\s*(?:===|!==|==|!=)\\s*[\\w.?!]*${BACKEND_NAME}\\b`,
   "g",
 );
 const ANY_ID = new RegExp(`["'\`](${NAMED_ANYWHERE.join("|")})["'\`]`, "g");
@@ -58,6 +60,7 @@ const describeFinding = (finding: Finding): string =>
  * why: today's places, which only shrink: a change that removes one deletes its line, and a change that adds a place fails the test instead of growing the list; #2715 leaves it empty.
  */
 const KNOWN: Readonly<Record<string, readonly string[]>> = {
+  "src/driver-api/device.ts": ["avd"],
   "src/driver-api/io/tcp/device-tcp.ts": ["redroid"],
   "src/gateway/fleet-download-policy.ts": ["redroid"],
 };
@@ -91,6 +94,9 @@ describe("a backend's id in code", () => {
       'export const is = (backend: string) => "simctl" === backend;\n',
       'export const phone = (backend: string) => backend !== "adb";\n',
       'export const same = (backend: string) => backend === "devicectl";\n',
+      'export const defaultBackend = "avd";\n',
+      'export const AVD_BACKEND = "avd";\n',
+      'export const chosen = { defaultBackend: "simctl" };\n',
     ];
 
     const found = planted.flatMap((source, index) =>
@@ -103,6 +109,9 @@ describe("a backend's id in code", () => {
       { file: "src/shared/planted2.ts", id: "simctl", line: 1 },
       { file: "src/shared/planted3.ts", id: "adb", line: 1 },
       { file: "src/shared/planted4.ts", id: "devicectl", line: 1 },
+      { file: "src/shared/planted5.ts", id: "avd", line: 1 },
+      { file: "src/shared/planted6.ts", id: "avd", line: 1 },
+      { file: "src/shared/planted7.ts", id: "simctl", line: 1 },
     ]);
     expect(describeFinding(found[0]!)).toBe(
       'src/shared/planted0.ts:2: names the backend "redroid", which only its own folder and the registration lists may',
