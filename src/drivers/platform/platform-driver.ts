@@ -192,8 +192,17 @@ class PlatformDriver<Services> implements Driver {
     return this.#supervisor.entries().find((entry) => entry.id === id)?.backend;
   }
 
-  #loadedBackend(id: string): PlatformBackend | undefined {
+  #loadedBackend(id: string | undefined): PlatformBackend | undefined {
     return this.#loaded().find((entry) => entry.id === id)?.backend;
+  }
+
+  /** why: the backend a component's module answers through: its running one, and the default's drained one too, which is what lets a worker that does not list it still install, list and remove its images. */
+  #componentBackendOf(module: BackendModule<Services>): PlatformBackend | undefined {
+    const id = module.definition.id;
+    return (
+      this.#runningBackend(id) ??
+      (module.definition.default === true ? this.#loadedBackend(id) : undefined)
+    );
   }
 
   /** why: a drained backend serves the verbs of the devices it made (their lease's end included) and makes none; the default backend listed and rejected serves none of its devices, which are unreadable. */
@@ -455,15 +464,11 @@ class PlatformDriver<Services> implements Driver {
     estimate: DriverEstimate,
     spec: DeviceSpec,
   ): NonNullable<PlatformBackend["virtual"]> {
-    const id =
-      (estimate.operation === "boot" ? estimate.device?.backend : undefined) ??
-      spec.backend ??
-      this.#defaultId;
-    const backend =
-      (id === undefined ? undefined : this.#loadedBackend(id)) ??
-      (this.#defaultId === undefined ? undefined : this.#loadedBackend(this.#defaultId));
-    if (backend?.virtual === undefined) throw new BackendNotRunningError(this.#platform, id ?? "");
-    return backend.virtual;
+    const named = estimate.operation === "boot" ? estimate.device?.backend : undefined;
+    const id = named ?? spec.backend ?? this.#defaultId;
+    const virtual = (this.#loadedBackend(id) ?? this.#loadedBackend(this.#defaultId))?.virtual;
+    if (virtual === undefined) throw new BackendNotRunningError(this.#platform, id ?? "");
+    return virtual;
   }
 
   /** why: a read that must not throw: a device of a backend not running, or of one without `cpuRoot`, has no root. */
@@ -514,9 +519,7 @@ class PlatformDriver<Services> implements Driver {
   /** why: a component's backend answers while it runs; the default backend's also while it is drained, which is what lets a worker that does not list it still install, list and remove its images. A backend that does not run refuses its component as unknown, with the same ids. */
   #componentsOf(module: BackendModule<Services>, component: string) {
     const id = module.definition.id;
-    const backend =
-      this.#runningBackend(id) ??
-      (module.definition.default === true ? this.#loadedBackend(id) : undefined);
+    const backend = this.#componentBackendOf(module);
     if (backend?.virtual?.components === undefined) {
       throw module.unknownComponent?.(component) ?? new BackendNotRunningError(this.#platform, id);
     }
@@ -592,11 +595,10 @@ class PlatformDriver<Services> implements Driver {
 
   async #listOf(module: BackendModule<Services>, partial: boolean) {
     const id = module.definition.id;
-    const isDefault = module.definition.default === true;
-    const backend = this.#runningBackend(id) ?? (isDefault ? this.#loadedBackend(id) : undefined);
+    const backend = this.#componentBackendOf(module);
     const components = backend?.virtual?.components;
     if (backend === undefined || components === undefined) {
-      if (!partial && (isDefault || this.#listed.has(id))) {
+      if (!partial && (module.definition.default === true || this.#listed.has(id))) {
         throw new BackendNotRunningError(this.#platform, id);
       }
       return [];
@@ -633,9 +635,7 @@ class PlatformDriver<Services> implements Driver {
         "No backend of this worker owns that component",
       );
     const id = owner.definition.id;
-    const running =
-      this.#runningBackend(id) ??
-      (owner.definition.default === true ? this.#loadedBackend(id) : undefined);
+    const running = this.#componentBackendOf(owner);
     if (running?.virtual?.components === undefined)
       throw new BackendNotRunningError(this.#platform, id);
     return this.#whileItAnswers(id, running, async () =>
