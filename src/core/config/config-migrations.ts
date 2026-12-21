@@ -59,27 +59,36 @@ function capacityAllowsMove(capacity: unknown): boolean {
   return capacity["config"] === undefined || isPlainObject(capacity["config"]);
 }
 
+function copyOfObject(value: unknown): Record<string, unknown> {
+  return isPlainObject(value) ? { ...value } : {};
+}
+
+// why: one old name either moves value by value under the new home or, when the strategy does not use it, is dropped whole.
+function carryKey(
+  key: string,
+  value: unknown,
+  home: { readonly strategy: unknown; readonly config: Record<string, unknown> },
+  found: Found,
+): void {
+  if (home.strategy !== undefined && home.strategy !== "resource") {
+    found.dropped.push({
+      key,
+      reason: `capacity.strategy is "${String(home.strategy)}", which does not use it`,
+    });
+    return;
+  }
+  const outcome = { moved: false, dropped: found.dropped };
+  moveInto(value, home.config, key, key, `${NEW_HOME}.${key}`, outcome);
+  if (outcome.moved) found.renamed.push({ from: key, to: `${NEW_HOME}.${key}` });
+}
+
 function carryResourceKeys(file: Record<string, unknown>, next: Record<string, unknown>): Found {
   const found: Found = { renamed: [], dropped: [] };
-  const capacity: Record<string, unknown> = isPlainObject(file["capacity"])
-    ? { ...file["capacity"] }
-    : {};
-  const config: Record<string, unknown> = isPlainObject(capacity["config"])
-    ? { ...capacity["config"] }
-    : {};
-  const strategy = typeof capacity["strategy"] === "string" ? capacity["strategy"] : "resource";
+  const capacity = copyOfObject(file["capacity"]);
+  const config = copyOfObject(capacity["config"]);
   for (const key of RESOURCE_KEYS.filter((name) => own(file, name))) {
     delete next[key];
-    if (strategy !== "resource") {
-      found.dropped.push({
-        key,
-        reason: `capacity.strategy is "${strategy}", which does not use it`,
-      });
-      continue;
-    }
-    const outcome = { moved: false, dropped: found.dropped };
-    moveInto(file[key], config, key, key, `${NEW_HOME}.${key}`, outcome);
-    if (outcome.moved) found.renamed.push({ from: key, to: `${NEW_HOME}.${key}` });
+    carryKey(key, file[key], { strategy: capacity["strategy"], config }, found);
   }
   if (found.renamed.length > 0 || own(capacity, "config")) capacity["config"] = config;
   if (found.renamed.length > 0 || own(file, "capacity")) next["capacity"] = capacity;
