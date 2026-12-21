@@ -109,19 +109,26 @@ describe("the Usage view", () => {
       }),
     });
 
+    const counts = [
+      { label: "Declined", text: "777" },
+      { label: "Probes", text: "888" },
+    ];
     expect(view().use).toEqual([
       { label: "Slots", text: "peak 8, mean 5.2, of 9" },
       { label: "RAM", text: "peak 12.0 GiB, mean 900 MiB, of 16.0 GiB" },
       { label: "Queue", text: "peak 3, mean 0.4" },
+      ...counts,
     ]);
     expect(view(noRam).use).toEqual([
       { label: "Slots", text: "peak 8, mean 5.2, of 9" },
       { label: "Queue", text: "peak 3, mean 0.5" },
+      ...counts,
     ]);
     expect(view(smallRam).use).toEqual([
       { label: "Slots", text: "peak —, mean —, of —" },
       { label: "RAM", text: "peak 300 MiB, mean 900 MiB, of 16.0 GiB" },
       { label: "Queue", text: "peak —, mean —" },
+      ...counts,
     ]);
   });
 
