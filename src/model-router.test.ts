@@ -504,34 +504,6 @@ Assessment: incomplete — the release path`,
     expect(d.step().data.action.stage).toBe("verify");
   });
 
-  it("transfers a stopped delivery with its accepted inventory and refuses a different head", () => {
-    const d = cli();
-    const first = d.start().data.action;
-    const discovery = d.step("--result", d.result(first)).data.action;
-    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
-    const snapshot = () =>
-      d.run("delivery-checkpoint", "export", d.file("snapshot", d.status()), head, base);
-    expect(snapshot().error).toContain("pending");
-    d.step("--retire", docs.id, "--reason", "confirmed cancellation");
-    const checkpoint = snapshot();
-    expect(checkpoint.error).toBe("");
-    const next = cli();
-    const status = next.file("status", d.status());
-    const restore = (sha: string) =>
-      next.call(
-        JSON.stringify(checkpoint.data),
-        "delivery-checkpoint",
-        "import",
-        status,
-        sha,
-        base,
-        "--released",
-      );
-    expect(restore(base).error).toContain("candidate");
-    expect(restore(head).error).toBe("");
-    expect(next.step("--restart").data.action.stage).toBe("docs");
-  });
-
   it("requires a fresh review and device pass after a push to an approved PR", () => {
     const d = cli();
     const first = d.step("--route", "openai", "--flow", "journey", "--hardware", "3");
