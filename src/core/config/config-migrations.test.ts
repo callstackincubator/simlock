@@ -87,6 +87,27 @@ describe("config migrations (ADR 0132)", () => {
     );
   });
 
+  it("a refusal after a chained migration that merged names the name the file sets, not the first of the chain", async () => {
+    const keepExisting = (from: string, to: string): ConfigMigration => ({
+      migrate(section) {
+        if (!Object.hasOwn(section, from)) return undefined;
+        const { [from]: moved, ...rest } = section;
+        const next = Object.hasOwn(rest, to) ? rest : { ...rest, [to]: moved };
+        return { section: next, renamed: [{ from, to }], dropped: [] };
+      },
+    });
+    const entry: DriverConfigEntry = {
+      platform: "android",
+      defaults: { c: true },
+      validators: { c: booleanValue },
+      migrations: [keepExisting("a", "b"), rename("b", "c")],
+    };
+
+    await expect(load({ android: { a: true, b: 1 } }, { driverSections: [entry] })).rejects.toThrow(
+      /Invalid config value for "android.c".*\(config.json sets it as android.b\)/,
+    );
+  });
+
   it("hands no migration a section that is not an object, and the loader refuses the value", async () => {
     const migrate = vi.fn();
     const entry: DriverConfigEntry = {

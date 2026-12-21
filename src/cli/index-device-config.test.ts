@@ -1157,11 +1157,13 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     expect(lastLine(forbidden.stderr).error.code).toBe("FORBIDDEN");
 
     const removed = await run(["log.level", "debug"], "running", [row("log.level", "restart")], {
-      removed: ["eventLog.rotateBytes"],
+      removed: ["limits.maxRunning", "limits", "eventLog.rotateBytes"],
     });
-    expect(removed.stderr).toContain(
-      "Removed eventLog.rotateBytes from /simlock/config.json: that name is no longer used.\n",
-    );
+    for (const key of ["limits.maxRunning", "limits", "eventLog.rotateBytes"]) {
+      expect(removed.stderr).toContain(
+        `Removed ${key} from /simlock/config.json: it is no longer used.\n`,
+      );
+    }
   });
 
   it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {

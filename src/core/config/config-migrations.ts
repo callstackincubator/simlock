@@ -199,12 +199,15 @@ export function addOldName(
   const path = REFUSAL.exec(error.message)?.[1];
   if (path === undefined) return error;
   const { renamed } = migrateConfig(read.original, options);
-  // why: with chained migrations (a to b, b to c) the file sets the first name, so the renames are walked back from the last, each one that made the name moving it to where it was.
-  let old = path;
+  // why: with chained migrations (a to b, b to c) the renames are walked back from the last, each one that made the name moving it to where it was; the name said is the nearest one the file as read sets, since a merge can leave a walked-back name the file never held.
+  let old: string | undefined;
+  let walked = path;
   for (const { from, to } of renamed.toReversed()) {
-    if (old === to || old.startsWith(`${to}.`)) old = from + old.slice(to.length);
+    if (walked !== to && !walked.startsWith(`${to}.`)) continue;
+    walked = from + walked.slice(to.length);
+    if (old === undefined && hasPath(read.original, walked.split("."))) old = walked;
   }
-  if (old === path) return error;
+  if (old === undefined) return error;
   const named = read.keys.some(
     (key) => key === path || path.startsWith(`${key}.`) || key.startsWith(`${path}.`),
   );
