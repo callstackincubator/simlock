@@ -17,7 +17,7 @@ Durations are in milliseconds and sizes in bytes unless noted. See [Change a set
 | `lease.maxPerRequester` | `1` | Maximum active or waiting leases per requester. Set a number for both platforms or an `{ "ios": n, "android": n }` object; gateways count across the fleet. | Both |
 | `lease.endWaitMs` | `600000` (10 min) | How long lease cleanup waits for optional modules to finish using the device. | Worker |
 | `lease.idleAfterMs` | `0` (off) | End a lease after its device has been unused for this long, regardless of renewals. | Worker |
-| `lease.requestRetentionMs` | `600000` (10 min) | How long a finished request is kept, so a retry with the same idempotency key gets the same answer. | Both |
+| `lease.requestRetentionMs` | `600000` (10 min) | How long a finished request is kept, so a retry with the same idempotency key gets the same answer. On a worker, no longer than `devices.deletedRetentionMs`. | Both |
 | `lease.maxRequestRecords` | `10000` | Maximum lease requests kept; the oldest finished ones are dropped first. | Both |
 | `lease.endedIdRetentionMs` | `86400000` (24 h) | How long a lease ID you chose is refused with `LEASE_ENDED` after its lease ends. | Both |
 | `lease.identity.ios`, `lease.identity.android` | `reusable` | No effect; accepted for older config files. | Worker |
@@ -83,7 +83,7 @@ Each target uses `platform` (`ios` or `android`), `model`, and positive `count`;
 | --- | --- | --- |
 | `idle.shutdownAfterMs` | `600000` (10 min) | Shut down an unused running device after this long; warm devices are exempt. |
 | `idle.deleteAfterMs` | `3600000` (1 h) | Delete a shut-down device after this long. |
-| `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. |
+| `devices.deletedRetentionMs` | `3600000` (1 h) | How long a deleted device stays in `simlock status` and the console. At least `lease.requestRetentionMs`: to go below it, lower that key first. |
 | `devices.autoEnroll` | `false` | Automatically enroll connected USB phones. Lease cleanup removes apps that were not present at enrollment; use only with test phones. |
 | `diskPressure.freeBytesThreshold` | `10737418240` (10 GiB) | Below this free disk space, idle devices are deleted sooner. Applies immediately. |
 | `memoryPressure.enabled` | `true` | Pause warming or new devices in response to host memory pressure. |
