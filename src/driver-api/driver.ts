@@ -614,6 +614,8 @@ export type DriverRejection =
 /** why: ADR 0102 §7: why a backend an operator listed is not running; the words are the ones `driver.backend-rejected` carries. */
 export type BackendRejectionReason = EventMap["driver.backend-rejected"]["reason"];
 
+const BACKEND_REASON_WORD = /^[a-z][a-z-]{0,63}$/;
+
 /** why: a backend that cannot start costs only itself: the platform's other backends and its phones run, and the daemon says why. */
 export class BackendRejectedError extends Error {
   constructor(
@@ -621,6 +623,9 @@ export class BackendRejectedError extends Error {
     message: string,
   ) {
     super(message);
+    if (!BACKEND_REASON_WORD.test(reason)) {
+      throw new TypeError(`A backend's rejection reason is a lowercase word, not "${reason}"`);
+    }
     this.name = "BackendRejectedError";
   }
 }

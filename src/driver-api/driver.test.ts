@@ -4,6 +4,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import type { PhysicalDevice, PhysicalSpec, VirtualDevice } from "./device.js";
 import {
+  BackendRejectedError,
   DiskSpaceGuard,
   type Driver,
   type DriverDevice,
@@ -327,4 +328,14 @@ describe("uninstallPlan", () => {
       expect(uninstallPlan(listed, enrolled)).toEqual(expected);
     },
   );
+});
+
+describe("BackendRejectedError", () => {
+  it("carries a backend's own lowercase reason word, whatever the platform, and refuses a reason that is not one", () => {
+    expect(new BackendRejectedError("arch-missing", "no arch").reason).toBe("arch-missing");
+    expect(new BackendRejectedError("a", "one letter").reason).toBe("a");
+    for (const bad of ["", "Docker", "1st", "-lead", "with space", `a${"b".repeat(64)}`]) {
+      expect(() => new BackendRejectedError(bad, "no")).toThrow(TypeError);
+    }
+  });
 });
