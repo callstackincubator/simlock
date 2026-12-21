@@ -93,7 +93,7 @@ import { BOOT_SNAPSHOT, PROVISION_ESTIMATE_MS, SEED_MAKE_ESTIMATE_MS, Seeds } fr
 import { type RedroidBackendOptions, type RedroidTunnels } from "./redroid/index.js";
 import { redroidSettingsOf, type RedroidSettings } from "./redroid/definition.js";
 import { androidShared } from "./modules.js";
-import type { AndroidServices } from "./services.js";
+import type { AndroidNamedServices, AndroidServices } from "./services.js";
 import type { PlatformDriverShared } from "../platform/index.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { emulatorScreenTarget } from "./screen-target.js";
@@ -685,7 +685,7 @@ export class AndroidDriver implements Driver {
   readonly #keepWhile: ((attached: string) => Promise<boolean>)[] = [];
 
   /** why: ADR 0131 I11: what the platform lends its backends by name, next to the driver the emulator and phone backends are built over. */
-  namedServices(): Omit<AndroidServices, "driver"> {
+  namedServices(): AndroidNamedServices {
     const options = this.#options;
     return {
       adbServer: {

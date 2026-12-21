@@ -17,18 +17,22 @@ export interface AndroidAdbServer {
   keepWhile(ask: (attached: string) => Promise<boolean>): void;
 }
 
-/** why: ADR 0131 I11: what the Android platform lends to its backend modules by name, so a module never imports another module; `driver` is the emulator and phone backends' own. */
-export interface AndroidServices {
+/** why: ADR 0131 I11: what the Android platform lends to its backend modules by name, so a module never imports another module. */
+export interface AndroidNamedServices {
   readonly adbServer: AndroidAdbServer;
   readonly clock: Clock;
   /** why: the `android` config section's keys the driver reads; a backend's own keys ride in the section the module's `prerequisites` and `open` read by name. */
   readonly config: Partial<AndroidDriverConfig>;
   readonly database: SqliteDatabase;
-  readonly driver: AndroidDriver;
   readonly filesystem: Filesystem;
   readonly idGenerator: IdGenerator;
   readonly ownedRoot: string;
   readonly processRunner: ProcessRunner;
   readonly sdk: AndroidSdkPaths;
   readonly tcpProbe: TcpProbe;
+}
+
+/** why: the named services and the one driver the emulator and phone backends are built over. */
+export interface AndroidServices extends AndroidNamedServices {
+  readonly driver: AndroidDriver;
 }
