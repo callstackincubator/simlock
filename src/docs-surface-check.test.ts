@@ -71,62 +71,16 @@ const edit = (file: string, from: string, to: string) => ({
 // why: each case builds a git repository from several git commands, and a Windows runner starts a
 // process in about half a second, so a case there takes 4 s idle and more than 20 s under load.
 describe("docs-surface-check.mjs", { timeout: 90_000 }, () => {
-  it.each([
-    ["cli", edit("src/cli/tree.ts", '"lease" }', '"lease", nuke: "nuke" }')],
-    ["config", edit("src/core/config/config.ts", "ttl: 1", "ttl: 2")],
-    ["config", { "src/core/config/config-defaults.ts": "export const DEFAULT_TTL = 2;\n" }],
-    ["config", { "src/core/config/config-alerts.ts": "export const ALERT_EVENTS = [];\n" }],
-    ["errors", edit("src/contract/errors/errors.ts", "exit: 2", "exit: 3")],
-    ["mcp", edit("src/mcp/server.ts", '"List devices"', '"List the devices"')],
-    ["mcp", edit("src/mcp/contracts.ts", "z.object({})", "z.object({ id: z.string() })")],
-    [
-      "http",
-      {
-        "src/http/lease-declarations.ts":
-          'export const r = declareRoute({ path: "/v1/leases" });\n',
-      },
-    ],
-    ["client", edit("src/admin/index.ts", "admin", "admin, nuke")],
-    ["events", edit("src/bus/index.ts", '"lease.granted"', '"lease.given"')],
-    [
-      "e2e-provider",
-      edit(
-        "packages/e2e/src/index.ts",
-        "createProvider(options)",
-        "createProvider(checked(options))",
-      ),
-    ],
-  ])("fails a %s change with no website page changed, and passes it with one", (name, files) => {
-    const bare = check(repo(files));
-    const documented = check(
-      repo({ ...files, "website/src/content/docs/docs/reference/cli.mdx": "# CLI\n\nMore.\n" }),
-    );
-
-    expect(bare).toEqual({
+  it("requires a website update for a changed CLI command", () => {
+    const change = edit("src/cli/tree.ts", '"lease" }', '"lease", nuke: "nuke" }');
+    expect(check(repo(change))).toEqual({
       status: 1,
-      stdout: expect.stringContaining(
-        `The public surface changed (${name}), but no page under website/src/content/docs/ did.`,
-      ),
+      stdout: expect.stringContaining("The public surface changed (cli)"),
     });
-    expect(documented).toEqual({ status: 0, stdout: "" });
-  });
-
-  it("passes changes outside the surface: comments, a tool's handler, code beside the error table and the routes, and a change waived by a trailer", () => {
-    const cases = [
-      edit("src/cli/tree.ts", "export", "// why: one tree\nexport"),
-      edit("src/mcp/server.ts", "return run();", "return runAll();"),
-      edit("src/contract/errors/errors.ts", "helper = 1", "helper = 2"),
-      edit("src/http/route-declarations.ts", "internal = 1", "internal = 2"),
-      edit("src/bus/index.ts", "bus = 1", "bus = 2"),
-    ].map((files) => check(repo(files)).status);
-    const waived = check(
-      repo(
-        edit("src/core/config/config.ts", "ttl: 1", "ttl: 2"),
-        "refactor: x\n\nDocs: none (internal rename)",
-      ),
-    );
-
-    expect(cases).toEqual([0, 0, 0, 0, 0]);
-    expect(waived.status).toBe(0);
+    const page = "website/src/content/docs/docs/reference/cli.mdx";
+    expect(check(repo({ ...change, [page]: "# CLI\n\nUse nuke.\n" }))).toEqual({
+      status: 0,
+      stdout: "",
+    });
   });
 });

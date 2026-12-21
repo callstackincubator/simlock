@@ -93,8 +93,7 @@ export function assignment(role, lines, profile = defaultProfile(), high = false
     !["spec-reviewer", "claims-reviewer", "code-reviewer"].includes(role)
   )
     throw new Error("unknown worker role");
-  const consistency = role === "spec-checker" && field(lines, "scope") === "design consistency";
-  const override = high ? "advanced" : consistency ? "standard" : undefined;
+  const override = high ? "advanced" : undefined;
   const { tier, driverKind, localModel, effort } = resolveRole(profile, role, override);
   const mode = field(lines, "mode");
   const paths = references(role, lines, mode);
