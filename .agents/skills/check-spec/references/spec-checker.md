@@ -29,6 +29,11 @@ this section. Use [Findings](#findings) for both formats.
   defaults and invalid inputs, compatibility with existing and absent
   state, partial failure, restart, retry and cleanup where applicable.
   Check the receiver accepts what is sent and the proof sees the result.
+- When replacing shared code, compare today’s fallback behaviour with the
+  proposed contract. What still works when disabled, when one participant
+  fails and when all fail? Can stale state authorize reuse or deletion?
+  For extensions, follow a non-default example with its own data through
+  production startup, restart and use. A test-only path can hide a gap.
 - `tasks`: check the named risk against the approved design, dependencies,
   conflicting writes or project checks and runnable proof. Do not review
   the whole design again.
@@ -48,15 +53,18 @@ what a user sees or what is in scope; `no` when the text can be corrected.
 At most 25 findings, the most damaging first. Every finding cites a line
 you opened.
 
-End with exactly this block, nothing after it:
+Give a one-line answer with evidence for each supplied risk inside the
+block. Mark unverified risks incomplete and return `fix first`. End with
+exactly this block, nothing after it:
 
 ```
 Issue: #N  Scope: design <lens> | tasks  Checked: <#N and each issue read>  Findings: <b> blocking, <k> notes
+Risk: <question — result and evidence, or incomplete; repeat per question>
 - [build|handoffs|break|tasks] blocking | note <row id, or #<task> "<line, quoted short>"> — <what goes wrong>. Evidence: <path:line, rule or ADR, or the command and its output>. Decision: yes | no
 Verdict: ready | fix first
 ```
 
-`ready` when no finding is blocking. In `recheck` scope the block is:
+`ready` when coverage is complete and no finding blocks. In `recheck` scope the block is:
 
 ```
 Issue: #N  Scope: recheck  Open: n of m  New: <b> blocking

@@ -16,16 +16,18 @@ comment once naming changed sections and push any ADR drafts to their PRs.
 
 ## Check
 
-For a migration, protocol change, consequential shared contract or unresolved
-risk, start **one** independent `spec-checker`, scope `design all`. Include
-the planned split and risks by section. On revision check the changed
-guarantees and dependants. Otherwise proceed with the consumer replay
-and lint alone. No separate consistency pass or per-lens launches.
+Consumer replay and lint suffice for ordinary work. For a migration,
+protocol change, consequential shared contract or unresolved risk, start
+**one** independent `spec-checker`, scope `design all`. Include the planned
+split and one concrete question per risky boundary. On revision check only
+changed guarantees and dependants. Never launch separate review lenses.
 
-Use the standard tier. Reserve `--high` for a named question with serious
-consequences the standard check cannot settle. Apply this to both stages.
+Use the standard tier. Choose `--high` up front when a shared change can
+lose stored data or silently grant access to an unusable resource. Otherwise
+reserve it for an unresolved consequential question. Use one tier per check.
 
-- Verify findings. Take decisions to the maintainer together. Fix confirmed
+- Check the report answers each question, even with a ready verdict.
+  Verify findings. Take decisions to the maintainer together. Fix confirmed
   blockers and affected promises together, rerun affected proof and lint,
   then post the update. Notes never start a round.
 - Verify direct corrections locally. If a fix changes a shared guarantee,

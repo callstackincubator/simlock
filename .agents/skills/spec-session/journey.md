@@ -26,7 +26,12 @@ the issue alone. One example can prove several outcomes.
    - Protocol or external call — compatibility in both directions, bounds,
      invalid input, timeout and late reply. Capture real external replies
      before relying on them. Leave unverified assumptions open.
-4. Work backwards into runnable increments. Combine changes that cannot
+4. When replacing a shared implementation, check what the old one still
+   does when disabled or degraded. Try one unavailable participant, then
+   all. Check a previously valid result before reuse. For an extension
+   point, carry a non-default example with its own data through production
+   startup and restart. Keep only the outcomes that differ or could regress.
+5. Work backwards into runnable increments. Combine changes that cannot
    be verified apart. Map every outcome to one planned task and name hard
    predecessors. Check open work and shared writes before promising parallel
    delivery. Include this short plan in the feature, then follow

@@ -26,7 +26,11 @@ post one `Spec updated: ...` comment. On revision edit existing issues in place.
    `because: <file>`, or, when the two only add to the file in different
    places, leave the line and name it in the post of Set ready.
 2. Check each outcome has proof, each contract one writer and every
-   consumer a dependency path to it. Verify shared files and project checks.
+   consumer a dependency path to it. Trace that order in both directions.
+   If existing ready work must wait, verify what prevents it starting.
+   A sentence in this feature cannot hold another feature's tasks.
+   Refer missing holds to the owner. For parallel work, check whether
+   both tasks edit the same entries or must pass the same project check.
    If a task changes an approved guarantee, update the parent and apply
    [Check and approval](design.md#check) to the change first.
 3. Only for new unresolved cross-task risk or standing overlap, send one
