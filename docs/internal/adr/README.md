@@ -158,3 +158,4 @@ the status is stale.
 | [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted; narrows 0005 §31 and 0009 §5 |
 | [0127](0127-a-pull-request-runs-the-unit-tests-in-more-shards-and-leaves-out-those-its-change-cannot-affect.md) | A pull request runs the unit tests in more shards, and leaves out those its change cannot affect | Accepted; narrows 0087 §1 and 0096 §1 |
 | [0132](0132-a-renamed-setting-is-carried-over-by-a-registered-migration-and-the-daemon-rewrites-config-json.md) | A renamed setting is carried over by a registered migration, and the daemon rewrites config.json | Accepted; narrows 0099 §1 |
+| [0132](0132-a-renamed-setting-is-carried-over-by-a-registered-migration-and-the-daemon-rewrites-config-json.md) | A renamed setting is carried over by a registered migration, and the daemon rewrites config.json | Accepted — not yet implemented; narrows 0099 §1; extends 0065 §2 |

@@ -72,7 +72,8 @@ flowchart LR
    the version is the one that is running. It is written once, never
    overwritten and never deleted by Simlock. No backup, no rewrite.
 6. **A link is followed, a read-only file is left alone.** Every write
-   goes to the file a link points at, and the link stays. The rewrite
+   goes to the file a link points at, and the link stays, except a link to
+   nothing, which a settings change replaces by a file, as before. The rewrite
    after a start leaves a file its owner may not write as it is; its old
    names are carried over in memory at every start, with a warning. A
    settings change the user asks for still replaces such a file, as
@@ -109,4 +110,6 @@ flowchart LR
   documentation drift apart, and a user who edits it sets the same thing
   under two names.
 - **Replace a link by a file.** Rejected: the user's own copy would go on
-  holding the old names, and their next sync would bring them back.
+  holding the old names, and their next sync would bring them back. The
+  exception is a link to nothing: there is no copy to keep, so a settings
+  change replaces it.
