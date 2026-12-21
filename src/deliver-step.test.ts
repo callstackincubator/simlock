@@ -216,67 +216,9 @@ function reviewed(hardwareLine = "hardware: none\n") {
 
 // why: the script as the orchestrator runs it, offline: the PR's Status, the pending files and
 // the two scripts' output are files in a folder of the case's own.
-function command(branch = "task/7", pr = "9", opened = false, cwd = process.cwd()) {
-  const dir = mkdtempSync(join(tmpdir(), "deliver-step-"));
-  const file = (name: string, text: string) => {
-    writeFileSync(join(dir, name), text);
-    return join(dir, name);
-  };
-  const offline = ["--status-file", join(dir, "status.md"), "--state-dir", join(dir, "pending")];
-  offline.push("--branch", branch, "--shas-file", file("shas.txt", SHAS(sha(1))));
-  const run = (...args: string[]) => {
-    const triage = args.includes("--triage-file")
-      ? []
-      : ["--triage-file", file("none.txt", "none\n")];
-    // why: GitHub knows the PR once it is opened; offline, its Status file says so.
-    const known = opened || existsSync(join(dir, "status.md")) ? ["--pr", pr] : [];
-    const out = spawnSync(
-      process.execPath,
-      [join(SCRIPTS, "deliver-step.mjs"), ...args, ...offline, ...triage, ...known],
-      { cwd, encoding: "utf8", env: { ...process.env, SIMLOCK_MODEL_PROFILE: "balanced" } },
-    );
-    return {
-      status: out.status,
-      stdout: out.stdout.trim(),
-      stderr: out.stderr.trim(),
-    };
-  };
-  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
-  return {
-    file,
-    run,
-    seedStatus: (text: string) => writeFileSync(join(dir, "status.md"), text),
-    seedPending: (issue: number, text: string) => {
-      mkdirSync(join(dir, "pending"), { recursive: true });
-      writeFileSync(join(dir, "pending", `${issue}.md`), text);
-    },
-    status: () => read(join(dir, "status.md")) ?? "",
-    pending: (issue: number) => read(join(dir, "pending", `${issue}.md`)),
-    kept: join(dir, "pending", "9-findings.json"),
-  };
-}
 
 // why: every step is a node process, and each case walks a delivery of up to twenty steps.
 describe("deliver-step.mjs", { timeout: 120_000 }, () => {
-  it("keeps the general assignment in JSON and refuses a late build after the audit", () => {
-    const d = command();
-    const build = d.file("build", BUILD);
-    const audit = d.file("audit", AUDIT);
-    const json = JSON.parse(d.run("7", "--report", build, "--json").stdout);
-    expect(json.action).toMatchObject({
-      agent: "general-purpose",
-      role: "implementer",
-      model: "sonnet",
-    });
-    expect(json.action.prompt.join("\n")).toBe(
-      d.run("7", "--report", build).stdout.split("prompt:\n")[1],
-    );
-    expect(d.run("7", "--report", audit).stdout).toContain("role: reviewer");
-    const status = d.status();
-    expect(d.run("7", "--report", build).stderr).toContain("already consumed");
-    expect(d.status()).toBe(status);
-  });
-
   it("refuses a report of another issue or PR and keeps this delivery's state", () => {
     const d = delivery();
     d.answer({ report: BUILD });

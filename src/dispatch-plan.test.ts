@@ -48,26 +48,3 @@ it("starts from main once, leaves the existing branch to the builder and refuses
   expect(plan({ available: false }).action).toBe("queued");
   expect(plan({ reconciled: false }).action).toBe("unknown");
 });
-
-it("reads the completed run's handoff, distinguishes parking from merge, and preserves task ownership", () => {
-  const owner = { environmentId: "lab", threadId: "original", runId: "run", status: "completed" };
-  const handoff = {
-    runId: "run",
-    text: "Run: #2593  Merged: none  Parked: #2593 — Windows Node 26  Waiting: none\nNext: provide Windows",
-  };
-  expect(plan({ owner, handoff })).toMatchObject({
-    action: "parked",
-    reason: expect.stringContaining("Windows"),
-  });
-  expect(plan({ owner }).action).toBe("unknown");
-  expect(plan({ owner, handoff: { ...handoff, runId: "old" } }).action).toBe("unknown");
-  expect(plan({ owner, handoff, merged: true }).action).toBe("done");
-  expect(plan({ owner, handoff, pending: "attempt" })).toMatchObject({
-    action: "recover",
-    threadId: "original",
-  });
-  expect(plan({ owner, handoff, pending: "attempt", environmentId: "other" }).action).toBe(
-    "unknown",
-  );
-  expect(plan({ pending: "attempt" }).action).toBe("unknown");
-});

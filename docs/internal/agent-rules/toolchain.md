@@ -415,8 +415,9 @@ models, in the order of `.agents/model-routing.json`'s families.
   Between files vitest restores spies and module mocks, and
   `src/test-support/shared-worker.ts` puts back fake timers, stubbed
   globals and environment variables. State a helper module keeps outlives
-  the file; a helper registers no hook when it loads
-  (`src/unit-lane.test.ts`).
+  the file; a helper registers no hook when it loads.
+  `src/test-support/quick-waits.ts` makes `vi.waitFor` look again after
+  5 ms, not 50.
 
 ## Review measurement
 

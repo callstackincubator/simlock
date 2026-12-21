@@ -50,6 +50,7 @@ async function leaseRecords(env: TestEnv): Promise<readonly { id: string; lastUs
  * a `lastUsedAt` from the time that command ran.
  */
 describe("a local passthrough on a worker counts as use of the requester's lease (#2116)", () => {
+  // why: a requester holds one lease at a time and `lastUsedAt` must start unset, so each case has a daemon of its own.
   it.each(CASES)("$name", async ({ lease, passthroughEnv }) => {
     const env = await withDaemon();
     await env.driverScript.set({
