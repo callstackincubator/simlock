@@ -1064,7 +1064,7 @@ describe("old setting names in config.json", () => {
       "warn: config.json: limits.maxRunning was dropped: capacity.config.limits.maxRunning is set too",
       "warn: config.json: eventLog.rotateBytes was dropped: it is no longer used",
     ]);
-    expect(records(sink)).toContain(
+    expect(records(sink).slice(atStart)).toContain(
       `info: config.json now has the new setting names. The old file is ${backup}`,
     );
 

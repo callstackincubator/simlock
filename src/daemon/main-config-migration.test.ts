@@ -95,13 +95,19 @@ const OLD_FILES: Record<Role, { file: object; now: object }> = {
   worker: {
     file: {
       limits: { maxRunning: 2 },
+      ramBudget: { iosBytesPerDevice: 999_999_937 },
       capacity: { config: { limits: { maxRunning: 7 } } },
-      nope: 1,
+      nope: "VALUE-4417",
     },
-    now: { capacity: { config: { limits: { maxRunning: 7 } } }, nope: 1 },
+    now: {
+      capacity: {
+        config: { limits: { maxRunning: 7 }, ramBudget: { iosBytesPerDevice: 999_999_937 } },
+      },
+      nope: "VALUE-4417",
+    },
   },
   gateway: {
-    file: { eventLog: { rotateBytes: 5 }, log: { level: "info" } },
+    file: { eventLog: { rotateBytes: 5_123_457 }, log: { level: "info" } },
     now: { eventLog: {}, log: { level: "info" } },
   },
 };
@@ -125,7 +131,10 @@ describe("a daemon that runs rewrites config.json with the new setting names", (
         `info: config.json now has the new setting names. The old file is ${BACKUP}`,
       );
       expect(said.filter((line) => line.includes("was dropped"))).toHaveLength(1);
-      expect(said.join("\n")).not.toContain("999");
+      // why: a value of the file in a line would be a leak, so each value the fixtures hold is looked for.
+      for (const value of ["999999937", "VALUE-4417", "5123457"]) {
+        expect(said.join("\n")).not.toContain(value);
+      }
 
       const written = (await filesystem.stat(CONFIG)).identity;
       const second = await begin(role, filesystem);

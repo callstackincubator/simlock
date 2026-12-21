@@ -1,6 +1,6 @@
 # Upgrade from the last npm release
 
-Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-setting.mdx`, `reference/cli.mdx`.
+Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-setting.mdx`, `reference/cli.mdx`.
 
 ## Setup
 
@@ -32,6 +32,11 @@ Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-se
    port with `nc -l 127.0.0.1 <http.port> &`, `$SL daemon start`, then `kill %1`; read `daemon.log`,
    `cat $WORKER/config.json`, `ls $WORKER`. Remove `$WORKER/config.json.hold`, keep the old text in
    `$WORKER/config.json`, `rm $WORKER/config.json.before-*`, and `$SL daemon start` once more.
+10. Gateway: `shasum $WORKER/config.json`, then `$SL daemon stop`. Write `$WORKER/gateway/config.json` by hand
+    with `eventLog.rotateBytes` 5123457 and `log.level` `info`; keep its text as `$RUN/old-gateway.json`. `$SL
+       --gateway daemon start`, wait for `config.json now has the new setting names` in `$WORKER/gateway/daemon.log`,
+    then `cat` the file, `diff $RUN/old-gateway.json $WORKER/gateway/config.json.before-*`, `stat -f %Lp` both,
+    `shasum $WORKER/config.json`, and `$SL --gateway daemon start` again. `$SL --gateway daemon stop`.
 
 ## Must see
 
@@ -49,6 +54,9 @@ Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-se
 - Step 8: `config.json` is still a link; `$RUN/kept/config.json` has the new names; the backup is beside the link.
 - Step 9: With the port held, the start fails and `config.json` is as it was with no backup. The last start
   rewrites the file again.
+- Step 10: The gateway's file has `eventLog` with no `rotateBytes` and `log.level` `info`; its backup is mode 600
+  and `diff` prints nothing; the worker's file has the same `shasum` as before; the second start writes nothing and
+  logs no value.
 - A real older version reading the restored backup runs with the settings of step 2: stop the daemon, put the
   backup back, `$OLD daemon start`, `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when
   `$PREVIOUS` has the new names) prints 3; then `$OLD daemon stop` and `$SL daemon start`.

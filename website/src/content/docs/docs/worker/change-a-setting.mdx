@@ -87,7 +87,7 @@ config.json now has the new setting names. The old file is /Users/dana/.simlock/
 ```
 
 - **A link stays a link.** The file it points at is rewritten, and the copy is beside the link.
-- **A file you may not write is left as it is.** The log warns, and the old names are read as the new ones at every start.
+- **A file with no write permission is left as it is.** This is mode 444, or a link to such a file. The log warns, and the old names are read as the new ones at every start. A change you ask for with `config set` still replaces it.
 - **A start that fails, or stops, changes nothing.** The file is rewritten only once the daemon runs.
 
 To go back to an older version, stop the daemon, put the copy back, and install the older version:
