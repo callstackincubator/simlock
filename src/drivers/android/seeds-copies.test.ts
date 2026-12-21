@@ -8,6 +8,7 @@ import { NoopLogger, type Logger } from "../../ports/logging/index.js";
 import type { ProcessHandle, ProcessResult } from "../../ports/process/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 
+import { recorded } from "../test-recordings.js";
 import { portAllocatorFor } from "./console-ports.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { createPart, sources, seedHome, seedHarness } from "./test-seeds.js";
@@ -351,6 +352,23 @@ describe("Seeds", () => {
       await vi.waitFor(() => expect(outcome, "the probe ended").toBe(reason));
     });
 
+    it("makes the seed when adb exits 255 with nothing printed at `reboot -p` and the emulator powers off, as on API 26", async () => {
+      const powerOffOnApi26 = recorded("adb", ["-s", "emulator-5586", "shell", "reboot", "-p"]);
+      expect(powerOffOnApi26).toEqual({ code: 255, stderr: "", stdout: "" });
+      const stage = seedStages();
+      const harness = await seedHarness(
+        makingTheSeed().map((step) =>
+          "args" in step.match && step.match.args?.includes("reboot")
+            ? { ...stage.powerOff, result: powerOffOnApi26 }
+            : step,
+        ),
+      );
+
+      await expect(harness.seeds.provision(harness.spec)).resolves.toBeDefined();
+
+      expect(harness.runner.calls.some((call) => call.args.includes("reboot"))).toBe(true);
+    });
+
     it("removes a seed's folder and row and throws when making it fails at any step", async () => {
       const stage = seedStages();
       const serial = "emulator-5586";
@@ -378,6 +396,20 @@ describe("Seeds", () => {
             { ...stage.create, result: { code: 1, stderr: "no such package", stdout: "" } },
           ],
           message: "no such package",
+        },
+        {
+          expectations: [
+            stage.version,
+            stage.create,
+            stage.devices,
+            ...stage.firstBoot,
+            stage.sync,
+            {
+              ...stage.powerOff,
+              result: { code: 255, stderr: "error: device offline", stdout: "" },
+            },
+          ],
+          message: "error: device offline",
         },
         {
           advance: 300_000,
