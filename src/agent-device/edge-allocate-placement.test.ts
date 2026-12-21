@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FakeDriver } from "../driver-api/testing.js";
+import { DispatchError } from "../dispatch/index.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { NodeSqliteOpener } from "../ports/storage/index.js";
 import { FakeAgentDevice } from "./testing.js";
 import {
@@ -11,20 +13,26 @@ import {
   grantedDevice,
   track,
   listed,
+  tapDispatch,
   idOf,
 } from "./test-edge.js";
 import {
   secrets,
   notAvailable,
+  queueTimeoutMessage,
+  maxTtlMs,
   adminSession,
   sessionFor,
   principals,
   type Rig,
   androidDriver,
+  sleep,
   setUp,
   send,
+  rpcBody,
   envelopeOf,
   hex,
+  allocateParams,
   allocate,
   granted,
   command,
@@ -35,7 +43,7 @@ import {
   refusal,
   runCommand,
 } from "./test-support.js";
-import { waiting, expectEndedBySimlock } from "./test-edge-front.js";
+import { waiting, phoneModels, expectEndedBySimlock } from "./test-edge-front.js";
 
 function allocatePhone(rig: Rig, n: number, extra: Record<string, unknown> = {}) {
   return allocate(rig, n, { platform: "android", ...extra, physical: true });
@@ -370,6 +378,107 @@ describe("the agent-device front, through the whole worker daemon", () => {
     expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(2)]);
   });
 
+  it("a CLI that hangs up while its allocate waits, and one that hangs up before simlock admitted the request, leave simlock's queue, and neither request is granted when a device frees", async () => {
+    const rig = await setUp({ maxRunning: 1 });
+    await granted(rig, 1);
+    const hangUp = new AbortController();
+    const second = track(allocate(rig, 2, {}, { signal: hangUp.signal, token: secrets.two }));
+    await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+    expect(second.done()).toBe(false);
+
+    hangUp.abort();
+    await second.promise.catch(() => undefined);
+    await expect.poll(async () => (await waiting(rig)).length).toBe(0);
+    await release(rig, 1);
+    // why: the next request gets the freed device, so the one that hung up had its turn and took none.
+    await granted(rig, 4);
+
+    expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(4)]);
+    expect(allocatesReceived(rig, 2)).toEqual([]);
+
+    const slow = await setUp({
+      drivers: (clock) => [
+        new FakeDriver({
+          ...phoneModels,
+          availableOsVersions: ["26.5"],
+          clock,
+          knownModels: ["iPhone 16"],
+          latencyMs: { listManaged: 30_000 },
+          platform: "ios",
+        }),
+      ],
+      slowStart: true,
+    });
+    const early = new AbortController();
+    const parked = track(
+      fetch(`${slow.origin}/v1/agent-device/rpc`, {
+        body: rpcBody("agent_device.lease.allocate", allocateParams(3)),
+        headers: { authorization: `Bearer ${secrets.one}`, "content-type": "application/json" },
+        method: "POST",
+        signal: early.signal,
+      }),
+    );
+    // why: a daemon that is still starting shows nothing of a request it holds, so only time says it has arrived.
+    await sleep(100);
+    expect(parked.done()).toBe(false);
+    early.abort();
+    await parked.promise.catch(() => undefined);
+    await sleep(50);
+    slow.clock.advance(30_000);
+    const ready = { ...slow, daemon: await slow.started };
+    await granted(ready, 5);
+
+    expect((await leases(ready)).map((lease) => lease.id)).toEqual([hex(5)]);
+    expect(await requestedSpecs(ready, hex(3))).toEqual([]);
+    expect(allocatesReceived(ready, 3)).toEqual([]);
+  });
+
+  it("a CLI that hangs up after device work started for it gets no agent-device lease: the grant that lands later is released at once and never reaches the agent-device daemon; when that device work fails and the request goes back to the queue, it is never granted", async () => {
+    const slowDevice = (clock: FakeClock) => [
+      new FakeDriver({
+        ...phoneModels,
+        availableOsVersions: ["26.5"],
+        clock,
+        knownModels: ["iPhone 16"],
+        latencyMs: { makeReady: 10_000 },
+        platform: "ios",
+      }),
+    ];
+    const rig = await setUp({ drivers: slowDevice });
+    const hangUp = new AbortController();
+    const first = track(allocate(rig, 1, {}, { signal: hangUp.signal }));
+    await expect
+      .poll(() => rig.driver.calls.some((call) => call.operation === "makeReady"))
+      .toBe(true);
+    expect(first.done()).toBe(false);
+
+    hangUp.abort();
+    await first.promise.catch(() => undefined);
+    await advance(rig, 12_000);
+    await expect.poll(async () => (await leases(rig)).length).toBe(0);
+
+    expect(allocatesReceived(rig, 1)).toEqual([]);
+    // why: the released device is deleted and the pool boots another on the fake clock, which the daemon's stop waits for.
+    await advance(rig, 12_000);
+
+    const failing = await setUp({ drivers: slowDevice });
+    failing.driver.failOn("makeReady", 1, new Error("boot failed"));
+    const abort = new AbortController();
+    const second = track(allocate(failing, 2, {}, { signal: abort.signal }));
+    await expect
+      .poll(() => failing.driver.calls.some((call) => call.operation === "makeReady"))
+      .toBe(true);
+    expect(second.done()).toBe(false);
+    abort.abort();
+    await second.promise.catch(() => undefined);
+
+    await advance(failing, 15_000);
+
+    await expect.poll(async () => (await waiting(failing)).length).toBe(0);
+    expect(await leases(failing)).toEqual([]);
+    expect(allocatesReceived(failing, 2)).toEqual([]);
+  });
+
   it("`DELETE /v1/lease-requests/:id` for the front's waiting request answers the allocate `refused by simlock:` with simlock's message, and nothing is leased", async () => {
     const rig = await setUp({ maxRunning: 1 });
     await granted(rig, 1, {}, { token: secrets.two });
@@ -410,6 +519,44 @@ describe("the agent-device front, through the whole worker daemon", () => {
       expect(requests.some((row) => row.state === "open")).toBe(false);
     } finally {
       database.close();
+    }
+  });
+
+  it("an allocate still waiting 330 s answers `timed out waiting for a device; nothing was leased`, and lease request failures carry their retry classification", async () => {
+    const rig = await setUp({ maxRunning: 1 });
+    await granted(rig, 1, { ttlMs: maxTtlMs }, { token: secrets.two });
+    const second = track(allocate(rig, 2));
+    await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+
+    await advance(rig, 329_000);
+    expect(second.done()).toBe(false);
+    await advance(rig, 1_000);
+    expect(second.done()).toBe(true);
+    const answer = await envelopeOf(await second.promise);
+
+    expect(answer.error).toMatchObject(refusal(queueTimeoutMessage, "COMMAND_FAILED"));
+    expect(answer.error?.data).toMatchObject({
+      details: { reason: "NO_DEVICE_IN_TIME" },
+      retriable: true,
+    });
+    expect(await waiting(rig)).toEqual([]);
+    expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(1)]);
+
+    const tap = tapDispatch(rig);
+    for (const [code, reason] of [
+      ["NO_CAPACITY", "SIMLOCK_UNAVAILABLE"],
+      ["DAEMON_STOPPING", "SIMLOCK_UNAVAILABLE"],
+      ["DAEMON_CONNECTION_LOST", "SIMLOCK_UNAVAILABLE"],
+      ["WORKER_UNREACHABLE", "WORKER_UNREACHABLE"],
+      ["INVALID_ARGS", "REFUSED_BY_SIMLOCK"],
+    ] as const) {
+      tap.rejectNext("lease.request", new DispatchError(code, `failure ${code}`));
+      const response = await allocate(rig, 3);
+      expect(response.status).toBe(400);
+      expect((await envelopeOf(response)).error).toMatchObject({
+        message: `refused by simlock: failure ${code}`,
+        data: { code: "INVALID_ARGS", details: { reason }, retriable: code !== "INVALID_ARGS" },
+      });
     }
   });
 });

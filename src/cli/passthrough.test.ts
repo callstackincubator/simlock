@@ -109,4 +109,37 @@ describe("spawnPassthrough", () => {
       expect(await done).toBe(40);
     },
   );
+
+  signalTest(
+    "forwards SIGINT to its tool only when stdin is not a terminal, and keeps a SIGINT listener either way, SIGTERM always forwarded",
+    async () => {
+      const { ready, script, untilReady } = signalTool();
+      const original = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
+      // why: a signal is delivered to our own handler only, so other listeners of the test process never run.
+      const deliver = async (isTTY: boolean, signal: "SIGINT" | "SIGTERM") => {
+        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: isTTY });
+        const known = new Set(process.listeners(signal));
+        const done = spawnPassthrough(nodeCommand(script));
+        // why: the handlers are installed after the spawn's dynamic imports, and the tool installs its own before it writes `ready`.
+        await untilReady();
+        const ours = process.listeners(signal).filter((listener) => !known.has(listener));
+        // why: without our listener Node's default ends the CLI on the signal, orphaning a tool that still has to flush.
+        expect(
+          ours,
+          `${signal} listener installed (stdin terminal: ${String(isTTY)})`,
+        ).toHaveLength(1);
+        for (const listener of ours) listener(signal);
+        rmSync(ready);
+        return done;
+      };
+      try {
+        expect(await deliver(false, "SIGINT"), "piped stdin: SIGINT forwarded").toBe(40);
+        expect(await deliver(true, "SIGINT"), "terminal stdin: Ctrl-C comes from the tty").toBe(0);
+        expect(await deliver(true, "SIGTERM"), "terminal stdin: SIGTERM forwarded").toBe(41);
+      } finally {
+        if (original) Object.defineProperty(process.stdin, "isTTY", original);
+        else Reflect.deleteProperty(process.stdin, "isTTY");
+      }
+    },
+  );
 });
