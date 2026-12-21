@@ -14,10 +14,7 @@ import {
   type LiveSettings,
   isPlain,
   PROGRAM_SETTING_KEYS,
-  migrateConfig,
-  parseConfigText,
-  readConfigText,
-  refuseOldNames,
+  readConfigWithText,
   saveConfigFile,
   SECRET_SETTING_KEYS,
   settingsRows,
@@ -117,12 +114,9 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     let saved: Config | undefined;
     let fileProblem: string | undefined;
     try {
-      const raw = parseConfigText(
-        await readConfigText(options.filesystem, options.configPath),
-        options.configPath,
-      );
+      const { file: raw } = await readConfigWithText(options.filesystem, options.configPath);
       // why: the rows are those of the new names, so the file is read as the loader reads it.
-      file = migrateConfig(raw, options.layerOptions).file;
+      file = applyConfigChange(raw, { set: {}, unset: [] }, options.layerOptions).file;
       saved = load(raw);
     } catch (error: unknown) {
       fileProblem = messageOf(error);
@@ -160,19 +154,16 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       throw new DispatchError("BAD_REQUEST", error.message);
     };
     try {
-      checkChangeKeys(keys);
-    } catch (error: unknown) {
-      refuse(error);
-    }
-    try {
-      refuseOldNames(input, options.layerOptions);
+      checkChangeKeys(input, options.layerOptions);
     } catch (error: unknown) {
       refuse(error);
     }
     const { changed, checked, removed, migrated, text } = await (async () => {
       try {
-        const text = await readConfigText(options.filesystem, options.configPath);
-        const original = parseConfigText(text, options.configPath);
+        const { file: original, text } = await readConfigWithText(
+          options.filesystem,
+          options.configPath,
+        );
         const {
           file: changed,
           removed,

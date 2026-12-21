@@ -50,101 +50,124 @@ function moveInto(
   outcome.dropped.push({ key: oldName, reason: `${newName} is set too` });
 }
 
+type Found = { readonly renamed: ConfigRename[]; readonly dropped: ConfigDrop[] };
+
+// why: `capacity` or `capacity.config` that is no object is refused by validation first, so nothing moves under it.
+function capacityAllowsMove(capacity: unknown): boolean {
+  if (capacity === undefined) return true;
+  if (!isPlainObject(capacity)) return false;
+  return capacity["config"] === undefined || isPlainObject(capacity["config"]);
+}
+
+function carryResourceKeys(file: Record<string, unknown>, next: Record<string, unknown>): Found {
+  const found: Found = { renamed: [], dropped: [] };
+  const capacity: Record<string, unknown> = isPlainObject(file["capacity"])
+    ? { ...file["capacity"] }
+    : {};
+  const config: Record<string, unknown> = isPlainObject(capacity["config"])
+    ? { ...capacity["config"] }
+    : {};
+  const strategy = typeof capacity["strategy"] === "string" ? capacity["strategy"] : "resource";
+  for (const key of RESOURCE_KEYS.filter((name) => own(file, name))) {
+    delete next[key];
+    if (strategy !== "resource") {
+      found.dropped.push({
+        key,
+        reason: `capacity.strategy is "${strategy}", which does not use it`,
+      });
+      continue;
+    }
+    const outcome = { moved: false, dropped: found.dropped };
+    moveInto(file[key], config, key, key, `${NEW_HOME}.${key}`, outcome);
+    if (outcome.moved) found.renamed.push({ from: key, to: `${NEW_HOME}.${key}` });
+  }
+  if (found.renamed.length > 0 || own(capacity, "config")) capacity["config"] = config;
+  if (found.renamed.length > 0 || own(file, "capacity")) next["capacity"] = capacity;
+  return found;
+}
+
 const coreMigration: ConfigMigration = {
   migrate(file) {
-    const capacityValue = file["capacity"];
-    const capacityBlocked =
-      (capacityValue !== undefined && !isPlainObject(capacityValue)) ||
-      (isPlainObject(capacityValue) &&
-        capacityValue["config"] !== undefined &&
-        !isPlainObject(capacityValue["config"]));
-    const hasResource = RESOURCE_KEYS.some((key) => own(file, key));
     const eventLog = file["eventLog"];
     const hasRotate = isPlainObject(eventLog) && own(eventLog, "rotateBytes");
-    if ((!hasResource || capacityBlocked) && !hasRotate) return undefined;
+    const carries =
+      RESOURCE_KEYS.some((key) => own(file, key)) && capacityAllowsMove(file["capacity"]);
+    if (!carries && !hasRotate) return undefined;
 
     const next: Record<string, unknown> = { ...file };
-    const renamed: ConfigRename[] = [];
-    const dropped: ConfigDrop[] = [];
-    if (hasResource && !capacityBlocked) {
-      const capacity: Record<string, unknown> = isPlainObject(capacityValue)
-        ? { ...capacityValue }
-        : {};
-      const config: Record<string, unknown> = isPlainObject(capacity["config"])
-        ? { ...capacity["config"] }
-        : {};
-      const strategy = typeof capacity["strategy"] === "string" ? capacity["strategy"] : "resource";
-      for (const key of RESOURCE_KEYS) {
-        if (!own(file, key)) continue;
-        delete next[key];
-        if (strategy !== "resource") {
-          dropped.push({
-            key,
-            reason: `capacity.strategy is "${strategy}", which does not use it`,
-          });
-          continue;
-        }
-        const outcome = { moved: false, dropped };
-        moveInto(file[key], config, key, key, `${NEW_HOME}.${key}`, outcome);
-        if (outcome.moved) renamed.push({ from: key, to: `${NEW_HOME}.${key}` });
-      }
-      if (renamed.length > 0 || own(capacity, "config")) capacity["config"] = config;
-      if (renamed.length > 0 || own(file, "capacity")) next["capacity"] = capacity;
-    }
+    const found = carries ? carryResourceKeys(file, next) : { renamed: [], dropped: [] };
     if (hasRotate) {
-      const { rotateBytes: _unused, ...rest } = eventLog;
-      void _unused;
-      next["eventLog"] = rest;
-      dropped.push({ key: "eventLog.rotateBytes", reason: "it is no longer used" });
+      next["eventLog"] = Object.fromEntries(
+        Object.entries(eventLog).filter(([name]) => name !== "rotateBytes"),
+      );
+      found.dropped.push({ key: "eventLog.rotateBytes", reason: "it is no longer used" });
     }
-    return { section: next, renamed, dropped };
+    return { section: next, ...found };
   },
 };
 
-/** why: core's own migrations, which see the whole file; a driver's or a module's sit on the entry that declares its keys (ADR 0065 §2). */
-export const CORE_CONFIG_MIGRATIONS: readonly ConfigMigration[] = [coreMigration];
+// why: a section is read where the entry's keys live and put back there, so one runner serves a driver's list and a module's.
+interface Place {
+  readonly prefix: string;
+  readonly read: (file: Record<string, unknown>) => unknown;
+  readonly write: (
+    file: Record<string, unknown>,
+    section: Record<string, unknown>,
+  ) => Record<string, unknown>;
+  readonly migrations: readonly ConfigMigration[];
+}
 
-/** why: I2: core's list first, then the driver entries, then the module entries, each in list order; running it on its own answer changes nothing. */
+function placesOf(options: MigrationEntries): Place[] {
+  return [
+    ...(options.driverSections ?? []).map((entry) => ({
+      prefix: `${entry.platform}.`,
+      read: (file: Record<string, unknown>) => file[entry.platform],
+      write: (file: Record<string, unknown>, section: Record<string, unknown>) => ({
+        ...file,
+        [entry.platform]: section,
+      }),
+      migrations: entry.migrations ?? [],
+    })),
+    ...(options.modules ?? []).map((entry) => ({
+      prefix: `capabilities.${entry.name}.`,
+      read: (file: Record<string, unknown>) =>
+        isPlainObject(file["capabilities"]) ? file["capabilities"][entry.name] : undefined,
+      write: (file: Record<string, unknown>, section: Record<string, unknown>) => ({
+        ...file,
+        capabilities: { ...(file["capabilities"] as object), [entry.name]: section },
+      }),
+      migrations: entry.migrations ?? [],
+    })),
+  ];
+}
+
+/** why: I2: core's migrations first, then the driver entries, then the module entries, each in list order; running it on its own answer changes nothing. */
 export function migrateConfig(file: unknown, options: MigrationEntries): MigratedConfig {
   if (!isPlainObject(file)) return { file, renamed: [], dropped: [] };
   let current: Record<string, unknown> = file;
-  const renamed: ConfigRename[] = [];
-  const dropped: ConfigDrop[] = [];
+  const found: Found = { renamed: [], dropped: [] };
   const absorb = (result: ConfigMigrationResult, prefix: string): void => {
-    renamed.push(...result.renamed.map((r) => ({ from: prefix + r.from, to: prefix + r.to })));
-    dropped.push(...result.dropped.map((d) => ({ key: prefix + d.key, reason: d.reason })));
+    found.renamed.push(
+      ...result.renamed.map((r) => ({ from: prefix + r.from, to: prefix + r.to })),
+    );
+    found.dropped.push(...result.dropped.map((d) => ({ key: prefix + d.key, reason: d.reason })));
   };
-  for (const migration of CORE_CONFIG_MIGRATIONS) {
-    const result = migration.migrate(structuredClone(current));
-    if (result === undefined) continue;
-    current = result.section;
-    absorb(result, "");
+  const core = coreMigration.migrate(structuredClone(current));
+  if (core !== undefined) {
+    current = core.section;
+    absorb(core, "");
   }
-  for (const entry of options.driverSections ?? []) {
-    for (const migration of entry.migrations ?? []) {
-      const section = current[entry.platform];
+  for (const place of placesOf(options)) {
+    for (const migration of place.migrations) {
+      const section = place.read(current);
       if (!isPlainObject(section)) continue;
       const result = migration.migrate(structuredClone(section));
       if (result === undefined) continue;
-      current = { ...current, [entry.platform]: result.section };
-      absorb(result, `${entry.platform}.`);
+      current = place.write(current, result.section);
+      absorb(result, place.prefix);
     }
   }
-  for (const entry of options.modules ?? []) {
-    for (const migration of entry.migrations ?? []) {
-      const capabilities = current["capabilities"];
-      const section = isPlainObject(capabilities) ? capabilities[entry.name] : undefined;
-      if (!isPlainObject(capabilities) || !isPlainObject(section)) continue;
-      const result = migration.migrate(structuredClone(section));
-      if (result === undefined) continue;
-      current = {
-        ...current,
-        capabilities: { ...capabilities, [entry.name]: result.section },
-      };
-      absorb(result, `capabilities.${entry.name}.`);
-    }
-  }
-  return { file: current, renamed, dropped };
+  return { file: current, ...found };
 }
 
 function hasPath(file: unknown, path: readonly string[]): boolean {

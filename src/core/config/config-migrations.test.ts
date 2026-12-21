@@ -6,10 +6,10 @@ import {
   type ConfigMigration,
   type DriverConfigEntry,
   loadConfigWithDefaults,
-  migrateConfig,
-  refuseOldNames,
+  checkChangeKeys,
   saveConfigFile,
 } from "./index.js";
+import { migrateConfig } from "./config-migrations.js";
 import { configPath, createStats } from "./test-config.js";
 
 const rename = (from: string, to: string): ConfigMigration => ({
@@ -30,6 +30,7 @@ async function load(
   return loadConfigWithDefaults({ configPath, filesystem, systemStats: createStats(), ...options });
 }
 
+// why: pure logic with many cases (the carry-over of core's ten old names and the driver and module lists), which the loader's own answer shows only through whole loads.
 describe("config migrations (ADR 0132)", () => {
   it("a driver entry's migration renames inside its own section only, and is reported with the platform", async () => {
     const entry: DriverConfigEntry = {
@@ -154,13 +155,13 @@ describe("config migrations (ADR 0132)", () => {
   });
 
   it("refuses, before reading the file, a change whose keys alone make a migration act", () => {
-    expect(() => refuseOldNames({ set: { "limits.maxRunning": 4 }, unset: [] }, {})).toThrow(
+    expect(() => checkChangeKeys({ set: { "limits.maxRunning": 4 }, unset: [] }, {})).toThrow(
       'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
     );
     expect(() =>
-      refuseOldNames({ set: {}, unset: ["eventLog.rotateBytes", "ramBudget.x"] }, {}),
+      checkChangeKeys({ set: {}, unset: ["eventLog.rotateBytes", "ramBudget.x"] }, {}),
     ).toThrow('Unknown config key: "ramBudget"; Unknown config key: "eventLog.rotateBytes"');
-    expect(() => refuseOldNames({ set: { "log.level": "warn" }, unset: [] }, {})).not.toThrow();
+    expect(() => checkChangeKeys({ set: { "log.level": "warn" }, unset: [] }, {})).not.toThrow();
   });
 
   it("a change on a file with old names is made on the carried-over file", () => {

@@ -26,10 +26,34 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
+/** why: ADR 0132 §6: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
+function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
+  const alone: Record<string, unknown> = {};
+  const place = (key: string, value: unknown): void => {
+    const segments = key.split(".");
+    let target = alone;
+    for (const segment of segments.slice(0, -1)) {
+      if (!isPlain(target[segment])) target[segment] = {};
+      target = target[segment] as Record<string, unknown>;
+    }
+    target[segments.at(-1) as string] = value;
+  };
+  for (const [key, value] of Object.entries(change.set)) place(key, value);
+  for (const key of change.unset) place(key, null);
+  const { renamed, dropped } = migrateConfig(alone, options);
+  const names = [...renamed.map((r) => r.from), ...dropped.map((d) => d.key)];
+  if (names.length === 0) return;
+  const keys = [...Object.keys(change.set), ...change.unset];
+  throw new ConfigError(
+    `Invalid config after setting ${keys.join(", ")}: ${names.map((n) => `Unknown config key: "${n}"`).join("; ")}`,
+  );
+}
+
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
-/** why: a key that cannot name a setting, or two keys one of which holds the other, is refused before the file is read. */
-export function checkChangeKeys(keys: readonly string[]): void {
+/** why: a key that cannot name a setting, two keys one of which holds the other, or an old setting name is refused before the file is read. */
+export function checkChangeKeys(change: ConfigChange, options: MigrationEntries): void {
+  const keys = [...Object.keys(change.set), ...change.unset];
   for (const key of keys) {
     const segments = key.split(".");
     if (segments.some((segment) => segment === "" || FORBIDDEN_SEGMENTS.includes(segment))) {
@@ -43,6 +67,8 @@ export function checkChangeKeys(keys: readonly string[]): void {
       }
     }
   });
+  // why: ADR 0132 §6: an old name can no longer be set or cleared, and that is known from the keys alone.
+  refuseOldNames(change, options);
 }
 
 /** why: the whole file is checked as a start would load it, and a key the loader only warns about is refused too, as `config set` always refused it. */
@@ -98,29 +124,6 @@ export function applyConfigChange(
     if (parent !== undefined) delete parent[segments.at(-1) as string];
   }
   return { file: copy, removed, migrated };
-}
-
-/** why: ADR 0132 §6: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
-export function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
-  const alone: Record<string, unknown> = {};
-  const place = (key: string, value: unknown): void => {
-    const segments = key.split(".");
-    let target = alone;
-    for (const segment of segments.slice(0, -1)) {
-      if (!isPlain(target[segment])) target[segment] = {};
-      target = target[segment] as Record<string, unknown>;
-    }
-    target[segments.at(-1) as string] = value;
-  };
-  for (const [key, value] of Object.entries(change.set)) place(key, value);
-  for (const key of change.unset) place(key, null);
-  const { renamed, dropped } = migrateConfig(alone, options);
-  const names = [...renamed.map((r) => r.from), ...dropped.map((d) => d.key)];
-  if (names.length === 0) return;
-  const keys = [...Object.keys(change.set), ...change.unset];
-  throw new ConfigError(
-    `Invalid config after setting ${keys.join(", ")}: ${names.map((n) => `Unknown config key: "${n}"`).join("; ")}`,
-  );
 }
 
 /** why: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */

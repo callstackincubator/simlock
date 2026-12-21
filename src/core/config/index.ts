@@ -12,17 +12,10 @@ export {
   type ConfigChange,
   createLiveSettings,
   isLiveChange,
-  refuseOldNames,
   type LiveSettings,
 } from "./config-change.js";
-export { saveConfigFile, type SavedConfigFile } from "./config-file.js";
-export {
-  type ConfigDrop,
-  type ConfigMigration,
-  type ConfigMigrationResult,
-  type ConfigRename,
-} from "./config-types.js";
-export { migrateConfig, type MigratedConfig } from "./config-migrations.js";
+export { saveConfigFile } from "./config-file.js";
+export { type ConfigDrop, type ConfigMigration, type ConfigRename } from "./config-types.js";
 export {
   DEFAULT_DEVICES_DELETED_RETENTION_MS,
   DEFAULT_LEASE_ENDED_ID_RETENTION_MS,
@@ -48,9 +41,7 @@ export {
   driverConfig,
   loadConfig,
   loadConfigWithDefaults,
-  readConfigFile,
-  parseConfigText,
-  readConfigText,
+  readConfigWithText,
   redactConfig,
   REDACTED_VALUE,
 } from "./config.js";

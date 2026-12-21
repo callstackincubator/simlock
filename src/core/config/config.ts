@@ -227,19 +227,22 @@ function layersFrom(
   return { config: deepFreeze(loaded), defaulted };
 }
 
-export async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
-  return parseConfigText(await readConfigText(filesystem, configPath), configPath);
+async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
+  return (await readConfigWithText(filesystem, configPath)).file;
 }
 
-/** why: the text as it is on disk, absent when there is no file, so a backup holds exactly what was read. */
-export async function readConfigText(
+/** why: the text as it is on disk (absent when there is no file) comes with the parsed file, so a backup holds exactly what was read. */
+export async function readConfigWithText(
   filesystem: Filesystem,
   configPath: string,
-): Promise<string | undefined> {
-  return (await filesystem.exists(configPath)) ? filesystem.readFile(configPath) : undefined;
+): Promise<{ readonly file: unknown; readonly text: string | undefined }> {
+  const text = (await filesystem.exists(configPath))
+    ? await filesystem.readFile(configPath)
+    : undefined;
+  return { file: parseConfigText(text, configPath), text };
 }
 
-export function parseConfigText(text: string | undefined, configPath: string): unknown {
+function parseConfigText(text: string | undefined, configPath: string): unknown {
   if (text === undefined) {
     return {};
   }

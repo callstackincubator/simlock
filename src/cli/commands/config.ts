@@ -61,12 +61,11 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (value === null) {
       throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
     }
-    const { applyConfigChange, checkChangeKeys, refuseOldNames } =
-      await import("../../core/config/index.js");
+    const { applyConfigChange, checkChangeKeys } = await import("../../core/config/index.js");
     const change = { set: { [key]: value }, unset: [] };
     const entries = await environment.configMigrationEntries();
     try {
-      checkChangeKeys([key]);
+      checkChangeKeys(change, entries);
     } catch (error: unknown) {
       if (error instanceof ConfigError) throw new UsageError(error.message);
       throw error;
@@ -95,8 +94,6 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
       original,
     } = await (async () => {
       try {
-        // why: ADR 0132 §6: an old name is refused before the file is read, as the daemon refuses it.
-        refuseOldNames(change, entries);
         const original = await environment.readConfigFile();
         return { ...applyConfigChange(original, change, entries), original };
       } catch (error: unknown) {

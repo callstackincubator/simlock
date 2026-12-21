@@ -511,10 +511,11 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      const { parseConfigText, readConfigText } = await import("../core/config/index.js");
+      const { readConfigWithText } = await import("../core/config/index.js");
+      const { file, text } = await readConfigWithText(filesystem, configPath);
       // why: the text is kept so the backup of the write that follows holds exactly what was read.
-      lastConfigText = await readConfigText(filesystem, configPath);
-      return parseConfigText(lastConfigText, configPath);
+      lastConfigText = text;
+      return file;
     },
     configMigrationEntries: async () => {
       const { driverSections, modules } = await configSections();
