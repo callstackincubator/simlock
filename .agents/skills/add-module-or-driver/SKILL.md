@@ -135,7 +135,8 @@ its registration lines, and nothing else.
   its `prerequisites`. It takes the driver's services by name and never
   imports another backend.
 - The registration lines: the platform's module list (`src/drivers/android/modules.ts`),
-  the registry's `backendDefinitions` (`src/driver-registry/index.ts`),
+  the registry's `backendDefinitions` (`src/driver-registry/index.ts`) when it has a
+  virtual part (a backend with phones alone, as `adb` is, is in the module list only),
   and the config entry in the same registry when it has settings.
 - Its id is written nowhere else. `src/backend-names.repo.test.ts` and the
   `backends-not-each-other` and `backend-by-its-index` rules name the file.
