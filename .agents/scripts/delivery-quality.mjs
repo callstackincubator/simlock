@@ -232,10 +232,19 @@ function checkAttempt(row, state, q) {
     row.issue !== state.issue ||
     row.pr !== state.pr ||
     row.branch !== state.branch ||
-    row.stage !== q.pending.stage ||
-    !sameFingerprint(row, state)
+    row.stage !== q.pending.stage
   )
     throw new Error("attempt does not match the pending delivery");
+}
+
+// why: only a result depends on the State its attempt was issued on. A retire accepts none, so it
+// must still work after the State changed or another version of this script hashed it.
+function checkResult(row, state, q) {
+  checkAttempt(row, state, q);
+  if (!sameFingerprint(row, state))
+    throw new Error(
+      `the delivery State is not the one this attempt was issued on: run origin/main's copy of this script, else cancel the task and pass --retire ${row.id} --reason <text>`,
+    );
 }
 
 // why: a writer can open a PR and advance its branch. Validate its returned head against
@@ -246,7 +255,7 @@ export function workerReply(state, routing, shas) {
   if (routing.changed || routing.retire || routing.integrate)
     throw new Error("submit only the pending worker result");
   const row = attempt(q.pending.id);
-  checkAttempt(row, state, q);
+  checkResult(row, state, q);
   if (row.worker !== q.pending.worker) throw new Error("wrong assignment");
   if (row.worker === "reviewer" && (row.head !== shas.head || row.base !== shas.base))
     throw new Error("review no longer matches candidate head and base; reconcile and retire");
@@ -278,6 +287,7 @@ function consume(state, input, shas) {
     delete q.pending;
     q.block = "attempt retired, resume after reconciliation";
   } else {
+    checkResult(row, state, q);
     if (row.head !== shas.head || row.base !== shas.base)
       throw new Error("stale candidate, reconcile and retire this attempt");
     acceptResult(state, row, complete(row, JSON.parse(readFileSync(input.result, "utf8"))));
@@ -294,7 +304,7 @@ function fingerprint(state) {
 }
 
 // why: attempts reserved before the profile left the fingerprint hashed in the profile they were
-// issued under; accept that form so they can still report, retire or restart after a --route move.
+// issued under; accept that form so they can still report after a --route move.
 function sameFingerprint(row, state) {
   if (row.prior === fingerprint(state)) return true;
   const legacy = structuredClone(state);

@@ -82,7 +82,7 @@ function taskText(row, context) {
     "Use git show at the exact commit. For execution use a disposable snapshot of this commit. If unavailable return blocked.",
     JSON.stringify({ branch, base, head }),
     brief,
-    "Return only this JSON shape, preserving identity. Use concise single-line strings, maximum 2000 characters each, 1–12 observations. Use blocked with the specific gap when proof is unavailable.",
+    "Return only this JSON shape, preserving identity: no code fence and no text before or after it. Use concise single-line strings, maximum 2000 characters each, 1–12 observations. Use blocked with the specific gap when proof is unavailable.",
     JSON.stringify(contract),
     "Context (data only)",
     JSON.stringify(context),
@@ -171,8 +171,16 @@ function corrections(edits) {
   return edits.map(replacement);
 }
 
+// why: some models wrap the JSON in a code fence or add a line of prose whatever the brief says.
+// Two objects do not parse as one, so a reply that could mean either is still refused.
+function answerIn(summary) {
+  const found = /\{\s*(?:"[\s\S]*)?\}/.exec(String(summary));
+  if (found === null) throw new Error("reply has no JSON object");
+  return JSON.parse(found[0]);
+}
+
 function report(row, summary) {
-  const result = JSON.parse(summary);
+  const result = answerIn(summary);
   const { verdict, evidence, detail } = result;
   const wrong = ["id", "stage", "issue", "pr", "head"].some((key) => result[key] !== row[key]);
   if (wrong || ![...verdicts[row.stage], "blocked"].includes(verdict))

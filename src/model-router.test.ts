@@ -761,6 +761,36 @@ open:
     expect(discovery.data.action.request.target.providerInstanceId).toBe("claudeAgent");
   });
 
+  it("retires the pending attempt after the delivery State changed, and the next provider restarts its stage", () => {
+    const d = cli();
+    const { action } = d.start("openai").data;
+    const issued = d.status();
+    const rewritten = issued.replace('"assessment":"complete"', '"assessment":"edited"');
+    expect(rewritten).not.toBe(issued);
+    d.file("status", rewritten);
+    const late = d.step("--result", d.result(action));
+    expect(late.error).toContain(`--retire ${action.id}`);
+    expect(d.status()).toBe(rewritten);
+    const retire = [
+      "--route",
+      "claude",
+      "--retire",
+      action.id,
+      "--reason",
+      "provider out of quota",
+    ];
+    d.file("status", rewritten.replace('"stage":"acceptance"', '"stage":"docs"'));
+    expect(d.step(...retire).error).toContain("does not match the pending delivery");
+    d.file("status", rewritten);
+    const retired = d.step(...retire);
+    expect(retired.error).toBe("");
+    expect(retired.data.action.type).toBe("park");
+    const again = d.step("--restart").data.action;
+    expect(again).toMatchObject({ type: "delegate", stage: "acceptance" });
+    expect(again.id).not.toBe(action.id);
+    expect(again.request.target.providerInstanceId).toBe("claudeAgent");
+  });
+
   it("keeps the same task through pending work and a mismatched reply until it completes", () => {
     const d = cli();
     const { action } = d.start("claude").data;
@@ -783,6 +813,7 @@ open:
     [{ executedModel: null }, "unverified model"],
     [{ executedModel: "claude-sonnet-5-5-high" }, "unverified model"],
     [{ summary: "{}" }, "wrong attempt"],
+    [{ summary: "Checked at the pinned head, everything passes." }, "no JSON object"],
   ] as const)("refuses %j without changing the pending delivery", (override, reason) => {
     const d = cli();
     const { action } = d.start("claude").data;
@@ -1332,6 +1363,25 @@ open:
     ).toBe("park");
     expect(d.step("--restart").data.action.id).not.toBe(action.id);
     expect(d.route("metrics", "7").data).toMatchObject({ attempts: 4, tokens: null });
+  });
+
+  it.each([
+    ["in a code fence", (json: string) => "```json\n" + json + "\n```"],
+    [
+      "in a code fence after a line of prose",
+      (json: string) => "Checked `{id}` at the head.\n\n```json\n" + json + "\n```",
+    ],
+    ["after prose on the same line", (json: string) => "Verdict: " + json],
+  ])("accepts a docs reply whose JSON is %s", (_, wrap) => {
+    const d = cli();
+    const acceptance = d.start().data.action;
+    const discovery = d.step("--result", d.result(acceptance)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const raw = JSON.parse(readFileSync(d.result(docs, "edit"), "utf8"));
+    raw.summary = wrap(raw.summary);
+    const fix = d.step("--result", d.file("wrapped", JSON.stringify(raw)));
+    expect(fix.error).toBe("");
+    expect(fix.data.action.request.task).toContain("Closing releases the lease.");
   });
 
   it("rejects a docs edit without replacement copy", () => {
