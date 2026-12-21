@@ -112,8 +112,12 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   throw new UsageError(`Unknown config command: ${String(command)}`);
 }
 
-const LOST_MESSAGE =
-  "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
+const MAY_STILL_BE_MADE =
+  "The change may still be made: read it with simlock config get, or run the command again.";
+const LOST_MESSAGES = {
+  timeout: `The daemon did not answer in 30 s. ${MAY_STILL_BE_MADE}`,
+  closed: `The daemon closed the connection. ${MAY_STILL_BE_MADE}`,
+};
 
 /** why: ADR 0099 §1: with a daemon running only it writes the file; none running (no endpoint) leaves the write to the CLI, and any other failure is the command's. The file is never written when the daemon did not answer. */
 async function setThroughDaemon(
@@ -122,7 +126,7 @@ async function setThroughDaemon(
   value: unknown,
 ): Promise<{ readonly live: boolean; readonly removed: readonly string[] } | undefined> {
   try {
-    return await callRunningDaemon(context, LOST_MESSAGE, async (client) => {
+    return await callRunningDaemon(context, LOST_MESSAGES, async (client) => {
       const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
       const { isLiveChange } = await import("../../core/config/index.js");
       return { live: isLiveChange([key], rows), removed };
