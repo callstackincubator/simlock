@@ -59,7 +59,7 @@ Transitions per kind:
 - **feature**: `spec` → `planned` when the spec session has set its tasks
   ready, then closed when its last sub-issue closes (rule 9).
 - **task**: `draft` → `ready` when its spec check passes, and back to
-  `draft` if the technical spec is emptied or the maintainer moves it.
+  `draft` if the Journey or Technical spec is emptied or the maintainer moves it.
 - **refactor**: `new` → `ready` when the maintainer sets it, a session
   does on the refactor the maintainer asked it to build (rule 19), or the
   `refactor` routine does on an issue it opened (rule 18).
@@ -145,49 +145,26 @@ is open, done means closed as completed.
    issue authored by the maintainer, linked from and to the request; the
    request stays open, and closes with the feature.
 
-6. **A feature spec describes outcomes, not implementation.** The business
-   sections of `docs/internal/templates/feature.md` say what a user can do afterwards
-   that they could not before, and how anyone would check it. An
-   implementation detail belongs there only when it *is* a requirement — "no
-   inbound port on the worker" is an outcome; "use a WebSocket" is not.
-    Prefer [worked journeys](../../../.agents/skills/spec-session/journey.md).
-    In a full design implementation lives in an ADR and in the feature's design tables
-   (Behaviours, Stored state, Interfaces, Existing code), each fact once.
-   The same spec session writes the business sections, the design and the
-   tasks.
+6. **A feature spec describes outcomes.** Use a [worked journey](../../../.agents/skills/spec-session/journey.md)
+   for new work. State each guarantee once, including any shared contract,
+   migration and recovery. Include an implementation detail only when it
+   is a requirement. Keep existing table designs and their task rows on
+   revision. An ADR holds the decision and its reasons.
 
-7. **Check the consumer before splitting work.** A `## Journey` spec uses
-   the worked example, ownership and outcome bullets in place of the design
-   tables and Tests rows. Check a disputed contract before parallel work
-   depends on it. Run spec lint on either format. For full designs only:
-   a task's Scope is the slice of the parent's outcome it
-   delivers; its Technical spec names the parent's design rows it
-   delivers and adds what a delivery agent needs to build them without
-   asking: the facts no row holds, modules touched, which rules in this
-   directory are in play, and one Tests line per Behaviours row. Several
-   lines may share a scenario (testing rule 7). A task never
-   restates a row. A fact is what existing code,
-   another tool or the machine does today; each cites the line or the
-   command output it was read from, never a summary. It need not repeat
-   what `always-in-scope.md` lists, and a small gap it leaves is an
-   assumption, not a question (rule 3). A task with an empty technical
-   section is `task:draft` no matter what anyone says in a comment. The
-   lint runs before the check: `.agents/scripts/spec-lint.mjs` checks the
-   body's structure, the spec session fixes its blocking lines before any
-   checker starts, and the issue-state workflow moves a task whose lint
-   fails back to `task:draft`. A fresh `spec-checker` agent reads the
-   feature's design against the code before any task exists (split lenses
-   only for independent consequential risks), and one reads the tasks
-   against the design before `task:ready` for uncertain cross-task risk
-   or outstanding overlap; the spec
-   session fixes what they report, and the same checker rechecks only
-   what the fix changed. A new one checks the design once more only when
-   the first check found three blocking lines or more, or a fix changed a
-   Seam cell or a Stored state row.
-   Before the tasks are written the maintainer
-   approves the feature, its design and its ADRs once, when a new ADR or a
-   `Decision: yes` finding is left; otherwise the session posts its summary
-   and goes on. A later finding that needs a decision goes back to them.
+7. **Check the consumer before splitting work.** Prove the example and
+   the next observable state. Give every outcome a task and every shared
+   contract one writer. Order consumers after it. Keep expected write
+   paths on tasks for overlap checks. In a table design keep the row
+   references, sourced Facts and Tests lines. Run spec lint on either
+   format and fix blocking lines before independent review and readiness.
+
+   Apply [the design check](../../../.agents/skills/spec-session/design.md#check)
+   once for a migration, protocol change, consequential shared contract or
+   unresolved risk. Check tasks independently only for new unresolved
+   cross-task risk or standing overlap. Batch fixes and limit rechecks to
+   the affected guarantees and consumers. Get one approval before writing
+   tasks when there is a new ADR, decision finding or open blocker. Later
+   decisions and outstanding risks go back to the maintainer.
 
 8. **Triage produces a report, not a fix.** An agent triaging a `bug:new`
    issue reproduces the bug as a failing test whose title states the claim
@@ -635,8 +612,8 @@ retyping the steps. `deliver` is the orchestrator: it claims, then hands
 each stage to a background agent — `implementer`, `reviewer`,
 `hardware-verifier` — with the selected profile and a fixed report contract.
 `spec-session` and `triage-bug` cover the rest; `spec-session` starts with
-selective exploration (rule 4) and has the `spec-checker` agent check the
-design, then the tasks (rule 7). `route-work` sorts what a session is
+selective exploration (rule 4) and requests independent checks
+by risk (rule 7). `route-work` sorts what a session is
 asked for into its lane, and `make-change` holds the steps of direct work
 (rule 19).
 
@@ -648,7 +625,7 @@ rules mechanically, so nobody has to remember them:
 - Adding a `<kind>:<state>` label removes any other one on the issue. Every
   transition is therefore a single add.
 - A `task:ready` issue with no assignee goes back to `task:draft` when its
-  Technical spec section is emptied. A claimed task is left alone.
+  Journey or Technical spec section is emptied. A claimed task is left alone.
 - A comment by the reporter on a `bug:needs-info` issue moves it back to
   `bug:new`, reopening the issue if it had been closed. Two weeks of
   silence closes it as not planned.
