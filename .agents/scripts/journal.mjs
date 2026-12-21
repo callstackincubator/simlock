@@ -46,6 +46,26 @@ export const attempt = (id) => read(pathOf(id));
 export const taskFor = (id) =>
   existsSync(pathOf(id) + ".task") ? readFileSync(pathOf(id) + ".task", "utf8") : null;
 
+// why: older captures have only a content hash. Recover only an unambiguous original reply.
+export function capturedResult(id) {
+  const taskId = taskFor(id);
+  const dir = join(directory(), "transport");
+  if (!taskId || !existsSync(dir)) return null;
+  const matches = [];
+  for (const name of readdirSync(dir)) {
+    if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+    const file = join(dir, name);
+    const value = read(file);
+    if (
+      value.taskId === taskId &&
+      value.workState === "result_available" &&
+      name === revision(value) + ".json"
+    )
+      matches.push(file);
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export function once(path, text, reason) {
   try {
     writeFileSync(path, text, { flag: "wx", mode: 0o600 });

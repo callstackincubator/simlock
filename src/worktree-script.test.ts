@@ -113,6 +113,11 @@ describe("worktree.sh", () => {
     expect(runWith(env, main, "task/1")).toBe(stage);
     expect(git(stage, "rev-parse", "HEAD")).toBe(pushed);
     expect(git(main, "worktree", "list", "--porcelain")).not.toContain("task-1");
+    const local = commit(stage, "local");
+    commit(elsewhere, "elsewhere");
+    git(elsewhere, "push", "-q", "origin", "task/1");
+    expect(() => runWith(env, main, "task/1")).toThrow();
+    expect(git(stage, "rev-parse", "HEAD")).toBe(local);
   });
 
   it("keeps a stage's local commits that origin lacks, and still hands that worktree back", () => {

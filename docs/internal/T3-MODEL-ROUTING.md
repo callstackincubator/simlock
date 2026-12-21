@@ -51,6 +51,27 @@ shares it. Its keys are in the header of the
 { "profile": "antigravity", "prefer": ["pi"], "exclude": ["hydrogen"], "approve": ["codex"] }
 ```
 
+For account-specific T3 routing use local names with the actual instance
+IDs from that host. For example, on a machine with these two IDs:
+
+```json
+{
+  "profile": "gpt",
+  "routes": {
+    "gpt": { "profile": "openai", "instance": "codex_2", "fallback": "oss" },
+    "oss": { "profile": "claude", "instance": "claude-oss" }
+  }
+}
+```
+
+Set up the same route names in each clone with its own IDs. When dispatching
+remotely use the target's mapping via `SIMLOCK_MODEL_LOCAL` for planning.
+A pinned route refuses another inherited account or an unavailable instance.
+A quota fallback is a single explicit move following
+[recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
+For a desk session pass its choice with each start. Use `--route` for one
+delivery. Leave the machine default alone for both overrides.
+
 Choose a profile before starting the parent. For example, tell dispatch
 "Deliver this issue with the `openai` profile." For new launches `--route`
 takes priority over `SIMLOCK_MODEL_PROFILE`, then the local file's
@@ -165,10 +186,26 @@ stage's evidence. An explicit execution mismatch always fails. When Antigravity 
 `<model>-<thought_level>`, both model and effort must match the requested target. When OpenCode
 omits `executedModel`, the requested target must still match and the journal
 counts the execution model as unconfirmed. Recover a lost reply before retrying. An interrupted
-status update can reuse the same result. A different machine lacks this
-journal, so keep recovery on the original clone. A device handoff sends
+status update can reuse the same result. Live attempts stay on the original clone. A device handoff sends
 only the pinned verification work to the designated spare and returns the
 original report to that clone. Silence never transfers ownership.
+
+### Planned machine handover
+
+Mark the host draining in picker inputs before reserving it. Reconcile all
+workers, unpushed changes and queued writes. For a stopped standalone PR
+with a clean pushed branch, save the exact Status section privately and run
+`node .agents/scripts/delivery-checkpoint.mjs export <status> <head> <base>`
+with full commit IDs. Protect stdout like the journal. Send it only over a
+trusted private channel. Never import data from issue comments or PR text.
+The checksum detects corruption only. Keep the original journal.
+
+After explicit writer release, verify the live Status, head and base on the
+destination. Run `node .agents/scripts/delivery-checkpoint.mjs import <status> <head> <base> --released`
+with the private export on stdin. Resume the parked delivery from current
+origin/main. Missing evidence, conflicts, inaccessible owners and live tasks
+wait for reconciliation. Feature stacks and device handoffs stay with their
+original owner.
 
 ## 5. Measurement and rollout
 

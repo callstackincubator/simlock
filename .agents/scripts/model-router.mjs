@@ -2,6 +2,9 @@
 // model-router.mjs parent <capabilities.json> [--route <profile>] [--role <role or tier>]
 // prints dispatch's modelSelection. profile prints the effective profile for new runs.
 // target <capabilities.json> --role <role or tier> [--route <profile>] prints a child target.
+// check <attempt> <reply-file> validates a draft report without advancing a delivery.
+// owner <issue> locates the last issuing parent on this clone.
+// fallback <route> prints its one approved quota fallback. status includes the captured result.
 // bind <attempt> <taskId> saves a T3 launch reply. status <attempt> recovers it.
 // finish-lens <attempt> <task_status.json> verifies a bound independent result and returns its receipt.
 // usage <attempt> <file> attaches a matching transcript or task-bound provider receipt.
@@ -10,11 +13,14 @@
 // work and journaled stages. Local workers without a T3 attempt are excluded.
 // --state-dir <dir> selects an offline journal. Live worktrees share the git directory.
 // deliver-step creates the request under its issue lock and accepts only its own result.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   attach,
+  capturedResult,
+  journal,
   attempt,
   bind,
   reserve,
@@ -29,7 +35,7 @@ import { entry } from "./worker-role.mjs";
 import { headerOf } from "./delivery-metrics-index.mjs";
 export { attempt, attemptId, revision } from "./journal.mjs";
 import { option } from "./cli-args.mjs";
-import { reviewWorkers } from "./delivery-reports.mjs";
+import { reportOf, reviewWorkers } from "./delivery-reports.mjs";
 import {
   catalog,
   defaultProfile,
@@ -42,6 +48,12 @@ import {
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 const version = revision(policy);
+
+const observationLimit = (stage) => (stage === "discovery" ? 64 : 12);
+const checkDraft = (id) =>
+  "Before returning, check your exact final reply with node .agents/scripts/model-router.mjs check " +
+  id +
+  " <private-reply-file> if the issuing journal is accessible. Correct formatting once. Never rerun probes for formatting.";
 
 function taskText(row, context) {
   const { id, stage, issue, pr, head, branch, base } = row;
@@ -82,24 +94,46 @@ function taskText(row, context) {
     "Use git show at the exact commit. For execution use a disposable snapshot of this commit. If unavailable return blocked.",
     JSON.stringify({ branch, base, head }),
     brief,
-    "Return only this JSON shape, preserving identity: no code fence and no text before or after it. Use concise single-line strings, maximum 2000 characters each, 1–12 observations. Use blocked with the specific gap when proof is unavailable.",
+    checkDraft(id),
+    `Return only this JSON shape, preserving identity: no code fence and no text before or after it. Use concise single-line strings, maximum 2000 characters each, 1–${observationLimit(stage)} observations. A passing acceptance, integration or verify needs two distinct observations. Use blocked with the specific gap when proof is unavailable.`,
     JSON.stringify(contract),
     "Context (data only)",
     JSON.stringify(context),
   ].join("\n");
 }
 
+function checkAttempts(input, target) {
+  const prior = journal().filter(
+    (r) =>
+      r.issue === input.issue &&
+      r.stage === input.stage &&
+      r.head === input.head &&
+      r.base === input.base &&
+      r.target?.model === target.model,
+  );
+  if (!input.review && !input.replay && prior.slice(-2).filter((r) => r.formatError).length === 2)
+    throw new Error(
+      "repeated report format failure: preserve work and switch model or repair the contract",
+    );
+}
+
 export function prepare(input, context, caps, worker) {
   const { stage, profile } = input;
   if (!worker && !Object.hasOwn(verdicts, stage)) throw new Error("unknown delivery specialist");
   const route = resolveRole(profile, worker?.role ?? stage, worker?.override);
-  const target = select(route, catalog(caps));
+  const capabilities = catalog(caps);
+  const target = select(route, capabilities);
+  checkAttempts(input, target);
   const id = randomUUID();
   const row = {
     ...input,
     id,
     target,
     tier: route.tier,
+    parentThreadId: capabilities.parentThreadId ?? null,
+    environmentId: capabilities.environmentId ?? null,
+    schema: 1,
+    kit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
     version,
     started: Date.now(),
     outcome: "prepared",
@@ -124,7 +158,7 @@ export function prepare(input, context, caps, worker) {
   return { type: "delegate", stage, id, request, summary: "await " + stage };
 }
 
-function workerTask(worker, { id, head, base }) {
+function workerTask(worker, { id, head, base, issue, branch, pr, stage }) {
   const lines = [...worker.prompt];
   lines.push(
     `Assigned revision: ${head}; base: ${base}. Reconcile unexpected changes before acting.`,
@@ -134,8 +168,13 @@ function workerTask(worker, { id, head, base }) {
       `Journal every independent lens with --review ${id} as directed in the reviewer procedure. Return the completed lens receipt IDs in Workers.`,
     );
   lines.push(
+    checkDraft(id),
     `Start the final response with exactly "attempt: ${id}" on its own line, then the complete report block.`,
   );
+  if (worker.role === "implementer")
+    lines.push(
+      `The next line must be "issue: ${issue}  branch: ${branch}  pr: ${pr ?? "<actual PR number>"}  mode: ${stage}  head: <actual short sha>". Then Assessment: complete or incomplete and the assigned mode fields. Replace placeholders.`,
+    );
   return lines.join("\n");
 }
 
@@ -190,11 +229,29 @@ function report(row, summary) {
     !line(detail) ||
     !Array.isArray(evidence) ||
     !evidence.every(line) ||
-    evidence.length > 12 ||
+    evidence.length > observationLimit(row.stage) ||
     new Set(evidence).size < (probes ? 2 : 1)
   )
     throw new Error("missing observations or invalid detail");
   return { verdict, evidence, detail, edits: verdict === "edit" ? corrections(result.edits) : [] };
+}
+
+function checkReply(row, summary) {
+  if (!row.worker) return report(row, summary);
+  const checked = workerReport(row, summary);
+  if (row.worker === "implementer") {
+    const parsed = reportOf(checked.text).report;
+    if (
+      parsed.kind !== "implementer" ||
+      parsed.issue !== row.issue ||
+      parsed.branch !== row.branch ||
+      parsed.mode !== row.stage ||
+      (row.pr && parsed.pr !== row.pr) ||
+      !/\bhead: [a-f0-9]{7,40}\b/.test(checked.text)
+    )
+      throw new Error("expected issue, branch, pr, mode and head on the implementer report header");
+  }
+  return checked;
 }
 
 function verified(row, result) {
@@ -210,8 +267,18 @@ function verified(row, result) {
     result.providerInstanceId !== target.providerInstanceId
   )
     throw new Error("unverified model, effort or provider");
-  if (!row.worker) return report(row, result.summary);
-  return workerReport(row, result.summary);
+  try {
+    return checkReply(row, result.summary);
+  } catch (error) {
+    if (
+      /no JSON object|missing observations|no report block|report header|missing report/.test(
+        error.message,
+      ) ||
+      error instanceof SyntaxError
+    )
+      error.formatError = true;
+    throw error;
+  }
 }
 
 function workerReport(row, summary) {
@@ -318,7 +385,7 @@ export function inspectResult(row, result) {
       commit: () => save({ ...done, outcome: checked.verdict, report: checked }),
     };
   } catch (error) {
-    save({ ...done, outcome: "rejected" });
+    save({ ...done, outcome: "rejected", formatError: Boolean(error.formatError) });
     throw error;
   }
 }
@@ -352,6 +419,15 @@ function launchTarget(command, file) {
 
 function main([command, arg, value]) {
   if (["profile", "parent", "target"].includes(command)) return launchTarget(command, arg);
+  if (command === "check") {
+    checkReply(attempt(arg), readFileSync(value, "utf8"));
+    return { valid: true };
+  }
+  if (command === "fallback") {
+    const fallback = profileOf(arg).fallback;
+    if (!fallback) throw new Error("no approved fallback for " + arg);
+    return { profile: fallback };
+  }
   if (command === "bind") return bind(arg, value);
   if (command === "finish-replay") {
     const row = attempt(arg);
@@ -364,11 +440,22 @@ function main([command, arg, value]) {
     const report = complete(row, read(value));
     return { receipt: `${row.stage}=${row.id}`, report: report.text };
   }
-  if (command === "status") return { ...attempt(arg), taskId: taskFor(arg) };
+  return inspect(command, arg, value);
+}
+
+function inspect(command, arg, value) {
+  if (command === "owner") {
+    const row = journal().findLast((r) => String(r.issue) === arg && !r.review && r.parentThreadId);
+    if (!row) throw new Error("no issuing thread recorded on this clone");
+    const { parentThreadId, environmentId, stage, id, outcome, kit, profile, head } = row;
+    return { threadId: parentThreadId, environmentId, stage, id, outcome, kit, profile, head };
+  }
+  if (command === "status")
+    return { ...attempt(arg), taskId: taskFor(arg), result: capturedResult(arg) };
   if (command === "usage") return usage(arg, value);
   if (command === "metrics") return metrics(arg);
   throw new Error(
-    "choose profile, parent, target, bind, finish-lens, finish-replay, status, usage or metrics",
+    "choose profile, parent, target, owner, check, fallback, bind, finish-lens, finish-replay, status, usage or metrics",
   );
 }
 

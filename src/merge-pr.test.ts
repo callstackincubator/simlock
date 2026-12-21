@@ -224,7 +224,7 @@ if (method === "PUT" && path === "repos/o/r/pulls/" + fleet.target + "/merge" &&
   }
   value = { permission: "write" };
 } else if (fleet.bug !== null && path === "repos/o/r/issues/" + fleet.target + "/comments") {
-  value = page([]);
+  value = fields.page ? page([]) : [{ body: fleet.ledger }];
 } else if (path === "repos/o/r/commits/abc" + pr + "/check-runs") {
   if (fields.page === "1") fs.appendFileSync(d + "/gated", pr + "\\n");
   const pending = fields.page === "1" && count("run-reads") < fleet.pendingReads;
@@ -303,6 +303,7 @@ function fleetFile(fleet: Fleet) {
     feature: f.feature ?? null,
     bug: f.bug ?? null,
     paused: f.paused ?? null,
+    ledger: "## Review ledger\n\nRound 1: " + "a".repeat(40) + '\n```json\n{"findings": []}\n```',
     mergesToday: f.fastTrackMergesToday,
     issueLabels: f.issueLabels,
     issueAuthors: f.issueAuthors,
@@ -424,16 +425,21 @@ describe("merge-pr.sh gates on the PR", { timeout: TIMEOUT }, () => {
     expect(result.output).not.toContain("CI not green");
   });
 
-  it("lets the eighth fix of a fast-tracked bug in 24 hours past the fast track, and not the ninth", () => {
+  it("keeps the fast-track checks and merges beyond eight fixes a day", () => {
     const bug = { number: 5, labels: ["bug:ready", "fast-track"], files: ["src/core/queue.ts"] };
 
-    const eighth = gate({ bug, fastTrackMergesToday: 7 });
+    const body =
+      "Closes #5\n\n### Status\nImplement: done\n\n## Assumptions\nnone\n\n" +
+      VALID_BODY.replaceAll("skipped", "0 blocking, 0 fixed, 0 notes").replace(
+        "Rounds: 0. Tokens: n/a.",
+        "Rounds: 1. Tokens: 1M.\nAssessment: complete",
+      );
+    const eighth = gate({ bug, body, fastTrackMergesToday: 7 });
     expect(eighth.output).toContain("fast-track: #5 PR #7 passes the exit check");
     expect(eighth.output).not.toContain("held by the fast track");
-    const ninth = gate({ bug, fastTrackMergesToday: 8 });
-    expect(ninth.merged).toBe(false);
-    expect(ninth.output).toContain("8 fast-track fixes merged in the last 24 hours");
-    expect(ninth.output).toContain("not merged: PR #7 is held by the fast track");
+    const ninth = gate({ bug, body, fastTrackMergesToday: 8 });
+    expect(ninth.output).toContain("fast-track: #5 PR #7 passes the exit check");
+    expect(ninth.merged, ninth.output).toBe(true);
   });
 
   it("holds a PR whose body closes a fast-track-review bug, whatever its branch", () => {

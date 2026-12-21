@@ -16,10 +16,7 @@
 //
 // `node .agents/scripts/runnable.mjs --bug <n> [--world <f>]`: whether an unattended run may
 // start on bug <n> now. It prints `run` and exits 0, or `held: <why>` and exits 1. The bug
-// itself must be open, unassigned, and `bug:new` or `bug:ready`. Another bug holds it only on
-// a live claim: an open PR from a `bug/<m>` branch of this repository whose issue #<m> is open
-// and assigned. A fork's PR, a PR whose issue is closed, a parked PR (issue unassigned) and a
-// quiet claim hold nothing.
+// itself must be open, unassigned, and `bug:new` or `bug:ready`. Other issues do not consume its slot.
 //
 // A claim is quiet when nothing happened on it for 24 hours: the issue, an open PR from its
 // `<kind>/<n>` branch, and that branch's last commit are all older.
@@ -35,9 +32,9 @@
 //   bug:ready        without `fast-track` (the run that triaged that one delivers it), and
 //                    passing the `--bug` check
 //
-// At most 3 deliveries run at once. One delivery is a feature with a task under a live claim,
-// or a claimed bug, task or refactor outside a feature; a claim is an open, assigned issue
-// that is not quiet. When fewer are free than wait, the lowest numbers start.
+// --slots <n> lists up to n distinct eligible starts for the chief of staff after
+// pick-machine has assigned the agreed capacity. It never claims or launches work.
+// Claims hold their own feature. Only pick-machine decides available capacity.
 //
 // `node .agents/scripts/runnable.mjs --next [--world <f>]`: prints `run #<n>` for the lowest
 // number `--start` lets run, or `held: <why>`.
@@ -50,17 +47,17 @@ import { execFileSync } from "node:child_process";
 import { dependsOn, graph, issues, printFinding, readWorld } from "./spec-body.mjs";
 import { option, repository } from "./cli-args.mjs";
 
-const USAGE = "usage: runnable.mjs <feature> | --bug <n> | --start <n> | --next  [--world <f>]";
+const USAGE =
+  "usage: runnable.mjs <feature> | --bug <n> | --start <n> | --next | --slots <n>  [--world <f>]";
 const START_LABELS = ["feature:planned", "task:ready", "refactor:ready", "bug:ready"];
 const CLAIM_KIND = /^(bug|task|refactor):/;
-const MAX_DELIVERIES = 3;
 // why: of the 412 claims of 2026-10-31..11-28 that ended in a merge or a release by hand, the
 // longest went quiet for 20.9 h; the 8 the three-day job released had been quiet 73 h or more.
 const QUIET_HOURS = 24;
 const HOUR_MS = 60 * 60 * 1000;
 
 const args = process.argv.slice(2);
-const mode = ["--bug", "--start", "--next"].find((m) => args.includes(m)) ?? "feature";
+const mode = ["--bug", "--start", "--next", "--slots"].find((m) => args.includes(m)) ?? "feature";
 const word = { feature: args[0], "--next": "0" }[mode] ?? option(mode);
 if (!/^\d+$/.test(word ?? "")) {
   console.error(USAGE);
@@ -69,16 +66,16 @@ if (!/^\d+$/.test(word ?? "")) {
 const target = Number(word);
 const world = readWorld(option("--world"));
 const now = Date.parse(world?.now ?? new Date().toISOString());
-const stamps = new Map();
 let pullsRead = null;
 
 if (mode === "--bug") answer(bugHold(target), "run");
 if (mode === "--start") answer(startHold(target, queue()), "run");
+if (mode === "--slots") listSlots(target);
 if (mode === "--next") {
   const view = queue();
   const first = view.waiting.find((issue) => ownHold(issue, view) === null);
   if (first === undefined) answer("nothing waits to start", "");
-  answer(capHold(view), `run #${first.number}`);
+  answer(null, `run #${first.number}`);
 }
 
 const feature = readFeature(target);
@@ -143,22 +140,12 @@ function describe(dep, subs, known) {
 }
 
 function bugHold(n) {
-  const claims = openPulls()
-    .map((p) => ({ ...p, issue: Number(/^bug\/(\d+)$/.exec(p.head)?.[1]) }))
-    .filter((p) => !p.fork && !Number.isNaN(p.issue));
-  const known = issues([n, ...claims.map((p) => p.issue)], world);
-  const self = known.get(n);
+  const self = issues([n], world).get(n);
   if (self === undefined) return `#${n} does not exist`;
   if (self.state !== "open") return `#${n} is closed`;
   if (self.assignees.length > 0) return `#${n} is assigned to ${self.assignees.join(", ")}`;
   if (!self.labels.some((l) => l === "bug:new" || l === "bug:ready")) {
     return `#${n} carries ${stateLabels(self)}, not bug:new or bug:ready`;
-  }
-  for (const pull of claims) {
-    const other = known.get(pull.issue);
-    if (other === undefined || other.state !== "open" || other.assignees.length === 0) continue;
-    if (quiet(pull.issue, "bug", other.updatedAt)) continue;
-    return `PR #${pull.number} (${pull.head}) is open and #${pull.issue} is assigned to ${other.assignees.join(", ")}; one bug at a time, run again when it merges`;
   }
   return null;
 }
@@ -168,20 +155,14 @@ function stateLabels(issue) {
 }
 
 // why: a session that died keeps its issue assigned until the three-day job releases it, and
-// until then it would hold every other start.
+// until then it would hold the whole feature.
 function quiet(number, kind, updatedAt) {
   const branch = `${kind}/${number}`;
-  const seen = [updatedAt ?? issueStamp(number)];
+  const seen = [updatedAt];
   for (const pull of openPulls()) if (!pull.fork && pull.head === branch) seen.push(pull.updatedAt);
   const old = (iso) =>
     iso !== undefined && iso !== null && now - Date.parse(iso) > QUIET_HOURS * HOUR_MS;
   return seen.every(old) && old(branchStamp(branch) ?? seen[0]);
-}
-
-function issueStamp(number) {
-  if (stamps.has(number)) return stamps.get(number);
-  if (world !== null) return world[number]?.updatedAt ?? null;
-  return api(`issues/${number}`).updated_at;
 }
 
 function branchStamp(branch) {
@@ -196,13 +177,12 @@ function branchStamp(branch) {
 
 function queue() {
   const open = openIssues();
-  for (const issue of open) stamps.set(issue.number, issue.updatedAt ?? null);
   const roots = new Map();
   for (const issue of open) {
     const kind = issue.labels.find((l) => CLAIM_KIND.test(l))?.split(":")[0];
-    if (kind === undefined || issue.assignees.length === 0) continue;
+    if (!issue.parent || kind === undefined || issue.assignees.length === 0) continue;
     if (quiet(issue.number, kind, issue.updatedAt)) continue;
-    const root = issue.parent ?? issue.number;
+    const root = issue.parent;
     roots.set(root, [...(roots.get(root) ?? []), issue.number]);
   }
   const waiting = open
@@ -211,28 +191,26 @@ function queue() {
   return { byNumber: new Map(open.map((i) => [i.number, i])), roots, waiting };
 }
 
+function listSlots(count) {
+  if (!Number.isSafeInteger(count) || count < 1) {
+    console.error(USAGE);
+    process.exit(2);
+  }
+  const view = queue();
+  const starts = [];
+  for (const issue of view.waiting) {
+    if (ownHold(issue, view) === null) starts.push("run #" + issue.number);
+    if (starts.length === count) break;
+  }
+  answer(starts.length ? null : "nothing waits to start", starts.join("\n"));
+}
+
 function startHold(n, view) {
   const self = view.byNumber.get(n);
   if (self === undefined) return `#${n} is not an open issue`;
-  const held = ownHold(self, view) ?? capHold(view);
-  if (held !== null) return held;
-  const free = MAX_DELIVERIES - view.roots.size;
-  const ahead = [];
-  for (const issue of view.waiting) {
-    if (issue.number >= n || ahead.length >= free) break;
-    if (ownHold(issue, view) === null) ahead.push(`#${issue.number}`);
-  }
-  if (ahead.length < free) return null;
-  return `${free} more ${free === 1 ? "delivery" : "deliveries"} may start and ${ahead.join(", ")} came first; run again when one ends`;
+  return ownHold(self, view);
 }
 
-function capHold(view) {
-  if (view.roots.size < MAX_DELIVERIES) return null;
-  const running = [...view.roots.keys()].map((root) => `#${root}`).join(", ");
-  return `${view.roots.size} deliveries are running (${running}), at most ${MAX_DELIVERIES} at once; run again when one ends`;
-}
-
-// why: everything that holds <n> whatever else waits; the limit of 3 comes after.
 function ownHold(issue, view) {
   const n = issue.number;
   if (issue.assignees.length > 0) return `#${n} is assigned to ${issue.assignees.join(", ")}`;

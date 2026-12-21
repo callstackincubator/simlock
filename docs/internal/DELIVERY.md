@@ -273,8 +273,8 @@ what is new.
 You do not read it yourself. One T3 Code task uses it: **Dispatch**,
 hourly on the one machine you gave the task, through the `dispatch`
 skill. It labels unlabelled
-reports, starts what is `queued`, then what `runnable.mjs --next` allows
-(at most 3 deliveries), then the oldest untriaged bug, each as a thread
+reports, starts what is `queued`, then what `runnable.mjs --slots <free>` allows,
+then untriaged bugs oldest first while capacity remains, each as a thread
 on the least loaded machine (`pick-machine.mjs`) with a worktree of its
 own from `origin/main`.
 
@@ -303,9 +303,17 @@ here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
 on top of the author's commits and takes it to the merge gate. A push
 after your answer is asked about again.
 
-No session coordinates the others: a standing one pays for its whole
-conversation at every turn. The `desk` skill answers from the inbox for
-one conversation, starts work as threads of its own and keeps nothing.
+Invoke [chief-of-staff](../../.agents/skills/chief-of-staff/SKILL.md)
+(or `desk`) to coordinate an attended session. Each completed turn triggers
+a read of the final handoff and PR Status. A parked run can also finish
+its turn. Only a confirmed merge counts as delivered.
+
+For example, “Chief of staff, keep three deliveries running on this machine
+from the ready backlog.” The chief fills available slots on invocation
+and after completion notifications, reports changes with thread links and
+brings decisions with options and a recommendation. T3 notifications are
+best effort. Reopening the conversation and invoking the skill reconciles
+missed outcomes. Only concurrent deliveries on each machine count toward its limit. There is no fleet-wide limit or quota on starts, shipped PRs or merges.
 
 ## Watching the pipeline
 

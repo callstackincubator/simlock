@@ -15,6 +15,8 @@ const SCRIPT = join(
 );
 
 type Machine = {
+  availability?: string;
+  deliveryLimit?: number;
   hostProbe?: { environmentId: string; projectId: string; checkedAt: number; eligible: boolean };
   label: string;
   environmentId: string;
@@ -64,6 +66,32 @@ function pick(
 }
 
 describe("pick-machine.mjs", () => {
+  it("fills each agreed limit and only replaces a released slot on its machine", () => {
+    const lab = machine("lab", { deliveryLimit: 3, deliveries: 2 });
+    const daily = machine("daily", { deliveryLimit: 1, deliveries: 1 });
+    const pool = [daily, lab];
+    expect(pick(pool, 3).lines.slice(0, 2)).toEqual([
+      "pick-machine: 1 of 3 can start",
+      "start 1: lab env-lab project-lab",
+    ]);
+    lab.deliveries++;
+    expect(pick(pool, 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+    daily.deliveries--;
+    expect(pick(pool, 1).lines[1]).toBe("start 1: daily env-daily project-daily");
+    daily.deliveryLimit = 0;
+    expect(pick(pool, 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+    daily.deliveryLimit = 1.5;
+    expect(pick(pool, 1).status).toBe(2);
+  });
+
+  it("keeps draining and reserved machines out of new assignments", () => {
+    const pool = ["reserved", "draining", "available"].map((availability) =>
+      machine(availability, { availability }),
+    );
+    expect(pick(pool, 1).lines).toContain("start 1: available env-available project-available");
+    expect(pick(pool.slice(0, 2), 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+  });
+
   it("discovers the local or linked spare from its own opt-in, never an attended grant, copied result or stale designation", () => {
     const daily = machine("daily");
     const spare = machine("lab", {}, { cpuUsedPercent: 1 });

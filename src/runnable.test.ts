@@ -118,17 +118,14 @@ describe("runnable.mjs --bug", () => {
     expect(bugCheck({ 20: newBug })).toEqual({ status: 0, out: "run\n" });
   });
 
-  it("holds it on an open bug PR of this repository whose issue is open and assigned", () => {
+  it("allows a second independent bug while another has an assigned open PR", () => {
     const result = bugCheck({
       20: newBug,
       21: claimed,
       pulls: [{ number: 30, head: "bug/21", fork: false }],
     });
 
-    expect(result).toEqual({
-      status: 1,
-      out: "held: PR #30 (bug/21) is open and #21 is assigned to ann; one bug at a time, run again when it merges\n",
-    });
+    expect(result).toEqual({ status: 0, out: "run\n" });
   });
 
   it.each([
@@ -179,69 +176,6 @@ describe("runnable.mjs --bug", () => {
 
     expect(bugCheck({ 20: issue, ...liveClaim })).toEqual({ status: 1, out });
   });
-
-  it("does not hold it on a claim that went quiet for more than 24 hours", () => {
-    const claim = (updatedAt: string, pullAt: string, branchAt?: string) =>
-      bugCheck({
-        now: "2026-11-20T12:00:00Z",
-        20: newBug,
-        21: { ...claimed, updatedAt },
-        pulls: [{ number: 30, head: "bug/21", fork: false, updatedAt: pullAt }],
-        branches: branchAt === undefined ? {} : { "bug/21": branchAt },
-      });
-    const old = "2026-11-19T11:59:00Z";
-    const fresh = "2026-11-19T12:01:00Z";
-
-    expect(claim(old, old).out).toBe("run\n");
-    expect(claim(old, old, old).out).toBe("run\n");
-    expect(claim(fresh, old).status).toBe(1);
-    expect(claim(old, fresh).status).toBe(1);
-    expect(claim(old, old, fresh).status).toBe(1);
-  });
-
-  it(
-    "reads GitHub's open PRs, the claim's issue and its branch: a fork's PR holds nothing, and a claim holds while any of the three moved in 24 hours",
-    { timeout: 60_000 },
-    () => {
-      const pull = (number: number, ref: string, from: string | null, at = NOW_REAL) => ({
-        number,
-        head: { ref, repo: from === null ? null : { full_name: from } },
-        updated_at: at,
-      });
-      const check = (pulls: unknown[], issueAt = NOW_REAL, branch: unknown = NOT_FOUND) => {
-        const gh = fakeGh({
-          "repos/o/r/pulls?state=open": pulls,
-          "repos/o/r/issues/21": { updated_at: issueAt },
-          "repos/o/r/branches/bug/21": branch,
-          graphql: {
-            $issues: {
-              20: graphqlIssue(20, { labels: ["bug:new"] }),
-              21: graphqlIssue(21, { labels: ["bug:ready"], assignees: ["ann"] }),
-              22: graphqlIssue(22, { labels: ["bug:new"], state: "CLOSED" }),
-            },
-          },
-        });
-        const out = spawnSync(process.execPath, [SCRIPT, "--bug", "20"], {
-          cwd: ROOT,
-          encoding: "utf8",
-          env: gh.env,
-        });
-        return out.stdout || out.stderr;
-      };
-      const branchAt = (date: string) => ({ commit: { commit: { committer: { date } } } });
-      const ours = pull(33, "bug/21", "o/r", LONG_AGO);
-
-      expect(check([pull(31, "bug/22", "eve/r"), pull(32, "bug/21", null)])).toBe("run\n");
-      expect(check([pull(31, "bug/22", "eve/r"), pull(33, "bug/21", "O/R")])).toMatch(
-        /^held: PR #33 \(bug\/21\) is open and #21 is assigned to ann;/,
-      );
-      expect(check([ours], LONG_AGO)).toBe("run\n");
-      expect(check([ours], LONG_AGO, branchAt(LONG_AGO))).toBe("run\n");
-      expect(check([ours], LONG_AGO, branchAt(NOW_REAL))).toMatch(/^held: PR #33/);
-      expect(check([ours], NOW_REAL)).toMatch(/^held: PR #33/);
-      expect(check([pull(33, "bug/21", "o/r")], LONG_AGO)).toMatch(/^held: PR #33/);
-    },
-  );
 });
 
 const NOW = "2026-11-20T12:00:00Z";
@@ -307,59 +241,23 @@ describe("runnable.mjs --start", () => {
       { 50: { labels: ["bug:ready", "fast-track"] } },
       "#50 carries fast-track; the run that triaged it delivers it, or the Bug sweep",
     ],
-    [
-      "a ready bug while another bug is claimed",
-      {
-        50: { labels: ["bug:ready"] },
-        21: claimed,
-        pulls: [{ number: 30, head: "bug/21", fork: false }],
-      },
-      "PR #30 (bug/21) is open and #21 is assigned to ann; one bug at a time, run again when it merges",
-    ],
   ])("holds %s", (_, world, why) => {
     expect(start(50, world)).toEqual({ status: 1, out: `held: ${why}\n` });
   });
 
-  it("holds the fourth delivery: a feature's claimed tasks count once, a quiet claim not at all", () => {
-    const feature = {
-      10: { labels: ["feature:planned"], subIssues: [11, 12] },
-      11: taken({ parent: 10 }),
-      12: taken({ parent: 10 }),
-    };
-    const two = { ...feature, 20: taken(), 50: task() };
-    const dead = taken({ updatedAt: QUIET });
-
-    expect(start(50, two)).toEqual({ status: 0, out: "run\n" });
-    expect(start(50, { ...two, 30: { labels: ["bug:new"], assignees: ["ann"] } })).toEqual({
-      status: 1,
-      out: "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
-    });
-    expect(start(50, { ...two, 30: dead })).toEqual({ status: 0, out: "run\n" });
-    expect(
-      start(50, {
-        ...two,
-        30: dead,
-        pulls: [{ number: 31, head: "task/30", fork: false, updatedAt: NOW }],
-      }).status,
-    ).toBe(1);
-  });
-
-  it("starts the lowest numbers when more wait than may start, skipping what is held", () => {
+  it("allows unrelated deliveries beyond three without reopening a claimed feature", () => {
     const world = {
-      10: taken(),
+      10: { labels: ["feature:planned"], subIssues: [11, 12] },
+      11: taken({ parent: 10, updatedAt: QUIET }),
+      12: task({ parent: 10 }),
       20: taken(),
-      40: { labels: ["refactor:ready"] },
-      45: task({ parent: 44 }),
-      44: { labels: ["feature:spec"], subIssues: [45] },
+      30: taken(),
+      40: taken(),
       50: task(),
     };
-
-    expect(start(40, world)).toEqual({ status: 0, out: "run\n" });
-    expect(start(50, world)).toEqual({
-      status: 1,
-      out: "held: 1 more delivery may start and #40 came first; run again when one ends\n",
-    });
-    expect(start(50, { ...world, 40: { labels: ["refactor:new"] } }).out).toBe("run\n");
+    expect(start(50, world)).toEqual({ status: 0, out: "run\n" });
+    expect(start(10, world).status).toBe(0);
+    expect(start(10, { ...world, branches: { "task/11": NOW } }).out).toContain("#11 assigned");
   });
 });
 
@@ -377,22 +275,35 @@ describe("runnable.mjs --next", () => {
     expect(next(world)).toEqual({ status: 0, out: "run #45\n" });
   });
 
-  it("holds when nothing waits, and when three deliveries run", () => {
+  it("lists distinct eligible issues up to the available machine slots", () => {
+    const world = {
+      now: NOW,
+      10: taken(),
+      20: taken(),
+      30: taken(),
+      40: task({ parent: 10 }),
+      50: task(),
+      60: task(),
+      70: task(),
+    };
+    expect(check(["--slots", "2"], world)).toEqual({ status: 0, out: "run #50\nrun #60\n" });
+    expect(check(["--slots", "0"], world).status).toBe(2);
+  });
+
+  it("holds only an empty queue even when three deliveries run", () => {
     const busy = { 10: taken(), 20: taken(), 30: taken(), 50: task() };
 
     expect(next({ 40: { labels: ["task:draft"] } })).toEqual({
       status: 1,
       out: "held: nothing waits to start\n",
     });
-    expect(next(busy).out).toBe(
-      "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
-    );
+    expect(next(busy).out).toBe("run #50\n");
   });
 });
 
 describe("runnable.mjs --start on GitHub", () => {
   it(
-    "reads the open issues and each claim's branch: a claim whose branch moved counts toward the 3, a quiet one does not",
+    "allows another independent start regardless of activity on existing branches",
     { timeout: 60_000 },
     () => {
       const rest = (number: number, labels: string[], assignees: string[], at = NOW_REAL) => ({
@@ -427,10 +338,8 @@ describe("runnable.mjs --start on GitHub", () => {
       const moved = start({ commit: { commit: { committer: { date: NOW_REAL } } } });
 
       expect(start(NOT_FOUND).out).toBe("run\n");
-      expect(moved.out).toBe(
-        "held: 3 deliveries are running (#10, #20, #30), at most 3 at once; run again when one ends\n",
-      );
-      expect(moved.calls).toContain("api -X GET repos/o/r/branches/task/30");
+      expect(moved.out).toBe("run\n");
+      expect(moved.calls).not.toContain("api -X GET repos/o/r/branches/task/30");
     },
   );
 });
