@@ -570,7 +570,7 @@ function buildInstructions(q, answer) {
     );
     if (q.scope === "editorial")
       answer.prompt.push(
-        "Only for spelling or formatting with no meaning change, inspect the result, run matching checks and report editorial: checked.",
+        "Only for website documentation pages, or spelling or formatting alone on other pages, check each changed claim against the code, inspect the result, run matching checks and report editorial: checked.",
       );
   }
   if (compact(q))
