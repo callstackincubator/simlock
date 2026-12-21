@@ -60,11 +60,15 @@ flowchart LR
    recovery boot runs neither.
 3. **One tested version ships in the package.** Its licence and those of
    the libraries inside it are beside it. Nothing is downloaded, and no
-   setting names another copy. Upstream's Apple silicon program ships byte
-   for byte. Upstream has no Intel one, so we build it from the same tag;
-   the vendoring rule that a program is upstream's own bytes gets this
-   exception, because the build gives the same bytes each time and anyone
-   can repeat it.
+   setting names another copy. Until simslim releases `on --no-boot`, that
+   version is upstream's 0.18.0 tag plus our pull request as one patch,
+   kept beside the programs and built by us for both processors. Its
+   version says so (`0.18.0-simlock.1`), so it never passes for upstream's.
+   Once simslim releases the change, its Apple silicon program ships byte
+   for byte and the patch goes. Upstream has no Intel program, so we go on
+   building that one from its tag. The vendoring rule that a program is
+   upstream's own bytes gets an exception for what we build, because the
+   build gives the same bytes each time and anyone can repeat it.
 4. **A worker whose simslim cannot run does not serve `slim`.** It is
    checked once, when the daemon starts. The daemon starts all the same,
    `simlock doctor` says why, and a lease that would be slim is refused
@@ -94,7 +98,9 @@ flowchart LR
   one service of a category left on. `simlock doctor` names such entries.
 - A new iOS on which slimming stops working gives `full` simulators and a
   log line, as before.
-- A fix to slimming waits for a simslim release.
+- A fix to slimming waits for a simslim release, or joins the patch.
+- If simslim refuses the change, the patch is reapplied at every update.
+  If it takes it in another form, only `src/simslim/` changes.
 
 ## Alternatives
 
@@ -108,6 +114,10 @@ flowchart LR
 - **`simslim auto`.** Starts services when an app needs them. It fails in
   the sandbox today and changes what `--needs` means. Left for a feature
   of its own.
+- **Wait for simslim to release the change.** The first plan. It ties the
+  feature to someone else's schedule, and the patch is one flag.
+- **Build from the branch of our fork.** A branch can move or go. A tag
+  and a patch in this repository can always be built again.
 - **Ask the operator to install simslim.** Then every version has to work,
   or a check has to refuse some; a shipped one always matches.
 - **An optional module with its own switch.** `ios.modes` already turns
