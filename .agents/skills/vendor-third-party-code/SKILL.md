@@ -66,7 +66,9 @@ consumer (rule 10).
 ## 5. A vendored binary
 
 - It is byte-identical to what upstream published. Never patch, re-pack,
-  re-sign or strip it (rule 7).
+  re-sign or strip it (rule 7). Exception: a program we build from upstream's
+  tag with its patch kept beside it, as `vendor/simslim/` does; rule 7 says what
+  its `NOTICE.md` must show.
 - `SHA256SUMS.txt` sits beside it in `shasum -c` form, so the directory
   verifies from inside it. When upstream publishes a checksum file for the
   release, check ours against it and say in `NOTICE.md` that you did

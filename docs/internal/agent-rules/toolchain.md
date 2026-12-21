@@ -125,7 +125,7 @@ pull request that changes source, and weekly). One run per machine: ports 4180,
 ## The screen capture programs
 
 `pnpm build` runs `scripts/build-capture.mjs`: it copies the vendored scrcpy
-server into `dist/vendor/scrcpy/` after checking its pinned SHA-256, and on a
+server into `dist/vendor/scrcpy/` and the two simslim programs into `dist/vendor/simslim/`, each after checking its pinned SHA-256, and on a
 Mac with Xcode selected it builds `vendor/screen-capture/` (Swift) into
 `dist/bin/simlock-screen-capture` and `dist/bin/simlock-device-capture`, one
 product per `swift build`, each whether or not the other built. Elsewhere the
