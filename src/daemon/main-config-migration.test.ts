@@ -131,8 +131,15 @@ describe("a daemon that runs rewrites config.json with the new setting names", (
         `info: config.json now has the new setting names. The old file is ${BACKUP}`,
       );
       expect(said.filter((line) => line.includes("was dropped"))).toHaveLength(1);
-      // why: a value of the file in a line would be a leak, so each value the fixtures hold is looked for.
-      for (const value of ["999999937", "VALUE-4417", "5123457"]) {
+      // why: a value of the file in a line would be a leak: the distinctive values are looked for as they are, and the small ones, which a timestamp could hold, as the JSON text of a dump.
+      for (const value of [
+        "999999937",
+        "VALUE-4417",
+        "5123457",
+        '"maxRunning":2',
+        '"maxRunning":7',
+        '"level":"info"',
+      ]) {
         expect(said.join("\n")).not.toContain(value);
       }
 

@@ -36,7 +36,9 @@ Needs: worker home, gateway home, iOS, Android. Docs: `worker/daemon.mdx`, `work
     with `eventLog.rotateBytes` 5123457, `log.level` `info` and `http.port` 4720 (`SIMLOCK_HOME` stays `$WORKER` for this step, so the gateway's folder is `$WORKER/gateway`); keep its text as `$RUN/old-gateway.json`. `$SL
        --gateway daemon start`, wait for `config.json now has the new setting names` in `$WORKER/gateway/daemon.log`,
     then `cat` the file, `diff $RUN/old-gateway.json $WORKER/gateway/config.json.before-*`, `stat -f %Lp` both,
-    `shasum $WORKER/config.json`, and `$SL --gateway daemon start` again. `$SL --gateway daemon stop`.
+    `shasum $WORKER/config.json`, and `$SL --gateway daemon stop`. Then `$SL --gateway daemon start` again, so
+    that it starts a daemon and does not reach the one that ran, and read the log and `shasum` the file once more.
+    `$SL --gateway daemon stop`.
 
 ## Must see
 
