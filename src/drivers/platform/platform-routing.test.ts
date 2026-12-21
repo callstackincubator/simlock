@@ -105,6 +105,7 @@ async function rig() {
   return { avd, clock, driver: built.driver, old, operations, other, phones, screens };
 }
 
+// why: an ordering the surface cannot force: which backend answers each verb, in whatever order the operator lists them, is read off the call logs of the fakes behind the one platform driver.
 describe("the platform driver routes the verbs of Android", () => {
   it("sends every virtual verb of a device (screen, input, device TCP and passthrough too) to the backend its spec names, every phone verb to the physical backend, and a device of a backend not running is never sent anywhere", async () => {
     const { avd, driver, old, operations, other, phones, screens } = await rig();

@@ -69,6 +69,7 @@ async function lease(driver: Driver, platform: Platform, backendId?: string) {
 }
 
 for (const platform of ["android", "ios"] as const) {
+  // why: an ordering the surface cannot force: which backends load, run or drain, and in what order the operator lists them, is read off the one platform driver on both platforms.
   describe(`the ${platform} platform driver over its backend modules`, () => {
     it("starts a backend that rejects beside one that runs: the rejection names the platform and the backend's own reason word, the other backend leases, and an enrolled phone is still listed", async () => {
       const phones = backend(platform, {
