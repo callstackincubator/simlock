@@ -76,6 +76,29 @@ Restart the daemon after you save. The CLI checks the file before it starts the 
 
 `simlock config set` saves the file readable by your user only, because it can hold secrets such as a gateway join token. A file you create yourself keeps the permissions you give it.
 
+### After an update renames a setting
+
+When a setting has a new name, the daemon reads the old name as the new one at every start. Once the daemon runs, it also rewrites `config.json` with the new names, so you have nothing to do. Before it writes, it copies the file as it was to `config.json.before-<version>` beside it, where `<version>` is the Simlock that runs. The copy is made once, readable only by your user, and Simlock never changes or deletes it. It holds any secret the file held, such as a gateway join token, so delete it when you no longer need it.
+
+`simlock daemon logs` says what the daemon did:
+
+```text
+config.json now has the new setting names. The old file is /Users/dana/.simlock/config.json.before-0.9.0
+```
+
+- **A link stays a link.** The file it points at is rewritten, and the copy is beside the link.
+- **A file you may not write is left as it is.** The log warns, and the old names are read as the new ones at every start.
+- **A start that fails, or stops, changes nothing.** The file is rewritten only once the daemon runs.
+
+To go back to an older version, stop the daemon, put the copy back, and install the older version:
+
+```sh
+simlock daemon stop
+cp ~/.simlock/config.json.before-0.9.0 ~/.simlock/config.json
+```
+
+An older version may not know a new name. Started on the rewritten file, it ignores that key and logs `Unknown config key`.
+
 ## See the values the daemon uses
 
 ```sh

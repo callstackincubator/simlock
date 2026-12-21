@@ -98,7 +98,7 @@ Each default comes from the machine, not from your other settings. If you raise 
 **Check:** `simlock status` shows `Running global: ... /10` and `Capacity ios: managed .../8`.
 
 - **RAM sizes are in bytes.** 1 GiB is `1073741824`. Simlock does not measure what a device really uses, so set the sizes to match your devices.
-- Older config files that set `limits` and `ramBudget` at the top of the file instead of inside `capacity.config` still work. Simlock moves them under `capacity.config` the next time a setting changes.
+- Older config files that set `limits` and `ramBudget` at the top of the file instead of inside `capacity.config` still work. Simlock moves them under `capacity.config` when the daemon runs, and keeps the old file beside it: see [After an update renames a setting](/simlock/docs/worker/change-a-setting#after-an-update-renames-a-setting).
 
 ## Use the same fixed number on every machine
 

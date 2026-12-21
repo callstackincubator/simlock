@@ -41,7 +41,8 @@ Connections:
 
 Settings (ADR 0099):
 
-- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time. It refuses a program key from every session whose `via` is not `socket`. It carries old names over, after one backup.
+- `settings.set` and `Settings.migrate` are the writers of `config.json` while the daemon runs, one at a time in one queue. `settings.set` refuses a program key from every session whose `via` is not `socket`, and carries old names over after one backup.
+- `migrate` (ADR 0132 §4 to §6) runs once for both roles, called by `startDaemon` after the history's start has answered and only while `DaemonServer.stopping` is false: `startDaemon` resolves for a daemon stopped on the way, so the resolve alone does not say it runs. It loads the file as a start does, leaves a read-only file, a file that no longer loads and a failed write as they are with one `warn` line, and never rejects.
 - The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
 
 Update:

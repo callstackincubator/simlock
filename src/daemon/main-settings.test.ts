@@ -57,6 +57,16 @@ async function worker(
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.driver === undefined ? {} : { drivers: [options.driver] }),
   });
+  // why: ADR 0132 §4: a daemon that runs rewrites old names itself, and a test that writes after this line cannot race it. The file goes back as the test gave it, so each case starts from the old names a user's file had.
+  await vi.waitFor(() =>
+    expect(started.sink.records.map(({ message }) => message)).toContain(
+      "config.json was checked for old setting names",
+    ),
+  );
+  if (file !== undefined) {
+    await write(file);
+    await filesystem.rm(`${configPath}.before-1.2.3`).catch(() => undefined);
+  }
   const { secret } = await started.daemon.dispatch(
     "token.create",
     { label: "operator", role: "operator" },

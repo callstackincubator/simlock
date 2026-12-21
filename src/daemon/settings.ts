@@ -43,6 +43,8 @@ export interface Settings {
     input: ConfigChange,
     caller: DispatchSession,
   ): Promise<SettingsAnswer & { removed: string[] }>;
+  /** why: ADR 0132 §4: once the daemon runs, a file with old names is rewritten after one backup; it says what became of the file in the log and never rejects. */
+  migrate(): Promise<void>;
 }
 
 export interface ConfigSettingsOptions {
@@ -56,7 +58,7 @@ export interface ConfigSettingsOptions {
   readonly role: DaemonMode;
   /** why: what `config.get` answers, unmasked. */
   readonly running: Config;
-  readonly logger: Pick<Logger, "info" | "warn">;
+  readonly logger: Pick<Logger, "debug" | "info" | "warn">;
   /** why: the running package's own version, which names the backup. */
   readonly version: string;
 }
@@ -73,6 +75,18 @@ export function logMigrations(
   for (const { key, reason } of found.dropped) {
     logger.warn(`config.json: ${key} was dropped: ${reason}`);
   }
+}
+
+/** why: I5: the line that says where the old file is, once a rewrite has kept it. */
+function logBackup(
+  logger: Pick<Logger, "info">,
+  backup: { readonly path: string; readonly kept: boolean },
+): void {
+  logger.info(
+    backup.kept
+      ? `config.json now has the new setting names. ${backup.path} was already there and was kept`
+      : `config.json now has the new setting names. The old file is ${backup.path}`,
+  );
 }
 
 type Plain = Record<string, unknown>;
@@ -209,13 +223,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     });
     if (carried) {
       logMigrations(options.logger, migrated);
-      if (backup !== undefined) {
-        options.logger.info(
-          backup.kept
-            ? `config.json now has the new setting names. ${backup.path} was already there and was kept`
-            : `config.json now has the new setting names. The old file is ${backup.path}`,
-        );
-      }
+      if (backup !== undefined) logBackup(options.logger, backup);
     }
     options.live.swap(checked, keys);
     const answer = await get();
@@ -231,11 +239,62 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     return { ...answer, removed: removed.slice(0, REMOVED_MAX) };
   };
 
+  // why: ADR 0132 §4 to §6. Read again here, in the queue, so a change that came first has already written the new names; checked as a start checks it, so a file that no longer loads, or holds a key nobody knows, is judged as the daemon would judge it.
+  const rewrite = async (): Promise<void> => {
+    const { file: original, text } = await readConfigWithText(
+      options.filesystem,
+      options.configPath,
+    );
+    const { file, migrated } = applyConfigChange(
+      original,
+      { set: {}, unset: [] },
+      options.layerOptions,
+    );
+    if (migrated.renamed.length === 0 && migrated.dropped.length === 0) return;
+    try {
+      load(original);
+    } catch (error: unknown) {
+      options.logger.warn(`config.json was not rewritten: ${messageOf(error)}`);
+      return;
+    }
+    // why: `stat` follows a link, so the mode read is that of the file the write would replace.
+    const { mode } = await options.filesystem.stat(options.configPath);
+    if (mode !== undefined && (mode & 0o200) === 0) {
+      options.logger.warn(
+        "config.json is read-only, so it was not rewritten with the new setting names. They are carried over in memory at every start",
+      );
+      return;
+    }
+    const { backup } = await saveConfigFile(options.filesystem, {
+      configPath: options.configPath,
+      original: text,
+      file,
+      carried: true,
+      version: options.version,
+    });
+    // why: the start said what each old name became, so only where the old file is remains to say.
+    if (backup !== undefined) logBackup(options.logger, backup);
+  };
+
+  const migrate = async (): Promise<void> => {
+    try {
+      await rewrite();
+    } catch (error: unknown) {
+      options.logger.warn(`config.json was not rewritten: ${messageOf(error)}`);
+    }
+    options.logger.debug("config.json was checked for old setting names");
+  };
+
   // why: ADR 0099 §1: one change at a time, so two calls at once each read the file the other wrote.
   let queue: Promise<unknown> = Promise.resolve();
   return {
     get,
     fileProblem: async () => (await get()).fileProblem,
+    migrate() {
+      const run = queue.then(migrate);
+      queue = run;
+      return run;
+    },
     set(input, caller) {
       const run = queue.then(() => settle(input, caller));
       queue = run.catch(() => undefined);

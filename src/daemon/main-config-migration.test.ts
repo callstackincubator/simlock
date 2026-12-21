@@ -1,0 +1,355 @@
+import { mkdtemp } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join, normalize } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeDeviceDataTables } from "../core/testing.js";
+import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
+import { FakeDriver } from "../driver-api/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
+import { MemoryFilesystem } from "../ports/filesystem/index.js";
+import { JsonLinesLogger, MemoryLogSink } from "../ports/logging/index.js";
+import { resolveDaemonSocketPath } from "../ports/service/index.js";
+import { NodeSqliteOpener } from "../ports/storage/index.js";
+import { hostFakes } from "../test-support/host-fakes.js";
+import { startOnFreePort } from "../test-support/loopback-port.js";
+import { startDaemon, type StartDaemonOptions } from "./main.js";
+import { STANDALONE_OFF, connectRetrying, start, stopDaemons } from "./test-main.js";
+import { runningDaemons, temporaryDirectories } from "./test-server.js";
+
+afterEach(stopDaemons);
+
+type Role = "worker" | "gateway";
+type Sink = MemoryLogSink;
+
+const CHECKED = "debug: config.json was checked for old setting names";
+const CONFIG = "/cfg/config.json";
+const BACKUP = normalize(`${CONFIG}.before-1.2.3`);
+
+const lines = (sink: Sink) => sink.records.map(({ level, message }) => `${level}: ${message}`);
+
+/** why: the rewrite does not hold `startDaemon` up, so a test reads the file after the daemon has answered that it looked. */
+const checked = (sink: Sink) => vi.waitFor(() => expect(lines(sink)).toContain(CHECKED));
+
+/** why: a start the daemon refuses has stopped only when it says so, and `startDaemon` has resolved well before. */
+const stopped = (sink: Sink) =>
+  vi.waitFor(() =>
+    expect(sink.records.map((record) => record.message)).toContain("Daemon stopped"),
+  );
+
+async function filesystemWith(file: string | undefined): Promise<MemoryFilesystem> {
+  const filesystem = new MemoryFilesystem();
+  await filesystem.mkdirp("/cfg");
+  if (file !== undefined) await filesystem.writeFileAtomic(CONFIG, file);
+  return filesystem;
+}
+
+const begin = (role: Role, filesystem: MemoryFilesystem, extra: Partial<StartDaemonOptions> = {}) =>
+  start({ configPath: CONFIG, filesystem, role, ...extra });
+
+// why: a gateway keeps no capacity settings, so its old name is the one core drops everywhere.
+const OLD_FILES: Record<Role, { file: object; now: object }> = {
+  worker: {
+    file: {
+      limits: { maxRunning: 2 },
+      capacity: { config: { limits: { maxRunning: 7 } } },
+      nope: 1,
+    },
+    now: { capacity: { config: { limits: { maxRunning: 7 } } }, nope: 1 },
+  },
+  gateway: {
+    file: { eventLog: { rotateBytes: 5 }, log: { level: "info" } },
+    now: { eventLog: {}, log: { level: "info" } },
+  },
+};
+
+describe("a daemon that runs rewrites config.json with the new setting names", () => {
+  it.each(["worker", "gateway"] as const)(
+    "on a %s: the file has the new names, the backup the old text, and a second start writes nothing",
+    async (role) => {
+      const { file, now } = OLD_FILES[role];
+      const old = JSON.stringify(file);
+      const filesystem = await filesystemWith(old);
+
+      const { sink } = await begin(role, filesystem);
+      await checked(sink);
+
+      expect(JSON.parse(await filesystem.readFile(CONFIG))).toEqual(now);
+      expect(await filesystem.readFile(BACKUP)).toBe(old);
+      expect(((await filesystem.stat(BACKUP)).mode ?? 0) & 0o777).toBe(0o600);
+      const said = lines(sink);
+      expect(said).toContain(
+        `info: config.json now has the new setting names. The old file is ${BACKUP}`,
+      );
+      expect(said.filter((line) => line.includes("was dropped"))).toHaveLength(1);
+      expect(said.join("\n")).not.toContain("999");
+
+      const written = (await filesystem.stat(CONFIG)).identity;
+      const second = await begin(role, filesystem);
+      await checked(second.sink);
+
+      expect((await filesystem.stat(CONFIG)).identity).toBe(written);
+      expect(lines(second.sink).filter((line) => line.includes("config.json now has"))).toEqual([]);
+      expect(await filesystem.readFile(BACKUP)).toBe(old);
+    },
+  );
+
+  it("on a linked file: the target is rewritten, the link stays, and the backup is beside the link", async () => {
+    const filesystem = await filesystemWith(undefined);
+    await filesystem.mkdirp("/kept");
+    await filesystem.writeFileAtomic(
+      "/kept/real.json",
+      JSON.stringify({ limits: { maxRunning: 2 } }),
+    );
+    filesystem.defineSymlink(CONFIG, "/kept/real.json");
+
+    const { sink } = await begin("worker", filesystem);
+    await checked(sink);
+
+    expect((await filesystem.lstat(CONFIG)).kind).toBe("symlink");
+    expect(JSON.parse(await filesystem.readFile("/kept/real.json"))).toEqual({
+      capacity: { config: { limits: { maxRunning: 2 } } },
+    });
+    expect(JSON.parse(await filesystem.readFile(BACKUP))).toEqual({ limits: { maxRunning: 2 } });
+  });
+
+  it("with a settings.set sent as the daemon comes up: the file has the change and the new names", async () => {
+    const filesystem = await filesystemWith(JSON.stringify({ limits: { maxRunning: 2 } }));
+    const { daemon, sink } = await begin("worker", filesystem);
+
+    await daemon.dispatch(
+      "settings.set",
+      { set: { "log.level": "warn" }, unset: [] },
+      { manageEventSubscription: () => undefined, via: "socket", principal: "op", role: "admin" },
+    );
+    await checked(sink);
+
+    expect(JSON.parse(await filesystem.readFile(CONFIG))).toEqual({
+      capacity: { config: { limits: { maxRunning: 2 } } },
+      log: { level: "warn" },
+    });
+    expect(JSON.parse(await filesystem.readFile(BACKUP))).toEqual({ limits: { maxRunning: 2 } });
+  });
+});
+
+describe("a start that does not end well leaves config.json as it was", () => {
+  const old = JSON.stringify(OLD_FILES.worker.file);
+
+  const untouched = async (filesystem: MemoryFilesystem) => {
+    expect(await filesystem.readFile(CONFIG)).toBe(old);
+    expect(await filesystem.exists(BACKUP)).toBe(false);
+  };
+
+  // why: the history file lives on the real disk, so the version a newer Simlock would have written is put into the one a first start made.
+  it.each(["worker", "gateway"] as const)(
+    "on a %s whose history a newer Simlock wrote, which stops the daemon after startDaemon resolved",
+    async (role) => {
+      const first = await begin(role, await filesystemWith(undefined));
+      await checked(first.sink);
+      await first.daemon.stop("test");
+      const database = await new NodeSqliteOpener().open(join(first.directory, "history.db"), {
+        readOnly: false,
+      });
+      database.exec(
+        "INSERT OR REPLACE INTO projection_versions (name, version, rebuilding) VALUES ('usage', 999, 0)",
+      );
+      database.close();
+
+      const filesystem = await filesystemWith(old);
+      const { sink } = await begin(role, filesystem, { dataDirectory: first.directory });
+      await stopped(sink);
+
+      expect(lines(sink)).toContain("error: The event history could not start");
+      expect(lines(sink)).not.toContain(CHECKED);
+      await untouched(filesystem);
+    },
+  );
+
+  it("on a worker stopped before its startup read ended", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "simlock-migration-stop-"));
+    temporaryDirectories.push(directory);
+    const clock = new FakeClock(1_000);
+    const sink = new MemoryLogSink();
+    const filesystem = await filesystemWith(old);
+    const socketPath = resolveDaemonSocketPath(directory);
+    const starting = startDaemon({
+      clock,
+      configOverrides: STANDALONE_OFF,
+      configPath: CONFIG,
+      dataDirectory: directory,
+      drivers: [
+        new FakeDriver({
+          availableOsVersions: ["26.5"],
+          clock,
+          latencyMs: { listManaged: 30_000 },
+          platform: "ios",
+        }),
+      ],
+      deviceDataTables: fakeDeviceDataTables,
+      filesystem,
+      ...hostFakes(),
+      logger: new JsonLinesLogger({ clock, level: "debug", sink }),
+      socketPath,
+      version: "1.2.3",
+    });
+
+    const client = await connectRetrying(socketPath);
+    try {
+      let secret = "";
+      await vi.waitFor(async () => {
+        secret = (await filesystem.readFile(join(directory, "admin.token"))).trim();
+      });
+      await client.request("hello", {
+        clientVersion: "test",
+        credential: secret,
+        protocolVersion: DAEMON_PROTOCOL_VERSION,
+      });
+      expect((await client.request("daemon.stop", {})).ok).toBe(true);
+    } finally {
+      client.socket.end();
+    }
+    clock.advance(30_000);
+    runningDaemons.push(await starting);
+    await stopped(sink);
+
+    expect(lines(sink)).not.toContain(CHECKED);
+    await untouched(filesystem);
+  });
+
+  it("on a worker whose HTTP port is taken", async () => {
+    const filesystem = await filesystemWith(old);
+    const { port, started: occupier } = await startOnFreePort(
+      (free) =>
+        new Promise<Server>((resolve, reject) => {
+          const server = createServer();
+          server.once("error", reject);
+          server.listen(free, "127.0.0.1", () => resolve(server));
+        }),
+    );
+    try {
+      const directory = await mkdtemp(join(tmpdir(), "simlock-migration-port-"));
+      temporaryDirectories.push(directory);
+      const sink = new MemoryLogSink();
+      const clock = new FakeClock(1_000);
+      await expect(
+        startDaemon({
+          clock,
+          configOverrides: { http: { enabled: true, host: "127.0.0.1", port } },
+          configPath: CONFIG,
+          dataDirectory: directory,
+          drivers: [new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" })],
+          deviceDataTables: fakeDeviceDataTables,
+          filesystem,
+          ...hostFakes(),
+          logger: new JsonLinesLogger({ clock, level: "debug", sink }),
+          version: "1.2.3",
+        } as StartDaemonOptions),
+      ).rejects.toThrow(/EADDRINUSE|address already in use/i);
+      await stopped(sink);
+      expect(lines(sink)).not.toContain(CHECKED);
+    } finally {
+      await new Promise((resolve) => occupier.close(resolve));
+    }
+
+    await untouched(filesystem);
+  });
+});
+
+describe("a file that cannot be rewritten leaves the daemon running and says why", () => {
+  const old = JSON.stringify({ limits: { maxRunning: 2 } });
+
+  const linked = async (): Promise<MemoryFilesystem> => {
+    const filesystem = await filesystemWith(undefined);
+    await filesystem.mkdirp("/kept");
+    await filesystem.writeFileAtomic("/kept/real.json", old);
+    filesystem.defineSymlink(CONFIG, "/kept/real.json");
+    return filesystem;
+  };
+
+  it.each([
+    ["has mode 0444", async () => filesystemWith(old), CONFIG],
+    ["is a link to a file with mode 0444", linked, "/kept/real.json"],
+  ])(
+    "a file that %s: no backup, the read-only line, the file as it was",
+    async (_name, make, target) => {
+      const filesystem = await make();
+      filesystem.defineAttributes(target, { mode: 0o444 });
+
+      const { daemon, sink } = await begin("worker", filesystem);
+      await checked(sink);
+
+      expect(daemon.health).toBe("running");
+      expect(await filesystem.readFile(CONFIG)).toBe(old);
+      expect(await filesystem.exists(BACKUP)).toBe(false);
+      expect(lines(sink).filter((line) => line.includes("read-only"))).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["the write fails with EACCES", "/kept/real.json", true],
+    ["the backup cannot be written", BACKUP, undefined],
+  ])(
+    "when %s: config.json is as it was and the line has the error",
+    async (_name, failing, backedUp) => {
+      const filesystem = await linked();
+      filesystem.defineFailure(failing, "EACCES");
+
+      const { daemon, sink } = await begin("worker", filesystem);
+      await checked(sink);
+
+      expect(daemon.health).toBe("running");
+      expect(await filesystem.readFile(CONFIG)).toBe(old);
+      expect(lines(sink).filter((line) => line.includes("EACCES"))).toHaveLength(1);
+      // why: a path made to fail fails an existence check too, so only the write's case can say whether the backup was made first.
+      if (backedUp !== undefined) expect(await filesystem.exists(BACKUP)).toBe(backedUp);
+    },
+  );
+
+  // why: the file is changed between the start's read and the rewrite's, as an operator's editor would.
+  class EditedAfterRead extends MemoryFilesystem {
+    #edited = false;
+    constructor(private readonly after: string) {
+      super();
+    }
+    override async readFile(path: string): Promise<string> {
+      const text = await super.readFile(path);
+      if (path === CONFIG && !this.#edited) {
+        this.#edited = true;
+        await this.writeFileAtomic(CONFIG, this.after);
+      }
+      return text;
+    }
+  }
+
+  it.each([
+    [
+      "a value the loader refuses",
+      { limits: { maxRunning: 0 } },
+      "capacity.config.limits.maxRunning",
+    ],
+    [
+      "a fault under a secret key",
+      { limits: { maxRunning: 2 }, gateway: { token: 5 } },
+      "gateway.token",
+    ],
+  ])(
+    "a file edited after the start to hold %s is left alone and the log names it",
+    async (_name, edited, key) => {
+      const after = JSON.stringify(edited);
+      const filesystem = new EditedAfterRead(after);
+      await filesystem.mkdirp("/cfg");
+      await filesystem.writeFileAtomic(CONFIG, old);
+
+      const { daemon, sink } = await begin("worker", filesystem);
+      await checked(sink);
+
+      expect(daemon.health).toBe("running");
+      expect(await filesystem.readFile(CONFIG)).toBe(after);
+      expect(await filesystem.exists(BACKUP)).toBe(false);
+      const said = lines(sink).filter((line) => line.includes("was not rewritten"));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(key);
+      if (key === "gateway.token") expect(said[0]).toContain("holds a secret");
+    },
+  );
+});

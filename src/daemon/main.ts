@@ -351,8 +351,13 @@ async function composeDaemon(
     enabled: config.update.check,
   });
   onVersionCheck(versionCheck);
+  let historyOutcome: Promise<void> = Promise.resolve();
+  const historyStarted = (outcome: Promise<void>): void => {
+    historyOutcome = outcome;
+  };
+  let daemon: DaemonServer;
   if (role === "gateway") {
-    return startGatewayDaemon({
+    daemon = await startGatewayDaemon({
       auth,
       clock,
       config,
@@ -360,6 +365,7 @@ async function composeDaemon(
       eventBus,
       eventHistory,
       filesystem,
+      historyStarted,
       ...(options.gatewayRelay === undefined ? {} : { gatewayRelay: options.gatewayRelay }),
       ...(options.fileSilenceMs === undefined ? {} : { fileSilenceMs: options.fileSilenceMs }),
       ...(options.gatewayUplinks === undefined ? {} : { gatewayUplinks: options.gatewayUplinks }),
@@ -379,40 +385,59 @@ async function composeDaemon(
       versionCheck,
       ...(options.webhookPoster === undefined ? {} : { webhookPoster: options.webhookPoster }),
     });
+  } else {
+    daemon = await composeWorker(
+      {
+        auth,
+        clock,
+        config,
+        dataDirectory,
+        defaulted,
+        deviceDataTables,
+        eventBus,
+        eventHistory,
+        filesystem,
+        historyStarted,
+        hostSystem,
+        idGenerator,
+        ipc,
+        logger,
+        moduleDefinitions,
+        npm,
+        processRunner,
+        processSupervisor,
+        role,
+        settings,
+        socketPath,
+        state,
+        systemStats,
+        tcpProbe,
+        upgradeRouter: createUpgradeRouter,
+        uplinkConnector: () => new WebSocketUplinkConnector(),
+        version,
+        versionCheck,
+      },
+      options,
+      onWorkerLock,
+    );
   }
-  return composeWorker(
-    {
-      auth,
-      clock,
-      config,
-      dataDirectory,
-      defaulted,
-      deviceDataTables,
-      eventBus,
-      eventHistory,
-      filesystem,
-      hostSystem,
-      idGenerator,
-      ipc,
-      logger,
-      moduleDefinitions,
-      npm,
-      processRunner,
-      processSupervisor,
-      role,
-      settings,
-      socketPath,
-      state,
-      systemStats,
-      tcpProbe,
-      upgradeRouter: createUpgradeRouter,
-      uplinkConnector: () => new WebSocketUplinkConnector(),
-      version,
-      versionCheck,
-    },
-    options,
-    onWorkerLock,
-  );
+  // why: ADR 0132 §4: the file is rewritten once the daemon runs, so the call waits for the history and does not hold the start up.
+  void migrateOnceRunning(daemon, historyOutcome, settings, logger);
+  return daemon;
+}
+
+/** why: `startDaemon` resolves for a daemon that is already stopping (a stop sent during the startup read, a refused history), and a start that fails must leave the user's file as it was, so the rewrite looks at `stopping` after the history has answered. */
+async function migrateOnceRunning(
+  daemon: DaemonServer,
+  historyOutcome: Promise<void>,
+  settings: Settings,
+  logger: Logger,
+): Promise<void> {
+  await historyOutcome;
+  if (daemon.stopping) return;
+  await settings.migrate().catch((error: unknown) => {
+    logger.warn(`config.json was not rewritten: ${errorMessage(error)}`);
+  });
 }
 
 interface GatewayDaemonOptions {
@@ -425,6 +450,8 @@ interface GatewayDaemonOptions {
   readonly fileSilenceMs?: number;
   readonly eventHistory: EventHistoryHandle;
   readonly filesystem: Filesystem;
+  /** why: told the history's start once the socket is claimed, so `startDaemon` can wait on it before it rewrites `config.json`. */
+  readonly historyStarted: (outcome: Promise<void>) => void;
   readonly gatewayRelay?: (relay: GatewayRelay) => void;
   readonly gatewayUplinks?: (uplinks: WebSocketUplinkListenerFactory) => void;
   readonly hostSystem: HostSystem;

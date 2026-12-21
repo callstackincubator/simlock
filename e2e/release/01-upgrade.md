@@ -1,6 +1,6 @@
 # Upgrade from the last npm release
 
-Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `reference/cli.mdx`.
+Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-setting.mdx`, `reference/cli.mdx`.
 
 ## Setup
 
@@ -12,20 +12,52 @@ Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `reference/cli.mdx`
 1. `$SL daemon stop` with nothing running.
 2. With `$OLD`: set the worker config, `daemon start`, then lease and release once each: iOS full,
    iOS `--mode slim`, Android. Record each time to grant and the seeds in `status --json`.
-3. `$OLD daemon stop`. With `$SL`: `daemon start`, `status`, `doctor`.
+   Then `daemon stop` and write `$WORKER/config.json` by hand with the old names, `limits.maxRunning` 3,
+   `ramBudget.iosBytesPerDevice` 8589934592, `eventLog.rotateBytes` 5 and `nope` 1, keeping the other keys of the
+   config. Keep a copy of the text as `$RUN/old-config.json`. The newest published `$OLD` may already
+   refuse an old name; the file is written by hand for that reason.
+3. With `$SL`: `daemon start`, `status`, `doctor`, `config get capacity.config.limits.maxRunning`. Wait for
+   `config.json now has the new setting names` in `daemon.log`.
 4. Lease and release the same three kinds again with `$SL`. Record each time to grant.
 5. `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4721/`; `$SL events --since 1h`.
+6. `cat $WORKER/config.json`; `stat -f %Lp $WORKER/config.json.before-*`; `diff $RUN/old-config.json
+   $WORKER/config.json.before-*`; `$SL config set limits.maxRunning 4`; `$SL daemon restart`, then `cat` and
+   `ls $WORKER` again.
+7. `$SL daemon stop`. Put `$RUN/old-config.json` back, then `chmod 444 $WORKER/config.json`, `$SL daemon start`,
+   and read `daemon.log` and `cat $WORKER/config.json`. `chmod 644` it, then `daemon stop`.
+8. Make `$RUN/kept/config.json` hold the old text, `mv $WORKER/config.json $WORKER/config.json.hold`, `ln -s
+   $RUN/kept/config.json $WORKER/config.json`, `rm $WORKER/config.json.before-*`, `$SL daemon start`, then
+   `ls -l $WORKER/config.json*` and `cat $RUN/kept/config.json`.
+9. `$SL daemon stop`. Put the old text back as a plain file, `rm $WORKER/config.json.before-*`, hold the HTTP
+   port with `nc -l 127.0.0.1 <http.port> &`, `$SL daemon start`, then `kill %1`; read `daemon.log`,
+   `cat $WORKER/config.json`, `ls $WORKER`. Remove `$WORKER/config.json.hold`, keep the old text in
+   `$WORKER/config.json`, `rm $WORKER/config.json.before-*`, and `$SL daemon start` once more.
 
 ## Must see
 
 - Step 1: Exit 0, says no daemon runs.
 - Step 3: The daemon starts on the old home: no migration error in `daemon.log`; `doctor` passes and names
-  the pinned agent-device version.
+  the pinned agent-device version. `limits.maxRunning` 3 is in force, as `capacity.config.limits.maxRunning`.
 - Step 4: Every lease reuses its seed: no new seed make in events or the log, and each grant is faster than in step 2.
 - Step 5: 200; the leases from step 2 are still in the history.
+- Step 6: `config.json` has the new names, `nope` is still in it, and `eventLog.rotateBytes` is gone. The backup is
+  mode 600 and `diff` prints nothing. `daemon.log` has one line for each name that moved or was dropped and one
+  that says where the old file is, none holding a value. `config set limits.maxRunning 4` exits 2 as an unknown
+  key and changes nothing. After the restart the log has no such line again and `ls` shows one backup, unchanged.
+- Step 7: `config.json` is as it was, with no backup; the daemon runs with 3 and `daemon.log` warns that the file
+  is read-only.
+- Step 8: `config.json` is still a link; `$RUN/kept/config.json` has the new names; the backup is beside the link.
+- Step 9: With the port held, the start fails and `config.json` is as it was with no backup. The last start
+  rewrites the file again.
+- A real older version reading the restored backup runs with the settings of step 2: stop the daemon, put the
+  backup back, `$OLD daemon start`, `$OLD config get limits.maxRunning` (`capacity.config.limits.maxRunning` when
+  `$PREVIOUS` has the new names) prints 3; then `$OLD daemon stop` and `$SL daemon start`.
 
 ## Failure
 
 - A migration error, a new seed for a kind that had one, a lost history row, or a doctor check that fails on the new build.
+- `config.json` has an old name after step 3 or a new name is missing, the backup is missing, differs or is readable
+  by others, the old file is rewritten in step 7, 8 or 9 in a way the step does not allow, a link is replaced by
+  a file, or a value shows in `daemon.log`.
 
 Leave the worker running for the next scenario.
