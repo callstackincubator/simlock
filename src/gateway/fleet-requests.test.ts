@@ -15,7 +15,6 @@ import {
 import type { WorkerRegistry } from "./worker-registry.js";
 import {
   GATEWAY_PREFIX,
-  RecordingLogger,
   buildFleet,
   connectWorker,
   tick,
@@ -24,6 +23,7 @@ import {
   roomierIos,
   requestOptions,
 } from "./test-fleet.js";
+import { RecordingLogger } from "./test-service.js";
 
 // why: the coordinator's tests, split by subject; they assert the queue's `RequesterAlreadyLeasedError`, which index.ts does not export.
 describe("FleetLeaseCoordinator: lease.rejected names its request", () => {

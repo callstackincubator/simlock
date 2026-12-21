@@ -97,20 +97,6 @@ class FakeDirectory implements WorkerDirectory {
   }
 }
 
-export class RecordingLogger implements Logger {
-  readonly warnings: Array<{ message: string; fields?: Record<string, unknown> }> = [];
-
-  debug(): void {}
-  info(): void {}
-  warn(message: string, fields?: Record<string, unknown>): void {
-    this.warnings.push(fields === undefined ? { message } : { fields, message });
-  }
-  error(): void {}
-  child(): Logger {
-    return this;
-  }
-}
-
 /** why: stands in for the composition root's `componentFor` (I13): the gateway's tests name one backend whose images have an id of their own, `redroid-<level>`, and every other request is its version. */
 export const testComponentFor: ComponentFor = (platform, requires, version) =>
   platform === "android" && requires?.includes("redroid") === true ? `redroid-${version}` : version;
