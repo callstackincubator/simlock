@@ -99,7 +99,7 @@ function inScope(
 
 const grantedBy = (row: RequestRow, to: number): boolean =>
   row.grantedAt !== undefined && row.grantedAt <= to;
-// why: ADR 0135 — a gateway's probe this worker granted is one of its requests, so requests are granted plus rejected plus still waiting; a declined or open probe stays under probes.
+// why: ADR 0135 — a gateway's probe this worker granted is one of its requests, so requests are granted plus rejected plus still waiting; a probe declined after its row opened, or still open, stays under probes alone; one refused at admission has no row (declined only).
 const isRequest = (row: RequestRow, to: number): boolean => !row.probe || grantedBy(row, to);
 // why: a request refused at admission never waited, so it is a request with no wait sample; a probe never waits here.
 const waited = (row: RequestRow): boolean => !row.probe && row.refusedAtAdmission !== true;

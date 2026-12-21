@@ -25,8 +25,9 @@ every request is local.
 ### 1. A probe the worker granted is one of its requests
 
 On a worker, `requests` counts every local request, and every probe the
-worker granted by the end of the window. A probe it declined, or still
-holds open, stays under `probes` alone.
+worker granted by the end of the window. A probe it declined after a row
+opened, or still holds open, stays under `probes` alone; one refused at
+admission has no row and shows under `declined` alone.
 
 The sum holds on a worker in a fleet as on any other: requests are granted,
 plus rejected, plus still waiting. A granted probe sits in both `requests`
