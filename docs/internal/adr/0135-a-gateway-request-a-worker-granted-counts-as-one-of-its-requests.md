@@ -30,8 +30,9 @@ holds open, stays under `probes` alone.
 
 The sum holds on a worker in a fleet as on any other: requests are granted,
 plus rejected, plus still waiting. A granted probe sits in both `requests`
-and `probes`; `probes` counts every request that carries a
-`fleetRequestId`, and is not a part of `requests`.
+and `probes`; `probes` counts every probe with a request row, and is not a
+part of `requests`. A probe refused at admission has no row (`lease.declined`
+updates only an open row), so it shows under `declined` alone.
 
 ### 2. The same count in every scope
 

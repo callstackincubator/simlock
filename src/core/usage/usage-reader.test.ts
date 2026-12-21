@@ -121,6 +121,7 @@ describe("usage reader: requests, grants and samples", () => {
       "lease.requested",
       requested("P4", { fleetRequestId: "F4", requester: tokB, requestSpec: android }),
     );
+    rig.emit("lease.requested", requested("P5", { fleetRequestId: "F5", requester: tokB }));
     rig.at(T0 + 100);
     rig.emit("lease.granted", granted("LQ", "Q1"));
     rig.at(T0 + 200);
@@ -147,15 +148,17 @@ describe("usage reader: requests, grants and samples", () => {
     rig.emit("lease.released", released("LQ"));
     rig.at(T0 + 1_300);
     rig.emit("lease.released", released("LP", tokA));
+    rig.at(T0 + HOUR + 500);
+    rig.emit("lease.granted", granted("LP5", "P5", { requester: tokB, source: "booted" }));
 
     const answer = await usage(T0, T0 + HOUR);
 
-    // why: Q1, P1 and P3 granted, Q2 rejected, P2 declined; Q3 (local) and P4 (probe) still waiting.
+    // why: Q1, P1 and P3 granted, Q2 rejected, P2 declined; Q3 (local) and P4 (probe) still waiting, P5 granted after the window's end.
     expect(answer.totals).toMatchObject({
       bySource: { booted: 2, warm: 1 },
       declined: 1,
       granted: 3,
-      probes: 4,
+      probes: 5,
       rejected: { byReason: { "no-wait": 1 }, total: 1 },
       requests: 5,
     });
@@ -172,7 +175,7 @@ describe("usage reader: requests, grants and samples", () => {
     expect(answer.workers).toHaveLength(1);
     expect(answer.workers[0]).toMatchObject({
       granted: 3,
-      probes: 4,
+      probes: 5,
       rejected: { total: 1 },
       requests: 5,
     });
