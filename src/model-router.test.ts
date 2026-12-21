@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -188,6 +188,7 @@ ${extra}`,
             ]
           : [],
       evidence: ["lease close returned exit 0", "status then showed no leased device"],
+      claims: "The CLI reference agrees with lease status after closing.",
       detail: "website/src/content/docs/docs/reference/cli.mdx says the lease remains",
     });
     return file(
@@ -214,11 +215,15 @@ ${extra}`,
       }),
     );
   }
-  function lens(name: string, round: string) {
+  function lens(name: string, round: string, previous?: string) {
     mkdirSync(join(dir, "briefs"), { recursive: true });
     file("commit", candidate);
     file("base", candidateBase);
-    file("diff.patch", "whole diff");
+    if (previous) {
+      rmSync(join(dir, "diff.patch"), { force: true });
+      file("previous", previous);
+      file("fix.patch", "only the fix");
+    } else file("diff.patch", "whole diff");
     file("kind", "full");
     file("briefs/review-" + name + ".md", "pinned lens");
     file("briefs/review-later-round.md", "delta only");
@@ -240,7 +245,7 @@ ${extra}`,
         input: `pr: 9\nissue: 7\nround: ${round}\nlens: ${name === "code" ? "both" : "-"}\ninputs: ${dir}\nworktree: ${dir}`,
       },
     );
-    expect(launched.stderr).toBe("");
+    if (launched.status !== 0) throw new Error(launched.stderr);
     const action = JSON.parse(launched.stdout);
     const checked = route(
       "finish-lens",
@@ -261,13 +266,14 @@ Ledger: none
 Spec needs: none
 Rerun: none
 Findings file: ${findings}`;
-    const receipts = ["code", "spec", "claims"].map((name) => lens(name, round));
+    const previous = prompt.find((line) => line.startsWith("previous: "))?.slice(10);
+    const receipts = ["code", "spec", "claims"].map((name) => lens(name, round, previous));
     return submit(revision, `Workers: ${receipts.join(" ")}\n${text}`);
   }
   function checked(acceptance: ReturnType<typeof step>) {
-    const discovery = step("--result", result(acceptance.data.action));
-    const docs = step("--result", result(discovery.data.action, "inventory"));
-    return step("--result", result(docs.data.action));
+    const next = step("--result", result(acceptance.data.action));
+    expect(next.data?.action.stage, next.error).toBe("review");
+    return next;
   }
   function hardware(revision: string, tested = candidate) {
     return step(
@@ -288,6 +294,7 @@ Findings file: ${findings}`;
     call,
     capture,
     checked,
+    lens,
     hardware,
     route,
     caps,
@@ -504,6 +511,30 @@ Assessment: incomplete — the release path`,
     expect(d.step().data.action.stage).toBe("verify");
   });
 
+  it("checks corrected copy and tests against prior evidence but probes production changes afresh", () => {
+    const d = cli();
+    const first = d.start();
+    const repair = d.step("--result", d.result(first.data.action, "edit"));
+    expect(repair.data?.action.request.task, repair.error).toContain("Closing releases the lease");
+    const fixed = "2".repeat(40);
+    d.pins(fixed, base, ["docs/lease.md"]);
+    const copy = d.worker("fix", repair.data.revision, fixed);
+    expect(copy.data.action.request.task).toContain('"focus":"docs"');
+    const review = d.checked(copy);
+    const ready = d.review(review.data.revision, review.data.action.request.task.split("\n"));
+    expect(ready.data.action.type).toBe("finish");
+    d.pins("3".repeat(40), base, ["src/cli/list.test.ts"]);
+    const tests = d.step();
+    expect(tests.data.action.request.task).toContain('"focus":"tests"');
+    expect(tests.data.action.request.task).toContain(fixed);
+    const check = d.checked(tests);
+    expect(check.data.action.request.task).toContain("previous: " + fixed);
+    expect(() => d.lens("code", "fix-check")).toThrow("only the fix patch");
+    d.review(check.data.revision, check.data.action.request.task.split("\n"));
+    d.pins("4".repeat(40));
+    expect(d.step().data.action.request.task).toContain('"focus":"full"');
+  });
+
   it("requires a fresh review and device pass after a push to an approved PR", () => {
     const d = cli();
     const first = d.step("--route", "openai", "--flow", "journey", "--hardware", "3");
@@ -533,5 +564,9 @@ Assessment: incomplete — the release path`,
         .route("metrics", "7")
         .data.rows.filter((row: { stage: string }) => row.stage === "hardware"),
     ).toMatchObject([{ hardware: "pass" }, { hardware: "pass" }]);
+    d.pins(moved, "c".repeat(40), ["docs/lease.md"]);
+    const changedBase = d.step();
+    expect(changedBase.data.action.request.task).toContain('"focus":"full"');
+    expect(d.checked(changedBase).data.action.request.task).toContain("scope: full");
   });
 });

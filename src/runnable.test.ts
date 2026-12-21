@@ -15,11 +15,11 @@ const depends = (...numbers: number[]) =>
   `## Scope\n\nx\n\n## Depends on\n\n${numbers.map((n) => `- #${n}`).join("\n")}\n`;
 const ready = (body: string, extra: object = {}) => ({ body, labels: ["task:ready"], ...extra });
 
-function runnable(world: Record<string, unknown>) {
+function runnable(world: Record<string, unknown>, ...args: string[]) {
   const file = join(mkdtempSync(join(tmpdir(), "runnable-")), "world.json");
   writeFileSync(file, JSON.stringify(world));
   try {
-    const stdout = execFileSync(process.execPath, [SCRIPT, "10", "--world", file], {
+    const stdout = execFileSync(process.execPath, [SCRIPT, "10", "--world", file, ...args], {
       cwd: ROOT,
       encoding: "utf8",
     });
@@ -54,6 +54,23 @@ describe("runnable.mjs", () => {
         "runnable: #12 #14",
       ],
     });
+  });
+
+  it("advances from a ready stack PR to an unclaimed successor only once", () => {
+    const next = (draft: boolean, assignees: string[] = []) =>
+      runnable(
+        {
+          10: { labels: ["feature:planned"], subIssues: [11, 12, 13] },
+          11: ready(depends(), { assignees: ["me"], prs: [{ number: 90, draft }] }),
+          12: ready(depends(11), { assignees }),
+          13: ready(depends(12)),
+        },
+        "--after",
+        "90",
+      );
+    expect(next(false).lines).toEqual(["12"]);
+    expect(next(true).status).toBe(1);
+    expect(next(false, ["me"]).lines).toEqual(["none"]);
   });
 
   it("holds a task on an open issue of another feature, prints it as depends-outside, and notes a closed one", () => {

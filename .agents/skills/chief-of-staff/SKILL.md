@@ -37,6 +37,9 @@ handoff before claiming progress. Never infer CI from a platform requirement.
 
 Use [the planner](../dispatch/SKILL.md#starting-a-thread) with the actual
 owner and handoff. For blocks include the next action and who owns it. For stacks verify every PR separately.
+A ready task unlocks its dependants within the feature. Check
+`node .agents/scripts/runnable.mjs <feature>` and the owner's next action
+before reporting a wait. Keep the ADR open until the stack is complete.
 For design and kit threads read the final message and verify the actual Ask
 or PR. A merged kit PR says nothing about dependent bug fixes.
 
