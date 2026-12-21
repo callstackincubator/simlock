@@ -18,6 +18,49 @@ import { STANDALONE_OFF, connectRetrying, start, stopDaemons } from "./test-main
 import { runningDaemons, temporaryDirectories } from "./test-server.js";
 
 afterEach(stopDaemons);
+afterEach(() => vi.restoreAllMocks());
+
+/** why: the history opens on the real disk, so a test that decides when it opens holds the opener, and `startDaemon` resolves before the history has answered. */
+function holdHistoryOpen(): () => void {
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const open = NodeSqliteOpener.prototype.open;
+  vi.spyOn(NodeSqliteOpener.prototype, "open").mockImplementation(async function (
+    this: NodeSqliteOpener,
+    path,
+    options,
+  ) {
+    if (path.endsWith("history.db")) await gate;
+    return open.call(this, path, options);
+  });
+  return release;
+}
+
+/** why: holds the first `realpath` of the config file once armed, which is where a settings change starts to write. */
+class HeldRealpath extends MemoryFilesystem {
+  #armed = false;
+  #release = (): void => undefined;
+  #entered = (): void => undefined;
+  readonly entered = new Promise<void>((resolve) => {
+    this.#entered = resolve;
+  });
+  arm(): () => void {
+    this.#armed = true;
+    return () => this.#release();
+  }
+  override async realpath(path: string): Promise<string> {
+    if (this.#armed && path === CONFIG) {
+      this.#armed = false;
+      this.#entered();
+      await new Promise<void>((resolve) => {
+        this.#release = resolve;
+      });
+    }
+    return super.realpath(path);
+  }
+}
 
 type Role = "worker" | "gateway";
 type Sink = MemoryLogSink;
@@ -113,15 +156,27 @@ describe("a daemon that runs rewrites config.json with the new setting names", (
     expect(JSON.parse(await filesystem.readFile(BACKUP))).toEqual({ limits: { maxRunning: 2 } });
   });
 
-  it("with a settings.set sent as the daemon comes up: the file has the change and the new names", async () => {
-    const filesystem = await filesystemWith(JSON.stringify({ limits: { maxRunning: 2 } }));
+  it("with a settings.set in flight when the rewrite starts: the change is written first, with the backup, and the rewrite finds nothing left to carry", async () => {
+    const filesystem = new HeldRealpath();
+    await filesystem.mkdirp("/cfg");
+    await filesystem.writeFileAtomic(CONFIG, JSON.stringify({ limits: { maxRunning: 2 } }));
+    const releaseHistory = holdHistoryOpen();
     const { daemon, sink } = await begin("worker", filesystem);
+    const releaseChange = filesystem.arm();
 
-    await daemon.dispatch(
+    const change = daemon.dispatch(
       "settings.set",
       { set: { "log.level": "warn" }, unset: [] },
       { manageEventSubscription: () => undefined, via: "socket", principal: "op", role: "admin" },
     );
+    await filesystem.entered;
+    releaseHistory();
+    // why: whole event-loop turns, not wall time: a rewrite that does not wait for the change makes its backup within them.
+    for (let turn = 0; turn < 100 && !(await filesystem.exists(BACKUP)); turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    releaseChange();
+    await change;
     await checked(sink);
 
     expect(JSON.parse(await filesystem.readFile(CONFIG))).toEqual({
@@ -129,6 +184,9 @@ describe("a daemon that runs rewrites config.json with the new setting names", (
       log: { level: "warn" },
     });
     expect(JSON.parse(await filesystem.readFile(BACKUP))).toEqual({ limits: { maxRunning: 2 } });
+    expect(lines(sink).filter((line) => line.includes("config.json now has"))).toEqual([
+      `info: config.json now has the new setting names. The old file is ${BACKUP}`,
+    ]);
   });
 });
 
@@ -156,7 +214,9 @@ describe("a start that does not end well leaves config.json as it was", () => {
       database.close();
 
       const filesystem = await filesystemWith(old);
+      const releaseHistory = holdHistoryOpen();
       const { sink } = await begin(role, filesystem, { dataDirectory: first.directory });
+      releaseHistory();
       await stopped(sink);
 
       expect(lines(sink)).toContain("error: The event history could not start");

@@ -719,10 +719,12 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     },
     onSocketClaimed: () => {
       socketClaimed = true;
-      startHistory(
-        eventHistory,
-        logger,
-        stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+      options.historyStarted(
+        startHistory(
+          eventHistory,
+          logger,
+          stopForRefusedHistory({ stop: (reason) => daemon.stop(reason) }),
+        ),
       );
       void startHttpFrontend().then(
         () => resolveHttpStarted?.(),
