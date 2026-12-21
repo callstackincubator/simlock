@@ -8,6 +8,7 @@
 // --scope docs restricts the diff to documentation and regression tests. --scope editorial
 // allows a checked spelling or formatting correction on that exact head to skip verification.
 // --claim claims the issue before starting and includes cleanup warnings in the output lines.
+// --advance --json --caps <file> on a ready feature PR starts its next task in the freed slot.
 // --caps alone selects the machine's T3 profile.
 // Offline --shas-file fixtures can supply repeated "path <file>" lines for scope checks.
 //   --json             emit one object with the action, original lines, identity and commit pins.
@@ -124,25 +125,28 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option } from "./cli-args.mjs";
 import {
+  candidatePaths,
   ciTriage,
+  fixFocus,
   fail,
   github,
   node,
   prShas,
   prStatus,
   rerunJobs,
-  run,
   said,
   writeStatus,
 } from "./delivery-github.mjs";
 import {
   compact,
+  featurePlan,
   finishQuality,
   needsRefresh,
   qualityFix,
   startQuality,
   workerReply,
 } from "./delivery-quality.mjs";
+import { advance, stackCommand } from "./delivery-feature.mjs";
 import { defaultProfile } from "./model-policy.mjs";
 import { recordStep } from "./journal.mjs";
 import { preflightResult, revision } from "./model-router.mjs";
@@ -583,7 +587,7 @@ function finish(state, env, hold) {
   // stack's gate goes through it again.
   const waits = state.stacked && state.gate.refusal === null;
   if (hold !== undefined) commands.push(`gh pr edit ${state.pr} --add-label needs-hardware`);
-  else if (waits) commands.push("the PR waits in its feature's stack: no gate");
+  else if (waits) commands.push(stackCommand(state));
   else commands.push(...gateLines(state, env));
   const then = hold === undefined ? (waits ? "the stack" : "the gate") : "park";
   return { type: "finish", commands, park: hold, summary: `finish the PR body, then ${then}` };
@@ -1230,17 +1234,6 @@ function changing(raw, asked) {
   return raw !== null || asked.restart || asked.decisions.length > 0 || asked.fixes.length > 0;
 }
 
-function candidatePaths(inputs) {
-  if (inputsFrom() === SOURCES.offline)
-    return [...inputs.shas.matchAll(/^path (.+)$/gm)].map((match) => match[1]);
-  const { mergeBase, head } = parseShas(inputs.shas);
-  if (![mergeBase, head].every((sha) => /^[0-9a-f]{40}$/.test(sha)))
-    throw new Error("fetch the candidate and merge base before checking scope");
-  const diff = run("git", ["diff", "--name-only", "-z", "--no-renames", mergeBase, head, "--"]);
-  if (diff.status !== 0) throw new Error(said(diff.stderr));
-  return diff.stdout.split("\0").filter(Boolean);
-}
-
 function routingFor(inputs, asked, raw) {
   const stored = readState(inputs.status);
   const current = revision(stored);
@@ -1253,7 +1246,6 @@ function routingFor(inputs, asked, raw) {
     "--retire",
     "--route",
     "--integrate",
-    "--feature",
     "--plan",
     "--flow",
     "--scope",
@@ -1270,6 +1262,7 @@ function routingFor(inputs, asked, raw) {
     caps,
     scope: option("--scope"),
     paths: () => candidatePaths(inputs),
+    focus: (previous) => fixFocus(inputs, previous),
     feature: option("--feature"),
     plan: option("--plan"),
     integrate: process.argv.includes("--integrate"),
@@ -1304,7 +1297,10 @@ function claimIssue(argv, inputs, raw) {
     issueOf(inputs.branch) !== Number(argv[0])
   )
     throw new Error("claim only a live issue before its first step");
-  const claim = node("claim.mjs", argv[0]);
+  const feature = option("--feature");
+  if (feature && !flags().stacked) throw new Error("give the feature stack's --base or --stacked");
+  if (option("--plan")) featurePlan(option("--plan"), Number(feature));
+  const claim = node("claim.mjs", argv[0], ...(feature ? ["--feature", feature] : []));
   if (claim.status !== 0) throw new Error(said(claim.stderr || claim.stdout));
   return claim.stderr.trim().split("\n").filter(Boolean);
 }
@@ -1315,6 +1311,13 @@ function stepError(error, claimNotes) {
   if (claimNotes)
     return [...claimNotes, reason + "; claim succeeded, retry without --claim"].join("\n");
   return reason + (option("--result") ? "; delivery status unchanged" : "; nothing was written");
+}
+
+function validateSubmission() {
+  const result = option("--result");
+  if (result) preflightResult(result);
+  if (process.argv.includes("--advance") && inputsFrom() !== SOURCES.github)
+    throw new Error("advance only a live feature");
 }
 
 function main() {
@@ -1335,9 +1338,9 @@ function main() {
   let out;
   let claimNotes = null;
   try {
-    const result = option("--result");
-    if (result) preflightResult(result);
+    validateSubmission();
     inputs = read(argv[0], raw);
+    if (argv.includes("--advance")) return advance(inputs, readState(inputs.status), argv);
     claimNotes = claimIssue(argv, inputs, raw);
     const store = dirname(pendingFile(argv[0]));
     out = answerTo({

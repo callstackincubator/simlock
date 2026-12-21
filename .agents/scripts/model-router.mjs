@@ -73,7 +73,8 @@ function taskText(row, context) {
     evidence: ["concrete observation"],
     detail: "specific conclusion or correction",
   };
-  if (stage === "docs")
+  if (row.combined) contract.claims = "affected claims and evidence, or searches showing no impact";
+  if (stage === "docs" || row.combined)
     contract.edits = [
       {
         path: "repository-relative file",
@@ -210,7 +211,7 @@ function workerTask(worker, { id, head, base, issue, branch, pr, stage, continue
 const verdicts = {
   owner: ["plan"],
   decision: ["recommend"],
-  acceptance: ["pass", "defect"],
+  acceptance: ["pass", "defect", "edit"],
   verify: ["pass", "defect", "escalate", "copy"],
   discovery: ["inventory"],
   docs: ["pass", "edit", "defect"],
@@ -249,11 +250,23 @@ function answerIn(summary) {
 
 function report(row, summary) {
   const result = answerIn(summary);
-  const { verdict, evidence, detail } = result;
+  const { verdict } = result;
   const wrong = ["id", "stage", "issue", "pr", "head"].some((key) => result[key] !== row[key]);
   if (wrong || ![...verdicts[row.stage], "blocked"].includes(verdict))
     throw new Error("wrong attempt, identity or verdict");
-  const probes = verdict === "pass" && ["acceptance", "integration", "verify"].includes(row.stage);
+  const probes =
+    ["pass", "edit"].includes(verdict) &&
+    ["acceptance", "integration", "verify"].includes(row.stage);
+  const claims = row.combined && probes;
+  if (claims && !line(result.claims))
+    throw new Error(
+      "missing observations: give affected claims and evidence or searches showing no impact",
+    );
+  return observations(row, result, probes, claims);
+}
+
+function observations(row, result, probes, needsClaims) {
+  const { verdict, detail, evidence, claims } = result;
   if (
     !line(detail) ||
     !Array.isArray(evidence) ||
@@ -262,7 +275,13 @@ function report(row, summary) {
     new Set(evidence).size < (probes ? 2 : 1)
   )
     throw new Error("missing observations or invalid detail");
-  return { verdict, evidence, detail, edits: verdict === "edit" ? corrections(result.edits) : [] };
+  return {
+    verdict,
+    evidence,
+    detail,
+    ...(needsClaims && { claims }),
+    edits: verdict === "edit" ? corrections(result.edits) : [],
+  };
 }
 
 function checkReply(row, summary) {
