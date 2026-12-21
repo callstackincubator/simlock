@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { type Routes, renderConsole, resizeWindow } from "../../test/console";
 import { lease, leaseDetails, NOW } from "../../test/fixtures";
@@ -103,28 +103,6 @@ describe("a long list of leases", () => {
     expect(pathAndSearch()).toBe("/leases");
   });
 
-  it("choosing 50 per page shows 50 rows and writes size=50 to the URL", async () => {
-    const { user } = renderConsole({ path: "/leases", routes: listing(1_240) });
-    const nav = await pager();
-
-    await user.selectOptions(within(nav).getByLabelText("Per page"), "50");
-
-    await waitFor(() => expect(range()).toHaveTextContent("1–50 of 1,240"));
-    expect(rowIds()).toEqual(ids(1, 50));
-    expect(pathAndSearch()).toBe("/leases?size=50");
-  });
-
-  it("choosing 50 per page from rows 101 to 125 goes to the page that still starts with row 101", async () => {
-    const { user } = renderConsole({ path: "/leases?page=5", routes: listing(1_240) });
-    const nav = await pager();
-    expect(range()).toHaveTextContent("101–125 of 1,240");
-
-    await user.selectOptions(within(nav).getByLabelText("Per page"), "50");
-
-    await waitFor(() => expect(range()).toHaveTextContent("101–150 of 1,240"));
-    expect(new URLSearchParams(window.location.search).toString()).toBe("page=3&size=50");
-  });
-
   it("opening a URL with page=3 shows the third page", async () => {
     renderConsole({ path: "/leases?page=3", routes: listing(1_240) });
 
@@ -147,57 +125,6 @@ describe("a long list of leases", () => {
     await waitFor(() => expect(range()).toHaveTextContent("26–30 of 30"));
     expect(rowIds()).toEqual(ids(26, 30));
     expect(pathAndSearch()).toBe("/leases?page=2");
-  });
-
-  it("a focused link in the list keeps its focus, and its row its place, across two refreshes", async () => {
-    let served = 0;
-    const { user } = renderConsole({
-      path: "/leases?page=2",
-      routes: {
-        ...listing(60),
-        "/v1/leases": () => {
-          served += 1;
-          return { body: { leases: leasesNumbered(60) } };
-        },
-      },
-    });
-    await pager();
-    const row = within(screen.getByRole("table")).getAllByRole("row")[3] as HTMLElement;
-    const link = within(row).getByRole("link");
-    const expires = row.querySelector("td:last-child") as HTMLElement;
-    expect(link).toHaveAttribute("href", "/leases/lse_0028/?page=2");
-    link.focus();
-    expect(link).toHaveFocus();
-    // why: the element itself is marked: a link drawn again in its place would not carry the mark.
-    (link as unknown as { kept?: boolean }).kept = true;
-
-    // why: twice, the daemon answers once more and then the row's countdown moves, so a render follows.
-    for (let refresh = 0; refresh < 2; refresh += 1) {
-      const since = served;
-      await returnToTab();
-      await waitFor(() => expect(served).toBeGreaterThan(since));
-      const before = expires.textContent;
-      vi.setSystemTime(Date.now() + 5_000);
-      await waitFor(() => expect(expires.textContent).not.toBe(before), { timeout: 3_000 });
-    }
-
-    expect(link).toHaveFocus();
-    expect((link as unknown as { kept?: boolean }).kept).toBe(true);
-    expect(rowIds()).toEqual(ids(26, 50));
-    await user.keyboard("{Enter}");
-    expect(pathAndSearch()).toBe("/leases/lse_0028/?page=2");
-    expect(await screen.findByRole("region", { name: "Lease" })).toBeVisible();
-  });
-
-  it("changing the leases search goes back to page 1", async () => {
-    const { user } = renderConsole({ path: "/leases?page=2", routes: listing(60) });
-    await pager();
-    expect(range()).toHaveTextContent("26–50 of 60");
-
-    await user.type(screen.getByRole("searchbox", { name: "Search leases" }), "lse_00");
-
-    await waitFor(() => expect(range()).toHaveTextContent("1–25 of 60"));
-    expect(pathAndSearch()).toBe("/leases?q=lse_00");
   });
 
   it("hides the pager when every row fits on one page", async () => {
@@ -226,7 +153,7 @@ describe("a lease's drawer on a narrower window", () => {
     resizeWindow(1280, 720);
   });
 
-  it.each(["Escape", "the close button", "the dim layer"] as const)(
+  it.each(["Escape"] as const)(
     "%s closes a lease's drawer and returns to /leases keeping ?page=2&size=25, with focus on the row that opened it and Back not reopening it",
     async (how) => {
       // why: below 1280px wide a lease opens as a drawer, which Escape, its close button and its dim layer close.

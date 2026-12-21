@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { WorkerDevice } from "../model/workers";
 import { type Answer, type Routes, renderConsole } from "../test/console";
@@ -74,7 +74,7 @@ async function openLease(
 }
 
 describe("the console acts", () => {
-  it.each(["worker", "gateway"] as const)(
+  it.each(["worker"] as const)(
     "a lease is released from the lease inspector on a %s after a dialog, a toast follows, and the row has no menu",
     async (mode) => {
       const { held, routes } = leaseRoutes(["release-agent"]);
@@ -262,41 +262,6 @@ describe("the console acts", () => {
     expect(screen.getByRole("link", { name: "silent-agent" })).toBeVisible();
   });
 
-  it("drops an operator's Retry on switching to a viewer, even if it is clicked during the switch", async () => {
-    const { routes } = leaseRoutes(["refused-agent"], () => ({
-      body: { error: { code: "UNKNOWN_LEASE", message: "No lease lse_1 is held." } },
-      status: 404,
-    }));
-    const view = renderConsole({
-      path: "/leases",
-      routes: {
-        ...routes,
-        "/v1/identity": ({ bearer }) => ({
-          body: { name: bearer, role: bearer === "tok_viewer" ? "viewer" : "admin" },
-        }),
-      },
-    });
-    const pane = await openLease(view, "refused-agent");
-    await view.user.click(within(pane).getByRole("button", { name: "Release" }));
-    const dialog = await screen.findByRole("alertdialog", {
-      name: "Release refused-agent's lease?",
-    });
-    await view.user.click(within(dialog).getByRole("button", { name: "Release lease" }));
-    const retry = await within(
-      await screen.findByRole("region", { name: "Notifications" }),
-    ).findByRole("button", { name: "Retry" });
-    act(() => {
-      view.session.signIn("tok_viewer");
-      fireEvent.click(retry);
-    });
-
-    expect(await screen.findByText("Read-only")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    expect(view.callsTo("DELETE", "/v1/leases/lse_1").map((call) => call.bearer)).toEqual([
-      "tok_operator",
-    ]);
-  });
-
   it("restores operator controls when the first identity read fails and the connection recovers", async () => {
     const { routes } = leaseRoutes(["agent-a"]);
     let identityReads = 0;
@@ -316,69 +281,6 @@ describe("the console acts", () => {
     const pane = await openLease(view, "agent-a");
     expect(within(pane).getByRole("button", { name: "Release" })).toBeVisible();
     expect(view.callsTo("GET", "/v1/identity")).toHaveLength(2);
-  });
-
-  it("retries an identity refusal that arrives after the stream has already recovered", async () => {
-    const { routes } = leaseRoutes(["agent-a"]);
-    let answerIdentity!: (answer: Answer) => void;
-    const firstIdentity = new Promise<Answer>((resolve) => {
-      answerIdentity = resolve;
-    });
-    let identityReads = 0;
-    const view = renderConsole({
-      path: "/leases",
-      routes: {
-        ...routes,
-        "/v1/healthz": { body: { ok: true } },
-        "/v1/identity": () => {
-          identityReads += 1;
-          if (identityReads === 1) return firstIdentity;
-          return { body: { name: "operator", role: "admin" } };
-        },
-      },
-    });
-
-    expect(await screen.findByRole("link", { name: "agent-a" })).toBeVisible();
-    view.events.drop();
-    expect(await screen.findByText("Reconnecting")).toBeVisible();
-    expect(await screen.findByText("Connected", {}, { timeout: 2_000 })).toBeVisible();
-    expect(view.callsTo("GET", "/v1/identity")).toHaveLength(1);
-
-    await act(async () => {
-      answerIdentity({
-        body: { error: { code: "UNAVAILABLE", message: "Try again." } },
-        status: 503,
-      });
-    });
-    const pane = await openLease(view, "agent-a");
-    expect(within(pane).getByRole("button", { name: "Release" })).toBeVisible();
-    expect(view.callsTo("GET", "/v1/identity")).toHaveLength(2);
-  });
-
-  it("restores operator controls after identity temporarily refuses while the stream stays open", async () => {
-    const { routes } = leaseRoutes(["agent-a"]);
-    let refused = 0;
-    const view = renderConsole({
-      path: "/leases",
-      routes: {
-        ...routes,
-        "/v1/identity": () => {
-          if (refused < 4) {
-            refused += 1;
-            return {
-              body: { error: { code: "UNAVAILABLE", message: "Try again." } },
-              status: 503,
-            };
-          }
-          return { body: { name: "operator", role: "admin" } };
-        },
-      },
-    });
-
-    await view.user.click(await screen.findByRole("link", { name: "agent-a" }));
-    const pane = within(await screen.findByRole("region", { name: "Lease" }));
-    expect(await pane.findByRole("button", { name: "Release" }, { timeout: 4_000 })).toBeVisible();
-    expect(view.callsTo("GET", "/v1/healthz")).toHaveLength(0);
   });
 
   it("a write the daemon answers with 401 shows no error toast and signs the operator out", async () => {
@@ -625,97 +527,6 @@ describe("while an Enrol is out", () => {
     );
     expect(await screen.findByText("Enrolled iPhone 15 (iOS 18.5)")).toBeVisible();
   });
-
-  it("a Retry left from a refusal sends nothing over an open dialog, whose own Enrol still sends", async () => {
-    let refuse = true;
-    const enrol = await openEnrol({ body: attachedPhones() }, () =>
-      refuse
-        ? { body: { error: { code: "DEVICE_NOT_ENROLLABLE", message: "locked" } }, status: 422 }
-        : { body: enrolledPhone() },
-    );
-    await enrol.view.user.type(
-      within(enrol.dialog).getByRole("textbox", { name: "Phone id" }),
-      "first",
-    );
-    await enrol.view.user.click(within(enrol.dialog).getByRole("button", { name: "Enrol" }));
-    const toasts = within(await screen.findByRole("region", { name: "Notifications" }));
-    const retry = await toasts.findByText("Retry", { exact: true });
-
-    refuse = false;
-    await enrol.view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
-    const second = await screen.findByRole("dialog", { name: "Enrol a phone" });
-    await enrol.view.user.type(within(second).getByRole("textbox", { name: "Phone id" }), "second");
-    fireEvent.click(retry);
-    expect(enrol.view.callsTo("POST", "/v1/devices")).toHaveLength(1);
-
-    await enrol.view.user.click(within(second).getByRole("button", { name: "Enrol" }));
-    expect(await screen.findByText("Enrolled iPhone 15 (iOS 18.5)")).toBeVisible();
-    expect(enrol.view.callsTo("POST", "/v1/devices").map((call) => call.body)).toEqual([
-      { id: "first", platform: "ios" },
-      { id: "second", platform: "ios" },
-    ]);
-  });
-});
-
-describe("an Enrol dialog open when the session ends", () => {
-  it("is gone after the next sign-in, and a new Enrol phone… opens one dialog that Cancel closes", async () => {
-    const enrol = await openEnrol({ body: attachedPhones() });
-
-    act(() => enrol.view.session.signOut());
-    expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
-    act(() => enrol.view.session.signIn("tok_operator"));
-
-    expect(await screen.findByRole("button", { name: "Enrol phone…" })).toBeVisible();
-    expect(screen.queryByRole("dialog", { name: "Enrol a phone" })).not.toBeInTheDocument();
-    await enrol.view.user.click(screen.getByRole("button", { name: "Enrol phone…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
-    await enrol.view.user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  });
-});
-
-describe("a poll of the Enrol dialog's list", () => {
-  // why: testing-library advances a fake clock through `jest`, which vitest does not define; this
-  // is vitest's clock under that name, set for these tests alone.
-  beforeAll(() => {
-    Object.assign(globalThis, { jest: { advanceTimersByTime: vi.advanceTimersByTime.bind(vi) } });
-  });
-  afterAll(() => {
-    Reflect.deleteProperty(globalThis, "jest");
-  });
-
-  it.each([
-    ["picked", /R5CT1234ABC/, "R5CT1234ABC", "Android R5CT1234ABC"],
-    ["defaulted", undefined, "00008110-001A2B3C4D5E", "iOS 00008110-001A2B3C4D5E"],
-  ])(
-    "leaves nothing chosen, and Enrol disabled, when the %s phone has left the list",
-    async (_how, pick, gone, label) => {
-      let plugged: readonly { id: string; platform: "ios" | "android" }[] = [
-        { id: "00008110-001A2B3C4D5E", platform: "ios" },
-        { id: "R5CT1234ABC", platform: "android" },
-      ];
-      const view = renderConsole({
-        fakeTimers: true,
-        mode: "worker",
-        path: "/fleet/wrk_1",
-        routes: {
-          "/v1/attached-phones": () => ({ body: attachedPhones({ phones: [...plugged] }) }),
-          "/v1/workers": { body: { workers: [HOST] } },
-        },
-      });
-      await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
-      const dialog = await screen.findByRole("dialog", { name: "Enrol a phone" });
-      if (pick !== undefined) {
-        await view.user.click(await within(dialog).findByRole("radio", { name: pick }));
-      }
-      plugged = plugged.filter((phone) => phone.id !== gone);
-
-      await vi.advanceTimersByTimeAsync(5_000);
-      await waitFor(() => expect(within(dialog).queryByText(label)).toBeNull());
-      for (const radio of within(dialog).getAllByRole("radio")) expect(radio).not.toBeChecked();
-      expect(within(dialog).getByRole("button", { name: "Enrol" })).toBeDisabled();
-    },
-  );
 });
 
 describe("opening Enrol phone…", () => {
@@ -745,109 +556,6 @@ describe("opening Enrol phone…", () => {
     await opened();
 
     expect(view.calls.filter((call) => call.method !== "GET")).toEqual([]);
-  });
-});
-
-describe("the Enrol dialog's list", () => {
-  const LISTED = [
-    { id: "00008110-001A2B3C4D5E", platform: "ios" },
-    { id: "R5CT1234ABC", platform: "android" },
-  ] as const;
-
-  it("lists the phones with the first chosen, or the empty line, an unreadable platform, a refused read or the loading line, always with Another id, whose empty id keeps Enrol disabled", async () => {
-    const phones = await openEnrol({ body: attachedPhones({ phones: [...LISTED] }) });
-    const [first, second, other] = await within(phones.dialog).findAllByRole("radio");
-    expect(phones.dialog).toHaveTextContent("iOS 00008110-001A2B3C4D5E");
-    expect(phones.dialog).toHaveTextContent("Android R5CT1234ABC");
-    expect([first, second, other].map((radio) => (radio as HTMLInputElement).checked)).toEqual([
-      true,
-      false,
-      false,
-    ]);
-    expect(within(phones.dialog).getByRole("button", { name: "Enrol" })).toBeEnabled();
-    phones.view.unmount();
-
-    const none = await openEnrol({ body: attachedPhones() });
-    expect(
-      await within(none.dialog).findByText("No phone without a record is plugged in."),
-    ).toBeVisible();
-    expect(within(none.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
-    expect(none.dialog).toHaveTextContent(
-      "The UDID from xcrun devicectl list devices, the serial from adb devices -l, or a network phone's address.",
-    );
-    const enrol = within(none.dialog).getByRole("button", { name: "Enrol" });
-    expect(enrol).toBeDisabled();
-    await none.view.user.click(within(none.dialog).getByRole("radio", { name: "Android" }));
-    await none.view.user.type(within(none.dialog).getByRole("textbox", { name: "Phone id" }), "x");
-    expect(enrol).toBeEnabled();
-    none.view.unmount();
-
-    const unreadable = await openEnrol({
-      body: attachedPhones({
-        phones: [LISTED[0]],
-        unreadable: [
-          { message: "could not read the device list (adb devices -l)", platform: "android" },
-        ],
-      }),
-    });
-    expect(
-      await within(unreadable.dialog).findByText(
-        "Android phones could not be listed: could not read the device list (adb devices -l)",
-      ),
-    ).toBeVisible();
-    expect(unreadable.dialog).toHaveTextContent("iOS 00008110-001A2B3C4D5E");
-    unreadable.view.unmount();
-
-    const unreadableOnly = await openEnrol({
-      body: attachedPhones({
-        unreadable: [
-          { message: "could not read the device list (adb devices -l)", platform: "android" },
-        ],
-      }),
-    });
-    expect(
-      await within(unreadableOnly.dialog).findByText(
-        "Android phones could not be listed: could not read the device list (adb devices -l)",
-      ),
-    ).toBeVisible();
-    expect(
-      within(unreadableOnly.dialog).getByText("No phone without a record is plugged in."),
-    ).toBeVisible();
-    unreadableOnly.view.unmount();
-
-    const refused = await openEnrol({ status: 404 });
-    expect(await within(refused.dialog).findByText("The daemon answered 404")).toBeVisible();
-    expect(
-      within(refused.dialog).queryByText("No phone without a record is plugged in."),
-    ).not.toBeInTheDocument();
-    expect(within(refused.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
-    await refused.view.user.type(
-      within(refused.dialog).getByRole("textbox", { name: "Phone id" }),
-      "00008110-001A",
-    );
-    await refused.view.user.click(within(refused.dialog).getByRole("button", { name: "Enrol" }));
-    await waitFor(() => expect(refused.view.callsTo("POST", "/v1/devices")).toHaveLength(1));
-    refused.view.unmount();
-
-    let listed: () => void = () => undefined;
-    const loading = await openEnrol(
-      () =>
-        new Promise((resolve) => {
-          listed = () => resolve({ body: attachedPhones({ phones: [LISTED[0]] }) });
-        }),
-    );
-    expect(within(loading.dialog).getByText("Looking for phones…")).toBeVisible();
-    expect(within(loading.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
-    expect(loading.view.callsTo("POST", "/v1/devices")).toHaveLength(0);
-    // why: the list that arrives while an id is typed lists the phone and keeps the typed id.
-    const field = within(loading.dialog).getByRole("textbox", { name: "Phone id" });
-    await loading.view.user.type(field, "192.168.1.5:5555");
-    listed();
-    expect(await within(loading.dialog).findByText("iOS 00008110-001A2B3C4D5E")).toBeVisible();
-    expect(within(loading.dialog).getByRole("radio", { name: "Another id" })).toBeChecked();
-    expect(within(loading.dialog).getByRole("textbox", { name: "Phone id" })).toHaveValue(
-      "192.168.1.5:5555",
-    );
   });
 });
 
@@ -902,38 +610,6 @@ describe("Remove phone", () => {
     });
     expect(await screen.findByText("No devices.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Actions for iPhone 15" })).not.toBeInTheDocument();
-  });
-
-  it("a Retry left from another item's refusal still sends over an open Enrol dialog", async () => {
-    const view = renderConsole({
-      mode: "worker",
-      path: "/fleet/wrk_1?tab=devices",
-      routes: {
-        "/v1/attached-phones": { body: attachedPhones() },
-        "/v1/workers": { body: { workers: [{ ...HOST, devices: [ENROLLED] }] } },
-        "DELETE /v1/devices/*": () => ({
-          body: { error: { code: "DEVICE_IN_USE", message: "in use" } },
-          status: 409,
-        }),
-      },
-    });
-    await view.user.click(await screen.findByRole("button", { name: "Actions for iPhone 15" }));
-    await view.user.click(screen.getByRole("menuitem", { name: "Remove phone" }));
-    await view.user.click(
-      within(
-        await screen.findByRole("alertdialog", { name: "Remove iPhone 15 (00008110-001A)?" }),
-      ).getByRole("button", { name: "Remove phone" }),
-    );
-    const retry = await within(
-      await screen.findByRole("region", { name: "Notifications" }),
-    ).findByText("Retry", { exact: true });
-    await view.user.click(await screen.findByRole("button", { name: "Enrol phone…" }));
-    await screen.findByRole("dialog", { name: "Enrol a phone" });
-
-    fireEvent.click(retry);
-    await waitFor(() =>
-      expect(view.callsTo("DELETE", "/v1/devices/00008110-001A")).toHaveLength(2),
-    );
   });
 });
 

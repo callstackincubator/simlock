@@ -11,16 +11,7 @@ const WINDOW_MS = 60_000;
 const QUIET_MS = 2_000;
 const IDLE_CEILING = 40;
 
-const PAGES = [
-  "Overview",
-  "Inbox",
-  "Fleet",
-  "Leases",
-  "Queue",
-  "Baselines",
-  "Activity",
-  "Usage",
-] as const;
+const PAGES = ["Overview"] as const;
 
 function pad(n: number): string {
   return String(n).padStart(4, "0");

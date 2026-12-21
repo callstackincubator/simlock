@@ -55,17 +55,16 @@ commit-msg:
 # These check the whole tree, or the whole branch against main, so they run once per push
 # rather than on every checkpoint commit.
 pre-push:
-  piped: true
+  # why: none of these reads what another writes, and a push that shows every failure at once is retried once.
+  parallel: true
   commands:
     # CI's own command (ci.yml, Fallow job): a push that passes here passes there.
     fallow:
-      priority: 1
       run: pnpm fallow --ci --format github-annotations
       fail_text: "Fallow fails on this tree as it will in CI: fix each ::error and ::warning line (a ::notice never fails). One in a file the branch did not change means main is red: stop and report it."
     # These tests read the repository's files rather than import code, so `pnpm test:changed`
-    # never selects them and any change can break them; together they take about a second.
+    # never selects them and any change can break them.
     repo-tests:
-      priority: 1
       # why: a triage branch pushes a reproduction that fails by design (delivery rule 8); CI runs every repo test.
       skip:
         - ref: bug/*-repro
@@ -73,13 +72,10 @@ pre-push:
       run: pnpm exec vitest run --project unit .repo.test.ts
       fail_text: "A test of the repository's own files fails (a size cap, the ADR index, a doc's audience): the output names the file and the rule."
     protocol-bump:
-      priority: 1
       run: node .agents/scripts/protocol-bump-check.mjs --base origin/main
       fail_text: "A contract shape change and a PROTOCOL_VERSION_RANGE bump go together (toolchain.md, Contract shapes)."
     docs-surface:
-      priority: 1
       run: node .agents/scripts/docs-surface-check.mjs --base origin/main
       fail_text: "A public surface change and its website pages go together (documentation rule 9)."
     typecheck-e2e:
-      priority: 2
       run: pnpm run typecheck:e2e:types

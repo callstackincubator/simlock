@@ -58,7 +58,7 @@
     "bug-triager": "advanced",
     "hardware-verifier": "standard",
     "spec-explorer": "economy",
-    "spec-checker": "advanced",
+    "spec-checker": "standard",
     "reviewer": "standard",
     "spec-reviewer": "standard",
     "claims-reviewer": "standard",

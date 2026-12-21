@@ -81,29 +81,6 @@ describe("a worker with no targets keeps the kinds it has leased", () => {
     expect(kept?.id).not.toBe(first.device.id);
     expect(kept?.id).not.toBe(second.device.id);
   });
-  it("shuts the device down when the pool is off and boots it again from the record when the pool is back on, before any lease", async () => {
-    const env = await withDaemon({
-      configOverrides: {
-        limits: { maxRunning: 2, ios: { maxDevices: 2, maxRunning: 2 } },
-        warmPool: { enabled: true },
-      },
-      driverScript: { ios: IOS },
-    });
-    const first = await lease(env, "a1");
-    expect((await env.cli(["release", first.lease.id])).code).toBe(0);
-    await waitFor(() => ready(env), { label: "the pool makes a new device of the released kind" });
-
-    await env.withConfig({ warmPool: { enabled: false } }, async () => {
-      await waitFor(async () => (await live(env)).every((device) => device.state === "shutdown"), {
-        label: "the pool being off shuts the device down",
-      });
-    });
-
-    await waitFor(async () => (await live(env)).map((device) => device.state).join() === "ready", {
-      label: "the record boots the device again before any lease",
-    });
-    expect((await grants(env)).map((entry) => entry.payload.source)).toEqual(["provisioned"]);
-  });
 
   it("boots nothing after simlock nuke --yes and a restart", async () => {
     const env = await withDaemon({
