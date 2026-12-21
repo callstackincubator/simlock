@@ -80,7 +80,9 @@ A backend is `src/drivers/<platform>/backends/<backend>/`, entered through
 its index, and nothing else is in `backends/`. It brings its config keys, its start and stop, the table of its
 devices' data, its prerequisites, and the components it owns and how their
 ids are recognised. A light definition file holds what is read without
-loading the backend's code.
+loading the backend's code, or while the backend is not running. Where it
+repeats something the backend's parts say, the contract suite holds the two
+equal.
 
 Where a file goes has one test. Code that would be useless without one
 backend is in that backend's folder. Code that several backends use is the
@@ -102,6 +104,10 @@ request), the platform's declared default answers: `avd` on Android,
 `simctl` on iOS. The core, leasing, the daemon and the gateway read that
 declaration and hold no backend's name.
 
+The default backend is always loaded. Where the operator does not list it,
+it is loaded as drained: it makes no device and has no tag, but its
+components, its warnings and the cleanup of what it made still work.
+
 An iOS simulator's backend id is shown and matched as an Android one's is:
 in its record, in the catalog's tags and by `--requires simctl`.
 
@@ -110,7 +116,9 @@ in its record, in the catalog's tags and by `--requires simctl`.
 `android.virtualDevices` lists virtual backends only, and `false` still
 means phones only. A backend with only a physical part is always on: it is
 never listed, ordered or drained, and a virtual backend that cannot start
-does not stop it.
+does not stop it. What the platform needs as a whole still refuses the whole
+platform, phones included, as it does today: a device root that is not
+Simlock's, an iOS sandbox that cannot run, an adb server that cannot start.
 
 A phone's record shows its backend id, but the id is no tag: a phone is
 asked for with `--physical` and the tags its operator gave it, so
