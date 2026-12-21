@@ -90,14 +90,6 @@ export class FakeChannel implements LinkChannel {
   stopWriting(): void {
     this.#writeController.error(new LinkChannelError("stopped"));
   }
-
-  failWritableWith(error: Error): void {
-    this.#writeController.error(error);
-  }
-
-  failWritable(reason: LinkChannelErrorReason): void {
-    this.#writeController.error(new LinkChannelError(reason));
-  }
 }
 
 export class FakeLink extends ScriptedConnection implements LinkConnection {

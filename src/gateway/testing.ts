@@ -4,6 +4,8 @@ import { WorkerLink } from "./worker-link.js";
 export { harness as gatewayHarness, session as gatewaySession } from "./test-dispatcher.js";
 export { connectWorker } from "./test-fleet.js";
 export { ScriptedWorkerClient } from "./test-support.js";
+// why: the daemon's parity test holds the gateway's copy of the iOS download floor equal to the driver's.
+export { refuseDownload } from "./fleet-download-policy.js";
 
 const inFlight = new Set<Promise<void>>();
 

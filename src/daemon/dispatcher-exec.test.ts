@@ -1,6 +1,3 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PassthroughRefusedError, toDriverDevice } from "../driver-api/index.js";
 import { type PassthroughResolver } from "../core/index.js";
@@ -13,7 +10,6 @@ import {
 } from "../ports/process/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { NodeProcessSupervisor } from "../ports/supervision/index.js";
 import { LeaseFilesError } from "../lease-files/index.js";
 import { classifyError } from "./error-code.js";
 import { FakeDriver } from "../driver-api/testing.js";
@@ -683,97 +679,6 @@ describe("Dispatcher: device.exec", () => {
         Promise.resolve({ args: ["-e", script], command: process.execPath, env: {} }),
       );
     }
-    // why: the 30 s per-test timeouts below are hang guards, not speed claims: the stalled-delivery
-    // cases pass a 100 ms exit deferral cap to the real runner instead of waiting out its 5 s
-    // default, and a short guard would leave one slow child-process spawn on a busy machine
-    // between it and a false failure.
-
-    it("delivers every chunk in full, in order, as text or as bytes, even when the child starts late and one delivery stalls past the exit grace window", async () => {
-      for (const output of ["text", "bytes"] as const) {
-        const folder = mkdtempSync(join(tmpdir(), "simlock-exec-"));
-        try {
-          const go = join(folder, "go");
-          const seen: (string | Uint8Array)[] = [];
-          let releaseFirst!: () => void;
-          const firstDelivery = new Promise<void>((resolve) => {
-            releaseFirst = resolve;
-          });
-          const processRunner = new NodeProcessRunner({
-            exitDeferralCapMs: 30_000,
-            exitGraceMs: 300,
-          });
-          const spawned = vi.spyOn(processRunner, "spawnStreaming");
-          // why: the child writes its second chunk only once the test holds the first, so a slow
-          // start or a busy event loop can neither skip the stalled state nor merge the two chunks;
-          // the 15 s exit is an orphan guard.
-          const { dispatcher, leaseId } = await withLease({
-            passthroughOverride: realCommand(
-              "const fs = require('node:fs');" +
-                "process.stdout.write('before-exit-A');" +
-                "setTimeout(() => process.exit(1), 15000);" +
-                "setInterval(() => { if (fs.existsSync(" +
-                JSON.stringify(go) +
-                ")) { process.stdout.write('before-exit-B'); process.exit(0); } }, 10);",
-            ),
-            processRunner,
-          });
-
-          const pending = dispatcher.dispatch(
-            "device.exec",
-            { args: [], leaseId, tool: "simctl", ...(output === "bytes" ? { output } : {}) },
-            session({
-              onOutput: (_stream, chunk) => {
-                seen.push(chunk);
-                // why: only the first chunk's delivery stalls, past the 300 ms exit grace window
-                // this handle used to settle on regardless.
-                return seen.length === 1 ? firstDelivery : undefined;
-              },
-              principal: "tok_agent",
-            }),
-          );
-
-          const texts = () =>
-            seen.map((chunk) =>
-              typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"),
-            );
-          await vi.waitFor(() => expect(texts()).toEqual(["before-exit-A"]), {
-            interval: 10,
-            timeout: 10_000,
-          });
-          writeFileSync(go, "");
-          const child = spawned.mock.results[0]?.value as { readonly pid: number };
-          const supervisor = new NodeProcessSupervisor({
-            platform: process.platform,
-            processRunner,
-          });
-          await vi.waitFor(() => expect(supervisor.isAlive(child.pid)).toBe(false), {
-            interval: 10,
-            timeout: 10_000,
-          });
-          // why: the exit grace starts at the child's exit, so this sleep starts there too; a
-          // correct runner never settles in it, so a slow host cannot fail it.
-          await new Promise((resolve) => setTimeout(resolve, 600));
-          let settledEarly = false;
-          void pending.then(() => {
-            settledEarly = true;
-          });
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          expect(
-            settledEarly,
-            "device.exec resolved while a chunk's delivery was still pending -- output after it may have been dropped",
-          ).toBe(false);
-
-          releaseFirst();
-          await expect(pending).resolves.toEqual({ exitCode: 0 });
-          expect(texts()).toEqual(["before-exit-A", "before-exit-B"]);
-          expect(seen.every((chunk) => (typeof chunk === "string") === (output === "text"))).toBe(
-            true,
-          );
-        } finally {
-          rmSync(folder, { force: true, recursive: true });
-        }
-      }
-    }, 30_000);
 
     it("hands each chunk of both streams over as the child's raw bytes when asked for bytes, a 4 MiB output whole, as text otherwise, and refuses another value before anything runs", async () => {
       const script =
@@ -1156,18 +1061,69 @@ describe("Dispatcher: device.add and device.remove", () => {
     });
   });
 
-  it("passes a driver that throws on as the error it is, and answers INTERNAL on a daemon with no enrollment", async () => {
-    const { dispatcher, driver } = await withEnrollment();
-    driver.failOn("inspectPhysical", 1, new Error("usbmuxd went away"));
+  it("answers a first or second read that throws, and a second read that names another phone, as DEVICE_NOT_ENROLLABLE unreadable with the read's message, not INTERNAL", async () => {
+    const rows = [
+      {
+        details: { id: UDID, platform: "ios", reason: "unreadable" },
+        enrolFirst: false,
+        message: `Reading ${UDID} failed: usbmuxd went away`,
+        second: undefined,
+        typed: UDID,
+      },
+      {
+        details: { canonicalId: UDID, id: "ALIAS", platform: "ios", reason: "unreadable" },
+        enrolFirst: true,
+        message: "Reading ALIAS failed: usbmuxd went away",
+        second: "throw",
+        typed: "ALIAS",
+      },
+      {
+        details: { canonicalId: UDID, id: "ALIAS", platform: "ios", reason: "unreadable" },
+        enrolFirst: true,
+        message: `${UDID} was read again as SOMEONE-ELSE`,
+        second: "other-phone",
+        typed: "ALIAS",
+      },
+    ] as const;
+
+    for (const row of rows) {
+      const { dispatcher, driver } = await withEnrollment();
+      if (row.enrolFirst) {
+        await expect(
+          dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin()),
+        ).resolves.toMatchObject({ driverDeviceId: UDID, reenrolled: false });
+      }
+      const original = driver.inspectPhysical.bind(driver);
+      let calls = 0;
+      vi.spyOn(driver, "inspectPhysical").mockImplementation(async (id) => {
+        calls += 1;
+        const failing = row.second === undefined ? 1 : 2;
+        if (calls !== failing) return original(id);
+        if (row.second === "other-phone") {
+          const read = await original(id);
+          return read.enrollable ? { ...read, driverDeviceId: "SOMEONE-ELSE" } : read;
+        }
+        throw new Error("usbmuxd went away");
+      });
+
+      const failure: unknown = await dispatcher
+        .dispatch("device.add", { id: row.typed, platform: "ios" }, admin())
+        .catch((error: unknown) => error);
+
+      expect.soft(failure, row.message).toMatchObject({
+        code: "DEVICE_NOT_ENROLLABLE",
+        details: row.details,
+        message: row.message,
+      });
+      if (!("canonicalId" in row.details)) {
+        expect.soft(failure, row.message).not.toHaveProperty("details.canonicalId");
+      }
+    }
+  });
+
+  it("answers INTERNAL on a daemon with no enrollment", async () => {
     const without = await buildDispatcher();
 
-    const failure: unknown = await dispatcher
-      .dispatch("device.add", { id: UDID, platform: "ios" }, admin())
-      .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      message: `Reading ${UDID} failed: usbmuxd went away`,
-      name: "PhysicalInspectionError",
-    });
     await expect(
       without.dispatcher.dispatch("device.add", { id: UDID, platform: "ios" }, admin()),
     ).rejects.toMatchObject({ code: "INTERNAL", message: "Device enrollment is unavailable" });

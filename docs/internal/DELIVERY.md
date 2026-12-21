@@ -2,8 +2,9 @@
 
 The maintainer's guide to how work moves from a request or an issue to
 `main`: what you do, what agents do, and where each step is defined. The binding rules are
-in [agent-rules/delivery.md](agent-rules/delivery.md); each skill and agent
-holds its own steps. This page links to them rather than restating them.
+in [agent-rules/delivery.md](agent-rules/delivery.md). Skills own the steps,
+including each worker's procedure. The [assignment builder](../../.agents/scripts/assignment.mjs)
+selects scope, model and references at launch. Scripts check assignments and reports.
 
 ## Which lane
 
@@ -70,8 +71,9 @@ Issue `<n>` is built on branch `<kind>/<n>`.
    the accepted ADRs, and nothing a caller does today stops working.
    Adding a flag or a config key, or changing a default, breaks nothing.
 2. All four hold: `make-change` tells you the Done when lines it will
-   check, builds the change tests first in the session, and opens a PR
-   whose body quotes your request. It may ask you one question, once.
+   check, verifies the use case in the session, and opens a PR
+   summarizing the change and how it was checked. It may ask you one
+   question, once.
 3. The PR gets the blind reviews its diff's kind gets and merges through
    the gate. No issue is opened; a request it settles is closed by the PR.
 4. One fact fails, before or while building: it stops, says which, and
@@ -120,7 +122,7 @@ it is counted, and delivered in the same run.
 
 `gh issue list --label fast-track --state all` lists every bug and
 request that took the fast track. What counts as a component is
-`componentOf` in `.agents/scripts/fast-track.mjs`, and the held paths are
+`sourceComponents` in `.agents/scripts/surface-paths.mjs`, and the held paths are
 the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
 
 ## A feature
@@ -134,21 +136,19 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
    it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
    user sees, each with a recommended answer and an `Explain` option. It
-   takes the small ones itself and lists them. It never asks you a fact:
-   background explorers read the source for each one. Decisions that bind
-   more than one task become ADRs.
-3. It posts the feature with its design: tables of the behaviours, the
-   stored state, the interfaces between tasks and the existing code they
-   meet. `spec-checker` agents check the tables against the code, and it
-   fixes what they find; then a new checker reads the whole design once
-   more. It asks you only about findings that need a decision.
-4. You approve once, from a short summary (the feature, each ADR, its own
-   decisions, the tasks with their rows and Depends on), only when an ADR
-   or a finding needs a decision. You can leave after this.
-5. It writes the tasks, which only name the design's rows, has them
-   checked, and sets them `task:ready` and the feature `feature:planned`.
-   It comes back to you only for a finding that needs a decision. Move a
-   task back to `task:draft` to hold it.
+   takes the small ones itself and lists them. It checks facts in source
+   directly and can batch an independent search.
+   Decisions that bind more than one task become ADRs.
+3. New features use a [worked journey](../../.agents/skills/spec-session/journey.md).
+   It shows today's result, the proposed behaviour and recovery. Migrations,
+   protocol changes, consequential shared contracts and unresolved risks
+   get one independent design check. Existing table specs retain their format.
+4. You approve once from a short summary of decisions and planned tasks
+   when a new ADR or finding needs your attention.
+5. The session writes runnable tasks and checks dependencies, lint and
+   overlaps. A checker looks at new unresolved cross-task risk or remaining
+   overlap. Once settled it sets tasks `task:ready` and the feature
+   `feature:planned`. Move a task back to `task:draft` to hold it.
 6. Run `deliver <feature>`. It delivers the tasks in dependency order, two
    at a time, and merges the feature's PRs as one stack at the end.
 
@@ -180,12 +180,24 @@ what the routine landed.
 
 ## What `deliver` does, and when it stops
 
-`deliver` writes no code. It hands each stage to a background agent in
-`.claude/agents/` (`implementer`, `reviewer`, `hardware-verifier`) and
-reasons only over the report each returns. The implementer works
-one test at a time, each committed failing before the code that passes
-it, one fresh agent per mode (build, audit), and runs only
-the tests its change reaches; hooks and CI run every other check
+`deliver` writes no code. It hands each stage to a general worker with a
+[generated assignment](../../.agents/skills/deliver/references/launch.md) and
+reasons only over the report each returns. On T3 the builder is resumed for
+the rest of a build and for fixes, and an auditor for the rest of its audit;
+an audit never goes to the builder, and a review always starts fresh. The implementer works one user journey at a time.
+A single integration test can prove several Tests lines. It runs existing
+proof, extends the closest scenario or adds a failing example for a gap
+before implementing the behaviour. A focused unit test earns its place
+when it catches a distinct fault the journey would miss. Strict areas
+also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
+Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
+The builder self-audits. One fresh verifier checks the outcome and affected
+claims. A spelling or formatting correction on documentation pages can
+finish with author checks alone. A factual correction gets independent
+verification even if the diff contains only documentation. The planner
+holds a documentation repair that grows into production changes.
+Consequential work gets full review. Explicit shadow trials retain the
+full checks and measure a separate verifier. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
 
 What you will see:
@@ -210,8 +222,8 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** Every PR leaves draft only after the independent spec, code
-  and claims reviews in [REVIEW.md](REVIEW.md). Notes go out as one
+- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes editorial checks,
+  the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through
   `verify-hardware` and the slow lane, one lane per machine (delivery rule
@@ -231,7 +243,7 @@ What any change includes without its spec asking is listed once, in
 `.github/workflows/issue-state.yml` makes the mechanical transitions:
 
 - adding a state label removes the previous one;
-- an emptied Technical spec sends a `task:ready` task back to `task:draft`;
+- an emptied Journey or Technical spec sends a `task:ready` task back to `task:draft`;
 - a reporter's reply moves `bug:needs-info` back to `bug:new`, and two
   silent weeks close it;
 - a closed last sub-issue closes its feature as completed (reopen it if a
@@ -259,10 +271,14 @@ what is new.
 You do not read it yourself. One T3 Code task uses it: **Dispatch**,
 hourly on the one machine you gave the task, through the `dispatch`
 skill. It labels unlabelled
-reports, starts what is `queued`, then what `runnable.mjs --next` allows
-(at most 3 deliveries), then the oldest untriaged bug, each as a thread
+reports, starts what is `queued`, then what `runnable.mjs --slots <free>` allows,
+then untriaged bugs oldest first while capacity remains, each as a thread
 on the least loaded machine (`pick-machine.mjs`) with a worktree of its
 own from `origin/main`.
+
+For device work, put `spare` alone in `~/.config/simlock/device-host` on
+the spare Mac. Dispatch checks the local opt-in first and requests a fresh
+read-only check on a linked candidate if needed. Unavailable hardware waits.
 
 Then it brings you what only you decide (delivery rule 21), as **Asks**:
 for each item that waits on you with none, an agent writes one on the
@@ -285,11 +301,23 @@ here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
 on top of the author's commits and takes it to the merge gate. A push
 after your answer is asked about again.
 
-No session coordinates the others: a standing one pays for its whole
-conversation at every turn. The `desk` skill answers from the inbox for
-one conversation, starts work as threads of its own and keeps nothing.
+Invoke [chief-of-staff](../../.agents/skills/chief-of-staff/SKILL.md)
+(or `desk`) to coordinate an attended session. Each completed turn triggers
+a read of the final handoff and PR Status. A parked run can also finish
+its turn. Only a confirmed merge counts as delivered.
+
+For example, “Chief of staff, keep three deliveries running on this machine
+from the ready backlog.” The chief fills available slots on invocation
+and after completion notifications, reports changes with thread links and
+brings decisions with options and a recommendation. T3 notifications are
+best effort. Reopening the conversation and invoking the skill reconciles
+missed outcomes. Only concurrent deliveries on each machine count toward its limit. There is no fleet-wide limit or quota on starts, shipped PRs or merges.
 
 ## Watching the pipeline
+
+[T3 model routing](T3-MODEL-ROUTING.md) describes the delivery profiles,
+milestone owner, acceptance and documentation checks. Include
+`node .agents/scripts/model-router.mjs metrics <issue>` for journaled T3 workers. Do not count the same transcript twice. An unknown cost stays unknown.
 
 `node .agents/scripts/delivery-stats.mjs` prints one row per week for the
 last five: blocking findings per review raised and fixed, notes, PRs
@@ -332,6 +360,10 @@ skip it), publishes the same tarballs to npm, `@simlock/e2e` first,
 through trusted publishing with provenance (a re-run skips a package whose
 version is already on npm), creates the GitHub release with both tarballs
 attached, and deploys the website from the release commit.
+The build installs both archives in a clean consumer and checks the CLI
+version and provider. After publication a read-only job downloads both exact
+versions, compares checksums and repeats the consumer exercise before the
+GitHub release. Retry a failed verification job independently of publication.
 `dry_run` stops after the build. The version and changelog arithmetic is
 `node scripts/release.mjs`, tested in `src/release-script.test.ts`. Agents
 cannot start the workflow (`gh workflow run` is denied in
@@ -370,11 +402,9 @@ See [adr/README.md](adr/README.md).
 
 ## Moving the agent kit to another project
 
-The agents, the skills that run the pipeline and the routines, the briefs,
-the scripts, `delivery.md`, `testing.md`, the templates and the issue-state
-workflow and labels hold no fact about this project. To move them, copy
-those, then write the new project's `toolchain.md`, `always-in-scope.md`,
-its own rules and its own task skills (documentation rule 11), rewrite
+Copy skills with their references, routing policy, scripts, rules, templates,
+issue-state workflow and labels. Adapt the `write-tests` commands,
+`toolchain.md`, `always-in-scope.md`, domain rules and skills, rewrite
 `worktree.sh` and `ensure-pnpm.sh` for its package manager, and change
 `tool-guard.mjs`'s list of checks and `surface-paths.mjs`'s `SURFACE_PATHS`.
 
@@ -384,9 +414,9 @@ its own rules and its own task skills (documentation rule 11), rewrite
 | ------------------------- | ------------------------------------------------------------------------ |
 | Rules                     | [agent-rules/](agent-rules/)                                             |
 | Spec templates            | [templates/](templates/)                                                 |
-| Skills (what you run)     | `.claude/skills/`                                                        |
-| Agents (stages, reviewers) | `.claude/agents/`                                                        |
-| Stage and review briefs   | `.agents/briefs/`                                                        |
+| Skills (what you run)     | `.agents/skills/`                                                        |
+| Worker assignments | `.agents/scripts/assignment.mjs` and `.agents/model-routing.json`                                                        |
+| Stage procedures and briefs | `references/` in the owning skill                                                        |
 | Scripts and hooks         | `.agents/scripts/` (hooks wired in `.claude/settings.json`), `scripts/` |
 | Labels and reporter forms | `.github/labels.json`, `.github/ISSUE_TEMPLATE/`                         |
 | Issue automation          | `.github/workflows/issue-state.yml`                                      |

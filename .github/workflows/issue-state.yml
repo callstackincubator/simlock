@@ -3,7 +3,7 @@ name: Issue state
 # The one place that enforces docs/internal/agent-rules/delivery.md
 # mechanically:
 # - one <kind>:<state> label per issue (adding the next label drops the old);
-# - a task:ready task whose Technical spec is emptied goes back to task:draft
+# - a task:ready task whose Journey or Technical spec is emptied goes back to task:draft
 #   (the spec session sets task:ready; Depends on is the deliver skill's order);
 # - a task that gets task:ready and fails .agents/scripts/spec-lint.mjs goes back to task:draft,
 #   and a refactor that gets refactor:ready and fails it goes back to refactor:new,
@@ -72,7 +72,7 @@ jobs:
             }
 
   task-ready:
-    name: Demote a task:ready task whose Technical spec is emptied
+    name: Demote a task:ready task whose Journey or Technical spec is emptied
     if: github.event_name == 'issues' && github.event.action == 'edited' && github.event.changes.body != null
     runs-on: ubuntu-24.04
     permissions:
@@ -85,7 +85,8 @@ jobs:
             const issue = context.payload.issue;
             if (!issue.labels.some((l) => l.name === "task:ready")) return;
             const body = issue.body ?? "";
-            const m = body.match(/^## Technical spec\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m);
+            const m = body.match(/^## Journey\s*$([\s\S]*?)(?=^#{2,3} |(?![\s\S]))/m)
+              ?? body.match(/^## Technical spec\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m);
             const specified = m !== null && m[1]
               .replace(/<!--[\s\S]*?-->/g, "")
               .split("\n")
@@ -93,13 +94,13 @@ jobs:
             const issue_number = issue.number;
             if (specified) return;
             if (issue.assignees?.length) {
-              core.info(`#${issue_number} has no Technical spec but is claimed; leaving it`);
+              core.info(`#${issue_number} has no specification but is claimed; leaving it`);
               return;
             }
             await github.rest.issues.addLabels({ ...context.repo, issue_number, labels: ["task:draft"] });
             await github.rest.issues.removeLabel({ ...context.repo, issue_number, name: "task:ready" });
             await github.rest.issues.createComment({
-              ...context.repo, issue_number, body: "Back to `task:draft`: Technical spec section empty.",
+              ...context.repo, issue_number, body: "Back to `task:draft`: Journey or Technical spec empty.",
             });
             core.info(`#${issue_number}: task:ready -> task:draft`);
 

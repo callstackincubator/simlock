@@ -30,12 +30,11 @@
 // (read from GitHub at that moment): the maintainer merges it by hand. Otherwise it has nothing to
 // check, and exits 0, unless the issue carries `fast-track` or `fast-track-review`.
 // `fast-track-review` always holds. With `fast-track`, PR <m>
-// passes when the source it changes is in one component (`componentOf`; tests, Markdown,
+// passes when the source it changes is in one component (`sourceComponents`; tests, Markdown,
 // `docs/` and `e2e/` are not source), it touches neither the protocol version nor an ADR
 // (surface-paths.mjs), has no `## Decision taken`
-// comment, and fewer than MAX_A_DAY merged PRs closed a `fast-track` issue in the 24 hours before
-// (its `bug/<n>` branch or a `Closes #<n>` in its body);
-// otherwise the same `held:` line and exit
+// comment. Earlier merges never hold a qualifying PR.
+// On failure the same `held:` line and exit
 // 1. `merge-pr.sh` runs it for every issue a PR closes, before CI and again right before the merge. The maintainer lets a held PR
 // through by removing the label the line names, or merges it by hand.
 //
@@ -54,18 +53,11 @@ import {
 } from "./body-rules.mjs";
 import { option, repository } from "./cli-args.mjs";
 import { stopWhenPaused } from "./paused.mjs";
-import { surfaceHits } from "./surface-paths.mjs";
+import { sourceComponents, surfaceHits } from "./surface-paths.mjs";
 
-const MAX_A_DAY = 8;
-// why: a test proves the code it sits beside or drives, and a doc describes it; a fix that
-// changes them in another component still changes one component's behaviour.
-const NOT_SOURCE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\.mdx?$|^(?:docs|e2e)\//;
-const NESTED = new Set(["src", "packages", "vendor"]);
 // why: the serious consequences a person reads first; a surface file inside the one component a
 // fix changes is not held for its path.
 const SERIOUS = new Set(["the protocol version", "an ADR"]);
-const CLOSES = /\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)/gi;
-const DAY_MS = 24 * 60 * 60 * 1000;
 // why: a comment counts as an agent's, and a report as real, only from an account that can
 // write to the repo; anyone can type the footer or a report's headings into a comment, and
 // `author_association` tells an organization's member from an outsider, not what either may
@@ -208,7 +200,7 @@ function exitCheck() {
   if (kept.includes("fast-track-review")) {
     holds.push(`it carries fast-track-review, so the maintainer merges PR #${pr}`);
   }
-  if (kept.includes("fast-track")) holds.push(...fixHolds(), ...dayHolds());
+  if (kept.includes("fast-track")) holds.push(...fixHolds());
   if (holds.length > 0) {
     held(
       holds,
@@ -221,7 +213,7 @@ function exitCheck() {
 function fixHolds() {
   const holds = [];
   const files = paged(`pulls/${pr}/files`).map((f) => f.filename);
-  const components = [...new Set(files.filter((f) => !NOT_SOURCE.test(f)).map(componentOf))].sort();
+  const components = sourceComponents(files);
   if (components.length > 1) {
     holds.push(
       `PR #${pr} changes source in ${components.length} components (${components.join(", ")}), and a fast-tracked fix stays in one`,
@@ -234,56 +226,6 @@ function fixHolds() {
     holds.push(`PR #${pr} has a "Decision taken" comment`);
   }
   return holds;
-}
-
-function componentOf(path) {
-  const parts = path.split("/");
-  if (parts.length === 1) return "the root";
-  return NESTED.has(parts[0]) && parts.length > 2 ? `${parts[0]}/${parts[1]}` : parts[0];
-}
-
-// why: a wrong report shape or a bad day could send many fixes to main before anyone looks;
-// the busiest 24 hours of November 2026 had 5.
-function dayHolds() {
-  const since = Date.now() - DAY_MS;
-  const today = [];
-  for (const bugs of mergedSince(since)) {
-    if (today.length === MAX_A_DAY) break;
-    const tracked = bugs.find((bug) =>
-      api("GET", `issues/${bug}`).labels.some(
-        (l) => (typeof l === "string" ? l : l.name) === "fast-track",
-      ),
-    );
-    if (tracked !== undefined) today.push(`#${tracked}`);
-  }
-  if (today.length < MAX_A_DAY) return [];
-  return [
-    `${MAX_A_DAY} fast-track fixes merged in the last 24 hours (${today.join(", ")}), the most a day takes`,
-  ];
-}
-
-// why: a PR fixes the bug its `bug/<n>` branch names and every issue its body closes (coding
-// rule 3 lets one bug PR close several), so one merge counts once for any of them.
-function mergedSince(since) {
-  const merged = [];
-  for (let page = 1; ; page++) {
-    const batch = api(
-      "GET",
-      "pulls",
-      ...["state=closed", "sort=updated", "direction=desc", "per_page=100", `page=${page}`].flatMap(
-        (f) => ["-f", f],
-      ),
-    );
-    for (const p of batch) {
-      if (!(Date.parse(p.merged_at ?? "") >= since)) continue;
-      const bugs = new Set([
-        ...(/^bug\/(\d+)$/.exec(p.head.ref)?.slice(1) ?? []),
-        ...[...(p.body ?? "").matchAll(CLOSES)].map((m) => m[1]),
-      ]);
-      if (bugs.size > 0) merged.push([...bugs]);
-    }
-    if (batch.length < 100 || Date.parse(batch.at(-1).updated_at) < since) return merged;
-  }
 }
 
 function held(holds, how = "") {

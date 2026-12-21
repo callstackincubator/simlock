@@ -97,7 +97,9 @@ function inScope(
   return scope.worker === undefined || !data.fleet || row.workerId === scope.worker;
 }
 
-const isRequest = (row: RequestRow): boolean => !row.probe && row.refusedAtAdmission !== true;
+const isRequest = (row: RequestRow): boolean => !row.probe;
+// why: a request refused at admission never waited, so it is a request with no wait sample.
+const waited = (row: RequestRow): boolean => isRequest(row) && row.refusedAtAdmission !== true;
 const grantedBy = (row: RequestRow, to: number): boolean =>
   row.grantedAt !== undefined && row.grantedAt <= to;
 const rejectedBy = (row: RequestRow, to: number): boolean =>
@@ -149,12 +151,12 @@ function requestFigures(
     requests: rows.filter(isRequest).length,
     turnaround: summarise(
       grants.flatMap((row) => {
-        const [wait] = isRequest(row) ? waitOf(row, to) : [];
+        const [wait] = waited(row) ? waitOf(row, to) : [];
         const [held] = heldOf(row, to);
         return wait === undefined || held === undefined ? [] : [wait + held];
       }),
     ),
-    wait: summarise(rows.flatMap((row) => (isRequest(row) ? waitOf(row, to) : []))),
+    wait: summarise(rows.flatMap((row) => (waited(row) ? waitOf(row, to) : []))),
   };
 }
 
@@ -373,7 +375,7 @@ function refusalWorker(row: RequestRow): Record<string, unknown> {
 }
 
 function timingFields(row: RequestRow, to: number): Record<string, number> {
-  const [wait] = isRequest(row) ? waitOf(row, to) : [];
+  const [wait] = waited(row) ? waitOf(row, to) : [];
   const [held] = grantedBy(row, to) ? heldOf(row, to) : [];
   return {
     ...(held !== undefined && wait !== undefined ? { turnaroundMs: wait + held } : {}),

@@ -70,7 +70,13 @@ export function useDeviceScreen(
   acquire?: AcquireCapture,
 ): DeviceScreenView {
   const screen = useScreen(workerId, deviceId, streamsDevice(state, offer), acquire);
-  const shown = deviceScreen({ conflict: screen.conflict, offer, state, queued: screen.queued });
+  const shown = deviceScreen({
+    conflict: screen.conflict,
+    ended: screen.note,
+    offer,
+    queued: screen.queued,
+    state,
+  });
   return shown.kind === "picture" ? { kind: "picture", screen } : shown;
 }
 

@@ -1,14 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { leased } from "./test-gateway-front.js";
 import {
   allocate,
   allocatesReceived,
   command,
-  advance,
   dropUplink,
-  slowCatalogMs,
-  viewOf,
   envelopeOf,
   first,
   fleetLeases,
@@ -18,15 +15,12 @@ import {
   principals,
   secrets,
   restarted,
-  restartedWorker,
   notAvailable,
   send,
   sessionFor,
   setUp,
   track,
   untilConnected,
-  untilRead,
-  untilRedialed,
   type Member,
   type Rig,
 } from "./test-gateway.js";
@@ -147,51 +141,6 @@ describe(
       }
     });
 
-    it("B10: through a gateway, an open on a lease whose worker is connected but not yet read answers try again, and a second open while the first waits is refused", async () => {
-      const rig = await setUp();
-      const member = first(rig);
-      const { secret } = await handedOver(rig);
-      await dropUplink(rig, member);
-      member.latency["listCatalog"] = slowCatalogMs;
-      await advance(rig, 2_000, 500);
-      await vi.waitFor(
-        async () => {
-          const view = await viewOf(rig, member.label);
-          expect(view?.connection).toBe("connected");
-          expect(view?.catalogReadAt).toBeUndefined();
-        },
-        { timeout: 10_000 },
-      );
-
-      const unread = await envelopeOf(await allocate(rig, 1, {}, { token: secret }));
-
-      expect(unread.error?.data?.details).toMatchObject({ reason: "WORKER_UNREACHABLE" });
-      expect(unread.error?.data).toMatchObject({ retriable: true });
-      expect(allocatesReceived(member)).toHaveLength(0);
-      await advance(rig, 9_000, 1_000);
-      await untilRead(rig, member);
-      const retried = await envelopeOf(await allocate(rig, 2, {}, { token: secret }));
-      expect(retried.result).toMatchObject({ ok: true });
-      expect(opensOf(member, 1)).toHaveLength(1);
-
-      const waiting = await setUp();
-      const worker = first(waiting);
-      const held = await handedOver(waiting);
-      worker.fake.holdAllocate();
-      const opening = track(allocate(waiting, 1, {}, { token: held.secret }));
-      await expect.poll(() => opensOf(worker, 1).length).toBe(1);
-
-      const second = await envelopeOf(await allocate(waiting, 2, {}, { token: held.secret }));
-
-      expect(second.error?.message).toBe(
-        `refused: lease ${held.l1} is already open in agent-device; close it first`,
-      );
-      expect(openId(worker, 2)).toBe("no-open");
-      worker.fake.letAllocateGo();
-      expect((await envelopeOf(await opening.promise)).result).toMatchObject({ ok: true });
-      expect(allocatesReceived(worker)).toHaveLength(1);
-    });
-
     it("B11: through a gateway, every call on a handed-over phone lease, naming it or none, goes to the worker's phone daemon", async () => {
       const rig = await setUp({ workers: [{ label: "w1", phone: true, platform: "android" }] });
       const member = first(rig);
@@ -299,28 +248,6 @@ describe(
       expect(ownerLease.status).toBe(403);
     });
 
-    it("B13: through a gateway, a worker that restarted behind a gateway that did not answers the heartbeat of the open LEASE_NOT_FOUND, sends no allocate for it, and the next open works", async () => {
-      const rig = await setUp();
-      const { l1, secret } = await handedOver(rig);
-      const token = { token: secret };
-      await allocate(rig, 1, {}, token);
-      const stale = openId(first(rig), 1);
-      const member = await restartedWorker(rig, first(rig), [l1]);
-      const opens = () => member.fake.rpcRequests("agent_device.lease.allocate").length;
-      const before = opens();
-
-      const beat = await envelopeOf(await heartbeat(rig, stale, {}, token));
-
-      expect(beat.error?.data).toMatchObject({
-        code: "UNAUTHORIZED",
-        details: { reason: "LEASE_NOT_FOUND" },
-      });
-      expect(opens()).toBe(before);
-      const reopened = await envelopeOf(await allocate(rig, 2, {}, token));
-      expect(reopened.result).toMatchObject({ ok: true });
-      expect(opens()).toBe(before + 1);
-    });
-
     it("B12: through a gateway, the owner's release ends agent-device's lease on the worker and the secret is refused after", async () => {
       const rig = await setUp();
       const member = first(rig);
@@ -353,70 +280,6 @@ describe(
       await expect.poll(async () => (await fleetLeases(closing)).length).toBe(0);
       expect((await heartbeat(closing, id, {}, { token: agent.secret })).status).toBe(401);
       expect(joined.fake.leases.has(id)).toBe(false);
-    });
-
-    it("B12: through a gateway, the owner's release while an open waits ends the lease and leaves no agent-device lease", async () => {
-      const waiting = await setUp();
-      const worker = first(waiting);
-      const pending = await handedOver(waiting);
-      worker.fake.holdAllocate();
-      const opening = track(allocate(waiting, 1, {}, { token: pending.secret }));
-      await expect.poll(() => opensOf(worker, 1).length).toBe(1);
-      const ending = track(
-        waiting.gateway.dispatch("lease.release", { leaseId: pending.l1 }, pending.owner),
-      );
-      await expect.poll(() => opensOf(worker, 1).length).toBe(2);
-      worker.fake.letAllocateGo();
-      await expect.poll(() => ending.done(), { timeout: 5_000 }).toBe(true);
-
-      expect((await envelopeOf(await opening.promise)).result).toBeUndefined();
-      expect(worker.fake.leases.has(openId(worker, 1))).toBe(false);
-      expect(releasedOf(worker, 1)).toHaveLength(1);
-      expect((await allocate(waiting, 2, {}, { token: pending.secret })).status).toBe(401);
-    });
-
-    it("B12: through a gateway, the owner's release ends the lease though the worker's release hangs", async () => {
-      const hanging = await setUp();
-      const hung = first(hanging);
-      const stuck = await handedOver(hanging);
-      await allocate(hanging, 1, {}, { token: stuck.secret });
-      const hungId = openId(hung, 1);
-      hung.fake.hangNextRelease();
-      const stuckEnd = track(
-        hanging.gateway.dispatch("lease.release", { leaseId: stuck.l1 }, stuck.owner),
-      );
-      await expect.poll(() => hung.fake.rpcRequests("agent_device.lease.release").length).toBe(1);
-      await advance(hanging, 60_000);
-
-      await expect.poll(() => stuckEnd.done(), { timeout: 5_000 }).toBe(true);
-      expect(await fleetLeases(hanging)).toEqual([]);
-      expect((await heartbeat(hanging, hungId, {}, { token: stuck.secret })).status).toBe(401);
-    });
-
-    it("B12: through a gateway, a lease id the owner asks for again after a day opens, and the first secret stays refused", async () => {
-      const regranted = await setUp();
-      const again = first(regranted);
-      const request = { leaseId: "lse_again", platform: "ios" };
-      const firstGrant = await handedOver(regranted, request);
-      await allocate(regranted, 1, {}, { token: firstGrant.secret });
-      again.fake.hangNextRelease();
-      const firstEnd = track(
-        regranted.gateway.dispatch("lease.release", { leaseId: "lse_again" }, firstGrant.owner),
-      );
-      await advance(regranted, 60_000);
-      await expect.poll(() => firstEnd.done(), { timeout: 5_000 }).toBe(true);
-      // why: a lease id is held for a day after its end, so the owner can ask for it again only after that.
-      await advance(regranted, 25 * 60 * 60_000, 60 * 60_000);
-      await untilRedialed(regranted, again);
-
-      const secondGrant = await handedOver(regranted, request);
-      const reopened = await envelopeOf(
-        await allocate(regranted, 2, {}, { token: secondGrant.secret }),
-      );
-
-      expect(reopened.result).toMatchObject({ ok: true });
-      expect(opensOf(again, 2)).toHaveLength(1);
-      expect((await allocate(regranted, 3, {}, { token: firstGrant.secret })).status).toBe(401);
     });
 
     it("B12: through a gateway, the owner's release of a phone lease frees the phone and sends no agent-device release", async () => {

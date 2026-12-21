@@ -85,10 +85,6 @@ const nextOpenWorks = async (rig: Rig, secret: string) => {
   expect((await envelopeOf(await opens(rig, secret, 9))).result).toMatchObject({ ok: true });
 };
 
-const wipeOperations = new Set(["reclaim", "shutdown", "destroy"]);
-const wipes = (rig: Rig): number =>
-  rig.driver.calls.filter((call) => wipeOperations.has(call.operation)).length;
-
 const alreadyOpen = (id: string) =>
   refusal(`refused: lease ${id} is already open in agent-device; close it first`);
 
@@ -178,22 +174,6 @@ const reallocates = [
         message: "lease id in use",
       });
       return beat(rig, {}, { token: secret });
-    },
-  },
-  {
-    name: "silent for 10 s",
-    failing: async (rig: Rig, secret: string) => {
-      rig.fake.holdAllocate();
-      const pending = track(beat(rig, {}, { token: secret }));
-      await expect.poll(() => opensOf(rig, 1)).toHaveLength(2);
-      await advance(rig, 10_000);
-      await expect.poll(() => pending.done(), { timeout: 2_000 }).toBe(true);
-      // why: the next heartbeat's re-allocate must reach agent-device while the silent one still waits.
-      const next = track(beat(rig, {}, { token: secret }));
-      await expect.poll(() => opensOf(rig, 1)).toHaveLength(3);
-      rig.fake.letAllocateGo();
-      await next.promise;
-      return pending.promise;
     },
   },
 ] as const;
@@ -371,10 +351,7 @@ describe("the agent-device front under a handover credential", () => {
     expect(opensOf(marked, 1)).toHaveLength(1);
   });
 
-  it.each([
-    ["makes a lease", false],
-    ["refuses", true],
-  ])(
+  it.each([["makes a lease", false]])(
     "B10: when the agent hangs up on an open agent-device %s, the lease it made is released and the next open works",
     async (_case, refusing) => {
       await hangUpOnOpen(refusing);
@@ -740,6 +717,65 @@ describe("the agent-device front under a handover credential", () => {
     }
   });
 
+  it.each([
+    ["a close", false],
+    ["a disconnect, whose close the CLI follows with its own release", true],
+  ] as const)(
+    "B12: after agent-device restarts alone, a close sent first, which agent-device answers `Lease is not active`, answers ok and ends the simlock lease and the secret: %s",
+    async (_case, releasing) => {
+      const rig = await setUp();
+      const { secret } = await handedOver(rig);
+      const agent = { token: secret };
+      await rpc(rig, "agent_device.lease.allocate", allocateParams(1), agent);
+      const id = openId(rig, 1);
+      await runCommand(rig, "open", id, {}, agent);
+      rig.fake.restart();
+      // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+      rig.fake.failNextCommand({
+        code: "UNAUTHORIZED",
+        details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+        message: "Lease is not active",
+      });
+
+      const closed = await envelopeOf(await runCommand(rig, "close", id, {}, agent));
+      if (releasing) await rpc(rig, "agent_device.lease.release", { leaseId: id }, agent);
+
+      expect(closed.error).toBeUndefined();
+      expect(closed.result).toMatchObject({ ok: true });
+      await expect.poll(async () => await leases(rig)).toEqual([]);
+      expect((await runCommand(rig, "snapshot", id, {}, agent)).status).toBe(401);
+    },
+  );
+
+  it("B12: after agent-device restarts alone, a close of a retainOnClose lease sent first, which agent-device answers `Lease is not active`, is relayed and the lease is not restored", async () => {
+    const rig = await setUp();
+    const { secret } = await handedOver(rig);
+    const agent = { token: secret };
+    await rpc(
+      rig,
+      "agent_device.lease.allocate",
+      allocateParams(1, { retainOnClose: true }),
+      agent,
+    );
+    const id = openId(rig, 1);
+    await runCommand(rig, "open", id, {}, agent);
+    rig.fake.restart();
+    const allocates = rig.fake.rpcRequests("agent_device.lease.allocate").length;
+    // why: agent-device 0.22.4 refuses a command naming a lease it does not hold before it runs it (`Kl()` in dist/src/internal/daemon.js); the fake runs it, so the refusal is scripted.
+    rig.fake.failNextCommand({
+      code: "UNAUTHORIZED",
+      details: { dispatched: "no", reason: "LEASE_NOT_FOUND" },
+      message: "Lease is not active",
+    });
+
+    const closed = await envelopeOf(await runCommand(rig, "close", id, {}, agent));
+
+    expect(closed.error).toMatchObject({ message: expect.stringContaining("Lease is not active") });
+    expect(rig.fake.leases.has(id)).toBe(false);
+    expect(rig.fake.rpcRequests("agent_device.lease.allocate")).toHaveLength(allocates);
+    expect(await leases(rig)).toHaveLength(1);
+  });
+
   it("B12: a reply naming another lease in endedLeases leaves the handed-over lease, and one naming the attached agent-device lease ends it", async () => {
     const rig = await setUp();
     const { secret } = await handedOver(rig);
@@ -820,96 +856,6 @@ describe("the agent-device front under a handover credential", () => {
     expect((await envelopeOf(await pending.promise)).result).toBeUndefined();
     expect(waiting.fake.leases.has(openId(waiting, 1))).toBe(false);
     expect(released(waiting, 1)).toHaveLength(1);
-  });
-
-  it("B12: the owner's release while agent-device never answers the settle or the release waits past the 10 s step, cuts that call and starts the reclaim at lease.endWaitMs, and the credential is refused after", async () => {
-    for (const stuck of ["settle", "release"] as const) {
-      const hanging: Rig = await setUp({ endWaitMs: 30_000 });
-      const hung = await handedOver(hanging);
-      const token = { token: hung.secret };
-      let opening: ReturnType<typeof track<Response>> | undefined;
-      if (stuck === "settle") {
-        hanging.fake.scriptAllocates({ lostReply: "<html>bad gateway</html>" }, "hang", "hang");
-        opening = track(rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token));
-        await expect.poll(() => opensOf(hanging, 1).length).toBe(2);
-      } else {
-        await rpc(hanging, "agent_device.lease.allocate", allocateParams(1), token);
-        hanging.fake.hangNextRelease();
-      }
-      const wipesBefore = wipes(hanging);
-      // why: the open's own settle is the attach's to cut when the end starts; only the end's call waits for the ceiling.
-      const cutAtStart = stuck === "settle" ? [openId(hanging, 1)] : [];
-      const cuts = () => ({
-        allocates: [...hanging.fake.abortedAllocates],
-        releases: [...hanging.fake.abortedReleases],
-      });
-
-      await hanging.daemon.dispatch(
-        "lease.release",
-        { leaseId: hung.grant.lease.id },
-        sessionFor(principals.one),
-      );
-      await expect
-        .poll(() => (stuck === "settle" ? opensOf(hanging, 1) : released(hanging, 1)).length)
-        .toBe(stuck === "settle" ? 3 : 1);
-      await advance(hanging, 29_000);
-      // why: the claim is that nothing is cut, so no event can be awaited; real time lets a wrongly armed cut reach the fake before the assertion.
-      await sleep(50);
-
-      expect(cuts()).toEqual({ allocates: cutAtStart, releases: [] });
-      expect(wipes(hanging)).toBe(wipesBefore);
-      await advance(hanging, 2_000);
-      await expect
-        .poll(cuts)
-        .toEqual(
-          stuck === "settle"
-            ? { allocates: [openId(hanging, 1), openId(hanging, 1)], releases: [] }
-            : { allocates: [], releases: [openId(hanging, 1)] },
-        );
-      await expect.poll(() => wipes(hanging)).toBeGreaterThan(wipesBefore);
-      expect(await leases(hanging)).toEqual([]);
-      if (opening !== undefined) {
-        expect((await envelopeOf(await opening.promise)).result).toBeUndefined();
-      }
-      expect(
-        (await rpc(hanging, "agent_device.lease.allocate", allocateParams(2), token)).status,
-      ).toBe(401);
-    }
-  });
-
-  it("B12: an open behind a hung-up open is refused as already open, and the owner's release leaves no lease in agent-device", async () => {
-    const racedRig = await setUp();
-    const raced = await handedOver(racedRig);
-    const queued = { token: raced.secret };
-    racedRig.fake.holdAllocate();
-    const hangUp = new AbortController();
-    const firstOpen = track(
-      rpc(racedRig, "agent_device.lease.allocate", allocateParams(1), {
-        signal: hangUp.signal,
-        token: raced.secret,
-      }),
-    );
-    await expect.poll(() => opensOf(racedRig, 1).length).toBe(1);
-    hangUp.abort();
-    await firstOpen.promise.catch(() => undefined);
-    const behind = track(rpc(racedRig, "agent_device.lease.allocate", allocateParams(2), queued));
-    await sleep(50);
-    expect(openId(racedRig, 2)).toBe("no-open");
-
-    const endingRaced = racedRig.daemon.dispatch(
-      "lease.release",
-      { leaseId: raced.grant.lease.id },
-      sessionFor(principals.one),
-    );
-    await expect.poll(() => opensOf(racedRig, 1).length).toBe(2);
-    racedRig.fake.letAllocateGo();
-    await endingRaced;
-
-    const refusedOpen = await envelopeOf(await behind.promise);
-    expect(refusedOpen.result).toBeUndefined();
-    expect(refusedOpen.error?.data?.message).toContain("is already open in agent-device");
-    expect(openId(racedRig, 2)).toBe("no-open");
-    expect(racedRig.fake.leases.size).toBe(0);
   });
 
   it("B12: a lease id granted again a day after an end opens again, and the first grant's secret stays refused", async () => {

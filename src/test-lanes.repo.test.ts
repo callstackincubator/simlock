@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -189,27 +189,45 @@ function verdictOf(job: string, results: string): number | null {
 }
 
 /** why: the Changes script reads the changed files from git and writes its answers to a file; here git prints the list under test and the file is printed when the script ends. */
-function changesAnswer(
+async function changesAnswer(
   changes: string,
   output: string,
   event: string,
   changed: readonly string[],
-): string | undefined {
+): Promise<string | undefined> {
   const script = [
     `git() { printf '%s\\n' "$CHANGED"; }`,
     `GITHUB_OUTPUT=$(mktemp)`,
     `trap 'cat "$GITHUB_OUTPUT"; rm -f "$GITHUB_OUTPUT"' EXIT`,
     runScript(changes),
   ].join("\n");
-  const run = spawnSync("bash", ["-c", script], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env["PATH"] ?? "",
-      GITHUB_EVENT_NAME: event,
-      CHANGED: changed.join("\n"),
-    },
+  const env = {
+    PATH: process.env["PATH"] ?? "",
+    GITHUB_EVENT_NAME: event,
+    CHANGED: changed.join("\n"),
+  };
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile("bash", ["-c", script], { env }, (error, printed) =>
+      error === null ? resolve(printed) : reject(error),
+    );
   });
-  return new RegExp(`^${output}=(.*)$`, "m").exec(run.stdout)?.[1];
+  return new RegExp(`^${output}=(.*)$`, "m").exec(stdout)?.[1];
+}
+
+/** why: the script starts about twenty processes per answer and the push hook runs this file, so the pull requests of one table are answered side by side. */
+async function expectOnPullRequests(
+  changes: string,
+  output: string,
+  expected: "true" | "false",
+  pullRequests: readonly (readonly string[])[],
+): Promise<void> {
+  const answers = await Promise.all(
+    pullRequests.map(async (changed) => [
+      changed.join(" "),
+      await changesAnswer(changes, output, "pull_request", changed),
+    ]),
+  );
+  expect(answers).toEqual(pullRequests.map((changed) => [changed.join(" "), expected]));
 }
 
 // why: the lane holds only what needs a real daemon or a real browser engine, about four
@@ -293,33 +311,36 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
     expect(attributes.split("\n")).toContain("* text=auto eol=lf");
   });
 
-  it("runs on every push to main, and on a pull request that changes a source, test or script file, a workflow or tool config the unit tests run, or a root build file; one that changes only docs, website pages, agent config, e2e files, the Swift package or a workflow the tests only read skips it; a Changes job that failed runs it; skipped, it leaves `Quality` green, and failed or cancelled it fails `Quality`", () => {
+  it("runs on every push to main, and on a pull request that changes a source, test or script file, a workflow or tool config the unit tests run, or a root build file; one that changes only docs, website pages, agent config, e2e files, the Swift package or a workflow the tests only read skips it; a Changes job that failed runs it; skipped, it leaves `Quality` green, and failed or cancelled it fails `Quality`", async () => {
     const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const jobs = ciJobs(ci);
     const windows = jobs.get("windows-unit") ?? "";
     const changes = jobs.get("changes") ?? "";
     const quality = jobs.get("quality") ?? "";
     expect(runScript(changes), "the Changes job's run script").not.toBe("");
-    const answer = (event: string, changed: readonly string[]) =>
-      changesAnswer(changes, "windows", event, changed);
 
     expect(windows).toMatch(/\n {4}needs: changes\n/);
     expect(windows).toMatch(
       /\n {4}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.windows != 'false' \}\}\n/,
     );
     expect(changes).toMatch(/\n {6}windows: \$\{\{ steps\.filter\.outputs\.windows \}\}\n/);
-    expect(answer("push", ["docs/internal/DELIVERY.md"]), "a push to main").toBe("true");
-    for (const skipped of [
+    expect(
+      await changesAnswer(changes, "windows", "push", ["docs/internal/DELIVERY.md"]),
+      "a push to main",
+    ).toBe("true");
+    await expectOnPullRequests(changes, "windows", "false", [
       ["docs/internal/adr/0092-device-tags.md", "docs/internal/adr/README.md"],
       ["website/src/content/docs/docs/reference/cli.mdx", "README.md"],
       ["e2e/console/leases.spec.ts", "e2e/helpers/setup.ts", "playwright.config.ts"],
-      [".claude/agents/reviewer.md", ".agents/briefs/build.md", "AGENTS.md"],
+      [
+        ".agents/skills/review/references/reviewer.md",
+        ".agents/skills/implement/references/build.md",
+        "AGENTS.md",
+      ],
       ["vendor/screen-capture/Package.swift", ".github/workflows/website.yml"],
       [".github/labels.json", "CHANGELOG.md"],
-    ]) {
-      expect(answer("pull_request", skipped), skipped.join(" ")).toBe("false");
-    }
-    for (const run of [
+    ]);
+    const runs = [
       "src/leasing/create-leasing.ts",
       "src/leasing/create-leasing.test.ts",
       "ui/src/model/inbox.ts",
@@ -341,9 +362,13 @@ describe("the Windows unit job in CI (.github/workflows/ci.yml)", () => {
       ".dependency-cruiser-known-cycles.json",
       ".github/workflows/ci.yml",
       ".github/workflows/release.yml",
-    ]) {
-      expect(answer("pull_request", ["docs/internal/DELIVERY.md", run]), run).toBe("true");
-    }
+    ];
+    await expectOnPullRequests(
+      changes,
+      "windows",
+      "true",
+      runs.map((run) => ["docs/internal/DELIVERY.md", run]),
+    );
 
     expect(quality).toMatch(/\n {4}if: (\$\{\{ )?always\(\)/);
     expect(verdictOf(quality, "success success skipped success"), "skipped").toBe(0);
@@ -385,12 +410,12 @@ describe("the Swift and timing jobs in CI (.github/workflows/ci.yml)", () => {
       skips: [
         ["docs/internal/DELIVERY.md", "README.md", "AGENTS.md"],
         ["website/src/content/docs/docs/reference/cli.mdx", "website/package.json"],
-        [".claude/agents/reviewer.md", ".agents/scripts/merge-pr.sh"],
+        [".agents/skills/review/references/reviewer.md", ".agents/scripts/merge-pr.sh"],
       ],
     },
   ])(
     "`$job` runs on every push to main, on a pull request that can change its result and when Changes failed, and on any other pull request it is skipped as a whole job that `Quality` needs",
-    ({ job: id, runs, skips }) => {
+    async ({ job: id, runs, skips }) => {
       const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
       const jobs = ciJobs(ci);
       const job = jobs.get(id) ?? "";
@@ -402,15 +427,11 @@ describe("the Swift and timing jobs in CI (.github/workflows/ci.yml)", () => {
       );
       expect(changes).toContain(`\n      ${id}: \${{ steps.filter.outputs.${id} }}\n`);
       expect(jobs.get("quality")).toMatch(new RegExp(`needs:\\s*\\[[^\\]]*\\b${id}\\b`));
-      expect(changesAnswer(changes, id, "push", ["README.md"]), "a push to main").toBe("true");
-      for (const changed of runs) {
-        expect(changesAnswer(changes, id, "pull_request", changed), changed.join(" ")).toBe("true");
-      }
-      for (const changed of skips) {
-        expect(changesAnswer(changes, id, "pull_request", changed), changed.join(" ")).toBe(
-          "false",
-        );
-      }
+      expect(await changesAnswer(changes, id, "push", ["README.md"]), "a push to main").toBe(
+        "true",
+      );
+      await expectOnPullRequests(changes, id, "true", runs);
+      await expectOnPullRequests(changes, id, "false", skips);
     },
   );
 });
@@ -455,42 +476,45 @@ describe("the Linux unit job in CI (.github/workflows/ci.yml)", () => {
     expect(jobs.get("quality")).toMatch(/needs:\s*\[[^\]]*\bunit\b/);
   });
 
-  it("Changes runs the kit tests on every push to main and on a pull request that changes anything but the product, the website and the docs the scripts do not read, and skips them on any other", () => {
+  it("Changes runs the kit tests on every push to main and on a pull request that changes anything but the product, the website and the docs the scripts do not read, and skips them on any other", async () => {
     const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
     const changes = ciJobs(ci).get("changes") ?? "";
-    const answer = (event: string, changed: readonly string[]) =>
-      changesAnswer(changes, "kit", event, changed);
 
     expect(changes).toContain("\n      kit: ${{ steps.filter.outputs.kit }}\n");
-    expect(answer("push", ["src/leasing/create-leasing.ts"]), "a push to main").toBe("true");
-    for (const skipped of [
+    expect(
+      await changesAnswer(changes, "kit", "push", ["src/leasing/create-leasing.ts"]),
+      "a push to main",
+    ).toBe("true");
+    await expectOnPullRequests(changes, "kit", "false", [
       ["src/leasing/create-leasing.ts", "src/leasing/create-leasing.test.ts"],
       ["ui/src/model/inbox.ts", "packages/e2e/src/index.ts", "e2e/http-api.test.ts"],
       ["website/src/content/docs/docs/reference/cli.mdx", "docs/internal/EVENTS.md"],
       ["vendor/screen-capture/Package.swift", "docs/internal/adr/README.md"],
-    ]) {
-      expect(answer("pull_request", skipped), skipped.join(" ")).toBe("false");
-    }
-    for (const run of [
+    ]);
+    const runs = [
       ".agents/scripts/merge-pr.sh",
-      ".claude/skills/deliver/SKILL.md",
-      ".codex/agents/reviewer.toml",
+      ".agents/skills/deliver/SKILL.md",
+      ".agents/model-routing.json",
       "scripts/slow-e2e.sh",
       "src/merge-pr.test.ts",
       "src/test-support/fake-command.ts",
       "src/test-support/unit-skip.json",
       "docs/internal/agent-rules/testing.md",
       "docs/internal/templates/task.md",
-      "docs/internal/REVIEW.md",
+      ".agents/skills/review/REVIEW.md",
       "docs/internal/DELIVERY.md",
       "AGENTS.md",
       "package.json",
       "pnpm-lock.yaml",
       "vitest.unit.config.ts",
       ".github/workflows/ci.yml",
-    ]) {
-      expect(answer("pull_request", ["src/leasing/create-leasing.ts", run]), run).toBe("true");
-    }
+    ];
+    await expectOnPullRequests(
+      changes,
+      "kit",
+      "true",
+      runs.map((run) => ["src/leasing/create-leasing.ts", run]),
+    );
   });
 });
 

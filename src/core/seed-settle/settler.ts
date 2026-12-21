@@ -99,12 +99,21 @@ interface Running {
   readonly asked: Set<string>;
   /** why: the seed the driver was called for, so a call for it joins this run and a failure delays it. */
   sourceId?: string;
+  /** why: the image tag of that seed, which a call that named none leaves out of the target's kind. */
+  imageTag?: string | undefined;
   done: Promise<void>;
 }
 
 interface Held {
   release(): void;
 }
+
+/** why: a field `exactOptionalPropertyTypes` lets a caller leave out, never set to undefined. */
+const tagField = (imageTag: string | undefined): { imageTag?: string } =>
+  imageTag === undefined ? {} : { imageTag };
+
+const sizeField = (sizeBytes: number | undefined): { sizeBytes?: number } =>
+  sizeBytes === undefined ? {} : { sizeBytes };
 
 export function createSeedSettler(options: SeedSettlerOptions): SeedSettler {
   return new SeedSettlerImpl(options);
@@ -325,6 +334,7 @@ class SeedSettlerImpl implements SeedSettler {
       throw new Error(`no ${entry.spec.platform} driver settles seeds`);
     }
     const { spec } = entry;
+    const imageTag = spec.imageTag ?? (await this.#defaultImageTag(driver, spec));
     const found = (await this.#listBounded(driver)).find(
       (source) =>
         source.kind === "seed" &&
@@ -332,13 +342,14 @@ class SeedSettlerImpl implements SeedSettler {
         source.staleReason === undefined &&
         source.model === spec.model &&
         source.osVersion === spec.osVersion &&
-        (source.imageTag ?? "") === (spec.imageTag ?? ""),
+        (source.imageTag ?? "") === (imageTag ?? ""),
     );
     if (found?.settled === true) {
       entry.resolve({
         outcome: "already-settled",
         sourceId: found.id,
-        ...(found.sizeBytes === undefined ? {} : { sizeBytes: found.sizeBytes }),
+        ...sizeField(found.sizeBytes),
+        ...tagField(found.imageTag),
       });
       return;
     }
@@ -627,6 +638,19 @@ class SeedSettlerImpl implements SeedSettler {
     return until === undefined ? {} : { failedUntil: until };
   }
 
+  /** why: a call that names no tag is answered by the seed the driver would make for it; a driver that cannot say (no image installed yet) leaves the call to its make, which refuses with the reason. */
+  async #defaultImageTag(driver: SettlerDriver, spec: VirtualSpec): Promise<string | undefined> {
+    if (driver.defaultSeedImageTag === undefined) return undefined;
+    try {
+      return await this.#bounded(
+        driver.defaultSeedImageTag(spec),
+        () => new NeedsSeedMakeTimeout(),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
   #listBounded(driver: SettlerDriver): Promise<readonly DriverSource[]> {
     return this.#bounded(driver.listSources(), () => new ListSourcesTimeout());
   }
@@ -736,7 +760,8 @@ class SeedSettlerImpl implements SeedSettler {
       operator.resolve({
         outcome: "already-settled",
         sourceId: ensured.sourceId,
-        ...(ensured.sizeBytes === undefined ? {} : { sizeBytes: ensured.sizeBytes }),
+        ...sizeField(ensured.sizeBytes),
+        ...tagField(ensured.imageTag),
       });
       return undefined;
     }
@@ -745,7 +770,7 @@ class SeedSettlerImpl implements SeedSettler {
     if (running.abortReason !== undefined || this.#pressureStep() !== "none") {
       throw new Requeue();
     }
-    operator.onProgress({ stage: "settling" });
+    operator.onProgress({ stage: "settling", ...tagField(ensured.imageTag) });
     return ensured;
   }
 
@@ -755,6 +780,7 @@ class SeedSettlerImpl implements SeedSettler {
     if (driver.settleSeed === undefined) return;
     const startedAt = this.options.clock.now();
     running.sourceId = sourceId;
+    running.imageTag = chosen.imageTag;
     this.#emit("seed.settle-started", target, chosen, {
       leases,
       trigger: operator === undefined ? "background" : "operator",
@@ -777,13 +803,15 @@ class SeedSettlerImpl implements SeedSettler {
       durationMs: this.options.clock.now() - startedAt,
       newSourceId: result.sourceId,
       outcome: result.reason === "cap" ? "cap" : "settled",
-      ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
+      ...sizeField(result.sizeBytes),
     });
+    const answerTag = chosen.imageTag ?? target.kind.imageTag;
     const answer: SeedSettleResult = {
       outcome: "settled",
       settledAfterMs: result.settledAfterMs,
       sourceId: result.sourceId,
-      ...(result.sizeBytes === undefined ? {} : { sizeBytes: result.sizeBytes }),
+      ...sizeField(result.sizeBytes),
+      ...tagField(answerTag),
     };
     operator?.resolve(answer);
     for (const joined of this.#joined(running, operator)) joined.resolve(answer);
@@ -816,12 +844,13 @@ class SeedSettlerImpl implements SeedSettler {
 
   #failed(target: Target, running: Running, error: unknown): void {
     const { operator } = target;
+    const imageTag = running.imageTag ?? target.kind.imageTag;
     this.#logger.warn("a seed settle failed", {
       message: errorMessage(error),
       model: target.kind.model,
       osVersion: target.kind.osVersion,
       platform: target.platform,
-      ...(target.kind.imageTag === undefined ? {} : { imageTag: target.kind.imageTag }),
+      ...tagField(imageTag),
     });
     const sourceId = target.sourceId ?? running.sourceId;
     if (sourceId !== undefined) {

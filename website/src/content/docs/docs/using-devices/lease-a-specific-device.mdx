@@ -10,7 +10,7 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 
 **Result:** you hold the device you asked for, for example an iPhone 16 on iOS 18.6, or a Pixel 8 with Google Play.
 
-Only `--platform` is required. With nothing else you get a phone on the newest OS installed. How a lease lives and ends: [Leases](/simlock/docs/concepts/leases).
+Only `--platform` is required. With nothing else you get a phone on the newest OS installed, except an Android API level that has only automated test device images ([Pick the OS version](#pick-the-os-version)). How a lease lives and ends: [Leases](/simlock/docs/concepts/leases).
 
 ## Before you start
 
@@ -75,7 +75,9 @@ With `--class`, you get an idle device of that class if there is one. Otherwise 
 
 ## Pick the OS version
 
-Without `--os`, you get the newest OS installed. `--os` names one version or a range:
+Without `--os`, you get the newest OS installed. On Android without `--image-tag`, an API level whose only images are automated test device images, such as `aosp_atd`, does not count, so you can get an older level than the newest installed. Name the tag to get that level ([Pick the system image](#pick-the-system-image-android)).
+
+`--os` names one version or a range:
 
 | You write | You get |
 | --- | --- |
@@ -89,7 +91,7 @@ Quote a range, so your shell does not read `>` or `<` as a redirect.
 
 - A range is one or more of `>=`, `>`, `<=`, `<` followed by a version, separated by single spaces, or two versions with ` - ` between them.
 - A short version covers everything under it: `<=26` includes 26.1.
-- With a range, you get an idle device inside it if there is one. Otherwise Simlock creates one on the newest installed OS inside it.
+- With a range, you get an idle device inside it if there is one. Otherwise Simlock creates one on the newest installed OS inside it, on Android without an image tag, never an API level that has only automated test device images.
 - A range never downloads. If no installed OS is inside it, the lease fails with `RUNTIME_MISSING`.
 - Anything that is not a range is read as an exact version. That is how Android names like `Baklava` or `34-ext12` work.
 - On Android, a whole number such as `37` matches an installed level of that exact name first. When none is installed, it matches `37.0`, which is how the SDK lists some API levels. It never matches `37.1`.
@@ -145,7 +147,7 @@ simlock lease --platform android --device "Pixel 8" --image-tag google_apis_play
 ```
 
 - Without `--image-tag`, you get the `google_apis` image for the worker's CPU when it is installed, or another installed image for that API level, never an automated test device image.
-- With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag.
+- With `--image-tag` and no `--os`, you get the newest API level that has an image with that tag. With neither, you get the newest level that has an image other than an automated test device image.
 - An image tag never downloads. If no image with that tag fits the API level and model, the lease fails with `RUNTIME_MISSING`.
 - Play Store images refuse `adb root` and `adb remount`. If you need them, pass `--image-tag google_apis`.
 
@@ -193,7 +195,7 @@ simlock lease --platform ios --device "iPhone 16" --os 26.2 --allow-download
 - **The worker's policy decides.** `downloads.policy` `never` downloads nothing, even with `--allow-download`. `always` downloads without the flag. The default, `on-request`, downloads only with the flag.
 - **Android licences.** An Android image downloads when its SDK licences are already accepted on the worker (`sdkmanager --licenses`). A licence not yet accepted fails the download with `LICENSE_NOT_ACCEPTED`, unless the operator set `downloads.acceptAndroidLicenses` to `true`, which accepts it.
 - **Impossible pairs**, such as an OS older than the model supports, fail at once and download nothing.
-- **Through a gateway**, `--allow-download` makes the gateway ask one worker to install the exact version first, when its `gateway.downloads.policy` allows it and you did not pass `--no-wait`; your lease then waits as `installing` and is routed once the install ends. Otherwise the request fails with `RUNTIME_MISSING` and a `reason`. See [Maintain workers](/simlock/docs/gateway/maintain-workers#install-runtimes-and-images-on-workers).
+- **Through a gateway**, `--allow-download` makes the gateway ask one worker to install the exact version first, when its `gateway.downloads.policy` allows it and you did not pass `--no-wait`; your lease then waits as `installing` and is routed once the install ends. Otherwise the request fails with `RUNTIME_MISSING` and a `reason`, except an exact iOS version with a minor (`15.5`) below 16.0, which is never installed and fails with `RUNTIME_MISSING`, no `reason`, and a message telling you to install it manually via Xcode. A range gets the plain message. See [Maintain workers](/simlock/docs/gateway/maintain-workers#install-runtimes-and-images-on-workers).
 
 ## Other kinds of lease
 

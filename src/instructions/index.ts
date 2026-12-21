@@ -40,13 +40,13 @@ const SIMLOCK_CLI = `## simlock CLI
 - Add \`--physical\` to lease an enrolled phone.
 - The JSON line holds \`lease.id\`, \`lease.ttlDeadline\`, \`device.address\` and \`environment\`. \`--export-env\` prints \`environment\` as shell \`export\` lines.
 - Release with \`simlock release <lease-id>\`, or stop the background \`simlock lease\`.
-- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
+- Reach the device through \`simlock simctl\` and \`simlock adb -s <device.address>\`, or through the grant's \`environment\`. On this machine, name your simulator by its \`device.address\` in every \`simlock simctl\` command; never use \`booted\`, which can be another agent's simulator. On another machine, use \`simlock simctl --lease <lease-id>\` and \`simlock adb --lease <lease-id>\`.
 - Turn an iOS simulator with \`simlock rotate <orientation>\` (\`portrait\`, \`portrait-upside-down\`, \`landscape-left\` or \`landscape-right\`); add \`--lease <lease-id>\` when you hold more than one lease.
 - If this machine runs a gateway and the operator says to use it, put \`--gateway\` right after \`simlock\`.
 
 Some commands are refused on purpose, because they break the device for Simlock or for other agents. Do not work around them; release the lease instead.
 
-- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\` and \`simlock simctl runtime delete\`.
+- \`simlock simctl\` refuses \`simlock simctl create\`, \`simlock simctl erase\`, \`simlock simctl delete\`, \`simlock simctl shutdown all\`, \`simlock simctl shutdown booted\`, \`simlock simctl reboot booted\` and \`simlock simctl runtime delete\`.
 - \`simlock simctl\` refuses any option before the subcommand, \`--set\` and \`--profiles\` included.
 - \`simlock adb kill-server\`, \`simlock adb disconnect\`, \`simlock adb emu kill\`, \`simlock adb emu avd stop\` and every \`simlock adb emu avd snapshot\` subcommand except \`list\` are refused.
 - \`simlock adb\` refuses any option before the subcommand other than \`-s\`, \`-t\`, \`-d\` or \`-e\`.

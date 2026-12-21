@@ -69,6 +69,7 @@ function runDaemonEntry(env: TestEnv, args: readonly string[]): Promise<number |
 }
 
 describe("daemon lifecycle & recovery", () => {
+  // why: the claim is one daemon's own stop.
   it.each([
     { role: "worker", args: [], folder: "" },
     { role: "gateway", args: ["--gateway"], folder: "gateway" },

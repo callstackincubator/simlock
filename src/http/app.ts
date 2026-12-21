@@ -146,6 +146,16 @@ export function createHttpApp(deps: HttpGatewayDeps): OpenAPIHono<Env> & HttpApp
     await etagStep(c, () => Promise.resolve());
   });
 
+  // why: Hono hands `onError` only an `Error` and rethrows any other thrown value past every step, so this innermost global step wraps one, and `onError` then answers it like any other.
+  app.use("*", async (_c, next) => {
+    try {
+      await next();
+    } catch (error) {
+      if (error instanceof Error) throw error;
+      throw new Error(errorMessage(error), { cause: error });
+    }
+  });
+
   app.openapi(healthzRoute, (c) => c.json({ ok: true as const }, 200));
 
   app.openapi({ ...sessionRoute, middleware: [agentAuth] }, (c) => {

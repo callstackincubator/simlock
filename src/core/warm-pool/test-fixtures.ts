@@ -192,6 +192,8 @@ export function harness(
     state?: StateDatabase;
     /** why: called with the id of each device the budget is asked to admit a boot of, while a pass proposes. */
     onAdmit?: (deviceId: string) => void;
+    /** why: a delete of a device throws while this returns true, as a driver that will not shut a simulator down does. */
+    disposeFails?: () => boolean;
     /** why: the current version of each baseline by name; a baseline not listed is removed. */
     baselines?: Readonly<Record<string, BaselineFixture>>;
     /** why: the ids of the platform's running backends, in order; by default none, as a platform with one way to make devices. */
@@ -233,6 +235,7 @@ export function harness(
     if (passes.count > 200) throw new Error("the warm pool is spinning");
     return options.waiting?.() ?? [];
   });
+  const disposeCalls: { claimed: boolean; deviceId: string }[] = [];
   const shutdownCalls: string[] = [];
   const shutdownArgs: unknown[][] = [];
   const bootCalls: string[] = [];
@@ -254,6 +257,9 @@ export function harness(
   };
   const poolOptions: WarmPoolOptions = {
     baselines: {
+      isSuperseded: (device) =>
+        device.spec.baseline !== undefined &&
+        options.baselines?.[device.spec.baseline.name]?.version !== device.spec.baseline.version,
       current: (name) => {
         const entry = options.baselines?.[name];
         return entry === undefined
@@ -375,6 +381,15 @@ export function harness(
         if (options.boot !== undefined) return options.boot(target);
         return setState(target.id, "ready");
       },
+      dispose: async (target, _initiator, _operation, existing) => {
+        disposeCalls.push({ claimed: existing !== undefined, deviceId: target.id });
+        if (options.disposeFails?.() === true) {
+          existing?.release();
+          throw new Error("shutdown failed");
+        }
+        existing?.release();
+        return setState(target.id, "deleted");
+      },
       shutdown: async (target, ...rest) => {
         shutdownCalls.push(target.id);
         shutdownArgs.push(rest);
@@ -435,6 +450,7 @@ export function harness(
     bootCalls,
     claims,
     clock,
+    disposeCalls,
     eventBus,
     kick,
     lease,
