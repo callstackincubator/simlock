@@ -1150,6 +1150,16 @@ describe("old setting names in config.json", () => {
     const other = await patch({ "log.level": "warn" });
     expect(other.status).toBe(400);
     expect(other.body.error?.message).toContain("(config.json sets it as limits.maxRunning)");
+
+    // why: the new name's own value is the one refused, so the addition would blame an old value that lost.
+    await write({
+      limits: { maxRunning: 2, ios: { maxRunning: 1 } },
+      capacity: { config: { limits: { maxRunning: 0 } } },
+    });
+    const winner = await patch({ "log.level": "warn" });
+    expect(winner.status).toBe(400);
+    expect(winner.body.error?.message).toContain("capacity.config.limits.maxRunning");
+    expect(winner.body.error?.message).not.toContain("config.json sets it as");
   });
 
   it("keeps config.json a link: the target has the change and the backup is beside the link", async () => {
