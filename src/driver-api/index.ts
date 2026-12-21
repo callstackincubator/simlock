@@ -1,6 +1,8 @@
 export type {
   BackendDefinition,
   BackendDeviceData,
+  BackendHost,
+  BackendPrerequisites,
   BackendSeeds,
   BackendModule,
   PlatformBackend,

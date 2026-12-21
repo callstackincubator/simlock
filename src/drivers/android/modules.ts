@@ -10,6 +10,7 @@ import { avdBackendDefinition } from "./definition.js";
 import { androidAvdDeviceData, androidDeviceDataTableOf } from "./device-data.js";
 import { consolePortsInUse, portsFromAdbDevices } from "./console-ports.js";
 import type { AndroidDriver } from "./index.js";
+import { avdPrerequisites } from "./prerequisites.js";
 import { redroidModule } from "./redroid/index.js";
 import type { AndroidServices } from "./services.js";
 import { isAndroidSourceId } from "./source-data.js";
@@ -76,6 +77,7 @@ function avdBackend(driver: AndroidDriver): PlatformBackend {
 export const avdModule: BackendModule<AndroidServices> = {
   data: androidAvdDeviceData,
   definition: avdBackendDefinition,
+  prerequisites: avdPrerequisites,
   open: ({ adbServer, driver, tcpProbe }) => {
     // why: an emulator outlives the daemon: its adb `fork-server` would take the port once the server is gone, so the server stays while one of the console ports it lists is open.
     adbServer.keepWhile(async (attached) => {

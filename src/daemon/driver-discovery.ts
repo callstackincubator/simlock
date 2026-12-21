@@ -193,17 +193,14 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     backendRejections,
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
-      backends: {
-        hostPlatform: options.hostPlatform,
-        listed: listedAndroidBackends(options.androidVirtualDevices),
-        section: { ...options.androidConfig },
-      },
-      emulators: listedAndroidBackends(options.androidVirtualDevices).includes(AVD_BACKEND),
       env: process.env,
       filesystem: options.filesystem,
       homeDirectory: homedir(),
       hostPlatform: options.hostPlatform,
+      listed: listedAndroidBackends(options.androidVirtualDevices),
+      modules: options.androidBackendModules ?? androidBackendModules,
       processRunner: options.processRunner,
+      section: { ...options.androidConfig },
     }),
     rejections,
     cleanupDrivers,
@@ -213,15 +210,12 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
 function platformPrerequisiteChecks(options: {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly filesystem: Filesystem;
-  readonly emulators: boolean;
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
-  readonly backends: {
-    readonly hostPlatform: NodeJS.Platform;
-    readonly listed: readonly string[];
-    readonly section: Readonly<Record<string, unknown>>;
-  };
+  readonly listed: readonly string[];
+  readonly modules: readonly BackendModule<AndroidServices>[];
+  readonly section: Readonly<Record<string, unknown>>;
 }): readonly PrerequisiteCheck[] {
   const checks: PrerequisiteCheck[] = [];
   if (options.hostPlatform === "darwin") {
@@ -229,12 +223,14 @@ function platformPrerequisiteChecks(options: {
   }
   checks.push(
     androidPrerequisites({
-      emulators: options.emulators,
       env: options.env,
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
+      hostPlatform: options.hostPlatform,
+      listed: options.listed,
+      modules: options.modules,
       processRunner: options.processRunner,
-      backends: options.backends,
+      section: options.section,
     }),
   );
   return checks;

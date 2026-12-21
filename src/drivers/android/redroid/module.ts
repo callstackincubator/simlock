@@ -1,7 +1,7 @@
 import type { BackendModule, PlatformBackend } from "../../../driver-api/index.js";
 import type { AndroidServices } from "../services.js";
 import { unknownRedroidComponent } from "./components.js";
-import { redroidBackendDefinition } from "./definition.js";
+import { redroidBackendDefinition, redroidSettingsOf } from "./definition.js";
 import {
   isRedroidDriverData,
   readRedroidDeviceData,
@@ -70,8 +70,8 @@ export const redroidModule: BackendModule<AndroidServices> = {
       missingRedroidPrerequisites({
         baseEnv: host.env,
         docker: {
-          context: stringOf(host.section["context"]),
-          host: stringOf(host.section["host"]),
+          context: redroidSettingsOf(host.section)?.context,
+          host: redroidSettingsOf(host.section)?.host,
         },
         hostPlatform: host.hostPlatform,
         processRunner: host.processRunner,
@@ -87,8 +87,4 @@ export function redroidModuleOver(start: () => Promise<RedroidBackend>): Backend
     ...redroidModule,
     open: () => ({ start: async () => redroidPlatformBackend(await start()) }),
   };
-}
-
-function stringOf(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
 }

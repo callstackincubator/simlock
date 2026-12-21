@@ -1195,3 +1195,41 @@ describe("a Redroid lease's commands, screen, input and tunnels work through sim
     expect(reversed?.hostPort).toBe(47_001);
   });
 });
+
+describe("the Redroid module's prerequisite check reads its settings from the android section whole", () => {
+  it("aims the engine call at the context under `redroid` in the section, and at the default engine when the section names it elsewhere", async () => {
+    const INFO = ["info", "--format", "{{.OSType}} {{.Architecture}}"];
+    const down = { code: 1, stderr: "Cannot connect to the Docker daemon", stdout: "" };
+    const asked = async (section: Readonly<Record<string, unknown>>, args: readonly string[]) => {
+      const runner = new ScriptedProcessRunner([
+        { match: { args, command: "docker" }, result: down },
+      ]);
+      await redroidModule.prerequisites!.check({
+        env: {},
+        filesystem: new MemoryFilesystem(),
+        homeDirectory: "/home/simlock",
+        hostPlatform: "linux",
+        processRunner: runner,
+        section,
+      });
+      return runner.calls.map((call) => [call.command, ...call.args]);
+    };
+
+    expect(
+      (await asked({ redroid: { context: "colima" } }, ["--context", "colima", ...INFO]))[0],
+    ).toEqual([
+      "docker",
+      "--context",
+      "colima",
+      "info",
+      "--format",
+      "{{.OSType}} {{.Architecture}}",
+    ]);
+    expect((await asked({ context: "colima" }, INFO))[0]).toEqual([
+      "docker",
+      "info",
+      "--format",
+      "{{.OSType}} {{.Architecture}}",
+    ]);
+  });
+});
