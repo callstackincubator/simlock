@@ -1408,6 +1408,10 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const filesystem = await androidSdk();
       await filesystem.mkdirp(SIMLOCK_HOME);
       await ownedAndroidRoot(filesystem);
+      await installedImage(
+        filesystem,
+        "/android-sdk/system-images/android-34/google_apis/arm64-v8a",
+      );
       await filesystem.writeFileAtomic(
         join(SIMLOCK_HOME, "adb-server.json"),
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
@@ -1432,6 +1436,10 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       expect(await filesystem.exists(leftover), "the folder is there after the start").toBe(true);
       expect(driver.backends!()).toEqual([]);
       expect(driver.drainedBackends!()).toEqual([]);
+      expect((await driver.findComponent("34"))?.serves, "an SDK image is still found").toEqual({
+        backend: "avd",
+        osVersion: "34",
+      });
       await driver.dispose!();
       expect(await filesystem.exists(leftover), "and after the stop").toBe(true);
     },
