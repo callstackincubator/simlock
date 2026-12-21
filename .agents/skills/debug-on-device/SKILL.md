@@ -1,6 +1,6 @@
 ---
 name: debug-on-device
-description: Find out what a real simulator, emulator or phone does — reproduce a platform bug on hardware, read one device's state and logs, and test what a fix assumes about `simctl`, `adb`, the emulator or `devicectl` before writing another fix. Use when a bug shows only on a real device, when a fake driver and the real tool disagree, when a slow-lane test fails and the cause is not in the diff, when a change under `src/drivers/` rests on how a platform tool behaves, or when the user says "reproduce this on a simulator", "check what simctl really does", "why does the emulator not boot", "is this a known simctl problem" or "measure this on a real device".
+description: Find out what a real simulator, emulator or phone does — reproduce a platform bug on hardware, read one device's state and logs, and test what a fix assumes about `simctl`, `adb`, the emulator or `devicectl` before writing another fix. Use when a bug shows only on a real device, when a fake driver and the real tool disagree, when a slow-lane test fails and the cause is not in the diff, when a change under `src/drivers/` rests on how a platform tool behaves, or when the user asks to reproduce, check or measure something on a real simulator, emulator or phone.
 ---
 
 # Debug on a real device

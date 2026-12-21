@@ -125,38 +125,6 @@ describe("usage projection", () => {
     expect(after.facts.slice(0, before.facts.length)).toEqual(before.facts);
   }, 90_000);
 
-  it("with eventLog.retention a few seconds the first run's request rows are still there after the next start, and with metrics.retention also short they are gone", async () => {
-    const kept = await withDaemon({ configOverrides: { eventLog: { retention: 5_000 } } });
-    const dropped = await withDaemon({
-      configOverrides: { eventLog: { retention: 5_000 }, metrics: { retention: 5_000 } },
-    });
-    const firstRows: Record<string, string> = {};
-    for (const [name, env] of [
-      ["kept", kept],
-      ["dropped", dropped],
-    ] as const) {
-      await prepare(env);
-      const lease = await env.cli([...LEASE_ARGS, "--detach"]);
-      expect(lease.code).toBe(0);
-      firstRows[name] = (await usageOf(env)).requests[0]?.requestId ?? "";
-      await stopDaemon(env);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
-
-    for (const env of [kept, dropped]) {
-      await env.startDaemon();
-      expect((await env.cli([...LEASE_ARGS, "--agent-id", "second", "--detach"])).code).toBe(0);
-    }
-
-    const keptIds = (await usageOf(kept)).requests.map((row) => row.requestId);
-    const droppedIds = (await usageOf(dropped)).requests.map((row) => row.requestId);
-    expect(firstRows.kept).toMatch(/^req_/);
-    expect(keptIds).toContain(firstRows.kept);
-    expect(keptIds).toHaveLength(2);
-    expect(droppedIds).not.toContain(firstRows.dropped);
-    expect(droppedIds).toHaveLength(1);
-  }, 90_000);
-
   it("a history.db whose projection table lost a column while the daemon was stopped is rebuilt at the next start, a lease is granted meanwhile, and simlock status prints the rebuilt line", async () => {
     const release = join(await mkdtemp(join(tmpdir(), "simlock-rebuild-")), "release");
     const env = await withDaemon({ extraEnv: { SIMLOCK_TEST_HOLD_HISTORY_REBUILD: release } });

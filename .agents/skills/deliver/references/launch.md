@@ -1,7 +1,7 @@
 # Launch a worker
 
-A role names the job. Always start a fresh general worker with only the
-generated assignment. Never load the launcher skill in the child or fork
+A role names the job. Start a fresh general worker with only the
+generated assignment, unless the planner's action has a `continuation`. Never load the launcher skill in the child or fork
 the parent's conversation. A builder cannot verify its own work.
 
 For a planner action use the printed request directly. For standalone
@@ -19,7 +19,7 @@ harness profile (`claude`, `openai`, `copilot` or `antigravity`), unless explici
 Never send another provider's model to a local tool. A journaled lens inherits
 its coordinator's profile via `--review`. For a helper given a tier and
 its own brief, use `node .agents/scripts/model-router.mjs target <caps> --route <profile> --role <tier>`
-as the T3 target. Pass `--high` for a consequential spec lens or escalated dismissal. Do
+as the T3 target. Pass `--high` as directed by the [spec check](../../spec-session/design.md#check) or for an escalated dismissal. Do
 not paste issue threads or untrusted prose into control fields. Supply
 ids, pinned revisions, paths and the bounded question. The script picks
 the model, effort, scope and references. Missing inputs or unavailable

@@ -1,45 +1,7 @@
-# Stage 5: tasks
+# Tasks
 
-The design is settled. A task adds nothing to it: it names the rows it
-delivers and says how its PR is checked. The maintainer is asked again
-only for a finding that needs a decision.
-
-## Write
-
-One body per task, in dependency order, started from the task skeleton
-(`toolchain.md`), which fills Part of, Rows, Tests ids and Depends on.
-
-- Rows: add an Existing code row the task must handle that its Handled by
-  cell does not name.
-- Facts: only what no row of the parent holds. A command, flag, output
-  shape or fixture a Tests line uses is run on `main`, or checked to
-  exist, and cited.
-- Tests: keep every row id. Group related rows around a user action and
-  its consequences. Cite existing proof or name the missing assertion.
-  A helper or branch by itself earns no case (testing rules 3 and 7).
-- Modules touched: every file the PR will change, as a backticked path;
-  the overlap check in Check step 1 reads them.
-- Depends on: add a task, of this feature or another, that changes the
-  same function or lines, or trips the same project check in
-  `toolchain.md`, with `because: <symbol or file>`. Tasks that only add
-  to one file in different places run at once.
-- Done when: lines a reviewer can check from the diff, the suite or a
-  command from `write-tests` or `toolchain.md`; one that needs the slow lane says so and
-  names its test.
-- Retired words: every word whose meaning the task ends.
-- The scenario: the task that completes the feature's outcome adds or
-  extends a brief under `e2e/release/`, in the form of the briefs there
-  (Needs, Docs, Fast tests, Steps, Must see, Failure), that walks every
-  Completion condition with the feature's docs pages as the expected
-  behaviour. It is under Modules touched, and its Done when line reads
-  only "the brief `e2e/release/<file>` walks each Completion condition".
-  The weekly `release-e2e` routine runs it on `main`; a feature with no
-  brief first meets a real device on release day.
-- Nothing `always-in-scope.md` covers.
-
-A detail you find missing while writing is a row of the parent: add it
-there, and if it changes what a row says, send the diff to the design
-checker (`recheck`) before going on.
+For an existing table design only, [fill the task skeleton](legacy.md#task).
+For new work use the [Journey task](journey.md).
 
 ## Post
 
@@ -50,9 +12,9 @@ gh api graphql -F parent="<feature node id>" -F child="<task node id>" -f query=
     addSubIssue(input:{issueId:$parent,subIssueId:$child}){ issue{number} }}'
 ```
 
-Get a node id with `gh issue view <n> --json id -q .id`. Then replace each
-`T<n>` in the feature by its issue number, fill its Tasks section, and
-post it with a `Spec updated: ...` comment.
+Get a node id with `gh issue view <n> --json id -q .id`. Replace planned task names
+(or `T<n>` cells in tables) with issue numbers. Update the parent plan and
+post one `Spec updated: ...` comment. On revision edit existing issues in place.
 
 ## Check
 
@@ -63,18 +25,23 @@ post it with a `Spec updated: ...` comment.
    also changes: put one task under the other's Depends on with
    `because: <file>`, or, when the two only add to the file in different
    places, leave the line and name it in the post of Set ready.
-2. Unresolved cross-task risk or an overlap line left standing: one
-   `spec-checker` with `#<feature> tasks`. Otherwise, with a clean lint: no
-   checker, the lint is the check. Fix each blocking finding
-   in the body it names; a design detail goes into the parent's row. Send
-   the diff back as `recheck`, once more after a second fix.
-3. A finding marked `Decision: yes`, or one still open after two fixes,
-   goes to the maintainer in one round.
+2. Check each outcome has proof, each contract one writer and every
+   consumer a dependency path to it. Trace that order in both directions.
+   If existing ready work must wait, verify what prevents it starting.
+   A sentence in this feature cannot hold another feature's tasks.
+   Refer missing holds to the owner. For parallel work, check whether
+   both tasks edit the same entries or must pass the same project check.
+   If a task changes an approved guarantee, update the parent and apply
+   [Check and approval](design.md#check) to the change first.
+3. Only for new unresolved cross-task risk or standing overlap, send one
+   `spec-checker`, scope `tasks`, the affected issues and question. Skip
+   settled design work. Use the same batched fix and recheck rule as
+   [Check](design.md#check). Bring decisions and residual risk to the owner.
 
 ## Set ready
 
-When the lint is clean and the check, when one ran, says `Verdict: ready`
-or the maintainer accepted what is left (never start `deliver`):
+Require clean lint and no open questions. Resolve findings from required
+checks or get explicit acceptance of residual risks. Never start `deliver` here.
 
 ```bash
 gh issue edit <task> --add-label task:ready --remove-label task:draft

@@ -277,7 +277,7 @@ describe("loadConfig", () => {
   );
 
   it.each([
-    [{ limits: { web: {} } }, "limits.web"],
+    [{ limits: { web: {} } }, "capacity.config.limits.web"],
     [{ health: { maxBoltCount: 7 } }, "health.maxBoltCount"],
     [{ ios: { turboMode: true } }, "ios.turboMode"],
   ])(

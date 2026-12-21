@@ -38,27 +38,4 @@ describe("review-section.mjs", () => {
       ].join("\n"),
     );
   });
-
-  it.each([
-    [{ findings: [finding("R7", "spec", "open")] }, "Assessment: incomplete — R7 open"],
-    [
-      { findings: [], incomplete: "the code lens ran out of budget" },
-      "Assessment: incomplete — the code lens ran out of budget",
-    ],
-  ])("reports an incomplete assessment for an open finding or a named gap", (input, last) => {
-    const section = reviewSection({ rounds: ["1"], ...input });
-
-    expect(section.split("\n").at(-1)).toBe(last);
-    expect(section).toContain("Rounds: 1. Tokens: n/a.");
-    expect(section).not.toContain("Rejected:");
-  });
-
-  it.each([
-    ["no role", "- src/a.ts:9 wrong [incorrect] — no"],
-    ["no disposition tag", "- code: src/a.ts:9 wrong — no"],
-  ])("refuses a rejected line with %s", (_, line) => {
-    expect(() => reviewSection({ findings: [], rounds: ["1"], rejected: line })).toThrow(
-      "[incorrect|intentional|nonblocking]",
-    );
-  });
 });

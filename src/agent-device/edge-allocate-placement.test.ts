@@ -383,17 +383,17 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await granted(rig, 1);
     const hangUp = new AbortController();
     const second = track(allocate(rig, 2, {}, { signal: hangUp.signal, token: secrets.two }));
-    await sleep(50);
-    expect(second.done()).toBe(false);
     await expect.poll(async () => (await waiting(rig)).length).toBe(1);
+    expect(second.done()).toBe(false);
 
     hangUp.abort();
     await second.promise.catch(() => undefined);
     await expect.poll(async () => (await waiting(rig)).length).toBe(0);
     await release(rig, 1);
-    await sleep(50);
+    // why: the next request gets the freed device, so the one that hung up had its turn and took none.
+    await granted(rig, 4);
 
-    expect(await leases(rig)).toEqual([]);
+    expect((await leases(rig)).map((lease) => lease.id)).toEqual([hex(4)]);
     expect(allocatesReceived(rig, 2)).toEqual([]);
 
     const slow = await setUp({
@@ -418,6 +418,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
         signal: early.signal,
       }),
     );
+    // why: a daemon that is still starting shows nothing of a request it holds, so only time says it has arrived.
     await sleep(100);
     expect(parked.done()).toBe(false);
     early.abort();
@@ -425,9 +426,9 @@ describe("the agent-device front, through the whole worker daemon", () => {
     await sleep(50);
     slow.clock.advance(30_000);
     const ready = { ...slow, daemon: await slow.started };
-    await sleep(100);
+    await granted(ready, 5);
 
-    expect(await leases(ready)).toEqual([]);
+    expect((await leases(ready)).map((lease) => lease.id)).toEqual([hex(5)]);
     expect(await requestedSpecs(ready, hex(3))).toEqual([]);
     expect(allocatesReceived(ready, 3)).toEqual([]);
   });
@@ -446,11 +447,10 @@ describe("the agent-device front, through the whole worker daemon", () => {
     const rig = await setUp({ drivers: slowDevice });
     const hangUp = new AbortController();
     const first = track(allocate(rig, 1, {}, { signal: hangUp.signal }));
-    await sleep(50);
-    expect(first.done()).toBe(false);
     await expect
       .poll(() => rig.driver.calls.some((call) => call.operation === "makeReady"))
       .toBe(true);
+    expect(first.done()).toBe(false);
 
     hangUp.abort();
     await first.promise.catch(() => undefined);
@@ -465,11 +465,10 @@ describe("the agent-device front, through the whole worker daemon", () => {
     failing.driver.failOn("makeReady", 1, new Error("boot failed"));
     const abort = new AbortController();
     const second = track(allocate(failing, 2, {}, { signal: abort.signal }));
-    await sleep(50);
-    expect(second.done()).toBe(false);
     await expect
       .poll(() => failing.driver.calls.some((call) => call.operation === "makeReady"))
       .toBe(true);
+    expect(second.done()).toBe(false);
     abort.abort();
     await second.promise.catch(() => undefined);
 

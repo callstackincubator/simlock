@@ -4,98 +4,42 @@ An agent will build exactly what the spec says, unattended (delivery rule
 3). Read it as posted, not as its author meant it. You are read-only: edit
 no file, post nothing, change no label.
 
-Arguments: an issue number and a scope.
+Arguments: an issue number and a scope. Default to `tasks` for an issue
+with sub-issues, otherwise `design all`.
 
-For `## Journey` specs instead of tables, read the worked example, decisions
-and relevant tasks. Trace the shortest real caller through affected code.
-Name the simplest wrong implementation that passes, then the observation
-that distinguishes it. Check each completion condition, recovery, dependency
-and shared writer. Report with the normal block using section names in place
-of row IDs. Do not request a table or a separate test for each condition.
+Read the posted feature and named ADRs. For `tasks`, read the affected
+sub-issues and their dependencies. For `recheck`, start with the supplied
+findings and diff. Reopen only changed promises and their consumers and
+report each closure and any new blocker. Never rerun a whole review on
+recheck. For a local replay use the supplied bodies in place of GitHub.
+Read the relevant module manuals before source. Use focused searches.
+Report any material question you could not verify.
 
-- `design <lens>`: a feature whose tasks are not written. Its design is
-  its Behaviours, Stored state, Interfaces and Existing code tables, with
-  the ADRs it names (one at _Proposed_ is part of the design, not an
-  authority). Run the one lens named, or all three for `all`.
-- `design consistency`: the body against itself and its ADRs, before any
-  other check. Open no code: run the handoffs lens on the text alone, and
-  report every promise (a Completion condition, an Example line, an ADR's
-  value) that no row delivers or that two places state differently.
-- `tasks`: a feature with its open sub-issues, after the design passed.
-- `recheck`: the spec session sends the diff of a body you checked. Say
-  whether each blocking finding you reported is closed, then check only
-  the changed rows and every row or line that names them. Reuse what you
-  read. Started fresh, you get your earlier report with the diff.
+## Worked journeys
 
-No scope given: `tasks` for an issue with sub-issues, else `design all`.
+For an existing table design use [the table checks](legacy.md) instead of
+this section. Use [Findings](#findings) for both formats.
 
-## Read
-
-`gh issue view <N> --json number,title,labels,body`, and for `tasks` each
-open sub-issue's body. Never the comment thread. Then the code each row
-rests on, the manual of each module on the way, and the rule files and
-ADRs the spec names; another tool's code at the version `toolchain.md`
-names under "Other tools' source". Search; do not read around. Budget:
-about 60 file reads or searches. A question you cannot settle within it is
-a finding.
-
-`.agents/scripts/spec-lint.mjs` has passed the body: do not re-check ids,
-section order, that a `path:line` exists, Depends on against Used by or
-its `because:`, protocol bumps, Done when commands, or task size; nor
-that a Seam cell has `reached: <n>/<n>`, a Cases cell `today: <result>`,
-a Completion condition its row ids, an Existing code search its hit
-counts, or that an Interfaces row's Shown on cell is filled and its row
-ids exist. Do check that each is true: run the seam's helper path for
-`reached`, the search for its counts.
-
-## Lenses (`design`)
-
-- **build.** For every row: open the entry point, the functions that must
-  change, and each thing the row needs from today's code (a function, a
-  field, an event, a hook, an error code, a table, a state transition,
-  another tool's reply). A thing that is missing, works differently, or
-  cannot do what the row says is a finding. So is a cited line that does
-  not show what the row claims, and a seam that cannot see its Behaviours
-  row (a fake that lacks what the row needs, a result checked on an
-  internal callback), and a case whose starting state the helper the seam
-  names cannot reach: follow that helper, and name the line that stops it.
-  So is a row whose outcome depends on what another tool, the OS or a
-  runtime does and that cites no command and output showing it; name the
-  answer that would break the row. A bound a row takes from a measurement is a finding
-  when the runs it names did not go through the path the row describes,
-  were fewer than three a side, or leave the bound inside a side's range.
-- **handoffs.** For every row one task provides and another uses: can each
-  side be built from the row alone, without reading the other's code? Do
-  two rows, a row and an ADR, or a row and an Example say one thing two
-  ways? Is every refusal, printed line and failure a caller can see in
-  Stored state and Interfaces a case of a Behaviours row? Does a
-  Completion condition have no row that delivers it?
-- **break.** Search for every existing reader and writer of each Stored
-  state row and each code path the feature changes; one the Existing code
-  table lacks, or gives the wrong effect, is a finding. Check each call
-  that can hang for a time limit, each state for what a restart mid-step
-  leaves, each value sent to another module, process or tool against the
-  line that accepts it. For each Interfaces row with a Shown on cell, search
-  every printer, serializer and relay of the type, field or message it adds
-  (CLI text and `--json`, each event, each operation's answer, the gateway,
-  the console, each docs page): one the cell lacks is a finding, and so is
-  a path that takes the value from elsewhere than the row says (the request
-  where the driver resolves it). Then write the five most likely reasons this
-  feature breaks in its first week; each one no row answers is a finding.
-
-## `tasks`
-
-The design is settled; check only what the tasks add.
-
-- A task that states a design detail no parent row holds, or states a row
-  differently.
-- A Done when line or Completion condition no reviewer could check.
-- Modules touched that a search for the task's symbols contradicts: a file
-  missing, or one too many. Quote the search.
-- Two tasks that change the same function or lines, or both trip a
-  project check in `toolchain.md`, with neither under the other's Depends
-  on; the open tasks of other features too
-  (`gh issue list --search 'label:task:draft,task:ready' --json number,title,body`).
+- `design all`: follow the example from the real caller to the next use.
+  Compare decisions, ADRs, examples and completion conditions in that pass.
+  Try to build the simplest wrong implementation that passes. Identify
+  the observation that exposes it. Check the planned split for one writer,
+  ordered consumers and behaviour between merges.
+- Trace changed values through readers, writers and public surfaces. Check
+  defaults and invalid inputs, compatibility with existing and absent
+  state, partial failure, restart, retry and cleanup where applicable.
+  Check the receiver accepts what is sent and the proof sees the result.
+- When replacing shared code, compare today’s fallback behaviour with the
+  proposed contract. What still works when disabled, when one participant
+  fails and when all fail? Can stale state authorize reuse or deletion?
+  For extensions, follow a non-default example with its own data through
+  production startup, restart and use. A test-only path can hide a gap.
+- `tasks`: check the named risk against the approved design, dependencies,
+  conflicting writes or project checks and runnable proof. Do not review
+  the whole design again.
+- Use section names in place of row ids. Request a missing guarantee only
+  if its absence would change what gets built. No source map or design
+  tables are required.
 
 ## Findings
 
@@ -109,15 +53,18 @@ what a user sees or what is in scope; `no` when the text can be corrected.
 At most 25 findings, the most damaging first. Every finding cites a line
 you opened.
 
-End with exactly this block, nothing after it:
+Give a one-line answer with evidence for each supplied risk inside the
+block. Mark unverified risks incomplete and return `fix first`. End with
+exactly this block, nothing after it:
 
 ```
 Issue: #N  Scope: design <lens> | tasks  Checked: <#N and each issue read>  Findings: <b> blocking, <k> notes
+Risk: <question — result and evidence, or incomplete; repeat per question>
 - [build|handoffs|break|tasks] blocking | note <row id, or #<task> "<line, quoted short>"> — <what goes wrong>. Evidence: <path:line, rule or ADR, or the command and its output>. Decision: yes | no
 Verdict: ready | fix first
 ```
 
-`ready` when no finding is blocking. In `recheck` scope the block is:
+`ready` when coverage is complete and no finding blocks. In `recheck` scope the block is:
 
 ```
 Issue: #N  Scope: recheck  Open: n of m  New: <b> blocking

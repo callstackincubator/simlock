@@ -2,6 +2,7 @@
 // component into the router's own load and break the lazy command tree.
 import type { SimlockAdminClient } from "../admin/index.js";
 import type { EventEnvelope } from "../bus/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
 import type { PassthroughCommand } from "../client/index.js";
 import type { RunTool } from "../instructions/index.js";
 import type { Clock } from "../ports/clock/index.js";
@@ -116,8 +117,21 @@ export interface CliEnvironment {
   readonly readAdminTokenFile: () => Promise<string | undefined>;
   readonly sleep: (milliseconds: number) => Promise<void>;
   readonly readConfigFile: () => Promise<unknown>;
-  readonly writeConfigFile: (contents: Record<string, unknown>) => Promise<void>;
-  readonly validateConfig: (merged: Record<string, unknown>) => Promise<void>;
+  /** why: ADR 0132: the file goes through the one writer; `carried` keeps the text `readConfigFile` last read in a backup first, and the answer says where. */
+  readonly writeConfigFile: (
+    contents: Record<string, unknown>,
+    saved?: { readonly carried: boolean },
+  ) => Promise<{ readonly backup?: { readonly path: string; readonly kept: boolean } } | void>;
+  /** why: `read` is the file as it was read and the change's keys, so a refusal can say where the file sets a value (I6). */
+  readonly validateConfig: (
+    merged: Record<string, unknown>,
+    read?: { readonly original: unknown; readonly keys: readonly string[] },
+  ) => Promise<void>;
+  /** why: the driver and module entries whose migrations a change carries over. */
+  readonly configMigrationEntries: () => Promise<{
+    readonly driverSections: readonly DriverConfigEntry[];
+    readonly modules: readonly ModuleConfigEntry[];
+  }>;
   readonly service?: CliServiceAccess;
   readonly readLogFile?: () => Promise<string>;
   readonly followLogFile?: () => Promise<void>;

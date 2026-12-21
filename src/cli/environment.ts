@@ -394,6 +394,7 @@ export function buildCliEnvironment(
   const logPath = join(dataDirectory, "daemon.log");
   const adminTokenPath = join(dataDirectory, "admin.token");
   const requesterId = resolveRequesterId(env, String(process.pid));
+  let lastConfigText: string | undefined;
   const checkConfig = async (): Promise<void> => {
     // why: the daemon refuses to boot on a config `loadConfig` rejects and only its log says so;
     // loading the same file before the launch puts the `ConfigError` on the CLI's stderr.
@@ -510,8 +511,15 @@ export function buildCliEnvironment(
     parentPid: ports.parentPid ?? process.ppid,
     parentWatch: ports.parentWatch ?? lazyNodeParentWatch(),
     readConfigFile: async () => {
-      const { readConfigFile } = await import("../core/config/index.js");
-      return readConfigFile(filesystem, configPath);
+      const { readConfigWithText } = await import("../core/config/index.js");
+      const { file, text } = await readConfigWithText(filesystem, configPath);
+      // why: the text is kept so the backup of the write that follows holds exactly what was read.
+      lastConfigText = text;
+      return file;
+    },
+    configMigrationEntries: async () => {
+      const { driverSections, modules } = await configSections();
+      return { driverSections, modules };
     },
     runPassthrough:
       ports.runPassthrough ??
@@ -537,22 +545,26 @@ export function buildCliEnvironment(
     ...(env.SIMLOCK_BASELINE === undefined ? {} : { baselineFromEnv: env.SIMLOCK_BASELINE }),
     ...runFieldsFromEnv(env),
     ...farmFieldsFromEnv(env),
-    writeConfigFile: async (contents) => {
+    writeConfigFile: async (contents, saved) => {
       const { DATA_DIRECTORY_MODE } = await import("../ports/service/index.js");
+      const { saveConfigFile } = await import("../core/config/index.js");
+      const { readPackageVersion } = await import("../ports/host/index.js");
       await filesystem.mkdirp(dataDirectory, { mode: DATA_DIRECTORY_MODE });
-      // why: Owner-only on every write: the file can hold `gateway.token`, and the atomic rename
-      // replaces the old file, so a mode the user set by hand would not survive otherwise.
-      await filesystem.writeFileAtomic(configPath, `${JSON.stringify(contents, null, 2)}\n`, {
-        mode: 0o600,
+      return saveConfigFile(filesystem, {
+        configPath,
+        original: lastConfigText,
+        file: contents,
+        carried: saved?.carried ?? false,
+        version: readPackageVersion(),
       });
     },
-    validateConfig: async (merged) => {
+    validateConfig: async (merged, read) => {
       const { checkConfigFile } = await import("../core/config/index.js");
-      checkConfigFile(merged, {
-        ...(await configSections()),
-        role: daemonHome.role,
-        systemStats,
-      });
+      checkConfigFile(
+        merged,
+        { ...(await configSections()), role: daemonHome.role, systemStats },
+        read,
+      );
     },
     readLogFile: async () => readLogFile(filesystem, logPath),
     followLogFile: async () => {

@@ -67,8 +67,8 @@ Before moving or renumbering one, find its citations:
 - The harness moves a long hook text to a file and shows the agent only a
   preview. The header of the manual hook says how it keeps one call's text
   under `LIMIT` and sends the rest with the next call.
-- Its test is `src/<script name>.test.ts`, and it starts the script as a
-  process rather than importing it. Write the failing case first: the
+- Exercise the script as a process in the closest workflow test. A new
+  test file uses `src/<script name>.test.ts`. Write the failing case first: the
   `write-tests` skill.
 - `.agents/scripts/*.mjs` is already an entry pattern in `.fallowrc.json`;
   a script elsewhere needs its own entry.
@@ -102,7 +102,12 @@ Inspect coverage with `node .agents/scripts/model-router.mjs metrics <issue>`.
 
 ## 6. Run
 
-The test files the table names for what you touched, each by its path:
+Keep agent workflow tests small. Exercise the normal path through the
+script and a couple of likely failures, such as a changed PR head or a
+lost claim. Prefer one representative input per outcome. Extend a scenario
+before adding parameter combinations or a new file.
+
+Run the test files the table names for what you touched, each by its path:
 `pnpm exec vitest run --project unit <file>`, and `pnpm typecheck` when a
 test changed. The push hook runs every `*.repo.test.ts`, and the commit
 hook lints a changed script's comments and a changed test's lines

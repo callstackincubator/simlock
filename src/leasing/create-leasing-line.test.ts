@@ -134,7 +134,7 @@ describe("createLeasing: with the warm pool off every waiting request plans (#20
         await harness.registry.transitionDevice(
           shutdown.id,
           "shutdown",
-          businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+          businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
         );
         const old = { ...request, osVersion: "26.4" };
         const first = await harness.engine.request(old, asking("holder-1"));

@@ -31,3 +31,33 @@ describe("issue-state.yml STATE_LABEL", () => {
     expect([...defined].sort()).toEqual(kinds((STATE_LABEL as RegExp).source));
   });
 });
+
+describe("issue-state.yml on edits to a ready task", () => {
+  it.each(["Journey", "Technical spec"])(
+    "keeps a filled %s and demotes an empty one",
+    async (name) => {
+      const script = WORKFLOW.split("\n  task-ready:")[1]
+        ?.split("\n  task-ready-lint:")[0]
+        ?.split("script: |")[1];
+      const edit = new Function(
+        "context",
+        "github",
+        "core",
+        `return (async () => { ${script} })()`,
+      );
+      const labels: string[] = [];
+      const issues = {
+        addLabels: (data: { labels: string[] }) => labels.push(...data.labels),
+        removeLabel: () => {},
+        createComment: () => {},
+      };
+      for (const example of ["Release A while B waits.", "<!-- pending -->"]) {
+        const writes = name === "Journey" ? "\n### Modules touched\n- `src/core/file.ts`" : "";
+        const body = `## ${name}\n${example}${writes}\n## Done when\n- B gets a lease.`;
+        const issue = { number: 7, labels: [{ name: "task:ready" }], body };
+        await edit({ payload: { issue } }, { rest: { issues } }, { info: () => {} });
+        expect(labels).toEqual(example.startsWith("<") ? ["task:draft"] : []);
+      }
+    },
+  );
+});

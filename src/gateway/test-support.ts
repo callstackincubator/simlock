@@ -291,7 +291,6 @@ export class ScriptedWorkerClient {
   closed = false;
   readonly hangingCalls = new Set<string>();
   #statusHold: Promise<void> | undefined;
-  #subscribeHold: Promise<void> | undefined;
   /** why: Makes the closure `subscribeEvents` returns hang forever instead of resolving -- the exact
    * shape of D2's `events.unsubscribe` round trip that never answers. Read at call time, not
    * captured when the closure is created, so a test can flip this after the worker is already
@@ -367,18 +366,6 @@ export class ScriptedWorkerClient {
     return this as unknown as GatewayWorkerClient;
   }
 
-  /** why: `events.subscribe` registers its listener, then answers only once the returned function is called, as a worker whose subscribe answer is still on the wire. */
-  holdSubscribe(): () => void {
-    let release!: () => void;
-    this.#subscribeHold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    return () => {
-      this.#subscribeHold = undefined;
-      release();
-    };
-  }
-
   holdStatus(): () => void {
     let release!: () => void;
     this.#statusHold = new Promise<void>((resolve) => {
@@ -405,6 +392,7 @@ export class ScriptedWorkerClient {
   // why: the degraded client lets `daemon.update` through (ADR 0042 §1), so this answers even when `failWith` is set.
   updateFailWith: unknown;
 
+  // fallow-ignore-next-line unused-class-member -- reached through the GatewayWorkerClient that asClient() casts this double to.
   async updateDaemon(input: DaemonUpdateInput = {}): Promise<DaemonUpdateOutput> {
     this.calls.push("daemon.update");
     this.updateInputs.push(input);
@@ -641,7 +629,6 @@ export class ScriptedWorkerClient {
     this.calls.push("events.subscribe");
     if (!this.subscribeDespiteFailure) this.#throwIfFailing();
     this.#eventListener = listener;
-    await this.#subscribeHold;
     return async () => {
       if (this.hangUnsubscribe) return new Promise<never>(() => {});
       this.#eventListener = undefined;

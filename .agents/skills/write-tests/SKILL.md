@@ -26,6 +26,14 @@ case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/testing.md`.
   8). A log line is tested only when the user docs describe it.
 - For a defect found in a PR, reuse or extend the nearest scenario. A bug that reached `main` keeps its reproduction as its regression
   test (rule 9).
+- Write none, or extend another, when the test (rule 11):
+  - repeats a behaviour in another role ("through a gateway") that only
+    forwards, or in a state or row that takes the same branch;
+  - copies a check every route or command shares;
+  - counts calls, or shows one was not made, where the call is not the harm;
+  - restates a default or a message;
+  - tests a library, a test helper or a check that runs on every commit;
+  - covers one more interleaving with the same outcome.
 
 ## 2. Pick the level and the seam
 
@@ -48,8 +56,9 @@ route, a tool call, or the module's `index.ts` (rules 3 and 6). A test of
 an internal file earns its place only for pure logic with many cases, an
 ordering the surface cannot force, or a part of a decomposed module, and
 says which in a `why:` comment above its `describe`. In the strict areas
-(`toolchain.md`, "Project checks") every path has a test, whether anyone
-can see the difference or not.
+(`toolchain.md`, "Project checks") a path no journey exposes also has a
+test when losing it does one of the harms rule 3 lists. Name the harm;
+without one, write no test.
 
 The module's manual (`src/<module>/AGENTS.md`, `ui/AGENTS.md`) says how its
 tests are built: the fakes, the helpers, what stays in another lane.
@@ -83,6 +92,15 @@ tests are built: the fakes, the helpers, what stays in another lane.
   helper module keeps outlives the file: empty it per test, with
   `onTestFinished` where the helper makes it or a `beforeEach` in each
   file, never with a hook the helper registers when it loads.
+- Waste no time (rule 11). Over 300 ms in the unit lane or 5 s in e2e,
+  look for one of these:
+  - a poll for what a promise already answers: await the promise;
+  - a real timeout waited out: pass a short bound;
+  - a wait to prove nothing happened: drive the clock past it;
+  - a `sleep` in the test's own child: wait for its first output;
+  - `server.close()` with sockets open: add `closeAllConnections()`;
+  - a daemon, process or page per row: start one and loop the rows;
+  - an e2e case for a variant: move it to the in-process test.
 - The claim goes in the title, never in a comment. A comment starts with
   `why:` or the commit hook rejects it (architecture rule 17).
 
@@ -115,6 +133,12 @@ the behaviour you changed, and it is this change's to bring up to date.
 | Console specs the diff touched, Chromium only (1)           | `pnpm test:console --project=chromium <spec files>`                                                |
 | Console screenshots, when a page's look changes (3)         | `pnpm console:screenshots`                                                                         |
 | Website build and its HTTP API check (2)                    | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
+
+Keep a long run's whole output and read it from the file, so a failure
+that scrolled past never costs a second run:
+`pnpm test:changed > <scratch>/changed.log 2>&1; tail -40 <scratch>/changed.log`,
+then `rg -n 'FAIL|Error' <scratch>/changed.log`. After a fix rerun only the
+files that failed.
 
 `pnpm test:changed` waits its turn behind another such run by this user on
 the machine, in any checkout, and prints whose pid and directory it waits
