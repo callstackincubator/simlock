@@ -72,6 +72,15 @@ this file is the rule that keeps the inventory true.
    checksum file for the release, check ours against it and say in `NOTICE.md`
    that we did.
 
+   One exception: a program we build from upstream's tag, with the patch we
+   carry kept beside it (or none), that anyone can rebuild to the same bytes
+   (`vendor/simslim/`). There is no upstream checksum to match, so `NOTICE.md`
+   gives the commands that rebuild it from the tag, the toolchain version they
+   need and the patch, and says they were run from a clean folder and gave the
+   digests in `SHA256SUMS.txt`. A program that cannot be rebuilt that way is not
+   covered, and nothing else about the rule changes: never patch, re-pack,
+   re-sign or strip the built file.
+
 8. **A vendored binary names what is inside it.** A packaged artifact carries
    other people's code we did not choose file by file — a runtime library,
    annotation jars, a bundled dependency. Name every one of those in

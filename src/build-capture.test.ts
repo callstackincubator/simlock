@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "build-capture.mjs");
+const SIMSLIM_PROGRAMS = ["simslim-darwin-arm64", "simslim-darwin-amd64"];
 let root: string | undefined;
 
 afterEach(() => {
@@ -26,10 +27,11 @@ afterEach(() => {
 
 // why: a copy of the script beside a scratch vendor/ tree, because the script finds the repo from its
 // own location and the claim is about what it does with the files it finds there.
-function scratchRepo(server: string, digest: string): string {
+function scratchRepo(server: string, digest: string, simslimDigest?: string): string {
   root = mkdtempSync(join(tmpdir(), "simlock-build-capture-"));
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "vendor", "scrcpy"), { recursive: true });
+  mkdirSync(join(root, "vendor", "simslim"), { recursive: true });
   cpSync(SCRIPT, join(root, "scripts", "build-capture.mjs"));
   mkdirSync(join(root, "src", "drivers", "ios", "jail"), { recursive: true });
   writeFileSync(join(root, "src", "drivers", "ios", "jail", "profile.sb"), "the jail's profile");
@@ -38,8 +40,19 @@ function scratchRepo(server: string, digest: string): string {
     join(root, "vendor", "scrcpy", "SHA256SUMS.txt"),
     `${digest}  scrcpy-server-v5.0.1\n`,
   );
+  const programs = SIMSLIM_PROGRAMS.map((name) => `${name} program`);
+  SIMSLIM_PROGRAMS.forEach((name, index) => {
+    writeFileSync(join(root as string, "vendor", "simslim", name), programs[index] ?? "");
+  });
+  writeFileSync(
+    join(root, "vendor", "simslim", "SHA256SUMS.txt"),
+    SIMSLIM_PROGRAMS.map(
+      (name, index) => `${simslimDigest ?? sha256(programs[index] ?? "")}  ${name}\n`,
+    ).join(""),
+  );
   for (const [dir, license] of [
     ["scrcpy", "scrcpy.APACHE-2.0.txt"],
+    ["simslim", "simslim.MIT.txt"],
     ["screen-capture", "serve-sim.APACHE-2.0.txt"],
   ] as const) {
     mkdirSync(join(root, "vendor", dir, "LICENSES"), { recursive: true });
@@ -160,6 +173,34 @@ describe("scripts/build-capture.mjs", () => {
     expect(readFileSync(join(shipped, "LICENSES", "scrcpy.APACHE-2.0.txt"), "utf8")).toBe(
       "license of scrcpy",
     );
+  });
+
+  it("ships both simslim programs executable beside simslim's NOTICE.md and licence, and a program that no longer matches its pin stops the build naming it", () => {
+    const repo = scratchRepo("the real server", sha256("the real server"));
+    // why: a checkout that lost the execute bit, as an archive or a Windows clone does.
+    for (const name of SIMSLIM_PROGRAMS) chmodSync(join(repo, "vendor", "simslim", name), 0o644);
+    execFileSync(process.execPath, [join(repo, "scripts", "build-capture.mjs")], {
+      env: { ...process.env, PATH: "" },
+      stdio: "pipe",
+    });
+    const shipped = join(repo, "dist", "vendor", "simslim");
+    for (const name of SIMSLIM_PROGRAMS) {
+      expect(readFileSync(join(shipped, name), "utf8")).toBe(`${name} program`);
+      if (process.platform !== "win32")
+        expect(statSync(join(shipped, name)).mode & 0o777).toBe(0o755);
+    }
+    expect(readFileSync(join(shipped, "NOTICE.md"), "utf8")).toBe("notice of simslim");
+    expect(readFileSync(join(shipped, "LICENSES", "simslim.MIT.txt"), "utf8")).toBe(
+      "license of simslim",
+    );
+
+    const changed = scratchRepo("the real server", sha256("the real server"), sha256("other"));
+    const run = spawnSync(process.execPath, [join(changed, "scripts", "build-capture.mjs")], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: "" },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("simslim-darwin-arm64 does not match its pinned SHA-256");
   });
 
   it.skipIf(process.platform !== "darwin")(

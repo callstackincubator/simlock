@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // `pnpm build:capture`: puts the screen-capture artifacts beside the compiled daemon, which looks for
 // them there. The scrcpy server is copied into dist/vendor/scrcpy/ once its SHA-256 matches the pin in
-// vendor/scrcpy/SHA256SUMS.txt; a mismatch fails the build. On macOS with a Swift toolchain each
+// vendor/scrcpy/SHA256SUMS.txt; a mismatch fails the build. The two simslim programs of
+// vendor/simslim/ are checked against their pins the same way and copied to dist/vendor/simslim/
+// with the execute permission the package needs. On macOS with a Swift toolchain each
 // program of vendor/screen-capture/ is built with its own `swift build --product` and copied to
 // dist/bin/ — one failing does not skip the other, and the daemon reports the streams it lost.
 // Anywhere else the Swift build is skipped with a note, and the daemon reports iOS streams as
@@ -26,21 +28,28 @@ function copyNotices(dir) {
   cpSync(join(root, "vendor", dir, "LICENSES"), join(target, "LICENSES"), { recursive: true });
 }
 
-function copyScrcpyServer() {
-  const sums = readFileSync(join(root, "vendor/scrcpy/SHA256SUMS.txt"), "utf8").trim().split("\n");
+// why: a program or artifact is copied only once its bytes match the digest vendor/<dir>/SHA256SUMS.txt
+// pins, and the failure names the file, so a changed byte stops the build where it happened.
+function copyPinned(dir, mode) {
+  const sums = readFileSync(join(root, "vendor", dir, "SHA256SUMS.txt"), "utf8")
+    .trim()
+    .split("\n");
   for (const line of sums) {
     const [expected, name] = line.trim().split(/\s+/u);
-    const source = join(root, "vendor/scrcpy", name);
+    const source = join(root, "vendor", dir, name);
     const actual = createHash("sha256").update(readFileSync(source)).digest("hex");
     if (actual !== expected) {
       console.error(`build-capture: ${name} does not match its pinned SHA-256 (${actual})`);
       process.exit(1);
     }
-    const target = join(dist, "vendor/scrcpy", name);
+    const target = join(dist, "vendor", dir, name);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);
+    // why: a checkout may not keep the program's execute bit (an archive, a Windows clone), and a
+    // package that holds a program nobody can run is what the release check stops.
+    if (mode !== undefined) chmodSync(target, mode);
   }
-  copyNotices("scrcpy");
+  copyNotices(dir);
 }
 
 // why: with more than one --arch, SwiftPM builds through Xcode's build system, and where that
@@ -178,6 +187,7 @@ function buildSimulatorJail() {
   }
 }
 
-copyScrcpyServer();
+copyPinned("scrcpy");
+copyPinned("simslim", 0o755);
 buildIosCapture();
 buildSimulatorJail();

@@ -211,6 +211,116 @@ describe("the Release workflow's Pack step (.github/workflows/release.yml)", () 
   });
 });
 
+// why: the claim is about what the check does to a packed tarball, so each case packs a folder shaped
+// like the package's dist/vendor/simslim/ with fake programs (shell scripts that answer as simslim
+// does) and runs a copy of the script beside a scratch repo that holds the names Simlock's code does.
+describe.skipIf(process.platform === "win32")(
+  "scripts/check-packed-simslim.mjs on the tarball the Release workflow packs",
+  () => {
+    const FEATURES = ["push", "storekit"];
+    const CATEGORIES = ["widgets", "siri"];
+    const PROGRAMS = ["simslim-darwin-arm64", "simslim-darwin-amd64"];
+    const LICENCE = "simslim.MIT.txt";
+
+    function program(over: {
+      version?: string;
+      features?: string[];
+      categories?: string[];
+    }): string {
+      const json = (ids: string[]): string => JSON.stringify(ids.map((id) => ({ id })));
+      return [
+        "#!/bin/sh",
+        'case "$*" in',
+        `  version) echo "${over.version ?? "simslim 0.18.0-simlock.1"}" ;;`,
+        '  --help) echo "  --no-boot  Configure a shutdown simulator" ;;',
+        `  "doctor --list --json") echo '${json(over.features ?? FEATURES)}' ;;`,
+        `  "profiles --json") echo '${json(over.categories ?? CATEGORIES)}' ;;`,
+        "  *) exit 2 ;;",
+        "esac",
+      ].join("\n");
+    }
+
+    interface Defect {
+      mode?: number;
+      version?: string;
+      features?: string[];
+      categories?: string[];
+      withoutLicence?: boolean;
+    }
+
+    function check(defect: Defect = {}): { status: number | null; errors: string } {
+      root = mkdtempSync(join(tmpdir(), "simlock-check-simslim-"));
+      const repo = join(root, "repo");
+      write(
+        join(repo, "scripts/check-packed-simslim.mjs"),
+        readFileSync(join(REPO_ROOT, "scripts/check-packed-simslim.mjs"), "utf8"),
+        0o644,
+      );
+      write(join(repo, "vendor/simslim/LICENSES", LICENCE), "licence\n", 0o644);
+      write(
+        join(repo, "dist/contract/slim-features/slim-features.js"),
+        `export const SLIM_FEATURE_NAMES = ${JSON.stringify(FEATURES)};\n`,
+        0o644,
+      );
+      write(
+        join(repo, "dist/drivers/ios/slim-labels.js"),
+        `export const SLIM_CATEGORIES = ${JSON.stringify(CATEGORIES.map((name) => ({ name })))};\n`,
+        0o644,
+      );
+      const shipped = join(root, "stage/package/dist/vendor/simslim");
+      write(join(shipped, "NOTICE.md"), "notice\n", 0o644);
+      if (defect.withoutLicence !== true)
+        write(join(shipped, "LICENSES", LICENCE), "licence\n", 0o644);
+      for (const name of PROGRAMS) {
+        const own = name === PROGRAMS[0] ? defect : {};
+        write(join(shipped, name), program(own), own.mode ?? 0o755);
+      }
+      const packed = join(root, "packed");
+      mkdirSync(packed);
+      spawnSync("tar", [
+        "czf",
+        join(packed, `simlock-${VERSION}.tgz`),
+        "-C",
+        join(root, "stage"),
+        "package",
+      ]);
+      const run = spawnSync(
+        process.execPath,
+        [join(repo, "scripts/check-packed-simslim.mjs"), packed, VERSION],
+        { encoding: "utf8" },
+      );
+      return { status: run.status, errors: run.stderr };
+    }
+
+    it("passes a package whose both programs run, and fails one that holds a program it cannot run, a licence it lacks or names that differ from Simlock's", () => {
+      expect(check()).toEqual({ status: 0, errors: "" });
+      const outcomes = {
+        "the program has no execute permission": check({ mode: 0o644 }),
+        "a licence is missing": check({ withoutLicence: true }),
+        "the version is not the vendored build's": check({ version: "simslim 0.18.0" }),
+        "a feature differs": check({ features: ["push", "other"] }),
+        "a category differs": check({ categories: ["widgets"] }),
+      };
+      const messages = Object.fromEntries(
+        Object.entries(outcomes).map(([name, result]) => [
+          name,
+          result.status === 1 ? result.errors.trim() : `exit ${result.status}`,
+        ]),
+      );
+      expect(messages).toEqual({
+        "the program has no execute permission": "::error::simslim-darwin-arm64 is not executable",
+        "a licence is missing": `::error::LICENSES/${LICENCE} is not in the tarball`,
+        "the version is not the vendored build's":
+          '::error::simslim-darwin-arm64 does not run, or does not print "simslim 0.18.0-simlock.1"',
+        "a feature differs":
+          "::error::simslim-darwin-arm64: doctor --list --json lacks [storekit] and adds [other] against Simlock's names",
+        "a category differs":
+          "::error::simslim-darwin-arm64: profiles --json lacks [siri] and adds [] against Simlock's names",
+      });
+    });
+  },
+);
+
 describe("the Release workflow's plan, tag, publish and release steps (.github/workflows/release.yml)", () => {
   const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
   const step = (name: string): string =>

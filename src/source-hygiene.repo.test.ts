@@ -296,7 +296,7 @@ const licensesClaimedOf = (name: string): string[] => {
  */
 const clauseNamingLicense: Readonly<Record<string, RegExp>> = {
   "BSD-3-Clause": /Neither the name of[\s\S]+?may\s+be\s+used\s+to\s+endorse\s+or\s+promote/,
-  MIT: /Permission is hereby granted, free of charge[\s\S]{0,2000}?shall be included in all copies/,
+  MIT: /Permission is hereby granted, free of charge[\s\S]{0,2000}?shall\s+be\s+included\s+in\s+all\s+copies/,
 };
 
 /** why: what in `text` contradicts the license `name` claims to hold, one line per mismatch. */
@@ -369,7 +369,13 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
   it("was enumerated, and holds the artifacts that are here", () => {
     // why: without this, a `SHA256SUMS.txt` that stopped being listed would empty the two checks
     // below and the suite would pass having verified no digest at all.
-    expect(pinned).toEqual(expect.arrayContaining(["vendor/scrcpy/scrcpy-server-v5.0.1"]));
+    expect(pinned).toEqual(
+      expect.arrayContaining([
+        "vendor/scrcpy/scrcpy-server-v5.0.1",
+        "vendor/simslim/simslim-darwin-amd64",
+        "vendor/simslim/simslim-darwin-arm64",
+      ]),
+    );
   });
 
   it("matches the digest its SHA256SUMS.txt gives", () => {
@@ -401,7 +407,11 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
       })
       .filter((name) => readFileSync(join(REPO_ROOT, name)).includes(NUL))
       .toSorted();
-    expect(withNul).toEqual(["vendor/scrcpy/scrcpy-server-v5.0.1"]);
+    expect(withNul).toEqual([
+      "vendor/scrcpy/scrcpy-server-v5.0.1",
+      "vendor/simslim/simslim-darwin-amd64",
+      "vendor/simslim/simslim-darwin-arm64",
+    ]);
     expect(pinned).toEqual(withNul);
   });
 });
