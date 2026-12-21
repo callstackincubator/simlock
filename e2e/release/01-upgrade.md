@@ -23,7 +23,7 @@ Needs: worker home, iOS, Android. Docs: `worker/daemon.mdx`, `worker/change-a-se
 6. `cat $WORKER/config.json`; `stat -f %Lp $WORKER/config.json.before-*`; `diff $RUN/old-config.json
    $WORKER/config.json.before-*`; `$SL config set limits.maxRunning 4`; `$SL daemon restart`, then `cat` and
    `ls $WORKER` again.
-7. `$SL daemon stop`. Put `$RUN/old-config.json` back, then `chmod 444 $WORKER/config.json`, `$SL daemon start`,
+7. `$SL daemon stop`. Put `$RUN/old-config.json` back, `rm $WORKER/config.json.before-*`, then `chmod 444 $WORKER/config.json`, `$SL daemon start`,
    and read `daemon.log` and `cat $WORKER/config.json`. `chmod 644` it, then `daemon stop`.
 8. Make `$RUN/kept/config.json` hold the old text, `mv $WORKER/config.json $WORKER/config.json.hold`, `ln -s
    $RUN/kept/config.json $WORKER/config.json`, `rm $WORKER/config.json.before-*`, `$SL daemon start`, then

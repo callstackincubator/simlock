@@ -76,10 +76,10 @@ Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47
 22. `queue.changed` with the first depth. Converge done → health `running`.
 
 Arm (skipped when a stop already ran):
+
 23. Owner-routed push subscription.
 24. `daemon.started` (redacted config), then one event per driver rejection.
-25. Health monitor and physical device watcher start.
-26. Both roles: `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping.
+25. Health monitor and physical device watcher start. Then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping.
 
 Converge throws → health `failed`; parked requests get `DAEMON_STARTUP_FAILED`;
 stop `convergence-failed`; the start rejects.
@@ -116,7 +116,7 @@ A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its le
    the event history starts → HTTP starts (uplink listener on the same server).
 4. Converge — `GatewayService.start`, then `FleetLeaseCoordinator.start`. A worker
    that dials before it ends is refused and redials.
-5. `daemon.started`. The gateway's dispatcher never parks a request.
+5. `daemon.started`, then `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping. The gateway's dispatcher never parks a request.
 
 ## Stop
 
