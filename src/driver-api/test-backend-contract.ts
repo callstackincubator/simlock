@@ -75,25 +75,20 @@ export function backendContract(name: string, options: BackendContractOptions): 
 
       if (options.parts.virtual === true) {
         it("names its own id on every spec it resolves and every device it lists, and round-trips each component id and receipt through its definition", async () => {
-          const { backend, driver, module, request } = made(subject);
+          const { driver, module, request } = made(subject);
           const id = module.definition.id;
           const spec = await driver.resolveSpec(request);
           const components = module.definition.virtual?.components;
           const listed = await driver.listComponents();
 
           expect(spec.backend, "the spec's backend").toBe(id);
-          // why: the platform driver writes the backend's id on what it lists, so the backend's own answer is read, with a device of its own provisioned first: a listing of none proves no id.
+          // why: ADR 0131 I1: the platform driver writes the backend's id on what it lists, never the backend, so the listing read is the driver's, with a device of this backend provisioned first: a listing of none proves no id.
           const provisioned = await driver.provision(spec);
           try {
-            const own = (await backend.virtual!.listManaged()).devices;
-            expect(
-              own.map((device) => device.deviceId),
-              "the backend lists the device it provisioned",
-            ).toContain(provisioned.deviceId);
-            expect(
-              own.filter((device) => device.backend !== id),
-              "devices the backend itself lists that name another backend",
-            ).toEqual([]);
+            const own = (await driver.listManaged()).devices.find(
+              (device) => device.deviceId === provisioned.deviceId,
+            );
+            expect(own?.backend, "the backend the driver's listing names for the device").toBe(id);
           } finally {
             await driver.destroy({ ...provisioned, physical: false });
           }

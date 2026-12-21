@@ -866,14 +866,12 @@ describe("after a daemon restart the Redroid backend lists the containers labell
     expect(reality.devices).toEqual([
       {
         address: "",
-        backend: "redroid",
         deviceId: "dev1",
         driverData: { container: CONTAINER, image: "", imageId: "", port: 5700, serial: SERIAL },
         runState: "running",
       },
       {
         address: "",
-        backend: "redroid",
         deviceId: "dev2",
         driverData: {
           container: "simlock-01234567-dev2",
