@@ -189,7 +189,7 @@ A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
-still protect every path ([testing rules](agent-rules/testing.md)).
+also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
 Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
 The builder self-audits. One fresh verifier checks the outcome and affected
 claims. A spelling or formatting correction on documentation pages can

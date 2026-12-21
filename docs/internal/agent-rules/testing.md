@@ -57,10 +57,14 @@ here and moves into its module's test file.
    fault that the others miss. A changed function, branch, line count or
    coverage score alone never calls for a test.
 
-   **Strict areas** in [toolchain.md](toolchain.md) still require every
-   path. Removing production logic there must fail a test even for safety
-   checks or interleavings a normal journey cannot expose (logs follow
-   rule 8). One scenario can protect many paths.
+   **Strict areas** in [toolchain.md](toolchain.md) also need a test for a
+   path no normal journey exposes (a safety check, an interleaving), when
+   losing it does harm: it touches a device simlock does not own, loses a
+   lease or grants it twice, leaks a device or a capacity slot, corrupts or
+   loses stored state, or lets bad wire input through. Name the harm. A
+   path whose loss does none of these follows the rest of this rule like
+   any other code: being in a strict area is no reason for a test. One
+   scenario can protect many paths.
 
 4. **A test that enforces a rule must see everything the rule covers.** A
    boundary or invariant test enforces its rule only where it happens to

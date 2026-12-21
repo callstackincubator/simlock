@@ -56,8 +56,9 @@ route, a tool call, or the module's `index.ts` (rules 3 and 6). A test of
 an internal file earns its place only for pure logic with many cases, an
 ordering the surface cannot force, or a part of a decomposed module, and
 says which in a `why:` comment above its `describe`. In the strict areas
-(`toolchain.md`, "Project checks") every path has a test, whether anyone
-can see the difference or not.
+(`toolchain.md`, "Project checks") a path no journey exposes also has a
+test when losing it does one of the harms rule 3 lists. Name the harm;
+without one, write no test.
 
 The module's manual (`src/<module>/AGENTS.md`, `ui/AGENTS.md`) says how its
 tests are built: the fakes, the helpers, what stays in another lane.
