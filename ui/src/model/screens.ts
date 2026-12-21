@@ -31,39 +31,43 @@ export const SCREEN_FILTERS: readonly { readonly value: ScreenFilter; readonly l
 ];
 
 // why: what an operator watches is an agent's work, so leased devices come first, by holder.
+// `tilesOf` makes a tile of every device a worker lists, because a watched tile outlives the
+// device's running; `screensOf` is the running ones, which are the page's table.
 export function screensOf(workers: readonly WorkerView[], now: number): ScreenTile[] {
+  return tilesOf(workers, now).filter((tile) => streamsDevice(tile.state.word, { offered: true }));
+}
+
+export function tilesOf(workers: readonly WorkerView[], now: number): ScreenTile[] {
   return workers
     .flatMap((worker) => {
       const leases = new Map((worker.leases ?? []).map((lease) => [lease.deviceId, lease]));
-      return (worker.devices ?? [])
-        .filter((device) => streamsDevice(device.state, { offered: true }))
-        .map((device): ScreenTile => {
-          const lease = device.state === "leased" ? leases.get(device.id) : undefined;
-          return {
-            key: JSON.stringify([worker.id, device.id]),
-            workerId: worker.id,
-            deviceId: device.id,
-            worker: workerName(worker),
-            label: device.spec.model,
-            platform: platformName(device.spec.platform),
-            runtime: device.spec.osVersion,
-            state: deviceStateStatus(device.state),
-            offer:
-              worker.connection === "connected"
-                ? streamOffer(worker)
-                : {
-                    offered: false,
-                    reason: `${workerName(worker)} is ${worker.connection}.`,
-                  },
-            to: streamPath(worker.id, device.id),
-            ...(lease === undefined
-              ? {}
+      return (worker.devices ?? []).map((device): ScreenTile => {
+        const lease = device.state === "leased" ? leases.get(device.id) : undefined;
+        return {
+          key: JSON.stringify([worker.id, device.id]),
+          workerId: worker.id,
+          deviceId: device.id,
+          worker: workerName(worker),
+          label: device.spec.model,
+          platform: platformName(device.spec.platform),
+          runtime: device.spec.osVersion,
+          state: deviceStateStatus(device.state),
+          offer:
+            worker.connection === "connected"
+              ? streamOffer(worker)
               : {
-                  holder: { full: lease.requesterId, short: shortHolder(lease.requesterId) },
-                  leasedFor: formatDuration(now - lease.grantedAt),
-                }),
-          };
-        });
+                  offered: false,
+                  reason: `${workerName(worker)} is ${worker.connection}.`,
+                },
+          to: streamPath(worker.id, device.id),
+          ...(lease === undefined
+            ? {}
+            : {
+                holder: { full: lease.requesterId, short: shortHolder(lease.requesterId) },
+                leasedFor: formatDuration(now - lease.grantedAt),
+              }),
+        };
+      });
     })
     .sort(byLeaseThenHolder);
 }
@@ -86,7 +90,7 @@ export function filterScreens(tiles: readonly ScreenTile[], filter: ScreenFilter
 }
 
 // why: the watched devices live in the address, so a reload or Back from a device's page keeps
-// them. A key that no longer names a running device is dropped, and never more than the budget.
+// them. A key that never named a device is dropped, and never more than the budget.
 const WATCH = "watch";
 
 export function readWatch(search: string): string[] {
@@ -101,9 +105,27 @@ export function writeWatch(search: string, keys: readonly string[]): string {
   return text === "" ? "" : `?${text}`;
 }
 
-export function watchedOf(tiles: readonly ScreenTile[], keys: readonly string[]): ScreenTile[] {
+// why: a watched tile stays until Stop watching (the decision on #2547), so its lease's end and then
+// its device's going have a place to say why. A device the worker no longer lists is answered by the
+// tile it last had, `gone` and no longer held; a key that never had a tile is dropped.
+export function watchedOf(
+  tiles: readonly ScreenTile[],
+  keys: readonly string[],
+  kept: ReadonlyMap<string, ScreenTile> = new Map(),
+): ScreenTile[] {
   const byKey = new Map(tiles.map((tile) => [tile.key, tile]));
-  return keys.flatMap((key) => byKey.get(key) ?? []).slice(0, SCREEN_CAPTURE_LIMIT);
+  return keys
+    .flatMap((key) => {
+      const tile = byKey.get(key);
+      const last = kept.get(key);
+      return tile ?? (last === undefined ? [] : [goneOf(last)]);
+    })
+    .slice(0, SCREEN_CAPTURE_LIMIT);
+}
+
+function goneOf(tile: ScreenTile): ScreenTile {
+  const { holder: _holder, leasedFor: _leasedFor, ...rest } = tile;
+  return { ...rest, state: deviceStateStatus("gone") };
 }
 
 export function screenNotice(input: {

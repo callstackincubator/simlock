@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { documentVisibility } from "../data/live/browser";
 import { TABLE_SIZES } from "../model/paging";
@@ -11,6 +11,7 @@ import {
   screenNotice,
   screensOf,
   type ScreenTile,
+  tilesOf,
   watchedOf,
   writeWatch,
 } from "../model/screens";
@@ -34,9 +35,9 @@ export function useScreens() {
   const [acquire] = useState(createCaptureBudget);
   const [filter, setFilter] = useState<ScreenFilter>("leased");
   const now = useNow().server;
-  const all = mapView(loadView(useRouteQuery<WorkerList>("/v1/workers")), (data) =>
-    screensOf(data.workers, now),
-  );
+  const workers = loadView(useRouteQuery<WorkerList>("/v1/workers"));
+  const every = mapView(workers, (data) => tilesOf(data.workers, now));
+  const all = mapView(workers, (data) => screensOf(data.workers, now));
   const tiles = all.kind === "ready" ? all.data : [];
   const shown = filterScreens(tiles, filter);
   const paging = usePaging({
@@ -51,8 +52,14 @@ export function useScreens() {
     else if (remembered.length > 0)
       setSearch(writeWatch(window.location.search, remembered), { replace: true });
   }, [search]);
-  // why: a watched device that stopped running leaves the list, so it frees its place at once.
-  const watched = all.kind === "ready" ? watchedOf(tiles, keys) : [];
+  // why: a watched tile stays until Stop watching, so it keeps the reason its lease ended; the tile a
+  // device last had answers once the worker stops listing it. Written in render, as `state/streaming.ts`
+  // does, and pruned to the watched keys so a device watched again later never shows its old tile.
+  const kept = useRef(new Map<string, ScreenTile>());
+  const listed = every.kind === "ready" ? every.data : [];
+  for (const key of kept.current.keys()) if (!keys.includes(key)) kept.current.delete(key);
+  for (const tile of listed) if (keys.includes(tile.key)) kept.current.set(tile.key, tile);
+  const watched = every.kind === "ready" ? watchedOf(listed, keys, kept.current) : [];
   const watching = new Set(watched.map((tile) => tile.key));
   const write = (next: readonly string[]) => {
     remembered = next;
