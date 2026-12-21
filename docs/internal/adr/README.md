@@ -157,4 +157,4 @@ the status is stale.
 | [0123](0123-a-lease-that-makes-a-new-seed-stops-a-running-background-settle.md) | A lease that makes a new seed stops a running background settle | Accepted; narrows 0090 §2 |
 | [0126](0126-a-gateway-serves-workers-one-release-older.md) | A gateway serves workers one release older | Accepted; narrows 0005 §31 and 0009 §5 |
 | [0127](0127-a-pull-request-runs-the-unit-tests-in-more-shards-and-leaves-out-those-its-change-cannot-affect.md) | A pull request runs the unit tests in more shards, and leaves out those its change cannot affect | Accepted; narrows 0087 §1 and 0096 §1 |
-| [0131](0131-every-backend-of-a-platform-is-one-module-behind-one-contract-phones-included.md) | Every backend of a platform is one module behind one contract, phones included | Proposed; narrows 0102 §1, §2, §3 and §5 and 0022 §5 |
+| [0131](0131-every-backend-of-a-platform-is-one-module-behind-one-contract-phones-included.md) | Every backend of a platform is one module behind one contract, phones included | Accepted — not yet implemented; narrows 0102 §1, §2, §3 and §5 and 0022 §5 |

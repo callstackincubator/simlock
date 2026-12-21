@@ -1,6 +1,6 @@
 # 0131. Every backend of a platform is one module behind one contract, phones included
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-21
 - **Issue:** [#2700](https://github.com/callstackincubator/simlock/issues/2700). The contract's shapes, the stored columns and the messages are in the feature's design tables.
 - **Narrows:** [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md)
@@ -114,12 +114,14 @@ in its record, in the catalog's tags and by `--requires simctl`.
 
 ### 5. Phones do not depend on the virtual backends
 
-`android.virtualDevices` lists virtual backends only, and `false` still
-means phones only. A backend with only a physical part is always on: it is
-never listed, ordered or drained, and a virtual backend that cannot start
-does not stop it. What the platform needs as a whole still refuses the whole
-platform, phones included, as it does today: a device root that is not
-Simlock's, an iOS sandbox that cannot run, an adb server that cannot start.
+`android.virtualDevices` and `ios.virtualDevices` list virtual backends
+only. `true` still means the default backend and `false` still means
+phones only; iOS takes a list for the first time. A backend with only a
+physical part is always on: it is never listed, ordered or drained, and a
+virtual backend that cannot start does not stop it. What the platform
+needs as a whole still refuses the whole platform, phones included, as it
+does today: a device root that is not Simlock's, an iOS sandbox that
+cannot run, an adb server that cannot start.
 
 A phone's record shows its backend id, but the id is no tag: a phone is
 asked for with `--physical` and the tags its operator gave it, so
@@ -140,10 +142,11 @@ id named in code outside its folder and the registration lists.
 
 ## Consequences
 
-- Behaviour stays the same for operators and lease holders, with three
-  exceptions the feature lists: the backend ids become visible, doctor also
-  finds emulators left on a worker that no longer lists `avd`, and doctor
-  says when Android's devices could not be listed.
+- Behaviour stays the same for operators and lease holders, with four
+  exceptions the feature lists: the backend ids become visible,
+  `ios.virtualDevices` also takes a list, doctor also finds emulators left
+  on a worker that no longer lists `avd`, and doctor says when Android's
+  devices could not be listed.
 - Stored iOS and phone records gain a backend id.
 - The contract and its shared tests come first. Android and iOS then move
   in parallel, phones first on each: the phone parts are small, and moving
