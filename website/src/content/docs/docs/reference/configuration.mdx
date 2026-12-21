@@ -248,7 +248,7 @@ Each module is controlled by `capabilities.<name>.enabled`. Modules are off by d
 
 ### Tags
 
-Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone. A tag that is the id of a virtual backend (`simctl`, `avd`, `redroid`) names that backend rather than a label of your own: `simlock doctor` reports it when this worker does not run the backend. The ids of the phone backends, `devicectl` and `adb`, name no tag: a phone shows its backend in `simlock status --json`, and `--physical --requires devicectl` is refused.
+Worker configuration can define tags that describe capabilities available on all worker devices. Use `ios.virtualTags` or `android.virtualTags` for virtual devices only; use `simlock device tag` for an enrolled phone. A tag that is the id of a virtual backend (`simctl`, `avd`, `redroid`) names that backend rather than a label of your own: `simlock doctor` reports it when this worker does not run the backend. The ids of the phone backends, `devicectl` and `adb`, name no tag, so a tag of that name stays an ordinary one: a phone shows its backend in `simlock status --json`, and `--physical --requires devicectl` is refused unless the worker's `tags` or the phone holds a tag of that name.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
