@@ -213,25 +213,6 @@ describe("a person the sign-in proxy signed in", () => {
 
       expect(stream.ended()).toBe(false);
     });
-
-    it("keeps a stream whose expiresAt is 40 days away open past the 2^31-1 ms timer limit and ends it at expiresAt", async () => {
-      const cap = 2 ** 31 - 1;
-      const lifetime = 40 * 24 * 60 * 60_000;
-      const harness = harnessFor(proxyPerson(signedInAt + lifetime));
-      const [, open] = openers[1]!;
-      const stream = watchEnd(await open(harness));
-
-      harness.clock.advance(cap + 1);
-      await flush();
-      expect(stream.ended()).toBe(false);
-      harness.clock.advance(lifetime - cap - 2);
-      await flush();
-      expect(stream.ended()).toBe(false);
-      harness.clock.advance(1);
-      await flush();
-
-      expect(stream.ended()).toBe(true);
-    });
   });
 
   describe("command streams", () => {

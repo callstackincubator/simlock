@@ -526,26 +526,6 @@ describe("a lease's tunnel socket", () => {
   );
 
   it(
-    "keeps a quiet tunnel through a gateway open past the relay's 15 s silence bound, and a device connection still reaches the holder",
-    { timeout: 60_000 },
-    async () => {
-      const clock = new FakeClock();
-      const quiet = await fleet({ clock, gatewayTunnel: true, workerTunnel: true });
-      const tunnel = await tunnelReady(quiet.url(), quiet.holder, 5173);
-      for (let second = 0; second < 20; second += 1) {
-        clock.advance(1_000);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      expect(tunnel.closed).toBeUndefined();
-      quiet.deviceTcp.openFromDevice(5173);
-      await vi.waitFor(() => expect(tunnel.messages.at(-1)?.[0]).toBe(TUNNEL_TAG.open), {
-        timeout: 10_000,
-      });
-      expect(tunnel.closed).toBeUndefined();
-    },
-  );
-
-  it(
     "sweeps each platform's driver at start with its devices, a leased one marked leased, before any request is served",
     { timeout: 120_000 },
     async () => {

@@ -148,6 +148,10 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SIMLOCK_UNIT_SKIP: ${{ needs.changes.outputs.kit == 'false' && 'kit,ios-driver' || 'ios-driver' }}
+          # why: the default temp folder is on C:, where each SQLite commit waits for a slow disk:
+          # the daemon tests took three times as long there as on the runner's own work disk.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: pnpm run test:unit --shard="$SHARD/5"
 
   timing:

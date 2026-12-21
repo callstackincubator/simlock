@@ -465,7 +465,11 @@ describe("a folder put to a lease's files", () => {
       unsafe({ name: "f", type: "fifo" }, notStorable),
       unsafe({ name: "d", type: "device" }, notStorable),
       {
-        body: tarOf(Array.from({ length: 100_001 }, () => ({ name: "e", type: "directory" }))),
+        // why: one header repeated, as making 100,001 of them takes a second.
+        body: Buffer.concat([
+          Buffer.alloc(100_001 * 512, tarOf([{ name: "e", type: "directory" }]).subarray(0, 512)),
+          Buffer.alloc(1024),
+        ]),
         message: "e is over the limit of 100000 entries",
       },
       { body: new TextEncoder().encode("x".repeat(600)), message: "The body is not a tar archive" },

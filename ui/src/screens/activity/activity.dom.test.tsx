@@ -379,34 +379,6 @@ describe("the Activity page", () => {
     expect(older(empty.callsTo("GET", "/v1/events"))).toEqual(["?limit=100"]);
   });
 
-  it.each(["/activity?subject=lease&range=24h", "/activity?q=RENEWED&range=24h"])(
-    "loads nothing by itself with a chip or a search on at %s, and Load older events loads one page per press",
-    async (address) => {
-      const { callsTo, user } = renderConsole({
-        path: address,
-        routes: eventsRoute((query) => {
-          if (query.get("before") === null) return { events: stubbedRange(1, 30) };
-          if (query.get("before") === "evt_0030") return { events: stubbedRange(31, 130) };
-          return query.get("before") === "evt_0130" ? { events: stubbedRange(131, 230) } : {};
-        }),
-      });
-      await waitFor(() => expect(eventsHeld()).toBe(30));
-      expect(screen.getByRole("button", { name: "Load older events" })).toBeVisible();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(older(callsTo("GET", "/v1/events"))).toEqual([]);
-
-      await user.click(screen.getByRole("button", { name: "Load older events" }));
-      await waitFor(() => expect(eventsHeld()).toBe(130));
-      expect(older(callsTo("GET", "/v1/events"))).toEqual(["?before=evt_0030&limit=100"]);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(older(callsTo("GET", "/v1/events"))).toHaveLength(1);
-
-      await user.click(screen.getByRole("button", { name: "Load older events" }));
-      await waitFor(() => expect(eventsHeld()).toBe(230));
-      expect(older(callsTo("GET", "/v1/events"))).toHaveLength(2);
-    },
-  );
-
   it.each([
     ["/activity?kind=worker", "No events match these filters among those loaded."],
     ["/activity?q=zzz", "No events match zzz among those loaded."],

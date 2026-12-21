@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 const input = {
   issue: 2593,
+  parent: null,
   environmentId: "lab",
   projectId: "repo",
   available: true,
@@ -49,25 +50,7 @@ it("starts from main once, leaves the existing branch to the builder and refuses
   expect(plan({ reconciled: false }).action).toBe("unknown");
 });
 
-it("reads the completed run's handoff, distinguishes parking from merge, and preserves task ownership", () => {
-  const owner = { environmentId: "lab", threadId: "original", runId: "run", status: "completed" };
-  const handoff = {
-    runId: "run",
-    text: "Run: #2593  Merged: none  Parked: #2593 — Windows Node 26  Waiting: none\nNext: provide Windows",
-  };
-  expect(plan({ owner, handoff })).toMatchObject({
-    action: "parked",
-    reason: expect.stringContaining("Windows"),
-  });
-  expect(plan({ owner }).action).toBe("unknown");
-  expect(plan({ owner, handoff: { ...handoff, runId: "old" } }).action).toBe("unknown");
-  expect(plan({ owner, handoff, merged: true }).action).toBe("done");
-  expect(plan({ owner, handoff, pending: "attempt" })).toMatchObject({
-    action: "recover",
-    threadId: "original",
-  });
-  expect(plan({ owner, handoff, pending: "attempt", environmentId: "other" }).action).toBe(
-    "unknown",
-  );
-  expect(plan({ pending: "attempt" }).action).toBe("unknown");
+it("routes a child through its feature before allocating a delivery", () => {
+  expect(plan({ parent: 125 })).toMatchObject({ action: "feature", issue: 125 });
+  expect(plan({ parent: undefined }).action).toBe("unknown");
 });

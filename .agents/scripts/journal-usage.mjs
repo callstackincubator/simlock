@@ -2,7 +2,7 @@
 // identify the issued attempt, bound task, provider and model. Never infer a charge.
 import { revision, completeSum } from "./journal.mjs";
 import { measureRecords, records, weighted } from "./usage.mjs";
-import { parsed } from "./transcripts.mjs";
+import { asSent, parsed } from "./transcripts.mjs";
 import { estimate } from "./token-prices.mjs";
 import { matchesExecutedModel } from "./model-policy.mjs";
 
@@ -165,15 +165,41 @@ function listPrice(items, counts, turns) {
   ]);
 }
 
-export function transcriptUsage(row, items, bound = false) {
-  const first = items.map(prompt).find((value) => value != null);
-  const parts = Array.isArray(first) ? first.map((b) => b.text) : [first];
-  const matches = parts.some(
-    (text) => typeof text === "string" && revision(text) === row.promptHash,
-  );
+export function promptTexts(item) {
+  const value = prompt(item);
+  const texts = Array.isArray(value) ? value.map((block) => block.text) : [value];
+  return texts.filter((text) => typeof text === "string").map(asSent);
+}
+
+// why: the command and nothing around it, in a call the worker made: a planner's launch of another
+// worker, a file it reads and a command's output quote such a line too.
+const ENTER = /["'`]node \.agents\/scripts\/worker-role\.mjs enter ([\da-f-]{36})["'`]/;
+function entered({ type, payload }) {
+  if (type !== "response_item") return undefined;
+  if (!["function_call", "custom_tool_call"].includes(payload?.type)) return undefined;
+  return ENTER.exec(payload.input ?? payload.arguments ?? "")?.[1];
+}
+
+// why: a continued worker's transcript also holds its other attempts, each from its own
+// assignment on. The first keeps what came before it, such as an opaque session's opening turn.
+function ownItems(row, items, bound) {
+  const starts = items.flatMap((item, at) => {
+    const id = bound ? entered(item) : undefined;
+    if (id) return [{ at, own: id === row.id }];
+    const texts = bound ? [] : promptTexts(item).filter((text) => text.startsWith("ledger:"));
+    return texts.map((text) => ({ at, own: revision(text) === row.promptHash }));
+  });
+  const from = starts.findIndex((start) => start.own);
+  if (from === -1) return null;
+  const next = starts.slice(from).find((start) => !start.own);
+  return items.slice(from === 0 ? 0 : starts[from].at, next?.at);
+}
+
+export function transcriptUsage(row, all, bound = false) {
+  const items = ownItems(row, all, bound);
+  if (items === null) throw new Error("use this attempt's child transcript with usage records");
   const { counts, turns } = measureRecords(items);
-  if ((!matches && !bound) || !turns)
-    throw new Error("use this attempt's child transcript with usage records");
+  if (!turns) throw new Error("use this attempt's child transcript with usage records");
   const costs = items.filter((i) => i.type === "assistant" && i.tokens).map((i) => i.cost);
   const price = costs.length === turns ? completeSum(costs) : listPrice(items, counts, turns);
   return {

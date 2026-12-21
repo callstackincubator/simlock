@@ -122,6 +122,14 @@ describe("claim.mjs", { timeout: 30_000 }, () => {
     expect(busy.out).toContain("assigned to another");
   });
 
+  it("reserves feature tasks for their own stack before assigning a writer", () => {
+    const issues = { 5: { state: "open", labels: ["task:ready"], parent: 12 } };
+    const start = (...flags: string[]) => claim({ issues }, "5", ...flags);
+    expect(start("--feature", "12").status).toBe(0);
+    expect(start("--feature", "13").calls).toBe("");
+    expect(start().calls).toBe("");
+  });
+
   it("claims nothing while agents are paused, and names the reason and the way back", () => {
     const issues = { 5: { state: "open", labels: ["bug:ready"] } };
 

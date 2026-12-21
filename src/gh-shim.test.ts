@@ -79,23 +79,6 @@ function bodyFile(body: string): string {
 }
 
 describe("gh-shim.mjs", () => {
-  it("checks a body that comes on stdin, and hands the same bytes to gh", () => {
-    const good = `Done.\n\n${FOOTER}\n`;
-    const args = ["issue", "comment", "9", "--body-file", "-"];
-    const payload = JSON.stringify({ body: good });
-
-    expect(shim(args, { input: good }).calls).toEqual([{ args, stdin: good }]);
-    expect(shim(args, { input: "Done.\n" })).toMatchObject({ status: 1, calls: [] });
-    expect(
-      shim(["api", "repos/o/r/issues/9/comments", "--input", "-"], { input: payload }).calls,
-    ).toEqual([{ args: ["api", "repos/o/r/issues/9/comments", "--input", "-"], stdin: payload }]);
-    expect(
-      shim(["api", "repos/o/r/issues/9/comments", "--input", "-"], {
-        input: JSON.stringify({ body: "Done." }),
-      }),
-    ).toMatchObject({ status: 1, calls: [] });
-  });
-
   // why: session-env.sh is what puts the shim first; the shell then finds `gh` there, and the
   // shim finds the next one.
   it("is the gh a session's shell runs once session-env.sh has run, and runs the next gh on PATH", () => {

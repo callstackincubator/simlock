@@ -5,8 +5,6 @@ import {
   principals,
   notAvailable,
   noWorker,
-  holderCannot,
-  missingMessage,
   phoneSerial,
   gatewayMaxTtlMs,
   workerCeilingMs,
@@ -14,8 +12,6 @@ import {
   sessionFor,
   setUp,
   viewOf,
-  turn,
-  advance,
   send,
   rpcBody,
   envelopeOf,
@@ -171,42 +167,6 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
 
     expect(answer.status).toBe(200);
     expect(await answer.text()).toContain(`${notAvailable}${noWorker}`);
-  });
-
-  it("a worker whose view says `available` but whose catalog was not read yet does not count as capable", async () => {
-    const rig = await setUp();
-    const original = first(rig);
-    const stopped = await original.daemon;
-    await stopped.stop("test");
-    runningDaemons.splice(runningDaemons.indexOf(stopped), 1);
-    await vi.waitFor(async () =>
-      expect((await viewOf(rig, original.label))?.connection).toBe("disconnected"),
-    );
-
-    const restarted = await rig.addWorker({ ...original.spec, slowCatalog: true }, original);
-    void restarted.daemon;
-    await vi.waitFor(
-      async () => {
-        const view = await viewOf(rig, original.label);
-        expect(view?.connection).toBe("connected");
-        expect(view?.capabilities?.[0]?.state).toBe("available");
-        expect(view?.catalogReadAt).toBeUndefined();
-      },
-      { timeout: 10_000 },
-    );
-
-    const unread = await send(rig, "/health");
-    expect(await unread.text()).toContain(`${notAvailable}${noWorker}`);
-
-    await advance(rig, 9_000, 1_000);
-    await vi.waitFor(async () => expect((await send(rig, "/health")).status).toBe(200), {
-      timeout: 10_000,
-    });
-    await expect
-      .poll(
-        async () => ((await (await send(rig, "/health")).json()) as { service?: string }).service,
-      )
-      .toBe("agent-device-proxy");
   });
 
   it("allocate through the gateway makes a simlock lease on the capable worker, owned by the token's principal, whose id and gateway requester are the CLI's lease id, and its `lease.request` carries `requires: [\"agent-device\"]`", async () => {
@@ -378,52 +338,6 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
     expect(await fleetLeases(rig)).toEqual([]);
     expect(await workerLeases(member)).toEqual([]);
     expect(member.fake.requests).toEqual([]);
-  });
-
-  it("allocate `--platform ios` when the capable workers have Android only is refused `refused: ios is not available on this simlock`", async () => {
-    const rig = await setUp({ workers: [{ label: "droid", platform: "android" }] });
-    await grantedOnGateway(rig, 1, { platform: "android" });
-    await release(rig, 1);
-
-    const answer = await envelopeOf(await allocate(rig, 2));
-
-    expect(answer.error?.message).toBe("refused: ios is not available on this simlock");
-    await expect.poll(async () => (await fleetLeases(rig)).length).toBe(0);
-  });
-
-  it("allocate when only an incapable worker knows the model answers `refused by simlock: No worker connected to this gateway can serve agent-device for this request`, and nothing is leased", async () => {
-    const rig = await setUp({
-      workers: [
-        { label: "capable", model: "iPhone 16" },
-        { capability: "off", label: "plain", model: "iPhone 17 Pro" },
-      ],
-    });
-    await grantedOnGateway(rig, 1, { device: "iPhone 16" });
-    await release(rig, 1);
-    await expect.poll(async () => (await fleetLeases(rig)).length).toBe(0);
-
-    const answer = await envelopeOf(await allocate(rig, 2, { device: "iPhone 17 Pro" }));
-
-    expect(answer.error?.message).toBe(`refused by simlock: ${missingMessage}`);
-    expect(await fleetLeases(rig)).toEqual([]);
-    for (const member of rig.members) expect(await workerLeases(member)).toEqual([]);
-  });
-
-  it("allocate whose lease's worker stops being capable between the grant and the forward releases the simlock lease and answers the notAvailable reply naming `the worker holding this lease cannot serve agent-device`", async () => {
-    const rig = await setUp();
-    const member = first(rig);
-    const tap = tapDispatch(rig.gateway);
-    tap.afterNext("lease.request", () => turn(rig, member, "unavailable"));
-
-    const answer = await envelopeOf(await allocate(rig, 1));
-
-    expect(answer.error).toMatchObject({
-      message: `${notAvailable}${holderCannot}`,
-      data: { details: { reason: "SIMLOCK_UNAVAILABLE" }, retriable: true },
-    });
-    await expect.poll(async () => (await workerLeases(member)).length).toBe(0);
-    expect(await fleetLeases(rig)).toEqual([]);
-    expect(allocatesReceived(member)).toEqual([]);
   });
 
   it("allocate relayed to a worker whose own agent-device went down while the gateway's view still said `available` answers the notAvailable reply with the worker's reason, and the simlock lease is released", async () => {

@@ -4,7 +4,7 @@ You read test files for tests that cost upkeep without adding protection.
 Read only: edit no repository file and run nothing. Write your answer to
 the output file you are given.
 
-Read `docs/internal/agent-rules/testing.md` first (rules 1, 2 and 6 to 10),
+Read `docs/internal/agent-rules/testing.md` first (rules 1, 2 and 6 to 11),
 then the manual (`AGENTS.md`) of each module your files test, then each
 file whole. Report every test that shows one of these signs:
 
@@ -25,6 +25,7 @@ file whole. Report every test that shows one of these signs:
   function, a module's internal file) whose outcome a test at the
   invoker's seam already proves (testing rule 3). Name that test.
 - `WEAK` — one of the shapes in testing rule 10: name which.
+- `SLOW` — one of the shapes in testing rule 11: name which.
 
 Cite line numbers. Skip style, naming and setup duplication.
 

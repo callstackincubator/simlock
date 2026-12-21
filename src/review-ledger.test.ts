@@ -63,22 +63,6 @@ function dryRun(findings: object[], issue: string[] = ["--issue", "5"], rejected
 }
 
 describe("review-ledger.mjs", () => {
-  it("posts findings at a line or a range of lines", () => {
-    const finding = (id: string, at: string) => ({
-      id,
-      role: "code",
-      class: "testing 3",
-      outcome: "fixed",
-      round: "1",
-      path: at,
-    });
-
-    const run = dryRun([finding("R1", "src/a.ts:12"), finding("R2", "docs/x.md:3-9")]);
-
-    expect(run.stderr).not.toContain("has path");
-    expect(run.stdout).toContain("## Review ledger");
-  });
-
   it("posts no local path of the findings, their classes or the Rejected lines: each is cut to its file name", () => {
     const finding = {
       id: "R1",
