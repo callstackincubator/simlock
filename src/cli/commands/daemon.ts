@@ -9,7 +9,10 @@ import type { StatusGetOutput } from "../../admin/index.js";
 import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
-const RESTART_LOST_MESSAGE = "The daemon did not answer in 30 s. It may still restart.";
+const RESTART_LOST_MESSAGES = {
+  timeout: "The daemon did not answer in 30 s. It may still restart.",
+  closed: "The daemon closed the connection. It may still restart.",
+};
 
 function serviceAccess(
   environment: CommandContext["environment"],
@@ -228,7 +231,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "restart") {
-    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) =>
+    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGES, (client) =>
       client.restartDaemon(),
     );
     const status = answer === undefined ? "not-running" : "restarting";
