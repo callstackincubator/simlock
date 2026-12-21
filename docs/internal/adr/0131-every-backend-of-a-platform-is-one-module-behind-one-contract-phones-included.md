@@ -107,6 +107,7 @@ declaration and hold no backend's name.
 The default backend is always loaded. Where the operator does not list it,
 it is loaded as drained: it makes no device and has no tag, but its
 components, its warnings and the cleanup of what it made still work.
+Where it is listed and cannot start, its components and warnings still work.
 
 An iOS simulator's backend id is shown and matched as an Android one's is:
 in its record, in the catalog's tags and by `--requires simctl`.
@@ -139,8 +140,10 @@ id named in code outside its folder and the registration lists.
 
 ## Consequences
 
-- Behaviour stays the same for operators and lease holders, apart from the
-  backend ids that become visible, which the feature lists.
+- Behaviour stays the same for operators and lease holders, with three
+  exceptions the feature lists: the backend ids become visible, doctor also
+  finds emulators left on a worker that no longer lists `avd`, and doctor
+  says when Android's devices could not be listed.
 - Stored iOS and phone records gain a backend id.
 - The contract and its shared tests come first. Android and iOS then move
   in parallel, phones first on each: the phone parts are small, and moving
