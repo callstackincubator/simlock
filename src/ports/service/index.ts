@@ -28,7 +28,6 @@ export {
   ServiceFailedError,
   type AtBootAccount,
   type ServiceDefinition,
-  type ServiceInstallOptions,
   type ServiceManager,
   serviceDefinition,
   type ServiceManagerName,

@@ -208,8 +208,8 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
         atBoot !== undefined
           ? "It starts after a reboot, before anyone logs in.\n"
           : manager.manager === "systemd"
-          ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
-          : "To start after a reboot, turn on automatic login for this user.\n",
+            ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
+            : "To start after a reboot, turn on automatic login for this user.\n",
       );
     }
     return 0;

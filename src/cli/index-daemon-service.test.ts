@@ -416,9 +416,15 @@ describe("CLI: daemon install (#830)", () => {
   });
 
   it("daemon install --at-boot installs the LaunchDaemon as the user, prints that it starts before anyone logs in, and --json marks it at boot", async () => {
-    const text = await runWithService({ argv: ["daemon", "install", "--at-boot"], running: false, socketHeldPolls: 0 });
+    const text = await runWithService({
+      argv: ["daemon", "install", "--at-boot"],
+      running: false,
+      socketHeldPolls: 0,
+    });
     expect(text.exitCode).toBe(0);
-    expect(text.serviceManager.installOptions).toEqual([{ atBoot: { user: "me", home: "/Users/me" } }]);
+    expect(text.serviceManager.installOptions).toEqual([
+      { atBoot: { user: "me", home: "/Users/me" } },
+    ]);
     expect(text.output.stdout.split("\n")[0]).toBe(
       "Service installed: com.callstack.simlock.worker (launchd at boot)",
     );
@@ -426,7 +432,11 @@ describe("CLI: daemon install (#830)", () => {
       "It starts after a reboot, before anyone logs in.",
     );
 
-    const json = await runWithService({ argv: ["daemon", "install", "--at-boot", "--json"], running: false, socketHeldPolls: 0 });
+    const json = await runWithService({
+      argv: ["daemon", "install", "--at-boot", "--json"],
+      running: false,
+      socketHeldPolls: 0,
+    });
     expect(JSON.parse(json.output.stdout.trim().split("\n").at(-1) ?? "")).toMatchObject({
       status: "installed",
       service: {
@@ -440,10 +450,22 @@ describe("CLI: daemon install (#830)", () => {
 
   it("daemon install --at-boot is a usage error that changes nothing on Linux, for a gateway, as root, with simulator windows, and on another subcommand", async () => {
     const cases = [
-      { label: "Linux", options: { manager: "systemd" as const }, message: "--at-boot is supported on macOS only" },
-      { label: "gateway", options: { role: "gateway" as const }, message: "--at-boot installs a worker's service only" },
+      {
+        label: "Linux",
+        options: { manager: "systemd" as const },
+        message: "--at-boot is supported on macOS only",
+      },
+      {
+        label: "gateway",
+        options: { role: "gateway" as const },
+        message: "--at-boot installs a worker's service only",
+      },
       { label: "root", options: { user: "root" }, message: "not as root" },
-      { label: "windows", options: { iosHeadless: false }, message: "--at-boot needs ios.simulator.headless true" },
+      {
+        label: "windows",
+        options: { iosHeadless: false },
+        message: "--at-boot needs ios.simulator.headless true",
+      },
     ];
     for (const testCase of cases) {
       const result = await runWithService({
@@ -457,7 +479,11 @@ describe("CLI: daemon install (#830)", () => {
       expect(result.serviceManager.installs, testCase.label).toEqual([]);
       expect(result.stops, `${testCase.label}: the daemon keeps running`).toBe(0);
     }
-    const stop = await runWithService({ argv: ["daemon", "stop", "--at-boot"], running: true, socketHeldPolls: 0 });
+    const stop = await runWithService({
+      argv: ["daemon", "stop", "--at-boot"],
+      running: true,
+      socketHeldPolls: 0,
+    });
     expect(stop.exitCode).toBe(2);
     expect(stop.output.stderr).toContain("--at-boot applies only to install");
   });
