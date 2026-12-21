@@ -58,7 +58,6 @@ const describeFinding = (finding: Finding): string =>
  * why: today's places, which only shrink: a change that removes one deletes its line, and a change that adds a place fails the test instead of growing the list; #2715 leaves it empty.
  */
 const KNOWN: Readonly<Record<string, readonly string[]>> = {
-  "src/daemon/driver-discovery.ts": ["redroid"],
   "src/driver-api/io/tcp/device-tcp.ts": ["redroid"],
   "src/gateway/fleet-download-policy.ts": ["redroid"],
 };

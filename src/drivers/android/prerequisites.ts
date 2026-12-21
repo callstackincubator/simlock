@@ -1,7 +1,7 @@
 import type { MissingPrerequisite, PrerequisiteCheck } from "../../driver-api/index.js";
 import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { ProcessRunner } from "../../ports/process/index.js";
-import { missingRedroidPrerequisites, type RedroidPrerequisitesOptions } from "./redroid/index.js";
+import { androidBackendModules } from "./modules.js";
 import {
   adbPath,
   emulatorHelpLists,
@@ -32,18 +32,43 @@ interface AndroidPrerequisitesOptions {
   /** why: the SDK's file names depend on the host (`adb.exe` on Windows); injected so either can be tested anywhere. */
   readonly platform?: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
-  /** why: I13: given only when the worker lists `redroid`; its findings join the platform's one check, so a platform that is not running says "restart" once. */
-  readonly redroid?: RedroidPrerequisitesOptions;
+  /** why: I13: the backends the worker lists, and the `android` config section whole (a backend reads `section[<its id>]`); each listed module's findings join the platform's one check, so a platform that is not running says "restart" once. */
+  readonly backends?: {
+    readonly listed: readonly string[];
+    readonly section: Readonly<Record<string, unknown>>;
+  };
 }
 
 export function androidPrerequisites(options: AndroidPrerequisitesOptions): PrerequisiteCheck {
   return {
     check: async () => [
       ...(await missingAndroidPrerequisites(options)),
-      ...(options.redroid === undefined ? [] : await missingRedroidPrerequisites(options.redroid)),
+      ...(await missingBackendPrerequisites(options)),
     ],
     platform: "android",
   };
+}
+
+/** why: what each listed backend module asks of the host, read from the module list, so a new backend adds its check in its own folder. */
+async function missingBackendPrerequisites(
+  options: AndroidPrerequisitesOptions,
+): Promise<readonly MissingPrerequisite[]> {
+  const found: MissingPrerequisite[] = [];
+  for (const module of androidBackendModules) {
+    if (!(options.backends?.listed ?? []).includes(module.definition.id)) continue;
+    const own = options.backends?.section[module.definition.id];
+    found.push(
+      ...((await module.prerequisites?.check({
+        env: options.env,
+        filesystem: options.filesystem,
+        homeDirectory: options.homeDirectory,
+        hostPlatform: options.platform ?? process.platform,
+        processRunner: options.processRunner,
+        section: typeof own === "object" && own !== null ? (own as Record<string, unknown>) : {},
+      })) ?? []),
+    );
+  }
+  return found;
 }
 
 async function missingAndroidPrerequisites(

@@ -42,11 +42,7 @@ import {
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
-import {
-  androidDriverConfig,
-  redroidDriverConfig,
-  type AndroidServices,
-} from "../drivers/android/index.js";
+import { androidDriverConfig, type AndroidServices } from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -275,7 +271,6 @@ export async function composeWorker(
           iosConfig: driverConfig(config, iosDriverConfig),
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: driverConfig(config, androidDriverConfig),
-          redroidSettings: driverConfig(config, redroidDriverConfig).redroid,
           tcpProbe,
         })
       : {

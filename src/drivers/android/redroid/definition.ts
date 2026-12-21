@@ -51,6 +51,11 @@ export const redroidBackendDefinition: BackendDefinition = {
   },
 };
 
+/** why: the `android` section whole carries Redroid's settings under its own key, so the driver reads them here and the composition root names none. */
+export function redroidSettingsOf(section: object | undefined): RedroidSettings | undefined {
+  return (section as { readonly redroid?: RedroidSettings } | undefined)?.redroid;
+}
+
 const contextName: Validator = (value, path) => {
   const text = stringValue(value, path);
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(text)) {

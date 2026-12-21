@@ -19,7 +19,7 @@ import {
 } from "../driver-api/index.js";
 import {
   AdbServerUnavailableError,
-  AndroidDriver,
+  createAndroidServices,
   ANDROID_PASSTHROUGH_TOOLS,
   hostAbiFor,
   SdkMissingError,
@@ -29,10 +29,7 @@ import {
   androidDeviceDataTableOf,
   androidBackendModules,
   androidPrerequisites,
-  androidShared,
   type AndroidServices,
-  type RedroidPrerequisitesOptions,
-  type RedroidSettings,
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
@@ -112,8 +109,6 @@ export interface DriverDiscoveryContext {
   readonly iosConfig?: IosDriverConfig;
   readonly slimByDefault?: boolean;
   readonly androidConfig?: AndroidDriverConfig;
-  /** why: the `android.redroid` section, which names the Docker engine the Redroid backend talks to. */
-  readonly redroidSettings?: RedroidSettings;
   /** why: ADR 0102 §1: the ids `android.virtualDevices` lists, in routing order (`true` is `["avd"]`, `false` is none); the platform driver starts each in turn. */
   readonly androidVirtualDevices?: boolean | readonly string[];
   /** why: ADR 0102 §4: the backend ids the loaded records name, so a backend taken off the list while records name it is loaded for cleanup only (drained). */
@@ -198,17 +193,10 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     backendRejections,
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
-      redroid: listedAndroidBackends(options.androidVirtualDevices).includes("redroid")
-        ? {
-            baseEnv: process.env,
-            docker: {
-              context: options.redroidSettings?.context,
-              host: options.redroidSettings?.host,
-            },
-            hostPlatform: options.hostPlatform,
-            processRunner: options.processRunner,
-          }
-        : undefined,
+      backends: {
+        listed: listedAndroidBackends(options.androidVirtualDevices),
+        section: { ...options.androidConfig },
+      },
       emulators: listedAndroidBackends(options.androidVirtualDevices).includes(AVD_BACKEND),
       env: process.env,
       filesystem: options.filesystem,
@@ -228,7 +216,10 @@ function platformPrerequisiteChecks(options: {
   readonly homeDirectory: string;
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
-  readonly redroid: RedroidPrerequisitesOptions | undefined;
+  readonly backends: {
+    readonly listed: readonly string[];
+    readonly section: Readonly<Record<string, unknown>>;
+  };
 }): readonly PrerequisiteCheck[] {
   const checks: PrerequisiteCheck[] = [];
   if (options.hostPlatform === "darwin") {
@@ -241,7 +232,7 @@ function platformPrerequisiteChecks(options: {
       filesystem: options.filesystem,
       homeDirectory: options.homeDirectory,
       processRunner: options.processRunner,
-      ...(options.redroid === undefined ? {} : { redroid: options.redroid }),
+      backends: options.backends,
     }),
   );
   return checks;
@@ -423,13 +414,12 @@ async function discoverAndroidDriver(
   readonly backendRejections?: readonly BackendRejection[];
 }> {
   try {
-    const phones = await AndroidDriver.create({
+    const android = await createAndroidServices({
       acceptAndroidLicenses: options.acceptAndroidLicenses ?? false,
       clock: options.clock,
       database: options.database,
       driverConfig: options.driversConfig["android"] ?? {},
       config: options.androidConfig,
-      redroid: options.redroidSettings,
       ...(options.androidDefaultImageTag === undefined
         ? {}
         : { defaultImageTag: options.androidDefaultImageTag }),
@@ -473,8 +463,8 @@ async function discoverAndroidDriver(
       },
       platform: "android",
       recorded: options.recordedBackends?.get("android") ?? [],
-      services: { driver: phones },
-      shared: androidShared(phones),
+      services: android.services,
+      shared: android.shared,
     });
     for (const { payload } of started.rejections) {
       logger.warn("Skipped Android backend", { backend: payload.backend, reason: payload.reason });

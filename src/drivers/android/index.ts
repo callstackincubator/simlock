@@ -100,7 +100,10 @@ import {
   type RedroidBackendOptions,
   type RedroidTunnels,
 } from "./redroid/index.js";
-import type { RedroidSettings } from "./redroid/definition.js";
+import { redroidSettingsOf, type RedroidSettings } from "./redroid/definition.js";
+import { androidShared } from "./modules.js";
+import type { AndroidServices } from "./services.js";
+import type { PlatformDriverShared } from "../platform/index.js";
 import { createAndroidScreenCapture, type ScreenTarget } from "./screen/index.js";
 import { emulatorScreenTarget } from "./screen-target.js";
 import { type AndroidSdkPaths, locateSdk } from "./sdk-paths.js";
@@ -1083,5 +1086,16 @@ function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe"
 }
 export { adbModule, androidBackendModules, androidShared, avdModule } from "./modules.js";
 export type { AndroidServices } from "./services.js";
-export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";
-export type { RedroidPrerequisitesOptions } from "./redroid/index.js";
+
+/**
+ * why: ADR 0131: the daemon composes the Android platform from this index alone: the one driver the modules lend by name and what the platform driver keeps of it, built from the `android` config section whole (a backend's own keys, such as Redroid's, ride in it).
+ */
+export async function createAndroidServices(
+  options: AndroidDriverOptions,
+): Promise<{ readonly services: AndroidServices; readonly shared: PlatformDriverShared }> {
+  const driver = await AndroidDriver.create({
+    ...options,
+    redroid: redroidSettingsOf(options.config),
+  });
+  return { services: { driver }, shared: androidShared(driver) };
+}

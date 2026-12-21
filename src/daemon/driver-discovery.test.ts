@@ -117,6 +117,9 @@ describe("discoverDrivers", () => {
       hostPlatform: NodeJS.Platform = "linux",
     ) => {
       const { prerequisiteChecks } = await discoverDrivers({
+        androidConfig: {
+          redroid: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
+        } as never,
         androidVirtualDevices: virtualDevices,
         clock: new FakeClock(),
         database: await memorySourceDatabase(),
@@ -134,7 +137,6 @@ describe("discoverDrivers", () => {
         }),
         processRunner: runner,
         processSupervisor: new FakeProcessSupervisor(),
-        redroidSettings: { bytesPerDevice: 1, context: "colima", host: "tcp://engine:2375" },
         registry: await emptyRegistry(),
         simlockHome: "/home/.simlock",
         tcpProbe: new FakeTcpProbe(),
