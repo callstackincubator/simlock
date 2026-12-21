@@ -392,7 +392,7 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("prints --no-boot from the help command its NOTICE.md tells a maintainer to run", () => {
+  it("names, in its NOTICE.md, the help command a maintainer is told to run", () => {
     // why: the notice's verification lines are the maintainer's proof of the patch, and a line
     // naming a command that exits 1 (`on --help` does) sends them looking for a fault that is not there.
     const notice = readFileSync(join(REPO_ROOT, "vendor/simslim/NOTICE.md"), "utf8");
