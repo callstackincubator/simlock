@@ -208,6 +208,10 @@ here and moves into its module's test file.
     - **Waiting to prove nothing happened.** Drive the clock past the moment
       it would (rule 10), or assert what makes it impossible. Never sit
       through ten real seconds.
+    - **A delay built into the test's own child.** Five process tests held
+      their child back 1 to 3 s to show they survive a slow start. Wait for
+      the child's first output, prove once by hand that a late child still
+      passes, and commit no delay.
     - **Closing a server that keeps connections alive.** `server.close()`
       waits seconds for them: call `closeAllConnections()` with it.
     - **A daemon, process or page per row.** Start it once and loop the rows

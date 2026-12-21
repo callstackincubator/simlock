@@ -14,9 +14,6 @@ function nodeCommand(script: string, env: Readonly<Record<string, string>> = {})
   return { args: ["-e", script], command: process.execPath, env };
 }
 
-// why: a loaded host starts a tool later than any fixed wait; this tool installs no handler for 900 ms.
-const startsLate = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 900);";
-
 // why: Windows has no POSIX signals: a tool is ended outright and its exit code is not 128 plus a signal.
 const signalTest = it.skipIf(process.platform === "win32");
 
@@ -28,7 +25,7 @@ function signalTool() {
   const dir = mkdtempSync(join(tmpdir(), "simlock-passthrough-"));
   toolDirs.push(dir);
   const ready = join(dir, "ready");
-  const script = `${startsLate}const fs=require("node:fs");process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));fs.writeFileSync(${JSON.stringify(ready)},"");setTimeout(()=>process.exit(1),15000);const poll=setInterval(()=>{if(fs.existsSync(${JSON.stringify(ready)}))return;clearInterval(poll);setTimeout(()=>process.exit(0),200)},20)`;
+  const script = `const fs=require("node:fs");process.on("SIGINT",()=>process.exit(40));process.on("SIGTERM",()=>process.exit(41));fs.writeFileSync(${JSON.stringify(ready)},"");setTimeout(()=>process.exit(1),15000);const poll=setInterval(()=>{if(fs.existsSync(${JSON.stringify(ready)}))return;clearInterval(poll);setTimeout(()=>process.exit(0),200)},20)`;
   const untilReady = () =>
     vi.waitFor(() => expect(existsSync(ready)).toBe(true), { interval: 10, timeout: 10_000 });
   return { ready, script, untilReady };
@@ -95,7 +92,7 @@ describe("spawnPassthrough", () => {
   });
 
   signalTest(
-    "passes a SIGTERM on as SIGINT to `simctl io recordVideo`, the only signal it finalizes its file on, when the tool starts late",
+    "passes a SIGTERM on as SIGINT to `simctl io recordVideo`, the only signal it finalizes its file on",
     async () => {
       const { ready, script, untilReady } = signalTool();
       const known = new Set(process.listeners("SIGTERM"));
