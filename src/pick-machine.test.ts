@@ -15,6 +15,7 @@ const SCRIPT = join(
 );
 
 type Machine = {
+  availability?: string;
   hostProbe?: { environmentId: string; projectId: string; checkedAt: number; eligible: boolean };
   label: string;
   environmentId: string;
@@ -64,6 +65,14 @@ function pick(
 }
 
 describe("pick-machine.mjs", () => {
+  it("keeps draining and reserved machines out of new assignments", () => {
+    const pool = ["reserved", "draining", "available"].map((availability) =>
+      machine(availability, { availability }),
+    );
+    expect(pick(pool, 1).lines).toContain("start 1: available env-available project-available");
+    expect(pick(pool.slice(0, 2), 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+  });
+
   it("discovers the local or linked spare from its own opt-in, never an attended grant, copied result or stale designation", () => {
     const daily = machine("daily");
     const spare = machine("lab", {}, { cpuUsedPercent: 1 });

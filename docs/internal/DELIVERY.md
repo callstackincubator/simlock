@@ -303,9 +303,10 @@ here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
 on top of the author's commits and takes it to the merge gate. A push
 after your answer is asked about again.
 
-No session coordinates the others: a standing one pays for its whole
-conversation at every turn. The `desk` skill answers from the inbox for
-one conversation, starts work as threads of its own and keeps nothing.
+Invoke [chief-of-staff](../../.agents/skills/chief-of-staff/SKILL.md)
+(or `desk`) to coordinate an attended session. Each completed turn triggers
+a read of the final handoff and PR Status. A parked run can also finish
+its turn. Only a confirmed merge counts as delivered.
 
 ## Watching the pipeline
 

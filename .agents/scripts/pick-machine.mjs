@@ -8,6 +8,7 @@
 // Run device-host.mjs there, put its JSON in that machine's hostProbe field and retry. The host
 // checks again before reserving. No attended override, machine name or manual role flag.
 //
+// Optional availability: available (default), draining, reserved or offline. Only available starts.
 // stdin: `{ "machines": [{ label, environmentId, projectId, reachable, deliveries, machine }] }`,
 // one entry per machine T3 Code knows: this one and each linked one. `projectId` is that
 // machine's project for this repository (null when it has none), `deliveries` how many of its
@@ -56,9 +57,15 @@ function requestProbes(machines) {
 }
 
 function held(m, hardware) {
+  if (m.availability !== undefined && m.availability !== "available")
+    return "machine " + m.availability;
   if (hardware && !m.spare) return "no confirmed device opt-in";
   if (!m.reachable) return "not reachable";
   if (!m.projectId) return "no project for this repository";
+  return loadReason(m);
+}
+
+function loadReason(m) {
   if (!Number.isFinite(m.machine?.diskFreeGb)) return "no load report";
   if (m.deliveries >= MAX_DELIVERIES) return `runs ${m.deliveries} deliveries`;
   if (m.machine.diskFreeGb < MIN_DISK_GB) return `${m.machine.diskFreeGb} GiB of disk free`;

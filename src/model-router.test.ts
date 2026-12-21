@@ -508,7 +508,18 @@ open:
     expect(
       path(hook("orchestrator_capabilities", {}, { content: JSON.stringify(capabilities) })),
     ).toBe(path(caps));
+    const tagged = hook(
+      "orchestrator_capabilities",
+      { environmentId: "lab" },
+      { structuredContent: { ...capabilities, parentThreadId: "owner" } },
+    );
+    d.file("caps", readFileSync(path(tagged), "utf8"));
     const action = d.start().data.action;
+    expect(d.route("owner", "7").data).toMatchObject({
+      threadId: "owner",
+      environmentId: "lab",
+      id: action.id,
+    });
     const taskId = "task-" + action.id;
     const launch = { content: [{ type: "text", text: JSON.stringify({ taskId }) }] };
     expect(hook("delegate_task", { ...action.request, task: "wrong" }, launch).error).toContain(
@@ -520,7 +531,57 @@ open:
     const raw = readFileSync(d.result(action), "utf8");
     const task = hook("task_status", { taskId }, { content: [{ type: "text", text: raw }] });
     expect(JSON.parse(readFileSync(path(task), "utf8"))).toEqual(JSON.parse(raw));
-    expect(d.step("--result", path(task)).data.action.stage).toBe("discovery");
+    const recovered = d.route("status", action.id).data.result;
+    expect(recovered).toBe(path(task));
+    const discovery = d.step("--result", recovered).data.action;
+    const inventory = JSON.parse(readFileSync(d.result(discovery, "inventory"), "utf8"));
+    const evidence = Array.from({ length: 13 }, (_, i) => "claim " + i);
+    inventory.summary = JSON.stringify({ ...JSON.parse(inventory.summary), evidence });
+    const docs = d.step("--result", d.file("inventory", JSON.stringify(inventory)));
+    expect(docs.data.action.request.task).toContain("claim 12");
+  });
+
+  it("checks a draft without consuming the task and stops a third invalid report on one model", () => {
+    const d = cli();
+    const first = d.start().data.action;
+    const draft = JSON.parse(readFileSync(d.result(first), "utf8")).summary;
+    expect(d.route("check", first.id, d.file("reply", draft)).data.valid).toBe(true);
+    function reject(id: string, file: string) {
+      expect(d.step("--result", file).error).toContain("no JSON object");
+      expect(d.step("--retire", id, "--reason", "ended").data.action.type).toBe("park");
+    }
+    reject(first.id, d.result(first, "pass", { summary: "invalid" }));
+    const retry = d.step("--restart").data.action;
+    reject(retry.id, d.result(retry, "pass", { summary: "invalid" }));
+    expect(d.step("--restart").error).toContain("repeated report format failure");
+  });
+
+  it("transfers a stopped delivery with its accepted inventory and refuses a different head", () => {
+    const d = cli();
+    const first = d.start().data.action;
+    const discovery = d.step("--result", d.result(first)).data.action;
+    const docs = d.step("--result", d.result(discovery, "inventory")).data.action;
+    const snapshot = () =>
+      d.run("delivery-checkpoint", "export", d.file("snapshot", d.status()), head, base);
+    expect(snapshot().error).toContain("pending");
+    d.step("--retire", docs.id, "--reason", "confirmed cancellation");
+    const checkpoint = snapshot();
+    expect(checkpoint.error).toBe("");
+    const next = cli();
+    const status = next.file("status", d.status());
+    const restore = (sha: string) =>
+      next.call(
+        JSON.stringify(checkpoint.data),
+        "delivery-checkpoint",
+        "import",
+        status,
+        sha,
+        base,
+        "--released",
+      );
+    expect(restore(base).error).toContain("candidate");
+    expect(restore(head).error).toBe("");
+    expect(next.step("--restart").data.action.stage).toBe("docs");
   });
 
   it("requests replacement copy only for observed drift, then verifies the repair independently", () => {
@@ -676,6 +737,16 @@ open:
     expect(target({}, "--route", "claude", "--role", "code-reviewer").data).toMatchObject({
       model: "claude-opus-5-5",
     });
+    const routes = { oss: { profile: "claude", instance: "oss-account" } };
+    expect(target({ routes }, "--route", "oss").error).toContain("oss-account");
+    d.file(
+      "both-caps",
+      JSON.stringify({
+        ...both,
+        providers: [...both.providers, { ...both.providers[0], providerInstanceId: "oss-account" }],
+      }),
+    );
+    expect(target({ routes }, "--route", "oss").data.providerInstanceId).toBe("oss-account");
     const noClaude = { exclude: ["claudeAgent"] };
     expect(target(noClaude, "--route", "claude", "--role", "code-reviewer").error).toContain(
       '"approve": ["codex"]',
@@ -726,6 +797,37 @@ open:
     expect(contract(acceptance.request.task)).toBe('"verdict":"pass | defect | blocked"');
     const discovery = d.step("--result", d.result(acceptance)).data.action;
     expect(contract(discovery.request.task)).toBe('"verdict":"inventory | blocked"');
+  });
+
+  it("switches only to the named fallback account after a failed attempt", () => {
+    const config = cli().file(
+      "routes.json",
+      JSON.stringify({
+        routes: {
+          gpt: { profile: "openai", instance: "codex", fallback: "oss" },
+          oss: { profile: "claude", instance: "oss-account" },
+        },
+      }),
+    );
+    const d = cli("gpt", { SIMLOCK_MODEL_LOCAL: config });
+    d.file(
+      "caps",
+      JSON.stringify({
+        ...capabilities,
+        providers: [
+          ...capabilities.providers,
+          { ...capabilities.providers[0], providerInstanceId: "oss-account" },
+        ],
+      }),
+    );
+    const action = d.start("gpt").data.action;
+    const fallback = d.route("fallback", "gpt").data.profile;
+    expect(d.route("fallback", fallback).error).toContain("no approved fallback");
+    expect(
+      d.step("--route", fallback, "--retire", action.id, "--reason", "ended on quota").data.action
+        .type,
+    ).toBe("park");
+    expect(d.step("--restart").data.action.request.target.providerInstanceId).toBe("oss-account");
   });
 
   it("moves a running delivery to another provider when a later step names one", () => {

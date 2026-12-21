@@ -81,8 +81,9 @@ rule 3): their bodies are spec too, and the PR body closes each.
 
 ## Report
 
-End with exactly this block and nothing else: no summary before it, no note
-after it. One `key: value` per line; a list is one item per line under its
+For a routed assignment put its exact `attempt:` line first. Immediately
+follow it with this block, starting with the entire `issue:` header. Use
+`Assessment:` even for a fix. No other preamble or trailing summary. One `key: value` per line; a list is one item per line under its
 key, indented two spaces; `none` when empty. Leave out the keys your mode
 does not produce. With `flow: journey` in the prompt, build and fix include
 self-audit, `observed: <action and result>`, `run:` and `hardware:` (write

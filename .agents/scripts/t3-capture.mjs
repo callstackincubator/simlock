@@ -4,6 +4,7 @@
 // Without a hook, pipe the original tool response to t3-capture.mjs caps or result.
 // Prints the file for --caps or --result. Never launches, polls or advances a delivery.
 import { mkdirSync, readFileSync } from "node:fs";
+import { option } from "./cli-args.mjs";
 import { join } from "node:path";
 import { attempt, attemptId, bind, directory, once, ownerOf, revision } from "./journal.mjs";
 
@@ -29,13 +30,24 @@ function capture(flag, value) {
   return { flag, file };
 }
 
+function captureCatalog(value, input) {
+  const catalogs = Array.isArray(value) ? value : [value];
+  if (!catalogs.length || !catalogs.every((item) => Array.isArray(item?.providers)))
+    throw new Error("supply the original capabilities result");
+  const environmentId =
+    input?.environmentId ?? option("--environment") ?? process.env.SIMLOCK_ENVIRONMENT_ID;
+  const tagged = (item) => {
+    if (item.environmentId && item.environmentId !== environmentId)
+      throw new Error("wrong environment for catalog");
+    return { ...item, environmentId };
+  };
+  return capture(
+    "--caps",
+    environmentId ? (Array.isArray(value) ? value.map(tagged) : tagged(value)) : value,
+  );
+}
 function store(kind, value, input) {
-  if (kind === "caps") {
-    const catalogs = Array.isArray(value) ? value : [value];
-    if (!catalogs.length || !catalogs.every((item) => Array.isArray(item?.providers)))
-      throw new Error("supply the original capabilities result");
-    return capture("--caps", value);
-  }
+  if (kind === "caps") return captureCatalog(value, input);
   if (kind === "bind" && input) {
     const id = input.clientRequestId;
     if (!attemptId(id)) return null;
