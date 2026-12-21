@@ -325,13 +325,13 @@ export class FakeDriver implements Driver {
   }
 
   /** why: like the Android driver, whose ready emulator can be one adb no longer lists. */
-  // fallow-ignore-next-line unused-class-member -- AndroidServices reads it through the AndroidDriver type, which FakeDriver stands in for.
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get confirmReadyBeforeGrant(): boolean {
     return this.platform === "android";
   }
 
   /** why: like the iOS driver, which renames a simulator after its lease's label; the Android fake has none. */
-  // fallow-ignore-next-line unused-class-member -- AndroidServices reads it through the AndroidDriver type, which FakeDriver stands in for.
+  // fallow-ignore-next-line unused-class-member -- leasing reads it through the `Driver` interface (`acquisition-workflow.ts`).
   get nameForLease(): Driver["nameForLease"] {
     if (this.platform !== "ios") return undefined;
     return async (device, label) => {
@@ -343,7 +343,7 @@ export class FakeDriver implements Driver {
     return this.#slimTurnsOff;
   }
 
-  // fallow-ignore-next-line unused-class-member -- AndroidServices reads it through the AndroidDriver type, which FakeDriver stands in for.
+  // fallow-ignore-next-line unused-class-member -- core reads it through the `Driver` interface (`baselines.ts`).
   saveRefusal(device: VirtualDriverDevice): string | undefined {
     return this.#saveRefusal?.(device);
   }
@@ -943,7 +943,7 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  // fallow-ignore-next-line unused-class-member -- AndroidServices reads it through the AndroidDriver type, which FakeDriver stands in for.
+  // fallow-ignore-next-line unused-class-member -- the daemon reads it through the `Driver` interface (`worker-composition.ts`).
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }

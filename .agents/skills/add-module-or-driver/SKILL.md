@@ -126,8 +126,10 @@ its registration lines, and nothing else.
 - Its folder is `src/drivers/<platform>/backends/<id>/` (Redroid's is
   `src/drivers/android/redroid/` until it moves), entered through its `index.ts`,
   which exports the module. `definition.ts` holds the `BackendDefinition`
-  (id, platform, its virtual and physical parts, `default`) and imports
-  none of the folder's code, so the config and the CLI load it alone.
+  (id, platform, `default`, and `virtual`, present only when the backend
+  has a virtual part: its image-tag flag and its component ids; a backend
+  with phones alone has no `virtual`) and imports none of the folder's
+  code, so the config and the CLI load it alone.
 - The module holds `open(services)`, which starts the backend, and what
   the backend adds of its own: its `tables`, its `data` for `driverData`,
   its `prerequisites`. It takes the driver's services by name and never
