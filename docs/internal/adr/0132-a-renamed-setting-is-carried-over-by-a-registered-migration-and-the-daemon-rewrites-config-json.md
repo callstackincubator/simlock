@@ -60,9 +60,11 @@ flowchart LR
    and the CLI share one loader, so none of them sees an old name. When
    the old and the new name are both set, the new one wins.
 4. **The daemon rewrites the file only once it runs.** A start translates
-   in memory. The file is changed after the daemon is up, so a start that
-   fails and an update that goes back leave the user's file as it was. A
-   settings change that comes first writes the carried-over file itself.
+   in memory. The file is changed after the daemon is up, its event
+   history included, since a history that refuses stops the daemon after
+   the start. So a start that fails and an update that goes back leave
+   the user's file as it was. A settings change that comes first writes
+   the carried-over file itself.
 5. **One backup for each update.** Before the first rewrite by a version,
    the file as it was is copied to `config.json.before-<version>`, where
    the version is the one that is running. It is written once, never
@@ -84,8 +86,9 @@ flowchart LR
   what changed and where the old file is; it never holds a value.
 - An operator who goes back to an older version by hand puts the backup
   back themselves.
-- A joined worker's tokens are in the backup too, so it is readable by
-  its owner only.
+- A joined worker's token and a gateway's webhook secrets are in the
+  backup too. It is readable by its owner only, and it stays until the
+  operator deletes it.
 - Migrations add up. Each is a few lines and costs nothing on a file that
   has no old name.
 
