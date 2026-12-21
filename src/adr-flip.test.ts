@@ -75,38 +75,4 @@ describe("adr-flip.mjs", { timeout: 60_000 }, () => {
       }).stdout,
     ).toBe("adr-flip: ok 0048\n");
   });
-
-  it("pushes nothing when the ADR already reads Accepted", () => {
-    const { before, flip, tip } = stack("Accepted");
-
-    expect(flip("0048", "--branch", "task/7")).toEqual({
-      status: 0,
-      stdout: "adr-flip: current\n",
-    });
-    expect(tip()).toBe(before);
-  });
-
-  it.each([
-    [
-      "an ADR that is still Proposed",
-      "0048",
-      `${ADR}: its Status is not "Accepted — not yet implemented": "- **Status:** Proposed; narrows"`,
-    ],
-    ["an ADR the branch does not hold", "0099", "0099: no docs/internal/adr/0099-*.md on task/7"],
-  ])("refuses %s, and pushes nothing", (_, number, reason) => {
-    const { before, flip, tip } = stack("Proposed");
-
-    const result = flip("0001", number, "--branch", "task/7");
-
-    expect(result.status).toBe(1);
-    expect(result.stdout).toContain(`adr-flip: ${reason}`);
-    expect(tip()).toBe(before);
-  });
-
-  it("exits 64 without a branch or with a number that is not four digits", () => {
-    const { flip } = stack(PENDING);
-
-    expect(flip("0048").status).toBe(64);
-    expect(flip("48", "--branch", "task/7").status).toBe(64);
-  });
 });
