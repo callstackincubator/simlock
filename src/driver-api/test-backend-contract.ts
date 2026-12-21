@@ -82,13 +82,21 @@ export function backendContract(name: string, options: BackendContractOptions): 
           const listed = await driver.listComponents();
 
           expect(spec.backend, "the spec's backend").toBe(id);
-          // why: the platform driver writes the backend's id on what it lists, so the backend's own answer is read: it names no other backend.
-          expect(
-            (await backend.virtual!.listManaged()).devices.filter(
-              (device) => device.backend !== undefined && device.backend !== id,
-            ),
-            "devices the backend itself lists that name another backend",
-          ).toEqual([]);
+          // why: the platform driver writes the backend's id on what it lists, so the backend's own answer is read, with a device of its own provisioned first: a listing of none proves no id.
+          const provisioned = await driver.provision(spec);
+          try {
+            const own = (await backend.virtual!.listManaged()).devices;
+            expect(
+              own.map((device) => device.deviceId),
+              "the backend lists the device it provisioned",
+            ).toContain(provisioned.deviceId);
+            expect(
+              own.filter((device) => device.backend !== undefined && device.backend !== id),
+              "devices the backend itself lists that name another backend",
+            ).toEqual([]);
+          } finally {
+            await driver.destroy({ ...provisioned, physical: false });
+          }
           expect(listed, "the backend lists a component to round-trip").not.toEqual([]);
           for (const component of listed) {
             expect(components?.ownsReceipt(component.receipt), "the backend owns its receipt").toBe(

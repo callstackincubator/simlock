@@ -128,6 +128,12 @@ describe("a worker over a module list with one backend more than the build's", (
     // why: the registry loaded the device by reading the backend's own table, so the row is the one written before the stop, whole.
     expect(await tableRows(dataDirectory, "probe_test_device_data")).toEqual(stored);
     await second.daemon.dispatch("lease.release", { leaseId: grant.lease.id }, AGENT);
+    const released = (await second.daemon.dispatch("status.get", {}, ADMIN)) as {
+      readonly devices: readonly { readonly id: string; readonly state: string }[];
+    };
+    expect(released.devices.find((device) => device.id === grant.device.id)?.state).not.toBe(
+      "leased",
+    );
   });
 });
 

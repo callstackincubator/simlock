@@ -356,7 +356,7 @@ describe("the sources of a platform driver over several backends", () => {
     return { main, other };
   };
 
-  it("settles and destroys a source on the backend that says it made it, and refuses one that none claims", async () => {
+  it("destroys a source on the backend that says it made it, and refuses one that none claims", async () => {
     const { main, other } = make((id) => id.startsWith("main_"));
     const { driver } = await build("android", [main, other], ["main", "other"]);
 

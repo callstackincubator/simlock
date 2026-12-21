@@ -80,7 +80,7 @@ describe("the Android platform driver of a worker that does not run avd", () => 
     ["lists no backend", []],
     ["lists only a backend whose engine is down", ["redroid"]],
   ] as const)(
-    "confirms a ready device before it grants it when the worker %s",
+    "asks core to confirm a ready device before it grants one (`confirmReadyBeforeGrant`) when the worker %s",
     async (_name, listed) => {
       const { driver } = await without(listed);
 
