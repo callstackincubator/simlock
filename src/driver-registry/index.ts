@@ -13,6 +13,13 @@ export const backendDefinitions: readonly BackendDefinition[] = [
   redroidBackendDefinition,
 ];
 
+// why: I15: a build that registers its own modules (a test) has those modules' definitions, nothing else; production has the registry's.
+export function backendDefinitionsOf(
+  modules?: readonly { readonly definition: BackendDefinition }[],
+): readonly BackendDefinition[] {
+  return modules === undefined ? backendDefinitions : modules.map((module) => module.definition);
+}
+
 export const driverConfigEntries: readonly DriverConfigEntry[] = [
   androidDriverConfig,
   redroidDriverConfig,

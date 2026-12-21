@@ -28,7 +28,7 @@ import {
 } from "../core/index.js";
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
-  backendDefinitions,
+  backendDefinitionsOf,
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
@@ -249,7 +249,7 @@ async function composeDaemon(
       ...moduleConfig,
       ...(enabledByDefault === undefined ? {} : { enabledByDefault }),
     })),
-    backends: backendDefinitions,
+    backends: backendDefinitionsOf(options.backendModules),
     driverSections: driverConfigEntries,
     hostPlatform: options.hostPlatform ?? process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),

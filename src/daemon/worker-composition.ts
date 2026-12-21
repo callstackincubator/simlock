@@ -94,7 +94,7 @@ import { execBaseEnvironment } from "./exec-env.js";
 import { GatewayUplink } from "./gateway-uplink.js";
 import type { RelayTargets, TwoWayRelayTargets } from "./relay.js";
 import { discoverDrivers, listedAndroidBackends } from "./driver-discovery.js";
-import { backendDefinitions, driversWithDefaults } from "../driver-registry/index.js";
+import { backendDefinitionsOf, driversWithDefaults } from "../driver-registry/index.js";
 import { updateOptionsFor, startHistory, stopForRefusedHistory } from "./composition-support.js";
 import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
@@ -235,6 +235,8 @@ export async function composeWorker(
     });
     onWorkerLock(workerLock);
   }
+  // why: I15: the definitions are the modules' own, so a module a build adds is a backend the config accepts.
+  const definitions = backendDefinitionsOf(options.backendModules);
   const recordedBackends = [
     ...new Set([
       ...recordedAndroidBackends(registry.snapshot.virtualDevices),
@@ -332,14 +334,14 @@ export async function composeWorker(
   const core = createCore({
     processTable: deviceCpuTable(process.platform, processRunner),
     backendTags: {
-      backendIds: backendDefinitions.map((definition) => definition.id),
+      backendIds: definitions.map((definition) => definition.id),
       lists: [
         { key: "tags", tags: config.tags },
         { key: "android.virtualTags", tags: config.android.virtualTags },
       ],
     },
     backendBytesPerDevice: backendRamFigures(
-      backendDefinitions.filter((definition) => sizedBackends.has(definition.id)),
+      definitions.filter((definition) => sizedBackends.has(definition.id)),
       config.android,
     ),
     ...(memoryPressure === undefined
@@ -642,13 +644,13 @@ export async function composeWorker(
       ...moduleHost.capabilitySources,
       ...workerTagSources(
         config.tags,
-        backendDefinitions.map((definition) => definition.id),
+        definitions.map((definition) => definition.id),
       ),
     ],
     capacity: core.capacityReader,
     warmPool: core.warmPoolReader,
     catalog: core.catalog,
-    backendIds: backendDefinitions.map((definition) => definition.id),
+    backendIds: definitions.map((definition) => definition.id),
     deviceModes: leasing,
     clock,
     components,
