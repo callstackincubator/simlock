@@ -257,23 +257,27 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       options.logger.warn(`config.json was not rewritten: ${messageOf(error)}`);
       return;
     }
-    // why: `stat` follows a link, so the mode read is that of the file the write would replace.
-    const { mode } = await options.filesystem.stat(options.configPath);
-    if (mode !== undefined && (mode & 0o200) === 0) {
+    // why: I5: what keeps a file from being rewritten is said in one line, and the old names go on being carried over at every start.
+    const keeps = (reason: string): void =>
       options.logger.warn(
-        "config.json is read-only, so it was not rewritten with the new setting names. They are carried over in memory at every start",
+        `config.json keeps its old setting names, which are carried over at every start: ${reason}`,
       );
-      return;
+    try {
+      // why: `stat` follows a link, so the mode read is that of the file the write would replace.
+      const { mode } = await options.filesystem.stat(options.configPath);
+      if (mode !== undefined && (mode & 0o200) === 0) return keeps("it is read-only");
+      const { backup } = await saveConfigFile(options.filesystem, {
+        configPath: options.configPath,
+        original: text,
+        file,
+        carried: true,
+        version: options.version,
+      });
+      // why: the start said what each old name became, so only where the old file is remains to say.
+      if (backup !== undefined) logBackup(options.logger, backup);
+    } catch (error: unknown) {
+      keeps(errorMessage(error));
     }
-    const { backup } = await saveConfigFile(options.filesystem, {
-      configPath: options.configPath,
-      original: text,
-      file,
-      carried: true,
-      version: options.version,
-    });
-    // why: the start said what each old name became, so only where the old file is remains to say.
-    if (backup !== undefined) logBackup(options.logger, backup);
   };
 
   const migrate = async (): Promise<void> => {

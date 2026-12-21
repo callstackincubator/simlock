@@ -281,7 +281,9 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
       expect(daemon.health).toBe("running");
       expect(await filesystem.readFile(CONFIG)).toBe(old);
       expect(await filesystem.exists(BACKUP)).toBe(false);
-      expect(lines(sink).filter((line) => line.includes("read-only"))).toHaveLength(1);
+      expect(lines(sink)).toContain(
+        "warn: config.json keeps its old setting names, which are carried over at every start: it is read-only",
+      );
     },
   );
 
@@ -299,7 +301,13 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
 
       expect(daemon.health).toBe("running");
       expect(await filesystem.readFile(CONFIG)).toBe(old);
-      expect(lines(sink).filter((line) => line.includes("EACCES"))).toHaveLength(1);
+      const keeping = lines(sink).filter((line) =>
+        line.startsWith(
+          "warn: config.json keeps its old setting names, which are carried over at every start: ",
+        ),
+      );
+      expect(keeping).toHaveLength(1);
+      expect(keeping[0]).toContain("EACCES");
       // why: a path made to fail fails an existence check too, so only the write's case can say whether the backup was made first.
       if (backedUp !== undefined) expect(await filesystem.exists(BACKUP)).toBe(backedUp);
     },
