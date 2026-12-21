@@ -73,6 +73,8 @@ export function isPhysicalDriverDevice(device: DriverDevice): device is Physical
 export interface EnrolledPhysical {
   readonly driverDeviceId: string;
   readonly hardwareSerial?: string;
+  /** why: ADR 0131 I8: the backend the phone's record names, so a platform of several physical backends asks the one that serves it. */
+  readonly backend?: string;
 }
 
 export interface PresentPhysical {
@@ -96,6 +98,7 @@ export function toDriverDevice(device: DeviceRecord): VirtualDriverDevice | Phys
         ...base,
         enrolledApps: device.enrolledApps,
         ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),
+        ...(device.spec.backend === undefined ? {} : { backend: device.spec.backend }),
         physical: true,
       }
     : {
@@ -260,6 +263,8 @@ export type PhysicalInspection =
       readonly apps: readonly string[];
       /** why: a network phone's `ro.serialno`, so one phone keeps one record whatever address it is reached at (ADR 0080 §2); absent for USB phones. */
       readonly hardwareSerial?: string;
+      /** why: ADR 0131 I8: the backend that read the phone, written by the platform driver; enrolment stores it. */
+      readonly backend?: string;
     }
   | {
       readonly enrollable: false;

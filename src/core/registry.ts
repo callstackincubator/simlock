@@ -613,6 +613,7 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: input.osVersion,
         physical: true,
         platform: input.platform,
+        ...(input.backend === undefined ? {} : { backend: input.backend }),
       },
       state: "ready",
     };
@@ -658,6 +659,10 @@ export class Registry implements LeaseRequestStore<LeaseGrant> {
         osVersion: input.osVersion,
         physical: true,
         platform: device.spec.platform,
+        // why: a re-read names the backend that read the phone now; a caller with none keeps the record's own.
+        ...((input.backend ?? device.spec.backend) === undefined
+          ? {}
+          : { backend: (input.backend ?? device.spec.backend)! }),
       },
     };
     const devices = [...this.#devices];
