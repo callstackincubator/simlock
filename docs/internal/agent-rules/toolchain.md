@@ -1,7 +1,7 @@
 # Agent rules: toolchain
 
 For permitted test commands see [Tests agents run](../../../.agents/skills/write-tests/SKILL.md#tests-agents-run).
-A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
+For existing table designs only, generate the task skeleton with `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Code search
 

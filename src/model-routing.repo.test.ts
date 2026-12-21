@@ -31,6 +31,25 @@ describe(".agents/model-routing.json", () => {
       expect(Object.keys(policy.tiers)).toContain(tier);
   });
 
+  it("reserves advanced spec checks for explicit escalation", () => {
+    const run = (scope: string, ...flags: string[]) => {
+      const result = spawnSync(
+        process.execPath,
+        [".agents/scripts/assignment.mjs", "spec-checker", "--route", "balanced", ...flags],
+        {
+          cwd: ROOT,
+          input: `issue: 7\nscope: ${scope}\n`,
+          encoding: "utf8",
+          env: { ...process.env, SIMLOCK_MODEL_POLICY: join(ROOT, ".agents/model-routing.json") },
+        },
+      );
+      expect(result.stderr).toBe("");
+      return JSON.parse(result.stdout).tier;
+    };
+    for (const scope of ["design all", "tasks", "recheck"]) expect(run(scope)).toBe("standard");
+    expect(run("design all", "--high")).toBe("advanced");
+  });
+
   it("resolves every role of every profile to a model of the profile's providers", () => {
     const { SIMLOCK_MODEL_POLICY: _, ...env } = process.env;
     const script = `

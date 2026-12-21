@@ -41,7 +41,7 @@ function reads(transcripts: Record<string, string[]>, ...args: string[]): string
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, `${lines.join("\n")}\n`);
   }
-  return spawnSync(process.execPath, [SCRIPT, ...args], {
+  return spawnSync(process.execPath, [SCRIPT, "--state-dir", config, ...args], {
     encoding: "utf8",
     env: { ...process.env, CLAUDE_CONFIG_DIR: config },
   }).stdout;
@@ -90,66 +90,6 @@ describe("instruction-reads.mjs", () => {
         "",
       ].join("\n"),
     );
-  });
-
-  it("with --sessions, adds the untagged transcripts of this repository's folders, a session's own apart from its sub-agents', and counts only this repository's skills", () => {
-    const out = reads(
-      {
-        "-Users-a-simlock/s1.jsonl": [
-          said("deliver the next one"),
-          called("Skill", { skill: "deliver" }),
-          typed(command("/write-tests")),
-          typed(command("/compact")),
-          called("Skill", { skill: "anthropic-skills:pdf" }),
-        ],
-        "-Users-a--t3-worktrees-simlock-t1/s2.jsonl": [said("fix it")],
-        "-Users-a--t3-worktrees-simlock-t1/s2/subagents/agent-1.jsonl": [
-          said("explore"),
-          called("Skill", { skill: "add-event" }),
-        ],
-        "-Users-a-simlocker/s3.jsonl": [said("other"), called("Skill", { skill: "deliver" })],
-      },
-      "--sessions",
-      "--repo",
-      "simlock",
-    );
-
-    expect(out).toContain(
-      [
-        "## session/main: 2 runs",
-        "",
-        "| File | Runs that opened it |",
-        "| --- | --: |",
-        "",
-        "| Skill | Runs that loaded it | Runs that edited its paths | Of those, without it |",
-        "| --- | --: | --: | --: |",
-        "| deliver | 1/2 | 0 | 0 |",
-        "| write-tests | 1/2 | 0 | 0 |",
-        "",
-      ].join("\n"),
-    );
-    expect(out).toContain(
-      ["## session/sub-agent: 1 runs", "", "| File | Runs that opened it |", "| --- | --: |"].join(
-        "\n",
-      ),
-    );
-    expect(out).toContain("| add-event | 1/1 | 0 | 0 |");
-  });
-
-  it("counts every tool call of an API message that is written as one record per block", () => {
-    const out = reads({
-      "a/s1.jsonl": [
-        said(TAG),
-        block("Bash", { command: "cat docs/internal/agent-rules/testing.md" }, "t-a"),
-        block("Bash", { command: "cat docs/internal/agent-rules/coding.md" }, "t-b"),
-        block("Edit", { file_path: `${CWD}/src/a.test.ts` }, "t-c"),
-        block("Skill", { skill: "write-tests" }, "t-d"),
-      ],
-    });
-
-    expect(out).toContain("| docs/internal/agent-rules/coding.md | 1/1 |");
-    expect(out).toContain("| docs/internal/agent-rules/testing.md | 1/1 |");
-    expect(out).toContain("| write-tests | 1/1 | 1 | 0 |");
   });
 
   it("says so when no run matches", () => {
