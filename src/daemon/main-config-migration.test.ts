@@ -355,7 +355,7 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
   ])(
     "a file that %s: no backup, the read-only line, the file as it was",
     async (_name, make, target, how) => {
-      const filesystem = await make();
+      const filesystem: MemoryFilesystem = await make();
       if (how === "mode") filesystem.defineAttributes(target, { mode: 0o444 });
       else filesystem.defineLocked(target);
 
