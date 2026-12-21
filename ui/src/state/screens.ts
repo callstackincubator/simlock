@@ -52,14 +52,7 @@ export function useScreens() {
     else if (remembered.length > 0)
       setSearch(writeWatch(window.location.search, remembered), { replace: true });
   }, [search]);
-  // why: a watched tile stays until Stop watching, so it keeps the reason its lease ended; the tile a
-  // device last had answers once the worker stops listing it. Written in render, as `state/streaming.ts`
-  // does, and pruned to the watched keys so a device watched again later never shows its old tile.
-  const kept = useRef(new Map<string, ScreenTile>());
-  const listed = every.kind === "ready" ? every.data : [];
-  for (const key of kept.current.keys()) if (!keys.includes(key)) kept.current.delete(key);
-  for (const tile of listed) if (keys.includes(tile.key)) kept.current.set(tile.key, tile);
-  const watched = every.kind === "ready" ? watchedOf(listed, keys, kept.current) : [];
+  const watched = useWatched(every.kind === "ready" ? every.data : undefined, keys);
   const watching = new Set(watched.map((tile) => tile.key));
   const write = (next: readonly string[]) => {
     remembered = next;
@@ -88,6 +81,16 @@ export function useScreens() {
         write([...watched.map((t) => t.key), tile.key]);
     },
   };
+}
+
+// why: a watched tile stays until Stop watching, so it keeps the reason its lease ended; the tile a
+// device last had answers once the worker stops listing it. Written in render, as `state/streaming.ts`
+// does, and pruned to the watched keys so a device watched again later never shows its old tile.
+function useWatched(listed: readonly ScreenTile[] | undefined, keys: readonly string[]) {
+  const kept = useRef(new Map<string, ScreenTile>());
+  for (const key of kept.current.keys()) if (!keys.includes(key)) kept.current.delete(key);
+  for (const tile of listed ?? []) if (keys.includes(tile.key)) kept.current.set(tile.key, tile);
+  return listed === undefined ? [] : watchedOf(listed, keys, kept.current);
 }
 
 // why: a watched screen pauses while the browser tab is hidden and resumes when it is shown.
