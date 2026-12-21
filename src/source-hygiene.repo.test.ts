@@ -400,13 +400,19 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
     expect(line).toBe(
       '"$VENDOR/simslim-darwin-arm64" --help | grep -- --no-boot   # prints the --no-boot option of `on`',
     );
-    if (process.platform !== "darwin" || process.arch !== "arm64") return;
-    const help = spawnSync(join(REPO_ROOT, "vendor/simslim/simslim-darwin-arm64"), ["--help"], {
-      encoding: "utf8",
-    });
-    expect(help.status).toBe(0);
-    expect(`${help.stdout}${help.stderr}`).toContain("--no-boot");
   });
+
+  // why: the Apple silicon program cannot run elsewhere, so other hosts report a skip, not a pass.
+  it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
+    "runs that help command on this host and finds --no-boot in it",
+    () => {
+      const help = spawnSync(join(REPO_ROOT, "vendor/simslim/simslim-darwin-arm64"), ["--help"], {
+        encoding: "utf8",
+      });
+      expect(help.status).toBe(0);
+      expect(`${help.stdout}${help.stderr}`).toContain("--no-boot");
+    },
+  );
 
   it("is exactly the vendored file that a raw NUL byte would make unsearchable", () => {
     // why: this proves the vendored clause of `isCommittedBinary` skips what it says it skips -- an
