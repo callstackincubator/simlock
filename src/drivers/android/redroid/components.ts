@@ -11,11 +11,9 @@ import {
 import type { Clock } from "../../../ports/clock/index.js";
 import type { ProcessRunner } from "../../../ports/process/index.js";
 import { runInstallerProcess } from "../../installer-process.js";
-import { isRedroidComponent } from "./definition.js";
+import { isRedroidComponent, redroidComponentId, redroidLevelOf } from "./definition.js";
 import { NO_SUCH_IMAGE, type Docker } from "./docker.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY, redroidImageTag } from "./images.js";
-
-const COMPONENT_PREFIX = "redroid-";
 
 /** why: I12: the component verbs of a backend whose images are not Android SDK system images. */
 export type RedroidComponents = Pick<
@@ -32,7 +30,7 @@ export function missingRedroidImage(level: string | undefined): RuntimeMissingEr
   return new RuntimeMissingError(
     "android",
     level ?? "",
-    known ? { component: COMPONENT_PREFIX + level } : undefined,
+    known ? { component: redroidComponentId(level) } : undefined,
   ).withInstallHint();
 }
 
@@ -42,7 +40,7 @@ export function noRedroidImage(model: string, newest: string | undefined): Runti
     return new RuntimeMissingError("android", "default", { downloadable: false });
   }
   const error = new RuntimeMissingError("android", newest);
-  error.message = `No Redroid image is installed for ${model}: install one with simlock component install android ${COMPONENT_PREFIX + newest}`;
+  error.message = `No Redroid image is installed for ${model}: install one with simlock component install android ${redroidComponentId(newest)}`;
   return error;
 }
 
@@ -59,7 +57,7 @@ export function redroidImageOutOfRange(
 
 /** why: B22: the refusal for an id no worker serves, naming the ids simlock has an image of, whether or not this worker runs the engine. */
 export function unknownRedroidComponent(component: string): BadDeviceRequestError {
-  const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => COMPONENT_PREFIX + level);
+  const known = Object.keys(REDROID_IMAGE_TAGS).map((level) => redroidComponentId(level));
   return new BadDeviceRequestError(`Unknown component ${component}; known: ${known.join(", ")}`);
 }
 
@@ -68,7 +66,7 @@ function imageOf(level: string): string {
 }
 
 function levelOf(component: string): string {
-  const level = component.slice(COMPONENT_PREFIX.length);
+  const level = redroidLevelOf(component);
   if (!isRedroidComponent(component) || redroidImageTag(level) === undefined) {
     throw unknownRedroidComponent(component);
   }
@@ -79,7 +77,7 @@ function componentOf(level: string, image: { readonly id: string }): InstalledCo
   return {
     receipt: { imageId: image.id },
     serves: { backend: "redroid", osVersion: level },
-    version: COMPONENT_PREFIX + level,
+    version: redroidComponentId(level),
   };
 }
 

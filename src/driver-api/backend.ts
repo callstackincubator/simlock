@@ -24,8 +24,6 @@ export interface BackendDefinition {
   readonly id: string;
   /** why: ADR 0131 §4: the platform's declared default backend answers where nothing names one; exactly one definition per platform has it, which a test over the registry holds. */
   readonly default?: true;
-  /** why: the word a message uses for this backend's devices (`emulator`, `container`); absent, the platform's. */
-  readonly deviceNoun?: string;
   /** why: present exactly when the backend has a virtual part: only those ids may be listed in `virtualDevices` or are reserved as tags. */
   readonly virtual?: {
     /** why: whether a lease request may name an image tag on this backend (`avd` only). */
@@ -153,7 +151,7 @@ export interface BackendDeviceData {
 
 export interface BackendPrerequisites {
   readonly check: (host: BackendHost) => Promise<readonly MissingPrerequisite[]>;
-  /** why: the platform's own checks (`adb`, Xcode) run unless a listed backend covers them, as `avd`'s do. */
+  /** why: a listed backend that sets this replaces the platform's own adb check, as `avd`'s whole-SDK check does; Xcode's check on macOS runs whatever is listed. */
   readonly coversPlatform?: true;
 }
 

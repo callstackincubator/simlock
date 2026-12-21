@@ -45,7 +45,6 @@ export interface AndroidDriverConfig {
 // why: the emulator backend's light half (ADR 0102 §1): the one backend that takes an image tag.
 export const avdBackendDefinition: BackendDefinition = {
   default: true,
-  deviceNoun: "emulator",
   id: "avd",
   platform: "android",
   virtual: {
