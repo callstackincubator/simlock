@@ -63,8 +63,10 @@ flowchart LR
    in memory. The file is changed after the daemon is up, its event
    history included, since a history that refuses stops the daemon after
    the start. So a start that fails and an update that goes back leave
-   the user's file as it was. A settings change that comes first writes
-   the carried-over file itself.
+   the user's file as it was. One case is left: a service may bring a new
+   version that failed up again while the update is going back, and that
+   run rewrites the file. The backup is there for it. A settings change
+   that comes first writes the carried-over file itself.
 5. **One backup for each update.** Before the first rewrite by a version,
    the file as it was is copied to `config.json.before-<version>`, where
    the version is the one that is running. It is written once, never
@@ -76,7 +78,7 @@ flowchart LR
    settings change the user asks for still replaces such a file, as
    before.
 7. **An old name is read, never written.** `config set` and `settings.set`
-   refuse it as an unknown key.
+   refuse to set or clear it, as an unknown key.
 
 ## Consequences
 
