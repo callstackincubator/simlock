@@ -6,7 +6,7 @@
 // --flow shadow compares a combined verifier with full checks. --flow journey uses that
 // verifier. New standalone T3 bugs and tasks default to journey. Use --flow full for risk.
 // --scope docs restricts the diff to documentation and regression tests. --scope editorial
-// allows a checked spelling or formatting correction on that exact head to skip verification.
+// lets a documentation change under make-change's author check skip verification on that head.
 // --claim claims the issue before starting and includes cleanup warnings in the output lines.
 // --advance --json --caps <file> on a ready feature PR starts its next task in the freed slot.
 // --caps alone selects the machine's T3 profile.
