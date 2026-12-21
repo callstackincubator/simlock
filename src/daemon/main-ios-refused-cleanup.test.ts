@@ -23,6 +23,8 @@ const INSTANCE_ID = "instance-of-the-refused-worker";
 const LEFTOVER = "00000000-0000-0000-0000-000000000001";
 const XCODE_DEVICE = "00000000-0000-0000-0000-000000000002";
 const DELETED_THROWAWAY = "00000000-0000-0000-0000-000000000003";
+const UNMARKED_DEVICE = "00000000-0000-0000-0000-000000000004";
+const XCODE_SET = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
 const ADMIN = {
   manageEventSubscription: () => undefined,
   principal: "admin",
@@ -30,7 +32,7 @@ const ADMIN = {
   via: "socket",
 } as const;
 
-/** why: answers `simctl list` with one simulator and records every command, so a test sees what nuke asked of simctl; a delete removes that simulator's folder under `root`. */
+/** why: fake simctl tracks listed simulators and removes the matching folder on delete so discovery sees the new state on restart. */
 class SimctlRunner extends ScriptedProcessRunner {
   readonly commands: string[] = [];
 
@@ -47,19 +49,22 @@ class SimctlRunner extends ScriptedProcessRunner {
 
   override spawn(command: string, args: readonly string[]): ProcessHandle {
     this.commands.push([command, ...args].join(" "));
-    const deleted = this.commands.some((call) => call.includes(" delete "));
+    const set = args[1] === "--set" ? args[2] : XCODE_SET;
+    const listed =
+      set === XCODE_SET ? [XCODE_DEVICE, UNMARKED_DEVICE] : set === this.root ? [LEFTOVER] : [];
+    const remaining = listed.filter(
+      (udid) => !this.commands.some((call) => call.endsWith(` delete ${udid}`)),
+    );
     const stdout = args.includes("devicetypes")
       ? readFileSync(new URL("../drivers/ios/fixtures/simctl-list.json", import.meta.url), "utf8")
       : args.includes("devices")
         ? JSON.stringify({
             devices: {
-              "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
-                {
-                  name: "simlock-left-behind",
-                  state: "Shutdown",
-                  udid: deleted ? XCODE_DEVICE : LEFTOVER,
-                },
-              ],
+              "com.apple.CoreSimulator.SimRuntime.iOS-26-5": remaining.map((udid) => ({
+                name: `sim-${udid}`,
+                state: "Shutdown",
+                udid,
+              })),
             },
           })
         : "";
@@ -67,7 +72,10 @@ class SimctlRunner extends ScriptedProcessRunner {
       { match: { command, args: args }, result: { code: 0, stderr: "", stdout } },
     ]).spawn(command, args);
     const wait = async () => {
-      if (args.includes("delete")) await this.filesystem.rm(join(this.root, LEFTOVER));
+      if (set !== undefined && args.includes("delete")) {
+        const udid = args.at(-1);
+        if (udid !== undefined) await this.filesystem.rm(join(set, udid));
+      }
       return handle.wait();
     };
     return {
@@ -94,14 +102,7 @@ describe("a worker whose iOS driver refused the device set", () => {
       const root = join(dataDirectory, "devices", "ios");
       const filesystem = new MemoryFilesystem();
       await filesystem.mkdirp(join(root, LEFTOVER));
-      const xcodeDevice = join(
-        homedir(),
-        "Library",
-        "Developer",
-        "CoreSimulator",
-        "Devices",
-        XCODE_DEVICE,
-      );
+      const xcodeDevice = join(XCODE_SET, XCODE_DEVICE);
       await filesystem.mkdirp(xcodeDevice);
       await filesystem.writeFileAtomic(
         join(xcodeDevice, "simlock-mark.json"),
@@ -152,7 +153,7 @@ describe("a worker whose iOS driver refused the device set", () => {
     }
   });
 
-  it("deletes a seed of default whose throwaway its make already deleted with nuke under deviceSet simlock, drops its record and starts iOS", async () => {
+  it("with nuke under deviceSet simlock, deletes only the marked Xcode simulator and the seed whose throwaway is gone, drops the seed record and starts iOS", async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-refused-cleanup-"));
     temporaryDirectories.push(dataDirectory);
     const socketPath = resolveDaemonSocketPath(dataDirectory);
@@ -198,13 +199,30 @@ describe("a worker whose iOS driver refused the device set", () => {
         udid: LEFTOVER,
       });
       database.close();
+      const xcodeDevice = join(XCODE_SET, XCODE_DEVICE);
+      const unmarkedDevice = join(XCODE_SET, UNMARKED_DEVICE);
+      await filesystem.mkdirp(xcodeDevice);
+      await filesystem.mkdirp(unmarkedDevice);
+      await filesystem.writeFileAtomic(
+        join(xcodeDevice, "simlock-mark.json"),
+        JSON.stringify({ instanceId: INSTANCE_ID, token: "mark", udid: XCODE_DEVICE }),
+      );
       const { daemon } = await start(options);
 
+      expect(await daemon.dispatch("catalog.get", { platform: "ios" }, ADMIN)).toMatchObject({
+        platforms: [],
+      });
       expect(
         await daemon.dispatch("nuke.run", { deleteDevices: true, platform: "ios" }, ADMIN),
       ).toMatchObject({
         deletedSeeds: [expect.stringContaining(LEFTOVER)],
       });
+      expect(runner.commands.filter((command) => command.includes(" delete "))).toEqual([
+        `xcrun simctl delete ${XCODE_DEVICE}`,
+        `xcrun simctl --set ${sources} delete ${LEFTOVER}`,
+      ]);
+      expect(await filesystem.exists(xcodeDevice)).toBe(false);
+      expect(await filesystem.exists(unmarkedDevice)).toBe(true);
 
       await daemon.stop("test");
       const after = await new NodeSqliteOpener().open(join(dataDirectory, "state.db"), {

@@ -487,6 +487,7 @@ describe("discoverDrivers", () => {
     async (_name, iosSettings, sandbox) => {
       const xcodeDevices = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices");
       const marked = "00000000-0000-0000-0000-000000000002";
+      const blocked = "00000000-0000-0000-0000-000000000005";
       const unmarked = "00000000-0000-0000-0000-000000000003";
       const foreign = "00000000-0000-0000-0000-000000000004";
       const filesystem = new MemoryFilesystem();
@@ -498,6 +499,7 @@ describe("discoverDrivers", () => {
         );
       };
       await plantMark(marked, INSTANCE_ID);
+      await plantMark(blocked, INSTANCE_ID);
       await plantMark(foreign, "someone-else");
       await filesystem.mkdirp(join(xcodeDevices, unmarked));
       const seed = "00000000-0000-0000-0000-0000000000aa";
@@ -544,15 +546,19 @@ describe("discoverDrivers", () => {
         plantSource(database, { ...sourceSpec, kind: "baseline", udid, setPath });
       }
       const readFile = filesystem.readFile.bind(filesystem);
-      let markChanged = false;
-      vi.spyOn(filesystem, "readFile").mockImplementation(async (path) =>
-        markChanged && path === join(xcodeDevices, changed, "simlock-mark.json")
-          ? JSON.stringify({ instanceId: "someone-else", token: "changed", udid: changed })
-          : readFile(path),
+      const changedMarks = new Map<string, string>();
+      vi.spyOn(filesystem, "readFile").mockImplementation(
+        async (path) => changedMarks.get(path) ?? readFile(path),
       );
+      const changeMark = (udid: string) => {
+        changedMarks.set(
+          join(xcodeDevices, udid, "simlock-mark.json"),
+          JSON.stringify({ instanceId: "someone-else", token: "changed", udid }),
+        );
+      };
       const listing = JSON.stringify({
         devices: {
-          "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [marked, unmarked, foreign].map(
+          "com.apple.CoreSimulator.SimRuntime.iOS-26-4": [marked, unmarked, foreign, blocked].map(
             (udid) => ({
               name: `sim-${udid}`,
               state: "Shutdown",
@@ -594,7 +600,7 @@ describe("discoverDrivers", () => {
         {
           match: { command: "xcrun", args: ["simctl", "shutdown", changed] },
           onSpawn: () => {
-            markChanged = true;
+            changeMark(changed);
           },
         },
         ...["shutdown", "delete"].map((verb) => ({
@@ -612,6 +618,14 @@ describe("discoverDrivers", () => {
             match: { command: "xcrun", args: ["simctl", "--set", sourcesSet, verb, udid] },
           })),
         ),
+        {
+          match: { command: "xcrun", args: ["simctl", "shutdown", blocked] },
+          onSpawn: () => {
+            changeMark(blocked);
+          },
+        },
+        { match: { command: "xcrun", args: ["simctl", "delete", blocked] } },
+        { match: { command: "defaults", args: ["export", "com.apple.dt.Devices", /\.plist$/] } },
       ]);
 
       const sink = new MemoryLogSink();
@@ -634,8 +648,8 @@ describe("discoverDrivers", () => {
       const [cleanup] = cleanupDrivers;
       assert(cleanup !== undefined);
       const { devices } = await cleanup.listManaged();
-      expect(devices.map((device) => device.deviceId)).toEqual([marked]);
-      const [owned] = devices;
+      expect(devices.map((device) => device.deviceId)).toEqual([marked, blocked]);
+      const [owned, changesDuringShutdown] = devices;
       assert(owned !== undefined);
       await cleanup.revalidateRoot(owned);
       await cleanup.destroy({ ...owned, physical: false });
@@ -717,6 +731,12 @@ describe("discoverDrivers", () => {
           ),
         ),
       );
+      assert(changesDuringShutdown !== undefined);
+      await cleanup.revalidateRoot(changesDuringShutdown);
+      await expect(cleanup.destroy({ ...changesDuringShutdown, physical: false })).rejects.toThrow(
+        "its durable mark does not name this instance",
+      );
+      expect(simulatorActions()).not.toContainEqual(["simctl", "delete", blocked]);
     },
   );
 

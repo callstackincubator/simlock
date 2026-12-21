@@ -169,6 +169,7 @@ export class IosSimctlDriver implements Driver {
   readonly #seeds: Seeds;
   readonly #appDatabase: AppDatabaseWatch;
   readonly #deviceRoot: string;
+  readonly #cleanupOnly: boolean;
   readonly #rootOptions: EnsureOwnedRootOptions | undefined;
   readonly #slim: SlimOptions | undefined;
   readonly #fullBootTimeoutMs: number;
@@ -188,6 +189,7 @@ export class IosSimctlDriver implements Driver {
     cleanupOnly: boolean,
   ) {
     this.#clock = options.clock;
+    this.#cleanupOnly = cleanupOnly;
     this.#logger = options.logger;
     this.#componentFootprint = {
       bytes: IOS_RUNTIME_MIN_FREE_BYTES,
@@ -676,6 +678,7 @@ export class IosSimctlDriver implements Driver {
     const data = iosDriverData(device);
     const strays = await this.#jailBoot?.programsInFolder(data.udid);
     await this.#simctl.bestEffortShutdown(data.udid);
+    if (this.#cleanupOnly) await this.revalidateRoot(device);
     await this.#simctl.delete(data.udid);
     if (strays !== undefined) this.#jailBoot?.killRunning(strays);
     await this.#forgetJail(data.udid);

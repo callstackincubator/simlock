@@ -176,10 +176,16 @@ describe("NukeService", () => {
 
     const named = refuse("ios");
     const other = refuse("android");
-    await createHarness([], () => undefined, [], undefined, [named, other]).service.nuke(
-      true,
-      "ios",
-    );
+    const withoutRegistryWriter = new MemoryLogSink();
+    await createHarness(
+      [{ ...device("matched", "reclaiming"), driverDeviceId: "udid-1" }],
+      () => undefined,
+      [],
+      undefined,
+      [named, other],
+      withoutRegistryWriter,
+    ).service.nuke(true, "ios");
+    expect(withoutRegistryWriter.records).toEqual([]);
     expect(await left(named)).toEqual([["orphan-1"], []]);
     expect(await left(other)).toEqual([["seed-1", "orphan-1"], ["udid-1"]]);
     expect(swept).toEqual(["ios"]);
@@ -193,7 +199,7 @@ describe("NukeService", () => {
     const marked: string[] = [];
     const sources: string[] = [];
     recorded.setManagedReality({
-      devices: ["udid-2", "udid-3", "udid-1"].map((deviceId) => ({
+      devices: ["udid-2", "udid-3", "udid-4", "udid-1"].map((deviceId) => ({
         ...simulator,
         deviceId,
       })),
@@ -215,6 +221,8 @@ describe("NukeService", () => {
       [],
       async (_platform, refusedDriver) => {
         const reached = refusedDriver?.("ios");
+        const otherPlatform = refusedDriver?.("android");
+        expect([reached, otherPlatform]).toStrictEqual([recorded, undefined]);
         await reached?.destroySource("seed-1");
         sources.push(reached === undefined ? "none" : "refused");
         return { names: ["checkout"] };
@@ -231,13 +239,12 @@ describe("NukeService", () => {
     });
     expect(marked).toEqual(["write-fails", "gone"]);
     expect((await recorded.listManaged()).devices).toEqual([]);
-    expect(sink.records).toContainEqual(
+    expect(sink.records.filter((record) => record.level === "error")).toEqual([
       expect.objectContaining({
-        level: "error",
         message: "nuke could not mark a deleted simulator's record deleted",
         fields: { deviceId: "write-fails", error: "Error: registry unavailable" },
       }),
-    );
+    ]);
     expect(sources).toEqual(["refused"]);
     expect((await recorded.listSources()).map((source) => source.id)).toEqual(["orphan-1"]);
     expect(

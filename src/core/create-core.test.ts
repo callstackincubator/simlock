@@ -185,13 +185,18 @@ describe("createCore", () => {
     expect(registry.snapshot.virtualDevices).toContainEqual(
       expect.objectContaining({ id: device.id, state: "reclaiming" }),
     );
-    driver.failOn("destroySource", 1, new Error("sources set proof failed"));
+    driver.failOn("revalidateRoot", 2, new Error("root proof failed"));
     expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: [] });
+    expect(driver.calls.some((call) => call.operation === "destroySource")).toBe(false);
 
     expect(registry.snapshot.virtualDevices).toContainEqual(
       expect.objectContaining({ id: device.id, state: "deleted" }),
     );
     expect((await driver.listManaged()).devices).toEqual([]);
+    expect(await driver.listSources()).toEqual([baseline]);
+
+    driver.failOn("destroySource", 1, new Error("source delete failed"));
+    expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: [] });
     expect(await driver.listSources()).toEqual([baseline]);
 
     expect(await core.nuke.nuke(true, "ios")).toMatchObject({ removedBaselines: ["checkout"] });
