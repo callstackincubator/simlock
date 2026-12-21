@@ -97,11 +97,12 @@ function inScope(
   return scope.worker === undefined || !data.fleet || row.workerId === scope.worker;
 }
 
-const isRequest = (row: RequestRow): boolean => !row.probe;
-// why: a request refused at admission never waited, so it is a request with no wait sample.
-const waited = (row: RequestRow): boolean => isRequest(row) && row.refusedAtAdmission !== true;
 const grantedBy = (row: RequestRow, to: number): boolean =>
   row.grantedAt !== undefined && row.grantedAt <= to;
+// why: ADR 0135 — a gateway's probe this worker granted is one of its requests, so requests are granted plus rejected plus still waiting; a declined or open probe stays under probes.
+const isRequest = (row: RequestRow, to: number): boolean => !row.probe || grantedBy(row, to);
+// why: a request refused at admission never waited, so it is a request with no wait sample; a probe never waits here.
+const waited = (row: RequestRow): boolean => !row.probe && row.refusedAtAdmission !== true;
 const rejectedBy = (row: RequestRow, to: number): boolean =>
   !row.probe && row.rejectedAt !== undefined && row.rejectedAt <= to;
 
@@ -148,7 +149,7 @@ function requestFigures(
       byReason: countBy(rejections.map((row) => row.reason ?? "unknown")),
       total: rejections.length,
     },
-    requests: rows.filter(isRequest).length,
+    requests: rows.filter((row) => isRequest(row, to)).length,
     turnaround: summarise(
       grants.flatMap((row) => {
         const [wait] = waited(row) ? waitOf(row, to) : [];
@@ -319,7 +320,7 @@ function countFor(entry: Requester | undefined, row: RequestRow, to: number): Re
     granted: current.granted + Number(granted),
     heldTotalMs: current.heldTotalMs + (granted ? (heldOf(row, to)[0] ?? 0) : 0),
     rejected: current.rejected + Number(rejectedBy(row, to)),
-    requests: current.requests + Number(isRequest(row)),
+    requests: current.requests + Number(isRequest(row, to)),
   };
 }
 

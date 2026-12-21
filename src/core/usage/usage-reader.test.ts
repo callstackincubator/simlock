@@ -17,6 +17,7 @@ import {
   type UsageRig,
   type UsageRigOptions,
 } from "../../history/testing.js";
+import { eventPayload } from "../../test-support/events.js";
 
 const readers: UsageReader[] = [];
 const rigs: UsageRig[] = [];
@@ -100,6 +101,87 @@ describe("usage reader: requests, grants and samples", () => {
     });
     expect(totals.granted).toBe(3);
     expect(totals.bySource).toMatchObject({ booted: 1, provisioned: 1, warm: 1 });
+  });
+
+  it("on a worker counts a probe it granted under requests and granted, and a probe it declined or still holds open under probes only, so requests are granted plus rejected plus still waiting in the totals, per platform, per worker and per requester, with no wait or turnaround sample for a probe and a declined probe under declined, not rejected", async () => {
+    const { rig, usage } = await setup();
+    const tokA = "gw:gw-1:tok_a";
+    const tokB = "gw:gw-1:tok_b";
+    const android = { model: "Pixel 9", platform: "android" as const };
+    rig.emit("lease.requested", requested("Q1"));
+    rig.emit("lease.requested", requested("Q2", { waitPolicy: "no-wait" }));
+    rig.emit("lease.requested", requested("Q3", { requestSpec: android }));
+    rig.emit("lease.requested", requested("P1", { fleetRequestId: "F1", requester: tokA }));
+    rig.emit("lease.requested", requested("P2", { fleetRequestId: "F2", requester: tokB }));
+    rig.emit(
+      "lease.requested",
+      requested("P3", { fleetRequestId: "F3", requester: tokA, requestSpec: android }),
+    );
+    rig.emit(
+      "lease.requested",
+      requested("P4", { fleetRequestId: "F4", requester: tokB, requestSpec: android }),
+    );
+    rig.at(T0 + 100);
+    rig.emit("lease.granted", granted("LQ", "Q1"));
+    rig.at(T0 + 200);
+    rig.emit("lease.rejected", rejected("Q2", "no-wait"));
+    rig.at(T0 + 300);
+    rig.emit("lease.granted", granted("LP", "P1", { requester: tokA, source: "booted" }));
+    rig.at(T0 + 400);
+    rig.emit(
+      "lease.granted",
+      granted("LP3", "P3", { platform: "android", requester: tokA, source: "booted" }),
+    );
+    rig.at(T0 + 600);
+    rig.emit(
+      "lease.declined",
+      eventPayload("lease.declined", {
+        fleetRequestId: "F2",
+        reason: "no-wait",
+        requestId: "P2",
+        requestSpec: { platform: "ios" },
+        requester: tokB,
+      }),
+    );
+    rig.at(T0 + 700);
+    rig.emit("lease.released", released("LQ"));
+    rig.at(T0 + 1_300);
+    rig.emit("lease.released", released("LP", tokA));
+
+    const answer = await usage(T0, T0 + HOUR);
+
+    // why: Q1, P1 and P3 granted, Q2 rejected, P2 declined; Q3 (local) and P4 (probe) still waiting.
+    expect(answer.totals).toMatchObject({
+      bySource: { booted: 2, warm: 1 },
+      declined: 1,
+      granted: 3,
+      probes: 4,
+      rejected: { byReason: { "no-wait": 1 }, total: 1 },
+      requests: 5,
+    });
+    expect(answer.platforms.ios).toMatchObject({
+      granted: 2,
+      rejected: { total: 1 },
+      requests: 3,
+    });
+    expect(answer.platforms.android).toMatchObject({
+      granted: 1,
+      rejected: { total: 0 },
+      requests: 2,
+    });
+    expect(answer.workers).toHaveLength(1);
+    expect(answer.workers[0]).toMatchObject({
+      granted: 3,
+      probes: 4,
+      rejected: { total: 1 },
+      requests: 5,
+    });
+    expect(answer.totals.wait).toEqual({ count: 2, max: 200, p50: 100, p95: 200 });
+    expect(answer.totals.turnaround).toEqual({ count: 1, max: 700, p50: 700, p95: 700 });
+    expect(answer.requesters).toEqual([
+      { granted: 1, heldTotalMs: 600, id: "alice", rejected: 1, requests: 3 },
+      { granted: 2, heldTotalMs: 1_000, id: tokA, rejected: 0, requests: 2 },
+    ]);
   });
 
   it("lists requesters by request count then id, with the token label of a known token, and none when the daemon has no token store", async () => {
