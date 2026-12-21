@@ -473,6 +473,10 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       // why: the Android platform driver hands the call to the backend its spec names; it creates nothing itself.
       [join("drivers", "android", "platform-driver.ts")]: 1,
       [join("drivers", "ios", "index.ts")]: 1,
+      // why: the platform driver hands the call to the backend its spec names; it creates nothing itself.
+      [join("drivers", "platform", "platform-driver.ts")]: 1,
+      // why: a test backend's `provision` hands the call to the fake behind it (never loaded in production).
+      [join("drivers", "platform", "testing.ts")]: 1,
       [join("drivers", "android", "test-driver-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-harness.ts")]: 1,
       [join("drivers", "android", "test-seed-world.ts")]: 1,
