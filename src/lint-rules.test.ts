@@ -668,6 +668,78 @@ describe("a module's definition.ts, read by the registry without loading the mod
   });
 });
 
+// why: B10 (ADR 0131 I7): each boundary of a backend's folder is a rule that names the file, proved on a planted tree.
+describe("a backend's folder under a platform driver", () => {
+  const world: Record<string, string> = {
+    "src/drivers/p/index.ts": "export {};\n",
+    "src/drivers/p/modules.ts":
+      'import "./backends/a/index.js";\nimport "./backends/a/definition.js";\nexport {};\n',
+    "src/drivers/p/inside.ts": 'import "./backends/a/impl.js";\nexport {};\n',
+    "src/drivers/p/backends/a/index.ts": 'import "./impl.js";\nexport {};\n',
+    "src/drivers/p/backends/a/impl.ts": 'import "./helper.js";\nexport {};\n',
+    "src/drivers/p/backends/a/helper.ts": "export {};\n",
+    "src/drivers/p/backends/a/impl.test.ts": 'import "./helper.js";\nexport {};\n',
+    "src/drivers/p/backends/a/definition.ts":
+      'import { heavy } from "./impl.js";\nexport const d = heavy;\n',
+    "src/drivers/p/backends/b/index.ts": "export {};\n",
+    "src/drivers/p/backends/b/definition.ts":
+      'import type { Light } from "./light.js";\nexport type D = Light;\n',
+    "src/drivers/p/backends/b/light.ts": "export type Light = number;\n",
+    "src/drivers/p/backends/b/borrows.ts": 'import "../a/index.js";\nexport {};\n',
+    "src/drivers/p/backends/b/borrows-inside.ts": 'import "../a/helper.js";\nexport {};\n',
+    "src/drivers/p/heavy/index.ts": "export {};\n",
+    "src/drivers/p/heavy/impl.ts": "export const heavy = 1;\n",
+    "src/drivers/p/heavy/definition.ts":
+      'import { heavy } from "./impl.js";\nexport const d = heavy;\n',
+  };
+
+  function violations(): Violation[] {
+    const dir = join(scratch, `backends-${counter++}`);
+    for (const [path, source] of Object.entries(world)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), source);
+    }
+    copyFileSync(join(repoRoot, ".dependency-cruiser.mjs"), join(dir, ".dependency-cruiser.mjs"));
+    copyFileSync(join(repoRoot, "tsconfig.json"), join(dir, "tsconfig.json"));
+    return cruise(dir, ["src"]);
+  }
+
+  const rulesOf = (found: Violation[], from: string, to?: string) =>
+    found
+      .filter((v) => v.from === from && (to === undefined || v.to === to))
+      .map((v) => v.rule.name);
+
+  it("fails a file of one backend that imports another backend, by its index too", () => {
+    const found = violations();
+
+    expect(rulesOf(found, "src/drivers/p/backends/b/borrows.ts")).toContain(
+      "backends-not-each-other",
+    );
+    expect(rulesOf(found, "src/drivers/p/backends/b/borrows-inside.ts")).toContain(
+      "backends-not-each-other",
+    );
+  });
+
+  it("fails code outside a backend's folder that imports a file past its index or definition, and lets its own files and tests do so", () => {
+    const found = violations();
+
+    expect(rulesOf(found, "src/drivers/p/inside.ts")).toContain("backend-by-its-index");
+    expect(rulesOf(found, "src/drivers/p/modules.ts")).not.toContain("backend-by-its-index");
+    expect(rulesOf(found, "src/drivers/p/backends/a/index.ts")).toEqual([]);
+    expect(rulesOf(found, "src/drivers/p/backends/a/impl.test.ts")).toEqual([]);
+  });
+
+  it("fails a backend's definition.ts that imports a value of its own folder, and passes a type-only one, as for a driver's own folder", () => {
+    const found = violations();
+
+    expect(rulesOf(found, "src/drivers/p/backends/a/definition.ts")).toEqual([
+      "definition-is-light",
+    ]);
+    expect(rulesOf(found, "src/drivers/p/heavy/definition.ts")).toEqual(["definition-is-light"]);
+    expect(rulesOf(found, "src/drivers/p/backends/b/definition.ts")).toEqual([]);
+  });
+});
+
 describe("main.ts imports nothing from any module", () => {
   function mainViolations(source: string): string[] {
     const dir = join(scratch, `main-lazy-${counter++}`);
