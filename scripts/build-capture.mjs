@@ -10,7 +10,7 @@
 // unavailable. On the same Mac the simulator jail of src/drivers/ios/jail/ is built too: its
 // library for the iOS Simulator and its `simlock-jail` program for the Mac, into dist/jail/ beside
 // the profile the program compiles.
-// Each artifact ships with its upstream's NOTICE.md and LICENSES/ in dist/vendor/<dir>/, because the
+// Each artifact ships with its directory's NOTICE.md and LICENSES/ in dist/vendor/<dir>/, because the
 // package publishes dist/ and Apache-2.0 §4(a) asks that whoever gets a binary gets its license too.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

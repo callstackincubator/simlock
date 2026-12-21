@@ -62,7 +62,7 @@ this file is the rule that keeps the inventory true.
    command, and the row is wrong the moment the command says it is. Where a
    file is ours in shape and upstream's in idea, that is what the row says.
 
-7. **A vendored binary is byte-identical to what upstream published, with its
+7. **A vendored binary is byte-identical to what upstream published (or, for the one exception below, rebuilt from upstream's tag), with its
    checksum beside it.** `SHA256SUMS.txt`, in upstream's own
    `<sha256>  <filename>` form, so `shasum -a 256 -c SHA256SUMS.txt` verifies
    the directory from inside it; the CI check runs that verification, so the

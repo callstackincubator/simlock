@@ -97,7 +97,7 @@ function sha256Sums(name: string): [string, string][] {
 
 /**
  * why: a committed binary is never searched as text -- built fixtures the e2e lane installs, and
- * the vendored third-party artifacts a `SHA256SUMS.txt` pins bytes for (a packed server APK), and
+ * the vendored third-party artifacts a `SHA256SUMS.txt` pins bytes for (a packed server APK, the two built simslim programs), and
  * the website's fonts and images, and the nine approved console design renders. All of them hold raw NUL bytes by nature, which is what makes them unsearchable: that
  * is a claim about their contents, so for `vendor/` the test that compares this list against the
  * files in `vendor/` that actually carry a NUL is what makes the skip mean something.
@@ -359,7 +359,7 @@ describe("a first-level directory under vendor/", () => {
 
 /**
  * why: the digest in a `SHA256SUMS.txt` is the claim that a vendored binary is byte-identical to
- * what upstream published, and a claim nobody recomputes is a claim that rots. Computed here rather
+ * what upstream published (for `vendor/simslim/`, to our rebuild of upstream's tag), and a claim nobody recomputes is a claim that rots. Computed here rather
  * than read back out of `NOTICE.md`, so both the notice and the text-scan exclusion this list feeds
  * rest on bytes on disk (vendor and third-party code rule 7).
  */
