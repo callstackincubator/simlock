@@ -6,8 +6,9 @@
 - **Narrows:** [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md)
   §1 (the seam becomes the same on both platforms, and the emulator is a
   module like Redroid), §2 (phones are a backend's, not the platform's;
-  they are still served whatever virtual backends run) and §3 (iOS
-  devices, and phones, carry a backend id).
+  they are still served whatever virtual backends run), §3 (iOS
+  devices, and phones, carry a backend id) and §5 (only the id of a
+  backend that makes virtual devices is a tag).
 - **Narrows:** [ADR 0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md)
   §5 (a driver routes on the device's backend, not on `physical`). The
   core still tells the two device types apart.
@@ -96,12 +97,19 @@ request), the platform's declared default answers: `avd` on Android,
 `simctl` on iOS. The core, leasing, the daemon and the gateway read that
 declaration and hold no backend's name.
 
+An iOS simulator's backend id is shown and matched as an Android one's is:
+in its record, in the catalog's tags and by `--requires simctl`.
+
 ### 5. Phones do not depend on the virtual backends
 
 `android.virtualDevices` lists virtual backends only, and `false` still
 means phones only. A backend with only a physical part is always on: it is
 never listed, ordered or drained, and a virtual backend that cannot start
 does not stop it.
+
+A phone's record shows its backend id, but the id is no tag: a phone is
+asked for with `--physical` and the tags its operator gave it, so
+`--requires adb` does not match one.
 
 ### 6. Shared parts belong to the driver
 
