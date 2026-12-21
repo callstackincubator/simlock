@@ -136,23 +136,19 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
    it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
    user sees, each with a recommended answer and an `Explain` option. It
-   takes the small ones itself and lists them. It never asks you a fact:
-   background explorers read the source for each one. Decisions that bind
-   more than one task become ADRs.
-3. It first tries a [worked journey](../../.agents/skills/spec-session/journey.md):
-   what happens today, the next action, recovery and completion conditions.
-   Shared contracts or migrations that need a full design get tables of the behaviours, the
-   stored state, the interfaces between tasks and the existing code they
-   meet. `spec-checker` agents check the tables against the code, and it
-   fixes what they find; then a new checker reads the whole design once
-   more. It asks you only about findings that need a decision.
-4. You approve once, from a short summary (the feature, each ADR, its own
-   decisions, the tasks with their rows and Depends on), only when an ADR
-   or a finding needs a decision. You can leave after this.
-5. It writes runnable tasks with their worked examples or design rows, has them
-   checked, and sets them `task:ready` and the feature `feature:planned`.
-   It comes back to you only for a finding that needs a decision. Move a
-   task back to `task:draft` to hold it.
+   takes the small ones itself and lists them. It checks facts in source
+   directly and can batch an independent search.
+   Decisions that bind more than one task become ADRs.
+3. New features use a [worked journey](../../.agents/skills/spec-session/journey.md).
+   It shows today's result, the proposed behaviour and recovery. Migrations,
+   protocol changes, consequential shared contracts and unresolved risks
+   get one independent design check. Existing table specs retain their format.
+4. You approve once from a short summary of decisions and planned tasks
+   when a new ADR or finding needs your attention.
+5. The session writes runnable tasks and checks dependencies, lint and
+   overlaps. A checker looks at new unresolved cross-task risk or remaining
+   overlap. Once settled it sets tasks `task:ready` and the feature
+   `feature:planned`. Move a task back to `task:draft` to hold it.
 6. Run `deliver <feature>`. It delivers the tasks in dependency order, two
    at a time, and merges the feature's PRs as one stack at the end.
 
@@ -245,7 +241,7 @@ What any change includes without its spec asking is listed once, in
 `.github/workflows/issue-state.yml` makes the mechanical transitions:
 
 - adding a state label removes the previous one;
-- an emptied Technical spec sends a `task:ready` task back to `task:draft`;
+- an emptied Journey or Technical spec sends a `task:ready` task back to `task:draft`;
 - a reporter's reply moves `bug:needs-info` back to `bug:new`, and two
   silent weeks close it;
 - a closed last sub-issue closes its feature as completed (reopen it if a

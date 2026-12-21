@@ -49,6 +49,12 @@ none
 - B receives a usable lease and the queue is empty.
 ${FOOTER}`;
     expect(lintTask(example).status).toBe(0);
+    const dependency = (line: string) => lintTask(example.replace("none", line));
+    expect(dependency("- #51 because: exposes the queue").status).toBe(0);
+    expect(dependency("Wait for #51").status).toBe(1);
+    expect(dependency("- #51 because: exposes the queue\n- after #52").status).toBe(1);
+    const empty = example.replace(/Start with one slot.+/, "### Modules touched\n- `src/a.ts`");
+    expect(lintTask(empty).lines).toContain("B 100 Journey: give one nonempty ## Journey");
     expect(lintTask(example.replace(/- B receives.+/, "")).status).toBe(1);
     expect(lintTask(example.replace("#50", "#51")).status).toBe(1);
   });
