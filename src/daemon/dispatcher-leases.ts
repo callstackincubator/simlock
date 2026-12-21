@@ -17,6 +17,10 @@ import { leaseRequestRefusal } from "./lease-request-refusal.js";
 import { localLeasesDenied } from "./local-leases-denied.js";
 import { UnadmittedRequests } from "./unadmitted-requests.js";
 
+function withDownloadsDisabledOnRefusal(error: unknown): void {
+  if (error instanceof RuntimeMissingError) RuntimeMissingError.withDownloadsDisabled(error);
+}
+
 export class LeaseHandlers {
   readonly #unadmitted = new UnadmittedRequests();
 
@@ -85,6 +89,10 @@ export class LeaseHandlers {
           requesterId,
           ...(session.onProgress === undefined ? {} : { onProgress: session.onProgress }),
           onAdmitted: admittedHook(session.onRequestAdmitted),
+          // why: the book stores the refusal as it settles, so the policy wording goes in before that, and a replay under the same key reads it too.
+          ...(downloadsPolicy === "never"
+            ? { rewriteFailure: withDownloadsDisabledOnRefusal }
+            : {}),
           ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
           ...(refusesLocal ? { refuseNew: () => localLeasesDenied(gatewayUrl) } : {}),
           ...(input.leaseId === undefined ? {} : { leaseId: input.leaseId }),

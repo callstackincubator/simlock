@@ -979,22 +979,35 @@ describe("RUNTIME_MISSING refusals of an Android lease under downloads.policy ne
       const row = rows.find((candidate) => candidate.name === name);
       if (row === undefined) throw new Error(`no row is named ${name}`);
       const built = await worker(row.installed, row.engine ?? [], "never");
-      const request = { noWait: true, platform: "android", requesterId: "a", ...row.request };
-      const refusal: unknown = await built.dispatcher
-        .dispatch("lease.request", request, session())
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-      verdicts.push({
-        row: name,
-        code: classifyError(refusal),
-        message: refusal instanceof Error ? refusal.message : "granted",
-      });
+      // why: the same idempotency key three times: the replays come from the request book, which stored the refusal as it was first made, so each must read as the first did.
+      const request = {
+        idempotencyKey: `k-${name}`,
+        noWait: true,
+        platform: "android",
+        requesterId: "a",
+        ...row.request,
+      };
+      const answers = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const refusal: unknown = await built.dispatcher
+          .dispatch("lease.request", request, session())
+          .then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+        answers.push({
+          code: classifyError(refusal),
+          message: refusal instanceof Error ? refusal.message : "granted",
+        });
+      }
+      verdicts.push({ row: name, answers });
     }
 
     expect(verdicts).toEqual(
-      underNever.map(({ row, message }) => ({ row, code: "RUNTIME_MISSING", message })),
+      underNever.map(({ row, message }) => ({
+        row,
+        answers: Array.from({ length: 3 }, () => ({ code: "RUNTIME_MISSING", message })),
+      })),
     );
   });
 });

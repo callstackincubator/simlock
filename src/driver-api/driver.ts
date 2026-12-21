@@ -794,6 +794,7 @@ export class RuntimeMissingError extends Error {
 
   /** why: a worker whose downloads policy is `never` refuses `component install` and a download, so the refusal gives that reason in place of the remedy it would otherwise end with; a refusal no download could supply is left as it is. */
   static withDownloadsDisabled(error: RuntimeMissingError): void {
+    if (error.message.endsWith(RuntimeMissingError.DOWNLOADS_DISABLED)) return;
     if (error.downloadable || error.#beforeRemedy !== undefined) {
       error.message = `${error.#beforeRemedy ?? error.message} ${RuntimeMissingError.DOWNLOADS_DISABLED}`;
       error.#beforeRemedy = undefined;

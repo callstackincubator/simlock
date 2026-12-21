@@ -138,15 +138,23 @@ describe("RUNTIME_MISSING refusals of an iOS lease under downloads.policy never"
     const never = [];
     for (const row of rows) {
       const built = await worker("never");
-      const refusal = await refusalOf(built, row.request);
+      // why: the same idempotency key three times: the replays come from the request book, which stored the refusal as it was first made, so each must read as the first did.
+      const keyed = { ...row.request, idempotencyKey: `k-${row.name}` };
+      const answers = [
+        await refusalOf(built, keyed),
+        await refusalOf(built, keyed),
+        await refusalOf(built, keyed),
+      ];
       const downloads = built.host.commands.filter((command) => command.includes("xcodebuild"));
-      never.push({ row: row.name, ...refusal, downloads });
+      never.push({ row: row.name, answers, downloads });
     }
     expect(never).toEqual(
       rows.map((row) => ({
         row: row.name,
-        code: "RUNTIME_MISSING",
-        message: row.never,
+        answers: Array.from({ length: 3 }, () => ({
+          code: "RUNTIME_MISSING",
+          message: row.never,
+        })),
         downloads: [],
       })),
     );
