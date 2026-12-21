@@ -109,4 +109,41 @@ describe("the Screens page", () => {
       await waitFor(() => expect(said()).not.toBeNull());
     },
   );
+
+  it("shows why a watched lease ended once its worker disconnected and then the device was removed, with capture off", async () => {
+    let view = host([device({ state: "leased" })], true);
+    const ended = new Uint8Array([
+      ...encodeScreenMeta({ codec: "h264", fps: 30, height: 4, width: 4 }),
+      ...encodeScreenFrame(
+        SCREEN_FRAME_TAG.ended,
+        new TextEncoder().encode(JSON.stringify({ reason: "expired" })),
+      ),
+    ]);
+    let captures = 0;
+    const { events } = renderConsole({
+      mode: "worker",
+      path: WATCHING,
+      routes: {
+        "GET /v1/stream/workers/wrk_1/devices/dev_1": () => {
+          captures += 1;
+          return { body: ended };
+        },
+        "/v1/workers": () => ({ body: { workers: [view] } }),
+      },
+    });
+    const said = (text: string) =>
+      within(tile()!).queryByText((found) => found.startsWith(text), { selector: "p" });
+    await waitFor(() => expect(said("The lease expired.")).not.toBeNull());
+
+    // why: the worker drops off first, so the tile's last offer says it cannot stream.
+    view = { ...host([device({ state: "reclaiming" })], false), connection: "disconnected" };
+    events.push("lease.expired", event("lease.expired", { deviceId: "dev_1", leaseId: "lse_1" }));
+    expect(await within(tile()!).findByText(/is disconnected/)).toBeVisible();
+
+    view = { ...host([], false), connection: "disconnected" };
+    events.push("device.deleted", event("device.deleted", { deviceId: "dev_1" }));
+    await waitFor(() => expect(said("The lease expired.")).not.toBeNull());
+    expect(within(tile()!).queryByText(/is disconnected/)).toBeNull();
+    expect(captures).toBe(1);
+  });
 });

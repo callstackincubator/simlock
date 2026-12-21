@@ -10,6 +10,7 @@ import {
   watchedOf,
   writeWatch,
 } from "./screens";
+import { streamsDevice } from "./screen";
 import type { WorkerDevice, WorkerView } from "./workers";
 
 function worker(
@@ -126,6 +127,10 @@ it("answers a watched device the worker stopped listing with its last tile, gone
   expect(gone?.leasedFor).toBeUndefined();
   expect(tiles[0]?.holder?.full).toBe("codex:zeta");
   expect(watchedOf([], [key], new Map())).toEqual([]);
+  const dropped = tilesOf([{ ...a, connection: "disconnected" }], NOW);
+  expect(dropped[0]?.offer.offered).toBe(false);
+  const [goneDropped] = watchedOf([], [key], new Map(dropped.map((tile) => [tile.key, tile])));
+  expect(streamsDevice(goneDropped!.state.word, goneDropped!.offer)).toBe(false);
   const ended = { ...a, devices: worker("a", ["reclaiming"]).devices };
   expect(screensOf([ended], NOW)).toEqual([]);
   expect(watchedOf(tilesOf([ended], NOW), [key])[0]?.state.word).toBe("reclaiming");

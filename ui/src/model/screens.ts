@@ -123,9 +123,12 @@ export function watchedOf(
     .slice(0, SCREEN_CAPTURE_LIMIT);
 }
 
+// why: a gone device has nothing to stream whatever its worker offered, so the offer the tile last
+// had (a worker that had dropped off) is not carried over: it would put its notice where the reason
+// the lease ended goes. `streamsDevice` keeps capture off for `gone` regardless of the offer.
 function goneOf(tile: ScreenTile): ScreenTile {
   const { holder: _holder, leasedFor: _leasedFor, ...rest } = tile;
-  return { ...rest, state: deviceStateStatus("gone") };
+  return { ...rest, offer: { offered: true }, state: deviceStateStatus("gone") };
 }
 
 export function screenNotice(input: {
