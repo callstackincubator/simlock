@@ -1,6 +1,6 @@
 # 0132. A renamed setting is carried over by a registered migration, and the daemon rewrites config.json
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-21
 - **Issue:** [#2702](https://github.com/callstackincubator/simlock/issues/2702).
   Shapes, messages and cases are in the feature's design tables.
