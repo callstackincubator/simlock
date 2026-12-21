@@ -896,6 +896,7 @@ export class Seeds {
   }
 
   async #deleteRecordedThrowaway(udid: string): Promise<void> {
+    // why: ADR 0076 §1: an active driver deletes the throwaway its own `making` row names, marked or not, since a restart can fall between recording it and marking it; only nuke's cleanup driver (ADR 0128) needs the mark.
     // why: a row keeps naming the throwaway its make deleted, and a deleted simulator has no folder and so no mark in Xcode's set: there is no simulator to prove or to ask simctl about, only what `simctl delete` leaves behind.
     if (
       !this.#ownsDeviceSet &&
@@ -909,7 +910,9 @@ export class Seeds {
       await this.#proveSourcesRoot();
       if (
         !UDID_PATTERN.test(udid) ||
-        (!this.#ownsDeviceSet && !(await this.#marks.isMarkedByThisInstance(udid)))
+        (this.#cleanupOnly &&
+          !this.#ownsDeviceSet &&
+          !(await this.#marks.isMarkedByThisInstance(udid)))
       ) {
         throw new DriverCrashError(`Refusing to delete throwaway ${udid}: ownership is unproven`);
       }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../../ports/process/testing.js";
+import { ensureOwnedRoot } from "../device-root/index.js";
 import { IosSimctlDriver } from "./index.js";
 import { memorySourceDatabase, plantSource } from "./testing.js";
 import {
@@ -438,6 +439,54 @@ describe("IosSimctlDriver seed throwaway", () => {
       });
       await expect(filesystem.exists(join(logsRoot, throwawayUdid)), label).resolves.toBe(false);
     }
+  });
+
+  it("a restart between recording a throwaway and marking it, under deviceSet default, still deletes it with its row on the first source read", async () => {
+    const world = worlds[1]!;
+    const database = plantSource(await memorySourceDatabase(), {
+      deviceTypeId: driverData.deviceTypeId,
+      runtimeId: driverData.runtimeId,
+      setPath: world.sourcesSet,
+      state: "making",
+      throwawayUdid,
+    });
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp(`${world.devicesDir}/${throwawayUdid}/data`);
+    await filesystem.mkdirp(join(logsRoot, throwawayUdid));
+    await ensureOwnedRoot({
+      filesystem,
+      idGenerator: { generate: () => "device-1" },
+      instanceId,
+      path: world.sourcesSet,
+      platform: "ios",
+    });
+    const steps = [
+      { match: simctlIn(world, undefined, "shutdown", throwawayUdid) },
+      { match: simctlIn(world, undefined, "delete", throwawayUdid) },
+    ];
+    const runner = new ScriptedProcessRunner(steps);
+    scopedRunners.push(runner);
+    const driver = await IosSimctlDriver.create({
+      clock: new FakeClock(),
+      coreSimulatorRoot,
+      database,
+      driverConfig: world.config,
+      filesystem,
+      idGenerator: { generate: () => "device-1" },
+      instanceId,
+      logsRoot,
+      processRunner: runner,
+      simlockHome: "/home/.simlock",
+    });
+
+    await expect(driver.listSources()).resolves.toEqual([]);
+
+    expect(
+      runner.calls.slice(0, 2).map((call) => call.args),
+      "shutdown and delete by the recorded UDID",
+    ).toEqual(steps.map((step) => step.match.args));
+    expect(database.prepare("SELECT COUNT(*) AS n FROM ios_source_data").get()).toEqual({ n: 0 });
+    await expect(filesystem.exists(join(logsRoot, throwawayUdid))).resolves.toBe(false);
   });
 
   it("baseline.save deletes the saved-from lease's log folder", async () => {
