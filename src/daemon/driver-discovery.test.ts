@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
@@ -9,7 +9,6 @@ import {
   fakeBackendModule,
   installedImage,
   memoryAndroidSourceDatabase,
-  withWindowsExtension,
 } from "../drivers/android/testing.js";
 import { androidBackendModules, type AndroidServices } from "../drivers/android/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
@@ -229,13 +228,11 @@ describe("discoverDrivers", () => {
       );
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/platform-tools");
-        await filesystem.writeFileAtomic(
-          withWindowsExtension("/opt/platform-tools/adb", process.platform, ".exe"),
-          "binary",
-        );
+        await filesystem.writeFileAtomic("/opt/platform-tools/adb", "binary");
       }
       const previousPath = process.env.PATH;
-      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(delimiter);
+      // why: the worker is built for `hostPlatform: "linux"`, whose PATH separator is a colon whatever host runs the test.
+      process.env.PATH = ["/usr/bin", "/opt/platform-tools"].join(":");
       try {
         const { prerequisiteChecks } = await discoverDrivers({
           androidVirtualDevices: virtualDevices,
@@ -560,11 +557,8 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const previousPath = process.env.PATH;
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/tools");
-        await filesystem.writeFileAtomic(
-          withWindowsExtension("/opt/tools/adb", process.platform, ".exe"),
-          "binary",
-        );
-        process.env.PATH = ["/usr/bin", "/opt/tools"].join(delimiter);
+        await filesystem.writeFileAtomic("/opt/tools/adb", "binary");
+        process.env.PATH = ["/usr/bin", "/opt/tools"].join(":");
       }
       try {
         // why: the default backend is loaded drained when no list names it, and a listing reads its devices too.
