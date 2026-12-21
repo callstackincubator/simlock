@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { build } from "vite";
 import { describe, expect, it } from "vitest";
 
 import { HeadlessStdinError } from "./headless-stdin.js";
@@ -115,16 +116,9 @@ describe("windowsKillScript", () => {
 
 it("loads the detached-program helper's runner in a standalone Node process", async () => {
   const directory = await mkdtemp(join(tmpdir(), "simlock conhost "));
-  const helperFile = join(directory, "helper.mjs");
   try {
-    await writeFile(helperFile, helperSource);
-    const result = await new NodeProcessRunner().run(
-      process.execPath,
-      helperArgs(helperFile, "load"),
-      {
-        timeoutMs: 10_000,
-      },
-    );
+    const args = await buildHelperArgs(directory, "load");
+    const result = await new NodeProcessRunner().run(process.execPath, args, { timeoutMs: 10_000 });
 
     expect(result, result.stderr).toMatchObject({ code: 0, stdout: "NodeProcessRunner\n" });
   } finally {
@@ -291,15 +285,10 @@ describe.runIf(process.platform === "win32")("NodeProcessRunner on Windows", () 
       const directory = await mkdtemp(join(tmpdir(), "simlock conhost "));
       const log = join(directory, "child.log");
       const pidFile = join(directory, "program.pid");
-      const helperFile = join(directory, "helper.mjs");
-      await writeFile(helperFile, helperSource);
       let helper: ProcessHandle | undefined;
       try {
-        helper = new NodeProcessRunner().spawn(
-          process.execPath,
-          helperArgs(helperFile, ending, log, pidFile, loggingProgram),
-          {},
-        );
+        const args = await buildHelperArgs(directory, ending, log, pidFile, loggingProgram);
+        helper = new NodeProcessRunner().spawn(process.execPath, args, {});
         await expect
           .poll(() => readFile(log, "utf8").catch(() => ""), { timeout: 10_000 })
           .toContain("tick");
@@ -498,20 +487,28 @@ async function withProcessChain(
 // why: a program that writes its pid, then one line to its stdout (the log file) every 200 ms.
 const loggingProgram = `require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => process.stdout.write('tick\\n'), 200)`;
 
-const runnerSource = fileURLToPath(new URL("./node-process-runner.ts", import.meta.url));
-
-function helperArgs(helperFile: string, ...args: string[]): string[] {
-  return ["--experimental-transform-types", "--no-warnings", helperFile, runnerSource, ...args];
+// why: Node 26 strips types but cannot transform the runner's constructor parameter properties.
+async function buildHelperArgs(directory: string, ...args: string[]): Promise<string[]> {
+  await build({
+    configFile: false,
+    logLevel: "warn",
+    root: directory,
+    build: {
+      ssr: fileURLToPath(new URL("./node-process-runner.ts", import.meta.url)),
+      outDir: directory,
+      emptyOutDir: false,
+      rolldownOptions: { output: { entryFileNames: "runner.mjs" } },
+    },
+  });
+  const helperFile = join(directory, "helper.mjs");
+  await writeFile(helperFile, helperSource);
+  return [helperFile, join(directory, "runner.mjs"), ...args];
 }
 
-// why: a plain Node process cannot import the runner's TypeScript with its `.js` specifiers; this
-// resolves them to the `.ts` files, so the helper runs the production code, not a copy of its call.
-// It starts the logging program as a detached child, as the daemon starts the adb server, and then
-// leaves it: `exit` lets the helper end by itself, `kill` keeps it alive for the test to kill.
-const helperSource = `import { register } from "node:module";
-import { pathToFileURL } from "node:url";
+// why: the helper starts a detached logging program, as the daemon starts the adb server.
+// The exit row lets the helper end by itself, and the kill row keeps it alive for the test to kill.
+const helperSource = `import { pathToFileURL } from "node:url";
 const [runnerPath, ending, log, pidFile, program] = process.argv.slice(2);
-register("data:text/javascript," + encodeURIComponent("export async function resolve(specifier, context, next) { if (specifier.startsWith('.') && specifier.endsWith('.js')) { try { return await next(specifier.slice(0, -3) + '.ts', context); } catch {} } return next(specifier, context); }"));
 const { NodeProcessRunner } = await import(pathToFileURL(runnerPath).href);
 if (ending === "load") {
   console.log(NodeProcessRunner.name);
