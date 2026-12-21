@@ -20,6 +20,8 @@ function unionByKey<T>(
 
 /** why: ADR 0102 §3: the platform's one entry is every running backend's in union, the first backend's answer first; a model's runtimes join across the backends that have it. */
 export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): DriverCatalogEntry {
+  // why: ADR 0131 I4: one backend's entry is returned as it is, so a field the merge does not join (`slimCategories`) is never rebuilt away.
+  if (entries.length === 1) return entries[0]!;
   const images = entries.flatMap((entry) => entry.images ?? []);
   const customModels = union(entries.map((entry) => entry.customModels ?? []));
   const modelDetails = unionByKey(
@@ -27,6 +29,7 @@ export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): Dr
     (kept) => kept,
   );
   const tagOnlyRuntimes = mergeTagOnlyRuntimes(entries);
+  const slimCategories = union(entries.map((entry) => entry.slimCategories ?? []));
   return {
     defaultRuntime: entries.find((entry) => entry.defaultRuntime !== undefined)?.defaultRuntime,
     ...(images.length === 0 ? {} : { images }),
@@ -46,6 +49,7 @@ export function mergeBackendCatalogs(entries: readonly DriverCatalogEntry[]): Dr
     ),
     models: union(entries.map((entry) => entry.models)),
     runtimes: union(entries.map((entry) => entry.runtimes)),
+    ...(slimCategories.length === 0 ? {} : { slimCategories }),
     ...(tagOnlyRuntimes === undefined ? {} : { tagOnlyRuntimes }),
   };
 }

@@ -324,6 +324,7 @@ describe("the platform driver routes the verbs of Android", () => {
           images: [{ abi: "arm64-v8a", runtime: "14", tag: "google_apis" }],
           knownModels: ["Pixel 8", "Pixel Tablet"],
           modelClasses: { "Pixel 8": "phone", "Pixel Tablet": "tablet" },
+          slimCategories: ["store"],
         },
         { default: true },
       );
@@ -333,6 +334,7 @@ describe("the platform driver routes the verbs of Android", () => {
         knownModels: ["Pixel 8", "Fold"],
         modelClasses: { "Pixel 8": "phone", Fold: "phone" },
         modelRuntimes: { Fold: ["15"], "Pixel 8": ["15"] },
+        slimCategories: ["store", "games"],
       });
     const platform = async (
       modules: readonly BackendModule<unknown>[],
@@ -360,6 +362,14 @@ describe("the platform driver routes the verbs of Android", () => {
       modelRuntimes: { Fold: ["15"], "Pixel 8": ["13", "14", "15"], "Pixel Tablet": ["13", "14"] },
       models: ["Pixel 8", "Pixel Tablet", "Fold"],
       runtimes: ["13", "14", "15"],
+      slimCategories: ["store", "games"],
+    });
+
+    // why: ADR 0131 I4: one backend's entry is returned as it is, every field of it.
+    expect(await (await platform([avd(), second()], ["avd"])).listCatalog()).toMatchObject({
+      customModels: ["Mine"],
+      images: [{ abi: "arm64-v8a", runtime: "14", tag: "google_apis" }],
+      slimCategories: ["store"],
     });
 
     const failing = avd();
