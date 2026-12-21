@@ -59,6 +59,9 @@ export const avdBackendDefinition: BackendDefinition = {
   },
 };
 
+// why: ADR 0131 §5: phones on the default adb server: a backend with no virtual part, so `android.virtualDevices` never lists it and its id is no tag; a phone's record shows it.
+export const adbBackendDefinition: BackendDefinition = { id: "adb", platform: "android" };
+
 export const DEFAULT_ADB_SERVER_PORT = 5038;
 
 export function defaultAndroidDeviceRoot(simlockHome: string): string {

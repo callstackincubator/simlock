@@ -8,7 +8,7 @@ describe("createLeasing seed spec on an Android driver of several backends", () 
   const seedSpecOn = async (ids: readonly string[] | undefined) => {
     const driver = new FakeDriver({
       availableOsVersions: ["36"],
-      ...(ids === undefined ? {} : { backends: ids.map((id) => ({ id })) }),
+      ...(ids === undefined ? {} : { backends: ids.map((id) => ({ id })), defaultBackend: "avd" }),
       clock: new FakeClock(1_000),
       knownModels: [androidRequest.model],
       platform: "android",

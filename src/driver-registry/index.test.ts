@@ -42,6 +42,9 @@ describe("the backend registry the config loader reads", () => {
           .filter((definition) => definition.platform === platform && definition.default === true)
           .map((definition) => definition.id),
       ]),
-    ).toEqual([["android", ["avd"]]]);
+    ).toEqual([
+      ["android", ["avd"]],
+      ["ios", ["simctl"]],
+    ]);
   });
 });

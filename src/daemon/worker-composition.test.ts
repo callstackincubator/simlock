@@ -6,7 +6,7 @@ import type { BackendDefinition } from "../driver-api/index.js";
 import type { VirtualDevice } from "../driver-api/index.js";
 import {
   backendRamFigures,
-  recordedAndroidBackends,
+  recordedDeviceBackends,
   recordedSourceBackends,
   workerTagSources,
 } from "./worker-composition.js";
@@ -58,24 +58,24 @@ describe("workerTagSources", () => {
   });
 });
 
-describe("recordedAndroidBackends", () => {
-  it("names each Android backend a record that still holds a device names, once, and none for a deleted record or a platform's other records", () => {
+describe("recordedDeviceBackends", () => {
+  it("names each backend of the platform a record that still holds a device names, once, and none for a deleted record or another platform's records", () => {
     const device = (
       backend: string | undefined,
       state: VirtualDevice["state"],
       platform = "android",
     ) => ({ physical: false, spec: { backend, platform }, state }) as unknown as VirtualDevice;
 
-    expect(
-      recordedAndroidBackends([
-        device("avd", "ready"),
-        device("redroid", "leased"),
-        device("redroid", "shutdown"),
-        device("gone", "deleted"),
-        device(undefined, "ready"),
-        device("simulator", "ready", "ios"),
-      ]),
-    ).toEqual(["avd", "redroid"]);
+    const devices = [
+      device("avd", "ready"),
+      device("redroid", "leased"),
+      device("redroid", "shutdown"),
+      device("gone", "deleted"),
+      device(undefined, "ready"),
+      device("simctl", "ready", "ios"),
+    ];
+    expect(recordedDeviceBackends(devices, "android")).toEqual(["avd", "redroid"]);
+    expect(recordedDeviceBackends(devices, "ios")).toEqual(["simctl"]);
   });
 });
 
@@ -101,13 +101,31 @@ describe("recordedSourceBackends", () => {
       rows: [baseline("android", null)],
       expected: ["avd"],
     },
-    { name: "an iOS baseline names none", rows: [baseline("ios", null)], expected: [] },
+    { name: "an iOS baseline is not Android's", rows: [baseline("ios", "simctl")], expected: [] },
   ])("$name", async ({ rows, expected }) => {
     const state = await openMemoryState([androidSourceDataOwner, baselinesOwner]);
     try {
       for (const row of rows) state.database.exec(row);
 
-      expect([...recordedSourceBackends(state.database)].sort()).toEqual(expected);
+      expect([...recordedSourceBackends(state.database, "android", "avd")].sort()).toEqual(
+        expected,
+      );
+    } finally {
+      state.close();
+    }
+  });
+
+  it("names the default backend of iOS for a baseline of it that names none, and a saved iOS baseline's own", async () => {
+    const state = await openMemoryState([baselinesOwner]);
+    try {
+      state.database.exec(baseline("ios", null));
+      state.database.exec(baseline("ios", "fakesim"));
+      state.database.exec(baseline("android", "fake"));
+
+      expect([...recordedSourceBackends(state.database, "ios", "simctl")].sort()).toEqual([
+        "fakesim",
+        "simctl",
+      ]);
     } finally {
       state.close();
     }
@@ -116,7 +134,7 @@ describe("recordedSourceBackends", () => {
   it("names none when the state holds neither table", async () => {
     const state = await openMemoryState([]);
     try {
-      expect(recordedSourceBackends(state.database)).toEqual([]);
+      expect(recordedSourceBackends(state.database, "android", "avd")).toEqual([]);
     } finally {
       state.close();
     }

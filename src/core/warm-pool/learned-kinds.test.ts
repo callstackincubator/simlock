@@ -273,7 +273,13 @@ describe("warm pool learned kinds", () => {
         platform: call.spec.platform,
       }));
     const ipad = { model: "iPad Pro" };
-    const pixel = { model: "Pixel 8", osVersion: "35", platform: "android" } as const;
+    // why: a saved baseline always names the backend it was saved on, a migrated one included (ADR 0131 S2).
+    const pixel = {
+      backend: "avd",
+      model: "Pixel 8",
+      osVersion: "35",
+      platform: "android",
+    } as const;
 
     expect(warmed(await run(stored, { ...ipad, version: 2 }))).toEqual([
       {

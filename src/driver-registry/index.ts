@@ -1,16 +1,27 @@
 import type { Config, DriverConfigEntry } from "../core/config/index.js";
 import type { BackendDefinition } from "../driver-api/index.js";
-import { androidDriverConfig, avdBackendDefinition } from "../drivers/android/definition.js";
+import {
+  adbBackendDefinition,
+  androidDriverConfig,
+  avdBackendDefinition,
+} from "../drivers/android/definition.js";
 import {
   redroidBackendDefinition,
   redroidDriverConfig,
 } from "../drivers/android/redroid/definition.js";
-import { iosDriverConfig } from "../drivers/ios/definition.js";
+import {
+  devicectlBackendDefinition,
+  iosDriverConfig,
+  simctlBackendDefinition,
+} from "../drivers/ios/definition.js";
 
-// why: ADR 0102 §1: the Android backends an operator may list in `android.virtualDevices`, in the order a new one is added; a new backend is its folder plus one line here.
+// why: ADR 0102 §1 and ADR 0131 §5: every backend of both platforms, in the order a new one is added; a new backend is its folder plus one line here. Only those with a virtual part may be listed in `<platform>.virtualDevices` or are reserved as tags.
 export const backendDefinitions: readonly BackendDefinition[] = [
   avdBackendDefinition,
   redroidBackendDefinition,
+  adbBackendDefinition,
+  simctlBackendDefinition,
+  devicectlBackendDefinition,
 ];
 
 // why: I15: a build that registers its own modules (a test) has those modules' definitions, nothing else; production has the registry's.

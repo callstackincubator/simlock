@@ -283,7 +283,7 @@ export function configValidators(
       defaultMode: stringUnion(["slim", "full"]),
       defaultModels: defaultModelsValidator,
       modes: modesValidator,
-      virtualDevices: booleanValue,
+      virtualDevices: backendListValidator(backends.filter((entry) => entry.platform === "ios")),
       virtualTags: tagsValidator(modules),
     }),
     android: objectValidator({

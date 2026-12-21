@@ -88,7 +88,7 @@ describe("loadConfig", () => {
     }
   });
 
-  it("loads <platform>.virtualDevices as true when unset, false when set, refuses a non-boolean iOS value naming the key, and ignores it with a warning on a gateway", async () => {
+  it("loads <platform>.virtualDevices as true when unset and false when set, refuses a value that is no list of backends, and ignores it with a warning on a gateway", async () => {
     const load = async (file: unknown, role: "gateway" | "worker" = "worker") => {
       const filesystem = new MemoryFilesystem();
       const warn = vi.fn();
@@ -112,7 +112,7 @@ describe("loadConfig", () => {
     expect([ios.android.virtualDevices, ios.ios.virtualDevices]).toEqual([true, false]);
     for (const value of ["no", 0]) {
       await expect(load({ ios: { virtualDevices: value } }), String(value)).rejects.toThrow(
-        'Invalid config value for "ios.virtualDevices": expected a boolean',
+        'Invalid config value for "ios.virtualDevices": expected true, false, or a list of 1 to 4 backends',
       );
     }
     const gateway = await load({ ios: { virtualDevices: false } }, "gateway");
@@ -121,12 +121,15 @@ describe("loadConfig", () => {
     );
   });
 
-  it("loads android.virtualDevices as true, false or a list of 1 to 4 known backends in routing order, refuses the rest with the message naming what is expected, and keeps ios.virtualDevices a boolean", async () => {
+  it("loads <platform>.virtualDevices as true, false or a list of 1 to 4 known backends of that platform in routing order, and refuses the rest with the message naming what is expected", async () => {
     const backends = [
       { id: "avd", platform: "android", virtual: { imageTags: true } },
       { id: "fake", platform: "android", virtual: { imageTags: false } },
       // why: ADR 0131 §5: a backend with no virtual part is always on, so `virtualDevices` never lists it.
       { id: "phones", platform: "android" },
+      { id: "simctl", platform: "ios", virtual: { imageTags: false } },
+      { id: "fakesim", platform: "ios", virtual: { imageTags: false } },
+      { id: "devicectl", platform: "ios" },
     ] as const;
     const load = async (file: unknown) => {
       const filesystem = new MemoryFilesystem();
@@ -134,44 +137,55 @@ describe("loadConfig", () => {
       await filesystem.writeFileAtomic(configPath, JSON.stringify(file));
       return loadConfig({ backends, configPath, filesystem, systemStats: createStats() });
     };
-    const accepted: readonly (readonly [unknown, unknown])[] = [
-      [undefined, true],
-      [true, true],
-      [false, false],
-      [["avd"], ["avd"]],
-      [
-        ["avd", "fake"],
-        ["avd", "fake"],
-      ],
-      [
-        ["fake", "avd"],
-        ["fake", "avd"],
-      ],
-      [["fake"], ["fake"]],
-    ];
-    for (const [written, loaded] of accepted) {
-      const config = await load(
-        written === undefined ? {} : { android: { virtualDevices: written } },
-      );
-      expect(config.android.virtualDevices, JSON.stringify(written)).toEqual(loaded);
+    const shape = "expected true, false, or a list of 1 to 4 backends";
+    const tables = [
+      {
+        accepted: [["avd"], ["avd", "fake"], ["fake", "avd"], ["fake"]],
+        platform: "android",
+        refused: [
+          [["avd", "avd"], 'expected each backend once, "avd" is listed twice'],
+          [["docker"], 'expected a backend this worker knows (avd, fake), not "docker"'],
+          [["phones"], 'expected a backend this worker knows (avd, fake), not "phones"'],
+          [["simctl"], 'expected a backend this worker knows (avd, fake), not "simctl"'],
+        ],
+      },
+      {
+        accepted: [["simctl"], ["simctl", "fakesim"], ["fakesim", "simctl"], ["fakesim"]],
+        platform: "ios",
+        refused: [
+          [["simctl", "simctl"], 'expected each backend once, "simctl" is listed twice'],
+          [["docker"], 'expected a backend this worker knows (simctl, fakesim), not "docker"'],
+          [
+            ["devicectl"],
+            'expected a backend this worker knows (simctl, fakesim), not "devicectl"',
+          ],
+          [["avd"], 'expected a backend this worker knows (simctl, fakesim), not "avd"'],
+        ],
+      },
+    ] as const;
+    for (const { accepted, platform, refused } of tables) {
+      for (const written of [undefined, true, false, ...accepted]) {
+        const config = await load(
+          written === undefined ? {} : { [platform]: { virtualDevices: written } },
+        );
+        expect(config[platform].virtualDevices, `${platform} ${JSON.stringify(written)}`).toEqual(
+          written ?? true,
+        );
+      }
+      const shaped = [[], "avd", [...accepted.flat(), "a", "b", "c"]];
+      for (const written of shaped) {
+        await expect(
+          load({ [platform]: { virtualDevices: written } }),
+          `${platform} ${JSON.stringify(written)}`,
+        ).rejects.toThrow(`Invalid config value for "${platform}.virtualDevices": ${shape}`);
+      }
+      for (const [written, message] of refused) {
+        await expect(
+          load({ [platform]: { virtualDevices: written } }),
+          `${platform} ${JSON.stringify(written)}`,
+        ).rejects.toThrow(`Invalid config value for "${platform}.virtualDevices": ${message}`);
+      }
     }
-    const refused: readonly (readonly [unknown, string])[] = [
-      [[], "expected true, false, or a list of 1 to 4 backends"],
-      ["avd", "expected true, false, or a list of 1 to 4 backends"],
-      [["avd", "fake", "a", "b", "c"], "expected true, false, or a list of 1 to 4 backends"],
-      [["avd", "avd"], 'expected each backend once, "avd" is listed twice'],
-      [["docker"], 'expected a backend this worker knows (avd, fake), not "docker"'],
-      [["phones"], 'expected a backend this worker knows (avd, fake), not "phones"'],
-    ];
-    for (const [written, message] of refused) {
-      await expect(
-        load({ android: { virtualDevices: written } }),
-        JSON.stringify(written),
-      ).rejects.toThrow(`Invalid config value for "android.virtualDevices": ${message}`);
-    }
-    await expect(load({ ios: { virtualDevices: ["avd"] } })).rejects.toThrow(
-      'Invalid config value for "ios.virtualDevices": expected a boolean',
-    );
     for (const tag of ["fake", "emulator"]) {
       const config = await load({ android: { virtualTags: [tag] } });
       expect(config.android.virtualTags, tag).toEqual([tag]);

@@ -109,6 +109,7 @@ export async function settlerRig(options: RigOptions = {}) {
               availableOsVersions: [options.androidApi],
               backend: AVD_BACKEND,
               clock,
+              defaultBackend: AVD_BACKEND,
               platform: "android",
             }),
           ]),
@@ -137,6 +138,7 @@ export async function settlerRig(options: RigOptions = {}) {
     needsVerb = true,
   ): SettlerDriver => ({
     platform,
+    ...(platform === "android" ? { defaultBackend: AVD_BACKEND } : {}),
     ...(early ? { settlesSeedsEarly: true } : {}),
     listSources: async () => {
       rig.listCalls += 1;

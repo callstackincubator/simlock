@@ -149,18 +149,26 @@ export function driverUnavailableFindings(rejections: readonly DriverRejection[]
 /** why: ADR 0102 §5: a tag equal to the id of a backend the registry defines names that backend, so one the worker does not run can never be met. */
 export function absentBackendTagFindings(
   tags: NonNullable<DoctorOptions["backendTags"]>,
-  running: readonly string[],
+  running: (platform: Platform) => readonly string[],
 ): DoctorFinding[] {
   return tags.lists.flatMap(({ key, tags: names }) =>
-    names
-      .filter((tag) => tags.backendIds.includes(tag) && !running.includes(tag))
-      .map((tag) => ({
-        key,
-        kind: "tag-names-absent-backend" as const,
-        message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
-        remedy: `list ${tag} in android.virtualDevices, or remove the tag`,
-        tag,
-      })),
+    names.flatMap((tag) => {
+      const backend = tags.backends.find((entry) => entry.id === tag);
+      if (backend === undefined || running(backend.platform).includes(tag)) return [];
+      return [
+        {
+          key,
+          kind: "tag-names-absent-backend" as const,
+          message: `Tag "${tag}" in ${key} names the ${tag} backend, which this worker does not run`,
+          // why: the iOS platform has one simulator backend today, so its remedy is the switch; Android's operator picks among several, so its remedy names the list.
+          remedy:
+            backend.platform === "ios"
+              ? "turn on ios.virtualDevices, or remove the tag"
+              : `list ${tag} in android.virtualDevices, or remove the tag`,
+          tag,
+        },
+      ];
+    }),
   );
 }
 

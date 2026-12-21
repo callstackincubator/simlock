@@ -162,3 +162,14 @@ export function appDatabaseBytes(
 
 // why: the daemon's parity test holds the gateway's copy of the iOS download floor equal to the driver's, and may not import this file past its entry.
 export { belowDownloadFloor, IosDownloadFloorError } from "./runtime-versions.js";
+
+// why: the dispatcher tests drive the real iOS driver over a scripted `simctl`, as the Android ones drive theirs from `android/testing.ts`.
+export {
+  createDriver,
+  defaultSetListed,
+  image,
+  imagesListed,
+  listDevicesInvocation,
+  listFixture,
+  listInvocation,
+} from "./test-index.js";

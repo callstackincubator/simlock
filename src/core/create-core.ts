@@ -277,7 +277,7 @@ export function createCore(options: CoreOptions): Core {
     preferences: options.modelPreferences,
     virtualDevices: {
       android: options.config.android.virtualDevices !== false,
-      ios: options.config.ios.virtualDevices,
+      ios: options.config.ios.virtualDevices !== false,
     },
   });
   const deviceLifecycle = new ManagedDeviceLifecycle(
@@ -472,7 +472,10 @@ export function createCore(options: CoreOptions): Core {
     claims,
     decisions,
     idleDeletion: {
-      backends: drivers.drainedBackends("android"),
+      // why: ADR 0102 §4 and X12: the idle devices of a backend the platform loads drained are deleted at start, whichever platform it is.
+      backends: (["ios", "android"] as const).flatMap((platform) =>
+        drivers.drainedBackends(platform).map((id) => ({ id, platform })),
+      ),
       // why: a failed shutdown or delete must not stop the daemon from starting: the device stays in the state it reached and the next start tries again (ADR 0084 §2).
       deleteIdle: async (device) => {
         try {

@@ -10,6 +10,26 @@ import {
   type Validator,
 } from "../../shared/validation/index.js";
 import { type DriverConfigEntry } from "../../core/config/index.js";
+import type { BackendDefinition } from "../../driver-api/index.js";
+
+// why: ADR 0131 §4: the simulator backend, the iOS platform's default: the one backend that makes virtual devices, and none takes an image tag. Its component ids are the runtime versions, as the platform has always named them.
+export const simctlBackendDefinition: BackendDefinition = {
+  default: true,
+  id: "simctl",
+  platform: "ios",
+  virtual: {
+    components: {
+      idFor: (version) => version,
+      owns: () => true,
+      ownsReceipt: () => true,
+      versionOf: (component) => component,
+    },
+    imageTags: false,
+  },
+};
+
+// why: ADR 0131 §5: a backend with no virtual part is always on, so `ios.virtualDevices` never lists it and its id is no tag; an iPhone's record shows it.
+export const devicectlBackendDefinition: BackendDefinition = { id: "devicectl", platform: "ios" };
 
 export interface IosDriverConfig {
   readonly slim: {
