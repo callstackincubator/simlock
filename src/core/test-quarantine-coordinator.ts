@@ -1,3 +1,4 @@
+import type { DeviceDeletedInitiator } from "../bus/index.js";
 import { vi, type Mock } from "vitest";
 import { EventBus } from "../bus/index.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -76,7 +77,10 @@ export class FakeRegistry implements QuarantineRegistry {
       return { ...rest, state: to };
     });
   }
-  async deleteQuarantined(deviceId: string, initiator: string): Promise<VirtualDevice> {
+  async deleteQuarantined(
+    deviceId: string,
+    initiator: DeviceDeletedInitiator,
+  ): Promise<VirtualDevice> {
     this.deletions.push(initiator);
     return this.#update(deviceId, (device) => {
       const {

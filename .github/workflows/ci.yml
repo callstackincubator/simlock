@@ -148,6 +148,10 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SIMLOCK_UNIT_SKIP: ${{ needs.changes.outputs.kit == 'false' && 'kit,ios-driver' || 'ios-driver' }}
+          # why: the default temp folder is on C:, where each SQLite commit waits for a slow disk:
+          # the daemon tests took three times as long there as on the runner's own work disk.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: pnpm run test:unit --shard="$SHARD/5"
 
   timing:
@@ -368,11 +372,11 @@ jobs:
           # folders of their own and imports no product code, so a change only to the product
           # (a module under src/, ui/, packages/, e2e/, vendor/), the website or the docs cannot
           # change its result. What the scripts read under docs/internal/ (the agent rules, the
-          # templates, REVIEW.md, DELIVERY.md) and src/test-support/ are not the product (ADR 0127
+          # templates, DELIVERY.md) and src/test-support/ are not the product (ADR 0127
           # section 2).
           if printf '%s\n' "$changed" | grep -q -v -E '^(src/[^/]+/|ui/|packages/|e2e/|vendor/|website/|docs/)' ||
             printf '%s\n' "$changed" | grep -q -E \
-              '^(src/test-support/|docs/internal/(agent-rules/|templates/|REVIEW\.md$|DELIVERY\.md$))'; then
+              '^(src/test-support/|docs/internal/(agent-rules/|templates/|DELIVERY\.md$))'; then
             echo "kit=true" >>"$GITHUB_OUTPUT"
           else
             echo "kit=false" >>"$GITHUB_OUTPUT"

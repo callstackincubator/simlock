@@ -13,6 +13,9 @@ const SCRIPT = join(
 );
 
 type Machine = {
+  availability?: string;
+  deliveryLimit?: number;
+  hostProbe?: { environmentId: string; projectId: string; checkedAt: number; eligible: boolean };
   label: string;
   environmentId: string;
   projectId: string | null;
@@ -48,8 +51,12 @@ function machine(
   };
 }
 
-function pick(machines: Machine[], starts: number): { status: number | null; lines: string[] } {
-  const out = spawnSync("node", [SCRIPT, "--starts", String(starts)], {
+function pick(
+  machines: Machine[],
+  starts: number,
+  ...options: string[]
+): { status: number | null; lines: string[] } {
+  const out = spawnSync("node", [SCRIPT, "--starts", String(starts), ...options], {
     input: JSON.stringify({ machines }),
     encoding: "utf8",
   });
@@ -57,45 +64,29 @@ function pick(machines: Machine[], starts: number): { status: number | null; lin
 }
 
 describe("pick-machine.mjs", () => {
-  it("gives each start to the machine with the fewest deliveries, then the least busy processor, counting the starts it has just given", () => {
-    const busy = machine("busy", { deliveries: 1 }, { cpuUsedPercent: 5 });
-    const calm = machine("calm", {}, { cpuUsedPercent: 20 });
-    const loud = machine("loud", {}, { cpuUsedPercent: 60 });
-
-    expect(pick([busy, loud, calm], 4).lines).toEqual([
-      "pick-machine: 4 of 4 can start",
-      "start 1: calm env-calm project-calm",
-      "start 2: loud env-loud project-loud",
-      "start 3: busy env-busy project-busy",
-      "start 4: calm env-calm project-calm",
+  it("fills each agreed limit and only replaces a released slot on its machine", () => {
+    const lab = machine("lab", { deliveryLimit: 3, deliveries: 2 });
+    const daily = machine("daily", { deliveryLimit: 1, deliveries: 1 });
+    const pool = [daily, lab];
+    expect(pick(pool, 3).lines.slice(0, 2)).toEqual([
+      "pick-machine: 1 of 3 can start",
+      "start 1: lab env-lab project-lab",
     ]);
+    lab.deliveries++;
+    expect(pick(pool, 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+    daily.deliveries--;
+    expect(pick(pool, 1).lines[1]).toBe("start 1: daily env-daily project-daily");
+    daily.deliveryLimit = 0;
+    expect(pick(pool, 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
+    daily.deliveryLimit = 1.5;
+    expect(pick(pool, 1).status).toBe(2);
   });
 
-  it.each([
-    ["is not reachable", { reachable: false }, {}, "not reachable"],
-    [
-      "has no project for this repository",
-      { projectId: null },
-      {},
-      "no project for this repository",
-    ],
-    ["runs two deliveries", { deliveries: 2 }, {}, "runs 2 deliveries"],
-    ["has under 15 GiB of disk free", {}, { diskFreeGb: 14.9 }, "14.9 GiB of disk free"],
-    [
-      "is under memory pressure",
-      {},
-      { pressure: { memory: "warning", cpu: "none", io: "none", disk: "none" } },
-      "under memory pressure (warning)",
-    ],
-  ])("starts nothing on a machine that %s, and says why", (_name, over, load, why) => {
-    const fine = machine("fine");
-    expect(pick([fine], 1).lines).toEqual([
-      "pick-machine: 1 of 1 can start",
-      "start 1: fine env-fine project-fine",
-    ]);
-
-    const held = pick([machine("held", over, load)], 1);
-    expect(held.status).toBe(0);
-    expect(held.lines).toEqual(["pick-machine: 0 of 1 can start", `none: held — ${why}`]);
+  it("keeps draining and reserved machines out of new assignments", () => {
+    const pool = ["reserved", "draining", "available"].map((availability) =>
+      machine(availability, { availability }),
+    );
+    expect(pick(pool, 1).lines).toContain("start 1: available env-available project-available");
+    expect(pick(pool.slice(0, 2), 1).lines[0]).toBe("pick-machine: 0 of 1 can start");
   });
 });

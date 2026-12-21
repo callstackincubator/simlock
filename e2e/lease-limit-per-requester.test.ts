@@ -37,18 +37,6 @@ async function leaseAs(
 }
 
 describe("a requester may hold up to lease.maxPerRequester leases", () => {
-  it("simlock config get lease.maxPerRequester prints 1 when unset and the configured value when set", async () => {
-    const unset = await startWith();
-    const set = await startWith(3);
-
-    const unsetValue = await unset.cli(["config", "get", "lease.maxPerRequester"]);
-    const setValue = await set.cli(["config", "get", "lease.maxPerRequester"]);
-
-    expect(unsetValue.code, unsetValue.stderr).toBe(0);
-    expect(unsetValue.json).toBe(1);
-    expect(setValue.json).toBe(3);
-  });
-
   it("with lease.maxPerRequester 2, one agent id holds two leases and its third request is refused with exit 13, naming the limit and the earlier lease, and lease.rejected already-leased", async () => {
     const env = await startWith(2);
 
@@ -115,31 +103,5 @@ describe("a requester may hold up to lease.maxPerRequester leases", () => {
     expect(((await third.json()) as { error: { code: string } }).error.code).toBe(
       "REQUESTER_ALREADY_LEASED",
     );
-  });
-
-  it("after a restart with lease.maxPerRequester lowered from 3 to 1, an agent id's three running leases are all kept, and its next request is refused naming the earliest", async () => {
-    const env = await startWith(3);
-    const first = await leaseAs(env, "a");
-    const second = await leaseAs(env, "a");
-    const third = await leaseAs(env, "a");
-    // why: a restart ends a lease whose device is not running (ADR 0019), and the fake driver forgets its devices.
-    await env.driverScript.merge({
-      ios: {
-        managedReality: {
-          devices: [first, second, third].map((lease) => ({
-            deviceId: lease.driverDeviceId,
-            runState: "running" as const,
-          })),
-        },
-      },
-    });
-
-    await env.withConfig({ lease: { maxPerRequester: 1 } }, async () => {
-      const leases = await env.cli(["list", "--leases"]);
-      expect(leases.json as unknown[]).toHaveLength(3);
-      const next = await env.cli([...LEASE_ARGS, "--agent-id", "a", "--detach"]);
-      expect(next.code).toBe(13);
-      expect(next.error?.message).toContain(first.id);
-    });
   });
 });

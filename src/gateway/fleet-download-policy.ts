@@ -7,8 +7,10 @@ import type { Rejection } from "./routing/index.js";
 
 /**
  * why: ADR 0115 §2: the gateway's policy only narrows what a worker's own `downloads.policy` allows.
- * This refuses a `RUNTIME_MISSING` verdict with a reason and the install command an operator would
- * run; it answers `undefined` for a request the verdict should reach the caller for as it is.
+ * This refuses a `RUNTIME_MISSING` verdict with why the gateway started no install and, where one
+ * would supply a runtime the request matches, the install command an operator would run (a reason
+ * only where the gateway could have installed); it answers `undefined` for a request the verdict
+ * should reach the caller for as it is.
  */
 export function refuseDownload(
   waiter: FleetWaiter,
@@ -16,26 +18,39 @@ export function refuseDownload(
   downloads: GatewayDownloads,
   workerId: string | null | undefined,
 ): DispatchError | undefined {
-  const osVersion = installableVersion(waiter);
-  if (osVersion === undefined) return undefined;
-  const platform = waiter.request.platform;
+  const { request } = waiter;
+  const platform = request.platform;
+  if (request.imageTag !== undefined || request.baseline !== undefined) return undefined;
+  const osVersion = exactVersion(platform, request.osVersion);
+  if (osVersion === undefined) return withoutMinor(waiter, verdict);
+  const missing = `Runtime missing for ${platform} ${osVersion}`;
   if (belowIosDownloadFloor(platform, osVersion)) {
     return new DispatchError(
       verdict.code,
-      `Runtime missing for ${platform} ${osVersion}: iOS ${osVersion} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+      `${missing}: iOS ${osVersion} predates Xcode's automatic download support (introduced for iOS 16.0 and newer); install it manually via Xcode`,
+      verdict.details,
+    );
+  }
+  // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help; the reason is the policy's, never `no-wait`, which a retry without `--no-wait` could not clear.
+  if (workerId === null) {
+    return new DispatchError(
+      verdict.code,
+      `${missing}: downloads are disabled on every worker that could run it`,
+      { ...verdict.details, reason: "gateway-policy" },
+    );
+  }
+  const command = installCommand(waiter, osVersion, workerId);
+  const never = neverInstallsBecause(waiter);
+  if (never !== undefined) {
+    return new DispatchError(
+      verdict.code,
+      `${missing}: ${never}; an operator can install it with: ${command}`,
       verdict.details,
     );
   }
   const constraint = downloads.policy === "allowlist" ? downloads.allow?.[platform] : undefined;
   const allowed = policyAllows(downloads, platform, osVersion);
   const details = (reason: "gateway-policy" | "no-wait") => ({ ...verdict.details, reason });
-  const missing = `Runtime missing for ${platform} ${osVersion}`;
-  // why: every worker that lacks the runtime has `downloads.policy: "never"`, which refuses an install however the request is sent, so no command and no retry advice could help.
-  const noDownloads = `${missing}: downloads are disabled on every worker that could run it`;
-  // why: the refusal says downloads are disabled, so its reason is the policy's, never `no-wait`, which a retry without `--no-wait` could not clear.
-  if (workerId === null) {
-    return new DispatchError(verdict.code, noDownloads, details("gateway-policy"));
-  }
   if (allowed) {
     // why: a request that may not wait cannot wait for an install, so the policy is checked first and this is what is left.
     if (waiter.options.noWait !== true) return undefined;
@@ -45,7 +60,6 @@ export function refuseDownload(
       details("no-wait"),
     );
   }
-  const command = `simlock --gateway component install ${platform} ${osVersion} --worker ${workerId ?? "<worker id>"}`;
   const policy =
     downloads.policy === "never"
       ? "this gateway does not let lease requests start installs"
@@ -57,6 +71,44 @@ export function refuseDownload(
   );
 }
 
+/** why: the iOS version a request names with no minor installs nothing: `16` matches only a runtime named exactly `16` (ADR 0115 §2). */
+function withoutMinor(waiter: FleetWaiter, verdict: Rejection): DispatchError | undefined {
+  const { platform, osVersion } = waiter.request;
+  const parsed = parseOsConstraint(osVersion ?? "");
+  if (
+    platform !== "ios" ||
+    osVersion === undefined ||
+    !parsed.ok ||
+    parsed.constraint.kind !== "exact"
+  ) {
+    return undefined;
+  }
+  return new DispatchError(
+    verdict.code,
+    `Runtime missing for ${platform} ${osVersion}: a request for an iOS version without its minor never installs; name it with its minor`,
+    verdict.details,
+  );
+}
+
+/** why: ADR 0115 §2: what a request that no policy could make install says, for the refusal that gives an operator's command: a class never installs, and a request that asked for no download starts none. */
+function neverInstallsBecause(waiter: FleetWaiter): string | undefined {
+  if (waiter.request.model === undefined) return "a request for a device class never installs";
+  return waiter.options.allowDownload === true
+    ? undefined
+    : "a request without --allow-download starts no install";
+}
+
+function installCommand(waiter: FleetWaiter, osVersion: string, workerId: string | undefined) {
+  return `simlock --gateway component install ${waiter.request.platform} ${componentOf(waiter, osVersion)} --worker ${workerId ?? "<worker id>"}`;
+}
+
+// why: a worker takes a component for a Redroid image only as `redroid-<level>` (COMPONENT_PREFIX in drivers/android/redroid/components.ts, which this copies: the gateway may not import a driver); any other id it takes as a system image.
+function componentOf(waiter: FleetWaiter, osVersion: string): string {
+  const redroid =
+    waiter.request.platform === "android" && waiter.options.requires?.includes("redroid");
+  return redroid === true ? `redroid-${osVersion}` : osVersion;
+}
+
 /**
  * why: ADR 0115 §1: the exact version the gateway installs for this request before routing it, or
  * `undefined` when it installs none: the request never installs, the policy refuses it, or it may not wait.
@@ -64,11 +116,13 @@ export function refuseDownload(
 export function installVersion(
   waiter: FleetWaiter,
   downloads: GatewayDownloads,
-): string | undefined {
+): { readonly component: string; readonly osVersion: string } | undefined {
   const osVersion = installableVersion(waiter);
   if (osVersion === undefined || waiter.options.noWait === true) return undefined;
   if (belowIosDownloadFloor(waiter.request.platform, osVersion)) return undefined;
-  return policyAllows(downloads, waiter.request.platform, osVersion) ? osVersion : undefined;
+  return policyAllows(downloads, waiter.request.platform, osVersion)
+    ? { component: componentOf(waiter, osVersion), osVersion }
+    : undefined;
 }
 
 // why: the worker's iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts, which this

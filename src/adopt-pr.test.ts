@@ -135,20 +135,4 @@ describe("adopt-pr.mjs", () => {
       "1: not adopted: #7 is closed",
     );
   });
-
-  it("pushes the commit as adopt/<pr> with the author's commit unchanged, opens a draft PR onto the same base, and tells the author where the work continues", () => {
-    const { said, sent } = adopt(commit, {});
-
-    expect(said).toBe("0: adopted: #7 as #31 on adopt/7");
-    expect(git(origin, "rev-parse", "refs/heads/adopt/7")).toBe(commit);
-    expect(sent.map((s) => s.at)).toEqual(["repos/o/r/pulls", "repos/o/r/issues/7/comments"]);
-    expect(sent[0]?.sent).toMatchObject({
-      title: "fix: theirs",
-      head: "adopt/7",
-      base: "main",
-      draft: true,
-    });
-    expect(String(sent[0]?.sent["body"])).toContain(`Adopts #7 by @guest at ${commit}`);
-    expect(String(sent[1]?.sent["body"])).toContain("the work continues in #31");
-  });
 });

@@ -9,7 +9,10 @@ import type { StatusGetOutput } from "../../admin/index.js";
 import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
-const RESTART_LOST_MESSAGE = "The daemon did not answer in 30 s. It may still restart.";
+const RESTART_LOST_MESSAGES = {
+  timeout: "The daemon did not answer in 30 s. It may still restart.",
+  closed: "The daemon closed the connection. It may still restart.",
+};
 
 function serviceAccess(
   environment: CommandContext["environment"],
@@ -52,17 +55,19 @@ async function serviceReport(
   return { ...state, manager: service.manager.manager, name: definition.name };
 }
 
-/** why: the service lookup sits outside the connect `try`, so a failed manager call is not read as a stopped daemon. */
-async function daemonStatus(context: CommandContext, json: boolean): Promise<number> {
-  const { environment, token } = context;
-  const write = (value: string): void => {
-    environment.stdout.write(value);
-  };
-  let status: StatusGetOutput | undefined;
+type DaemonRead =
+  | { readonly status: StatusGetOutput | undefined }
+  | { readonly refusal: { readonly code: string; readonly message: string } };
+
+/** why: only a refusal or an absent daemon is an answer; any other connect failure is thrown, never read as stopped (#2559). */
+async function readDaemonStatus(
+  environment: CommandContext["environment"],
+  token: string | undefined,
+): Promise<DaemonRead> {
   try {
     const client = await connectDaemonClient(environment, token, { launch: false });
     try {
-      status = await client.getStatus();
+      return { status: await client.getStatus() };
     } finally {
       await client.close();
     }
@@ -70,22 +75,34 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
     const refusal = (await asDaemonRefusal(error)) as
       | { readonly code: string; readonly message: string }
       | undefined;
-    if (refusal === undefined) {
-      status = undefined;
-    } else {
-      if (json) {
-        writeResult(write, {
-          status: "handshake-refused",
-          error: { code: refusal.code, message: refusal.message },
-        });
-      } else {
-        write(
-          `Daemon handshake refused: ${escapeControl(refusal.code)}: ${escapeControl(refusal.message)}\n`,
-        );
-      }
-      return 1;
-    }
+    if (refusal !== undefined) return { refusal };
+    if (!(await environment.isDaemonAbsent(error))) throw error;
+    return { status: undefined };
   }
+}
+
+/** why: the service lookup sits outside the connect `try`, so a failed manager call is not read as a stopped daemon. */
+async function daemonStatus(context: CommandContext, json: boolean): Promise<number> {
+  const { environment, token } = context;
+  const write = (value: string): void => {
+    environment.stdout.write(value);
+  };
+  const read = await readDaemonStatus(environment, token);
+  if ("refusal" in read) {
+    const { refusal } = read;
+    if (json) {
+      writeResult(write, {
+        status: "handshake-refused",
+        error: { code: refusal.code, message: refusal.message },
+      });
+    } else {
+      write(
+        `Daemon handshake refused: ${escapeControl(refusal.code)}: ${escapeControl(refusal.message)}\n`,
+      );
+    }
+    return 1;
+  }
+  const { status } = read;
   const service = await serviceReport(environment);
   if (json) {
     writeResult(write, {
@@ -214,7 +231,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "restart") {
-    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGE, (client) =>
+    const answer = await callRunningDaemon(context, RESTART_LOST_MESSAGES, (client) =>
       client.restartDaemon(),
     );
     const status = answer === undefined ? "not-running" : "restarting";
@@ -239,7 +256,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const lines = (await environment.readLogFile()).trimEnd().split("\n");
     const output = escapeControlLines(lines.slice(-100).join("\n"));
     if (values.json) writeResult((value) => environment.stdout.write(value), { logs: output });
-    else environment.stdout.write(`${output}\n`);
+    else if (output !== "") environment.stdout.write(`${output}\n`);
     return 0;
   }
   throw new UsageError(`Unknown daemon command: ${String(command)}`);

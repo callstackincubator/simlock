@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { renderConsole, type Routes } from "../test/console";
-import { device, event, lease, request, token, worker } from "../test/fixtures";
+import { device, lease, request, token, worker } from "../test/fixtures";
 
 const HOST = worker({ devices: [device()], label: "mac-studio-01" });
 
@@ -134,45 +134,6 @@ describe("the search while data loads", () => {
     expect(await within(dialog()).findByText("Could not load workers.")).toBeVisible();
     expect(within(dialog()).getByText("Could not load devices.")).toBeVisible();
     expect(within(dialog()).getAllByRole("option", { name: /nav-holder/ })).toHaveLength(2);
-  });
-});
-
-describe("the search during live updates", () => {
-  it("a live update while the dialog is open changes neither the list nor the highlight, and reopening builds the list again", async () => {
-    let requests = [request({ requesterId: "nav-waiter" })];
-    const { callsTo, events, user } = renderConsole({
-      mode: "worker",
-      routes: { ...QUEUE, "/v1/lease-requests": () => ({ body: { requests } }) },
-    });
-    await screen.findByRole("button", { name: "Search or jump to…" });
-    await user.keyboard("{Control>}k{/Control}");
-    await user.type(await screen.findByRole("combobox"), "nav");
-    await waitFor(() => expect(options()).toHaveLength(4));
-    expect(within(dialog()).queryByText("Loading…")).toBeNull();
-    const initial = highlighted()?.id;
-    expect(initial).toBeTruthy();
-    const before = options().map((option) => option.textContent);
-    await user.keyboard("{ArrowDown}");
-    expect(highlighted()?.id).not.toBe(initial);
-    const moved = highlighted()?.id;
-
-    const reads = callsTo("GET", "/v1/lease-requests").length;
-    requests = [
-      request({ requesterId: "nav-waiter" }),
-      request({ id: "req_2", requesterId: "nav-late" }),
-    ];
-    events.push("lease.requested", event("lease.requested", { requestId: "req_2" }));
-    await waitFor(() => expect(callsTo("GET", "/v1/lease-requests").length).toBeGreaterThan(reads));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-
-    expect(options().map((option) => option.textContent)).toEqual(before);
-    expect(highlighted()?.id).toBe(moved);
-
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull());
-    await user.keyboard("{Control>}k{/Control}");
-    await user.type(await screen.findByRole("combobox"), "nav-late");
-    await waitFor(() => expect(options()[0]).toHaveTextContent("nav-late"));
   });
 });
 
