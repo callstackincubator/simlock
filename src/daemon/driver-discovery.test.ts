@@ -740,6 +740,37 @@ describe("discoverDrivers", () => {
     },
   );
 
+  it.each([
+    ["Xcode's set", "xcode"],
+    ["the sources set of default", "sources"],
+  ] as const)(
+    "offers a cleanup driver when only %s holds what a switch to simlock left",
+    async (_name, where) => {
+      const filesystem = new MemoryFilesystem();
+      const udid = "00000000-0000-0000-0000-000000000002";
+      if (where === "xcode") {
+        const folder = join(homedir(), "Library", "Developer", "CoreSimulator", "Devices", udid);
+        await filesystem.mkdirp(folder);
+        await filesystem.writeFileAtomic(
+          join(folder, "simlock-mark.json"),
+          JSON.stringify({ instanceId: INSTANCE_ID, token: "t", udid }),
+        );
+      } else {
+        await filesystem.mkdirp(join(SIMLOCK_HOME, "devices", "ios-sources", udid));
+      }
+
+      const { cleanupDrivers, rejections } = await discoverIos({
+        driversConfig: { ios: { deviceSet: "simlock" } },
+        filesystem,
+      });
+
+      expect(rejections.find((rejection) => rejection.platform === "ios")?.reason).toBe(
+        "device-set-changed",
+      );
+      expect(cleanupDrivers.map((driver) => driver.platform)).toEqual(["ios"]);
+    },
+  );
+
   it("the cleanup driver over Simlock's own set deletes a recorded seed only while the root is this instance's and its sources set is a real directory, and creates neither", async () => {
     const seed = "00000000-0000-0000-0000-0000000000aa";
     const sourcesSet = join(IOS_ROOT, "sources");
@@ -783,6 +814,9 @@ describe("discoverDrivers", () => {
     expect(await filesystem.exists(IOS_ROOT)).toBe(false);
 
     await plantRoot();
+    await expect(destroy(), "this instance's root with no sources set").rejects.toThrow();
+    expect(await filesystem.exists(sourcesSet)).toBe(false);
+
     await filesystem.writeFileAtomic(markerPath, marker("someone-else"));
     await expect(destroy()).rejects.toThrow("belongs to Simlock instance");
 

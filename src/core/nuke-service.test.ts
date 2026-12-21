@@ -285,8 +285,22 @@ describe("NukeService", () => {
     unlisted.setSources([other]);
     unlisted.failOn("listManaged", 1, new Error("set unreadable"));
 
+    const markedAfterDestroy: string[] = [];
     await expect(
-      createHarness([], () => undefined, [], undefined, [unlisted, stubborn]).service.nuke(true),
+      createHarness(
+        [
+          { ...device("stays", "reclaiming"), driverDeviceId: "udid-1" },
+          { ...device("goes", "reclaiming"), driverDeviceId: "udid-2" },
+        ],
+        () => undefined,
+        [],
+        undefined,
+        [unlisted, stubborn],
+        undefined,
+        async (deviceId) => {
+          markedAfterDestroy.push(deviceId);
+        },
+      ).service.nuke(true),
     ).resolves.toEqual({
       releasedLeaseIds: ["lse_1", "lse_2"],
       removedBaselines: [],
@@ -296,6 +310,9 @@ describe("NukeService", () => {
     expect((await stubborn.listManaged()).devices.map((device) => device.deviceId)).toEqual([
       "udid-1",
     ]);
+    expect(markedAfterDestroy, "a simulator whose destroy threw keeps its record unmarked").toEqual(
+      ["goes"],
+    );
     expect((await stubborn.listSources()).map((source) => source.id)).toEqual([]);
     expect((await unlisted.listSources()).map((source) => source.id)).toEqual([]);
 
