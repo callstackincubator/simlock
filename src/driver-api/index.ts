@@ -1,3 +1,17 @@
+export type {
+  BackendComponents,
+  BackendDefinition,
+  BackendDeviceData,
+  BackendHost,
+  BackendModule,
+  BackendPrerequisites,
+  BackendSeeds,
+  BackendSources,
+  OpenedBackend,
+  PhysicalPart,
+  PlatformBackend,
+  VirtualPart,
+} from "./backend.js";
 export {
   AVD_BACKEND,
   DEVICE_CLASSES,

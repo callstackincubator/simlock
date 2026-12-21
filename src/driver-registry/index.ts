@@ -1,4 +1,5 @@
-import type { BackendDefinition, Config, DriverConfigEntry } from "../core/config/index.js";
+import type { Config, DriverConfigEntry } from "../core/config/index.js";
+import type { BackendDefinition } from "../driver-api/index.js";
 import { androidDriverConfig, avdBackendDefinition } from "../drivers/android/definition.js";
 import {
   redroidBackendDefinition,

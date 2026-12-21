@@ -5,11 +5,8 @@ import { join } from "node:path";
 
 import { resolveRequesterId } from "../agent-identity/index.js";
 import type { SimlockAdminClient } from "../admin/index.js";
-import type {
-  BackendDefinition,
-  DriverConfigEntry,
-  ModuleConfigEntry,
-} from "../core/config/index.js";
+import type { DriverConfigEntry, ModuleConfigEntry } from "../core/config/index.js";
+import type { BackendDefinition } from "../driver-api/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/service/index.js";
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";

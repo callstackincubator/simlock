@@ -123,8 +123,10 @@ describe("loadConfig", () => {
 
   it("loads android.virtualDevices as true, false or a list of 1 to 4 known backends in routing order, refuses the rest with the message naming what is expected, and keeps ios.virtualDevices a boolean", async () => {
     const backends = [
-      { id: "avd", imageTags: true, platform: "android" },
-      { id: "fake", imageTags: false, platform: "android" },
+      { id: "avd", platform: "android", virtual: { imageTags: true } },
+      { id: "fake", platform: "android", virtual: { imageTags: false } },
+      // why: ADR 0131 §5: a backend with no virtual part is always on, so `virtualDevices` never lists it.
+      { id: "phones", platform: "android" },
     ] as const;
     const load = async (file: unknown) => {
       const filesystem = new MemoryFilesystem();
@@ -159,6 +161,7 @@ describe("loadConfig", () => {
       [["avd", "fake", "a", "b", "c"], "expected true, false, or a list of 1 to 4 backends"],
       [["avd", "avd"], 'expected each backend once, "avd" is listed twice'],
       [["docker"], 'expected a backend this worker knows (avd, fake), not "docker"'],
+      [["phones"], 'expected a backend this worker knows (avd, fake), not "phones"'],
     ];
     for (const [written, message] of refused) {
       await expect(

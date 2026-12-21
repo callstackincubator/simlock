@@ -34,7 +34,7 @@ describe("the android.redroid settings", () => {
 
     // why: I9: the capacity strategy counts a Redroid device at this figure, so the definition quotes it from the section the loader built.
     const quoted = async (redroid: unknown) =>
-      redroidBackendDefinition.bytesPerDevice?.({ redroid: await load(redroid) });
+      redroidBackendDefinition.virtual?.bytesPerDevice?.({ redroid: await load(redroid) });
     await expect(quoted({})).resolves.toBe(1024 ** 3);
     await expect(quoted({ bytesPerDevice: 5 })).resolves.toBe(5);
 

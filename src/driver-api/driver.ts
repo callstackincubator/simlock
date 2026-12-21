@@ -436,6 +436,8 @@ export interface Driver {
     readonly fresh?: boolean;
     readonly backend?: string;
   }): Promise<DriverCatalogEntry>;
+  /** why: ADR 0131 §4: the platform's declared default backend (I5), which answers where nothing names one; a driver without backends has none. */
+  readonly defaultBackend?: string | undefined;
   /** why: the ids of the backends of this platform that are running, in the operator's order; a driver with one way to make devices leaves it out. */
   readonly backends?: (() => readonly string[]) | undefined;
 

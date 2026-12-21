@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { baselinesOwner } from "../core/index.js";
 import { androidSourceDataOwner } from "../drivers/android/testing.js";
 import { openMemoryState } from "../state/testing.js";
-import type { BackendDefinition } from "../core/config/index.js";
+import type { BackendDefinition } from "../driver-api/index.js";
 import type { VirtualDevice } from "../driver-api/index.js";
 import {
   backendRamFigures,
@@ -17,14 +17,20 @@ const GIB = 1024 ** 3;
 describe("backendRamFigures", () => {
   it("counts a backend's devices at the bytes its definition quotes from the worker's settings, and leaves out a backend that quotes none", () => {
     const definitions: readonly BackendDefinition[] = [
-      { bytesPerDevice: () => GIB, id: "fake", imageTags: false, platform: "android" },
       {
-        bytesPerDevice: (settings) => Number(settings["memoryMb"]) * 1024 ** 2,
-        id: "sized",
-        imageTags: false,
+        id: "fake",
         platform: "android",
+        virtual: { bytesPerDevice: () => GIB, imageTags: false },
       },
-      { id: "avd", imageTags: true, platform: "android" },
+      {
+        id: "sized",
+        platform: "android",
+        virtual: {
+          bytesPerDevice: (settings) => Number(settings["memoryMb"]) * 1024 ** 2,
+          imageTags: false,
+        },
+      },
+      { id: "avd", platform: "android", virtual: { imageTags: true } },
     ];
 
     expect(backendRamFigures(definitions, { memoryMb: 2048 })).toEqual({

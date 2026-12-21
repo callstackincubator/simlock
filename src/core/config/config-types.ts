@@ -3,7 +3,13 @@ import type { Filesystem } from "../../ports/filesystem/index.js";
 import type { LogLevel } from "../../ports/logging/index.js";
 import type { SystemStats } from "../../ports/stats/index.js";
 import type { CapacityConfig, CapacityLimits, ResourceStrategyOptions } from "../capacity/index.js";
-import type { DeviceClass, DeviceMode, LeaseIdentity, Platform } from "../../driver-api/index.js";
+import type {
+  BackendDefinition,
+  DeviceClass,
+  DeviceMode,
+  LeaseIdentity,
+  Platform,
+} from "../../driver-api/index.js";
 import type { AlertDestination } from "./config-alerts.js";
 import type { Validator, Warn } from "../../shared/validation/index.js";
 import type { WarmPoolConfig } from "../warm-pool/index.js";
@@ -309,16 +315,6 @@ export interface DriverConfigEntry<Section = unknown> {
   ) => Readonly<Record<string, string | number | boolean>>;
   // why: ADR 0083 I4: runs on the merged config, after both layers, where a rule that spans keys of one section can be judged; it throws a `ConfigError`.
   readonly check?: (section: never, config: Config) => void;
-}
-
-// why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
-export interface BackendDefinition {
-  readonly platform: Platform;
-  readonly id: string;
-  /** why: whether a lease request may name an image tag on this backend (`avd` only). */
-  readonly imageTags: boolean;
-  /** why: ADR 0102 §1: the RAM one device of this backend takes, read from the worker's `android.*` settings, so the resource strategy counts a backend's devices at its own size; a backend that quotes none is counted at the platform's. */
-  readonly bytesPerDevice?: (settings: Readonly<Record<string, unknown>>) => number;
 }
 
 export interface ModuleConfigEntry {

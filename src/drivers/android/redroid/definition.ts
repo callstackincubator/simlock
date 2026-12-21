@@ -1,4 +1,5 @@
-import type { BackendDefinition, DriverConfigEntry } from "../../../core/config/index.js";
+import type { DriverConfigEntry } from "../../../core/config/index.js";
+import type { BackendDefinition } from "../../../driver-api/index.js";
 import {
   invalidValue,
   objectValidator,
@@ -20,12 +21,14 @@ export interface RedroidSettings {
 
 // why: the Redroid backend's light half (ADR 0102 §1): an image is chosen by API level, so a lease request names no image tag, and its devices count at the operator's `android.redroid.bytesPerDevice`.
 export const redroidBackendDefinition: BackendDefinition = {
-  bytesPerDevice: (settings) =>
-    (settings["redroid"] as Partial<RedroidSettings> | undefined)?.bytesPerDevice ??
-    DEFAULT_BYTES_PER_DEVICE,
   id: "redroid",
-  imageTags: false,
   platform: "android",
+  virtual: {
+    bytesPerDevice: (settings) =>
+      (settings["redroid"] as Partial<RedroidSettings> | undefined)?.bytesPerDevice ??
+      DEFAULT_BYTES_PER_DEVICE,
+    imageTags: false,
+  },
 };
 
 const contextName: Validator = (value, path) => {

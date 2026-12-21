@@ -8,7 +8,8 @@ import { fitHostFacts, fitHostLoad } from "../contract/index.js";
 import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
-import { type BackendDefinition, type Config, driverConfig } from "../core/config/index.js";
+import { type Config, driverConfig } from "../core/config/index.js";
+import type { BackendDefinition } from "../driver-api/index.js";
 import {
   type ModelPreferences,
   type ServiceCheck,
@@ -986,9 +987,9 @@ export function backendRamFigures(
 ): Readonly<Record<string, number>> {
   return Object.fromEntries(
     definitions.flatMap((definition) =>
-      definition.bytesPerDevice === undefined
+      definition.virtual?.bytesPerDevice === undefined
         ? []
-        : [[definition.id, definition.bytesPerDevice(settings)]],
+        : [[definition.id, definition.virtual.bytesPerDevice(settings)]],
     ),
   );
 }
