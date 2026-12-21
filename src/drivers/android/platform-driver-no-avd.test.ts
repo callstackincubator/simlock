@@ -87,4 +87,22 @@ describe("the Android platform driver of a worker that does not run avd", () => 
       expect(driver.confirmReadyBeforeGrant).toBe(true);
     },
   );
+
+  // why: a source is the backend's that made it (ADR 0102 §3): the emulator claims the ids its own seeds and baselines get, so another backend's source is never destroyed or settled through it.
+  it("claims the ids of its own seeds and baselines and no other backend's source id", async () => {
+    const filesystem = new MemoryFilesystem();
+    await androidFilesystem({}, filesystem);
+    const host = new EmulatorHost(filesystem);
+    const phones = await createDriver(filesystem, host.runner(), { ids: ["one"] });
+    const opened = await avdModule.open(androidServicesOf(phones)).startDrained!();
+    const owns = opened.virtual!.sources!.owns;
+
+    expect(["seed_abc", "baseline_abc"].map(owns)).toEqual([true, true]);
+    expect(["redroid_abc", "sim_seed_abc", "abc", ""].map(owns)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
 });
