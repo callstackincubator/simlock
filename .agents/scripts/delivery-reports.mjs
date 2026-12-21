@@ -1,5 +1,7 @@
 // Stage reports accepted by deliver-step.mjs after transport checks. Older transcripts
 // list lens starts rather than the completed assignments in the Workers line.
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parsed } from "./transcripts.mjs";
 
 const LENSES = new Set(["spec-reviewer", "code-reviewer", "claims-reviewer"]);
@@ -236,4 +238,27 @@ export function issueOf(branch) {
       ?.slice(1)
       .find(Boolean) ?? NaN,
   );
+}
+
+export function runGuard(input, report) {
+  const agent_type = {
+    implementer: "implementer",
+    review: "reviewer",
+    hardware: "hardware-verifier",
+  }[report.kind];
+  const check = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("report-guard.mjs", import.meta.url))],
+    {
+      encoding: "utf8",
+      input: JSON.stringify({
+        agent_type,
+        assignment: input.worker,
+        agent_transcript_path: input.source,
+        last_assistant_message: input.text,
+      }),
+    },
+  );
+  if (check.status !== 0 || check.stdout.trim())
+    throw new Error(check.stdout.trim() || "report guard unavailable");
 }

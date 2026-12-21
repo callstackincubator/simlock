@@ -116,6 +116,12 @@ the behaviour you changed, and it is this change's to bring up to date.
 | Console screenshots, when a page's look changes (3)         | `pnpm console:screenshots`                                                                         |
 | Website build and its HTTP API check (2)                    | `pnpm --dir website install && pnpm --dir website build && node website/scripts/check-openapi.mjs` |
 
+Keep a long run's whole output and read it from the file, so a failure
+that scrolled past never costs a second run:
+`pnpm test:changed > <scratch>/changed.log 2>&1; tail -40 <scratch>/changed.log`,
+then `rg -n 'FAIL|Error' <scratch>/changed.log`. After a fix rerun only the
+files that failed.
+
 `pnpm test:changed` waits its turn behind another such run by this user on
 the machine, in any checkout, and prints whose pid and directory it waits
 for, at once and then about every 30 s (`scripts/test-queue.mjs`; its header

@@ -3,7 +3,7 @@
 // issued assignment to that session and child even when the prompt is opaque.
 // receive <id> reads the planner's spawn action on the execution clone, before launch.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { firstPrompt } from "./transcripts.mjs";
@@ -36,6 +36,20 @@ function active(id) {
   return { role: row.worker ?? row.stage, assignment: row };
 }
 
+// why: a continued worker enters its next assignment in the session that did the last one.
+function enterSession(path, id) {
+  const held = existsSync(path) ? readFileSync(path, "utf8") : id;
+  if (held !== id && !continues(id, held)) throw new Error("session already assigned");
+  writeFileSync(path, id, { mode: 0o600 });
+}
+
+function continues(id, held) {
+  const isRow = (one) => existsSync(join(directory(), one + ".json"));
+  if (!isRow(id) || !isRow(held)) return false;
+  const thread = attempt(id).continueThread;
+  return Boolean(thread) && thread === attempt(held).childThreadId;
+}
+
 export function sessionRole(input) {
   if (!input.session_id) return null;
   const key = revision([input.session_id, input.agent_id ?? null]);
@@ -47,7 +61,7 @@ export function sessionRole(input) {
   if (id) {
     active(id);
     once(join(directory(), id + ".session-owner"), key, "assignment already in use");
-    once(path, id, "session already assigned");
+    enterSession(path, id);
   }
   if (!existsSync(path)) return null;
   return active(readFileSync(path, "utf8"));

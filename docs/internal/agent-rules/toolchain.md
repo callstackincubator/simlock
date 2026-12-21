@@ -32,9 +32,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
   `bug/<n>-repro` one that is not `test: reproduce #<n> — <claim>`.
 - **Push hook:** CI's Fallow command on the whole tree, the
-  `*.repo.test.ts` files, the protocol and docs-surface checks, then the
-  e2e typecheck. A test that reads the repository's files instead of
-  importing code is named `*.repo.test.ts` and runs in about a second:
+  `*.repo.test.ts` files, the protocol and docs-surface checks and the
+  e2e typecheck, side by side; lefthook prints how long each took. A test that reads the repository's files instead of
+  importing code is named `*.repo.test.ts`:
   `pnpm test:changed` selects it only when the branch edits the test
   itself, so the hook runs every one, except on `bug/<n>-repro` and
   `wip/<n>-repro`, where a triage's reproduction fails by design; CI runs
