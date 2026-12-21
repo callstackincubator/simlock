@@ -13,10 +13,13 @@ import {
   listInvocation,
   memorySourceDatabase,
 } from "../drivers/ios/testing.js";
-import { iosBackendModules, iosShared } from "../drivers/ios/index.js";
+import { iosBackendModules, iosShared, type IosServices } from "../drivers/ios/index.js";
 import { createPlatformDriver } from "../drivers/platform/index.js";
+import { testBackendModule } from "../drivers/platform/testing.js";
+import { BackendRejectedError, type BackendModule } from "../driver-api/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { ScriptedProcessRunner } from "../ports/process/testing.js";
+import { classifyError } from "./error-code.js";
 import { inFakeDeviceData } from "./test-driver-data.js";
 import { buildDispatcher, session } from "./test-dispatcher.js";
 
@@ -58,7 +61,12 @@ describe("Dispatcher: a virtual device's backend", () => {
 const SIMULATOR_UDID = "00000000-0000-0000-0000-0000000000a1";
 
 /** why: a worker's dispatcher over the real iOS platform driver on a scripted `simctl`, with one ready simulator and one enrolled iPhone that an update left in `state.db` with no backend: the update's own migration step runs on them. */
-async function updatedIosWorker() {
+async function updatedIosWorker(
+  options: {
+    readonly listed?: readonly string[];
+    readonly modules?: readonly BackendModule<IosServices>[];
+  } = {},
+) {
   const runner = new ScriptedProcessRunner([
     { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
     imagesListed([image("26.5", "23F79")]),
@@ -73,15 +81,23 @@ async function updatedIosWorker() {
   const simctl = await createDriver(runner, new FakeClock(1_000), filesystem, database);
   const built = await createPlatformDriver({
     clock: new FakeClock(1_000),
-    listed: ["simctl"],
-    modules: iosBackendModules,
+    listed: options.listed ?? ["simctl"],
+    modules: options.modules ?? iosBackendModules,
     platform: "ios",
     recorded: [],
     services: { driver: simctl },
     shared: iosShared(simctl),
   });
+  const android = new FakeDriver({
+    availableOsVersions: ["36"],
+    backend: "avd",
+    clock: new FakeClock(1_000),
+    physicalDevices: [{ ids: ["R58M123ABC"] }],
+    platform: "android",
+  });
+  android.setPhysicalPresence("R58M123ABC", true);
   const worker = await buildDispatcher({
-    extraDrivers: [inFakeDeviceData(built.driver)],
+    extraDrivers: [inFakeDeviceData(built.driver), android],
     seedState: (state) => {
       const insert = state.database.prepare(
         `INSERT INTO devices (id, platform, physical, driver_device_id, state, model, os_version, class, mode, created_at, ready_at)
@@ -89,6 +105,12 @@ async function updatedIosWorker() {
       );
       insert.run("dev_sim", 0, SIMULATOR_UDID, "iPhone 16", "26.5", null, "full");
       insert.run("dev_phone", 1, "00008110-001A2B3C4D5E", "iPhone 15", "18.4", "phone", null);
+      state.database
+        .prepare(
+          `INSERT INTO devices (id, platform, physical, driver_device_id, state, model, os_version, class, created_at, ready_at)
+           VALUES ('dev_android_phone', 'android', 1, 'R58M123ABC', 'ready', 'Pixel 8', '14', 'phone', 1, 1)`,
+        )
+        .run();
       fakeDeviceDataTable.write(state.database, "dev_sim", {
         fakeDeviceId: JSON.stringify({
           deviceTypeId: "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
@@ -105,7 +127,7 @@ async function updatedIosWorker() {
 }
 
 describe("Dispatcher: an iOS device's backend, on the real iOS driver", () => {
-  it("a worker updated with a simulator and an iPhone on record shows simctl and devicectl in status, leases the same simulator for --requires simctl without making another, and lists simctl in the catalog", async () => {
+  it("a worker updated with a simulator, an iPhone and an Android phone on record shows simctl, devicectl and adb in status, leases the same simulator for --requires simctl without making another, and lists simctl in the catalog", async () => {
     const { dispatcher, runner } = await updatedIosWorker();
     const admin = session({ principal: "operator", role: "admin" });
     const agent = session({ principal: "tok_owner" });
@@ -115,7 +137,7 @@ describe("Dispatcher: an iOS device's backend, on the real iOS driver", () => {
     };
     expect(
       Object.fromEntries(before.devices.map((device) => [device.id, device.spec.backend])),
-    ).toEqual({ dev_phone: "devicectl", dev_sim: "simctl" });
+    ).toEqual({ dev_android_phone: "adb", dev_phone: "devicectl", dev_sim: "simctl" });
 
     const grant = await dispatcher.dispatch(
       "lease.request",
@@ -155,5 +177,117 @@ describe("Dispatcher: an iOS device's backend, on the real iOS driver", () => {
       expect.objectContaining({ devices: 1, version: "26.5" }),
     ]);
     expect(runner.calls.filter((call) => call.args.some((arg) => arg === "create"))).toEqual([]);
+  });
+});
+
+describe("Dispatcher: a caller names a backend on an iOS or phone lease", () => {
+  it("serves --requires simctl a simulator, and refuses simulators that are off, an untagged iPhone's devicectl and an Android phone's adb with 'This worker cannot serve <tag>'", async () => {
+    const on = await updatedIosWorker();
+    const off = await updatedIosWorker({ listed: [] });
+    const agent = session({ principal: "tok_owner" });
+    const rows = [
+      {
+        name: "simulators on, --requires simctl",
+        refusal: undefined,
+        request: { model: "iPhone 16", osVersion: "26.5", platform: "ios", requires: ["simctl"] },
+        worker: on,
+      },
+      {
+        name: "simulators off, --requires simctl",
+        refusal: "This worker cannot serve simctl",
+        request: { model: "iPhone 16", osVersion: "26.5", platform: "ios", requires: ["simctl"] },
+        worker: off,
+      },
+      {
+        name: "--physical --requires devicectl on an untagged iPhone",
+        refusal: "This worker cannot serve devicectl",
+        request: { physical: true, platform: "ios", requires: ["devicectl"] },
+        worker: on,
+      },
+      {
+        name: "--physical on the Android phone, naming no backend",
+        refusal: undefined,
+        request: { physical: true, platform: "android" },
+        worker: on,
+      },
+      {
+        name: "--physical --requires adb on an Android phone",
+        refusal: "This worker cannot serve adb",
+        request: { physical: true, platform: "android", requires: ["adb"] },
+        worker: on,
+      },
+    ];
+
+    const answers = [];
+    for (const [index, row] of rows.entries()) {
+      const answer = await row.worker.dispatcher
+        .dispatch(
+          "lease.request",
+          { ...row.request, noWait: true, requesterId: `r${index}` },
+          agent,
+        )
+        .then(
+          (grant) => ({ model: grant.device.spec.model }),
+          (error: unknown) => ({
+            code: classifyError(error),
+            message: (error as Error).message,
+          }),
+        );
+      answers.push([row.name, answer]);
+    }
+
+    expect(answers).toEqual([
+      [rows[0]!.name, { model: "iPhone 16" }],
+      [rows[1]!.name, { code: "CAPABILITY_MISSING", message: rows[1]!.refusal }],
+      [rows[2]!.name, { code: "CAPABILITY_MISSING", message: rows[2]!.refusal }],
+      [rows[3]!.name, { model: "Pixel 8" }],
+      [rows[4]!.name, { code: "CAPABILITY_MISSING", message: rows[4]!.refusal }],
+    ]);
+  });
+
+  it("refuses an image tag on an iOS lease with BAD_REQUEST, in the resolver's words, and serves the same request without it", async () => {
+    const { dispatcher } = await updatedIosWorker();
+    const agent = session({ principal: "tok_owner" });
+    const request = { model: "iPhone 16", osVersion: "26.5", platform: "ios", noWait: true };
+
+    const refused = await dispatcher
+      .dispatch("lease.request", { ...request, imageTag: "default", requesterId: "a" }, agent)
+      .catch((error: unknown) => error);
+    expect({ code: classifyError(refused), message: (refused as Error).message }).toEqual({
+      code: "BAD_REQUEST",
+      message: "ios lease requests do not take an image tag on simctl",
+    });
+    await expect(
+      dispatcher.dispatch("lease.request", { ...request, requesterId: "b" }, agent),
+    ).resolves.toMatchObject({ device: { id: "dev_sim" } });
+  });
+
+  it("goes on leasing a simulator of simctl when a backend listed beside it will not start", async () => {
+    const down = testBackendModule({
+      clock: new FakeClock(1_000),
+      engineDown: () =>
+        new BackendRejectedError("engine-unreachable", "the engine does not answer"),
+      id: "down",
+      platform: "ios",
+    });
+    const { dispatcher } = await updatedIosWorker({
+      listed: ["down", "simctl"],
+      modules: [...iosBackendModules, down],
+    });
+
+    const grant = await dispatcher.dispatch(
+      "lease.request",
+      {
+        model: "iPhone 16",
+        noWait: true,
+        osVersion: "26.5",
+        platform: "ios",
+        requesterId: "a",
+        requires: ["simctl"],
+      },
+      session({ principal: "tok_owner" }),
+    );
+
+    expect(grant.device).toMatchObject({ id: "dev_sim", spec: { backend: "simctl" } });
   });
 });

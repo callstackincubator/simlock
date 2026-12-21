@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { androidBackendModules } from "../drivers/android/index.js";
 import { binaries } from "../drivers/android/testing.js";
+import { iosBackendModules } from "../drivers/ios/index.js";
+import { BackendRejectedError } from "../driver-api/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
@@ -134,6 +136,92 @@ describe("a worker over a module list with one backend more than the build's", (
     expect(released.devices.find((device) => device.id === grant.device.id)?.state).not.toBe(
       "leased",
     );
+  });
+});
+
+// why: B7 case 2 and B9 case 2 (ADR 0131): the same worker, on a Mac, over the iOS modules the build has plus one test backend that rejects, and one that runs.
+describe("a worker on a Mac over the build's iOS backends and test backends of its own", () => {
+  async function mac(listed: readonly string[]) {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-platform-backends-ios-"));
+    temporaryDirectories.push(dataDirectory);
+    const clock = new FakeClock(0);
+    const probe = testBackendModule({
+      clock,
+      fake: {
+        availableOsVersions: ["18.4"],
+        knownModels: ["iPhone 16"],
+        modelClasses: { "iPhone 16": "phone" },
+      },
+      id: "probe",
+      platform: "ios",
+    });
+    const down = testBackendModule({
+      clock,
+      engineDown: () =>
+        new BackendRejectedError("engine-unreachable", "the engine does not answer"),
+      id: "down",
+      platform: "ios",
+    });
+    const started = await start({
+      backendModules: [...iosBackendModules, probe, down],
+      configOverrides: { ios: { virtualDevices: [...listed] } },
+      dataDirectory,
+      deviceDataTables: undefined,
+      drivers: undefined,
+      filesystem: new MemoryFilesystem(),
+      hostInfo: new FakeHostInfo({ arch: "arm64", os: "Darwin", osVersion: "26.0" }),
+      hostPlatform: "darwin",
+      npm: new FakeNpmCli(),
+      processRunner: new ScriptedProcessRunner([]),
+      processSupervisor: new FakeProcessSupervisor(),
+      tcpProbe: new FakeTcpProbe(),
+      workerLockPath: join(dataDirectory, "worker.lock"),
+    });
+    return { ...started, probe };
+  }
+
+  it("leases a device of a test backend listed in ios.virtualDevices, with no edit to shared code, and shows its id in the grant and the catalog", async () => {
+    const { daemon, probe } = await mac(["probe"]);
+
+    const grant = (await daemon.dispatch(
+      "lease.request",
+      { model: "iPhone 16", osVersion: "18.4", platform: "ios", requesterId: "a" },
+      AGENT,
+    )) as { readonly device: { readonly spec: { readonly backend?: string } } };
+    const catalog = (await daemon.dispatch("catalog.get", { platform: "ios" }, AGENT)) as {
+      readonly platforms: readonly { readonly platform: string; readonly virtualTags?: string[] }[];
+    };
+
+    expect(grant.device.spec.backend).toBe("probe");
+    expect(probe.started.running).toBeGreaterThan(0);
+    expect(catalog.platforms.find((entry) => entry.platform === "ios")?.virtualTags).toContain(
+      "probe",
+    );
+  });
+
+  it("tells the bus once, as driver.backend-rejected with platform ios, of a listed backend that will not start, and goes on with the one beside it", async () => {
+    const { daemon } = await mac(["down", "probe"]);
+
+    const grant = (await daemon.dispatch(
+      "lease.request",
+      { model: "iPhone 16", osVersion: "18.4", platform: "ios", requesterId: "a" },
+      AGENT,
+    )) as { readonly device: { readonly spec: { readonly backend?: string } } };
+    const replay = (await daemon.dispatch("events.replay", { sinceTs: 0 }, ADMIN)) as readonly {
+      readonly event: string;
+      readonly payload: unknown;
+    }[];
+
+    expect(grant.device.spec.backend).toBe("probe");
+    expect(replay.filter((event) => event.event === "driver.backend-rejected")).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          backend: "down",
+          platform: "ios",
+          reason: "engine-unreachable",
+        }),
+      }),
+    ]);
   });
 });
 
