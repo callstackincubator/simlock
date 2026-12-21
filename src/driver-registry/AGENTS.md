@@ -1,6 +1,6 @@
 # Driver registry
 
-Does: lists each driver's config section (`driverConfigEntries`): the keys a driver reads under `ios.*` or `android.*`, with their validators and defaults. Also the `BackendDefinition`s `virtualDevices` may list (`backendDefinitions`, `backendDefinitionsOf`).
+Does: lists each driver's config section (`driverConfigEntries`): the keys a driver reads under `ios.*` or `android.*`, with their validators and defaults. Also `virtualDevices`' `BackendDefinition`s (`backendDefinitions`, `backendDefinitionsOf`).
 
 ## Rules
 
