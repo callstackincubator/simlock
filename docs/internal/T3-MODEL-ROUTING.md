@@ -133,15 +133,19 @@ feature integration. A hardware obligation expands the journey to full.
 
 For full checks, after audit and before independent review, a fresh
 agent tries the promised user journey and recovery without reading the
-diff or the builder's narrative. Another inventories affected claims
-including unchanged references. The writer compares them with observed
-behaviour and the approved promise. For stale instructions the writer
-supplies replacement copy. For broken behaviour it returns a reproducer.
-The guarded implementer owns the commit in either case.
+diff or the builder's narrative. That same agent then finds affected
+claims, including unchanged references, and checks them against observed
+behaviour. It supplies all replacement copy together or a reproducer
+for broken behaviour. Unrelated drift stays a note. Pending legacy
+checks can finish under their original contract.
 
-A push or stack sync invalidates approval of the old head. After the
-specialists check the new commit, a reviewer checks the delta from the
-last reviewed commit and any required device checks run again. The
+On the same base, a change confined to Markdown, comments or tests
+can reuse behavioural observations. A fresh verifier checks the delta,
+including affected claims and changed tests. Missing evidence, changes
+to production or a new base require full probes. Every approval still
+pins the current head. Later reviewers use the patch from the last
+reviewed commit. A changed base requires full coverage. Required device
+checks run again. The
 planner preserves an outstanding review round and parks after two
 unsuccessful quality repairs. Missing proof parks.
 The owner advises on consequential choices. The parent verifies and

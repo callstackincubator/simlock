@@ -4,7 +4,8 @@ These obligations apply even when the spec omits them. Build and review
 them; don't require the spec to repeat them. A conflict with a binding
 rule or accepted ADR needs explicit maintainer authorization to amend it.
 
-1. Correct or remove stale docs, comments, test titles and module manuals.
+1. Correct claims the change introduces or invalidates in docs, comments,
+   test titles and module manuals. Record unrelated drift as a nonblocking note.
    Update README and website claims for public changes (`change-public-surface`).
 2. Correct help, usage and errors. Keep repo paths out of product messages;
    test commands they recommend.
