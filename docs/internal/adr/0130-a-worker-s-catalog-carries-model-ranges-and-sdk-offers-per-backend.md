@@ -51,9 +51,10 @@ An unknown answer changes no permission: a lease that may download still
 tries the install. It never produces an install command, and never a claim
 that the image does not exist.
 
-The list decides advice and whether a lease starts an install. The operator's
-`component install` never consults it: it asks `sdkmanager` directly, so a
-stale list cannot block an operator.
+The list decides advice and whether a lease starts an install, on the worker
+or through a gateway, whose install for a lease names the lease's model. The
+operator's `component install` names no model and never consults the list: it
+asks `sdkmanager` directly, so a stale list cannot block an operator.
 
 ### 2. Installing a whole-number version falls back to its zero minor
 
