@@ -55,16 +55,18 @@ export function androidPrerequisites(options: AndroidPrerequisitesOptions): Prer
 async function missingBackendPrerequisites(
   options: AndroidPrerequisitesOptions,
 ): Promise<readonly MissingPrerequisite[]> {
+  const { backends } = options;
+  if (backends === undefined) return [];
   const found: MissingPrerequisite[] = [];
   for (const module of androidBackendModules) {
-    if (!(options.backends?.listed ?? []).includes(module.definition.id)) continue;
-    const own = options.backends?.section[module.definition.id];
+    if (!backends.listed.includes(module.definition.id)) continue;
+    const own = backends.section[module.definition.id];
     found.push(
       ...((await module.prerequisites?.check({
         env: options.env,
         filesystem: options.filesystem,
         homeDirectory: options.homeDirectory,
-        hostPlatform: options.backends?.hostPlatform ?? options.platform ?? process.platform,
+        hostPlatform: backends.hostPlatform,
         processRunner: options.processRunner,
         section: typeof own === "object" && own !== null ? (own as Record<string, unknown>) : {},
       })) ?? []),
