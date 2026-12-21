@@ -408,6 +408,21 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
     },
   );
 
+  it("when the write fails and a backup was already there: that backup stays as it was and the line does not name it as this file's", async () => {
+    const filesystem = await linked();
+    await filesystem.writeFileAtomic(BACKUP, "mine");
+    filesystem.defineFailure("/kept/real.json", "EACCES");
+
+    const { sink } = await begin("worker", filesystem);
+    await checked(sink);
+
+    expect(await filesystem.readFile(BACKUP)).toBe("mine");
+    const keeping = lines(sink).filter((line) => line.includes("keeps its old setting names"));
+    expect(keeping).toHaveLength(1);
+    expect(keeping[0]).toContain("EACCES");
+    expect(keeping[0]).not.toContain("The old file is");
+  });
+
   // why: the file is changed between the start's read and the rewrite's, as an operator's editor would.
   class EditedAfterRead extends MemoryFilesystem {
     #edited = false;

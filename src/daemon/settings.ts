@@ -239,7 +239,6 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     return { ...answer, removed: removed.slice(0, REMOVED_MAX) };
   };
 
-  // why: ADR 0132 §4 to §6. Read again here, in the queue, so a change that came first has already written the new names; checked as a start checks it, so a file that no longer loads, or holds a key nobody knows, is judged as the daemon would judge it.
   // why: ADR 0132 §6: the mode bits first, then the system's answer to opening the file for writing (`isWritable`); root is not special-cased. `stat` follows a link, so the mode read is that of the file the write would replace.
   const locked = async (): Promise<boolean> => {
     const { mode } = await options.filesystem.stat(options.configPath);
@@ -251,12 +250,15 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
 
   // why: I5: what keeps a file from being rewritten is said in one line, and the old names go on being carried over at every start; a copy made before a failed write stays (ADR 0132 §5) and is named.
   const keeps = (reason: string, error?: unknown): void => {
-    const backup = (error as { backup?: { path: string } } | undefined)?.backup;
+    const backup = (error as { backup?: { path: string; kept: boolean } } | undefined)?.backup;
+    // why: a copy that was already there is the first update's and may differ from this file, so only the one this write made is named.
+    const where = backup === undefined || backup.kept ? "" : `. The old file is ${backup.path}`;
     options.logger.warn(
-      `config.json keeps its old setting names, which are carried over at every start: ${reason}${backup === undefined ? "" : `. The old file is ${backup.path}`}`,
+      `config.json keeps its old setting names, which are carried over at every start: ${reason}${where}`,
     );
   };
 
+  // why: ADR 0132 §4 to §6. The file is read again here, in the queue, so a change that came first has already written the new names; it is checked as a start checks it, so a file that no longer loads, or holds a key nobody knows, is judged as the daemon would judge it.
   const rewrite = async (): Promise<void> => {
     const { file: original, text } = await readConfigWithText(
       options.filesystem,
