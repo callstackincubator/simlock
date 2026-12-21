@@ -470,8 +470,8 @@ describe("DeviceProvisioner and a component removal (ADR 0010 §8)", () => {
       // why: not a second creator: each driver's own `provision` hands the call to its seeds part,
       // and the Android test helpers (never loaded in production) drive the driver to build fixtures.
       [join("drivers", "android", "index.ts")]: 1,
-      // why: the Android platform driver hands the call to the backend its spec names; it creates nothing itself.
-      [join("drivers", "android", "platform-driver.ts")]: 1,
+      // why: the avd module hands the call to the Android driver's seeds part; it creates nothing itself.
+      [join("drivers", "android", "modules.ts")]: 1,
       [join("drivers", "ios", "index.ts")]: 1,
       // why: the platform driver hands the call to the backend its spec names; it creates nothing itself.
       [join("drivers", "platform", "platform-driver.ts")]: 1,
