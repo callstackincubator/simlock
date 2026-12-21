@@ -11,7 +11,7 @@ import { FakeClock } from "../../ports/clock/index.js";
 import { type Filesystem, MemoryFilesystem } from "../../ports/filesystem/index.js";
 import type { Logger } from "../../ports/logging/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions, SLIM_CATEGORIES } from "./index.js";
-import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./testing.js";
+import { plantReadySeed, memorySourceDatabase, type PlantedSource } from "./test-sources.js";
 import {
   simctl,
   deviceRoot,

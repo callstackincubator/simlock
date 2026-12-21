@@ -70,7 +70,7 @@ function simctlBackend(driver: IosSimctlDriver): PlatformBackend {
 }
 
 /** why: ADR 0131 I12: the simulator backend, the iOS platform's default: it is loaded drained where the worker does not list it, so components and cleanup of simulators on record go on. */
-export const simctlModule: BackendModule<IosServices> = {
+const simctlModule: BackendModule<IosServices> = {
   data: iosSimctlDeviceData,
   definition: simctlBackendDefinition,
   open: ({ driver }) => {
@@ -80,7 +80,7 @@ export const simctlModule: BackendModule<IosServices> = {
 };
 
 /** why: ADR 0131 I12: iPhones and iPads over `devicectl`: a backend with a physical part and no virtual one, so it starts with the platform and no list names it. */
-export const devicectlModule: BackendModule<IosServices> = {
+const devicectlModule: BackendModule<IosServices> = {
   definition: devicectlBackendDefinition,
   open: ({ driver }) => ({
     start: async () => ({

@@ -1,5 +1,5 @@
 {
-  "reachPercent": 16.82,
+  "reachPercent": 17.04,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -96,6 +96,15 @@
       "src/shared/error-message"
     ],
     "src/drivers/device-root": ["src/shared/error-message"],
+    "src/drivers/platform": [
+      "src/driver-api",
+      "src/driver-api/io/app-files",
+      "src/driver-api/io/screen",
+      "src/driver-api/io/tcp",
+      "src/ports/process",
+      "src/shared/stable-error",
+      "src/shared/tag-only"
+    ],
     "src/history": [
       "src/contract",
       "src/contract/grammar",

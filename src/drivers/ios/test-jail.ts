@@ -6,7 +6,7 @@ import { type ProcessResult, type ProcessRunner } from "../../ports/process/inde
 import { type ScriptedProcessExpectation } from "../../ports/process/testing.js";
 import { FakeProcessTable } from "../../ports/supervision/index.js";
 import { IosSimctlDriver, type IosSimctlDriverOptions } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { memorySourceDatabase } from "./test-sources.js";
 import { deviceRoot, driverData, instanceId, plantManagedDevice, simctl } from "./test-slim.js";
 
 // why: the fixtures of the sandboxed driver's tests (ADR 0103), shared by the files that start and boot one.

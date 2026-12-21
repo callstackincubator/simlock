@@ -10,7 +10,7 @@ import {
   ScriptedProcessRunner,
 } from "../../ports/process/testing.js";
 import { IosSimctlDriver } from "./index.js";
-import { memorySourceDatabase } from "./testing.js";
+import { memorySourceDatabase } from "./test-sources.js";
 
 export type Json = string | number | boolean | null | undefined | Json[] | { [key: string]: Json };
 
