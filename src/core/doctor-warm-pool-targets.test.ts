@@ -43,6 +43,16 @@ describe("Doctor: warm pool targets", () => {
     })),
   });
 
+  const warmPoolOf = (options: {
+    readonly targets?: Config["warmPool"]["targets"];
+    readonly reserve?: { ios: number; android: number };
+    readonly enabled?: boolean;
+  }) => ({
+    enabled: options.enabled ?? true,
+    reserveRunning: options.reserve ?? { android: 0, ios: 0 },
+    targets: options.targets ?? [],
+  });
+
   async function findings(options: {
     readonly targets?: Config["warmPool"]["targets"];
     readonly reserve?: { ios: number; android: number };
@@ -66,12 +76,7 @@ describe("Doctor: warm pool targets", () => {
         ...(options.downloads && { downloads: options.downloads }),
         android: { virtualDevices: options.virtualDevices?.android ?? true },
         ios: { ...base.ios, virtualDevices: options.virtualDevices?.ios ?? true },
-        warmPool: {
-          ...base.warmPool,
-          enabled: options.enabled ?? true,
-          reserveRunning: options.reserve ?? { android: 0, ios: 0 },
-          targets: options.targets ?? [],
-        },
+        warmPool: { ...base.warmPool, ...warmPoolOf(options) },
       },
       drivers: (options.platforms ?? ["ios", "android"]).map(
         (platform) => new FakeDriver({ clock, platform, ...options.driver }),
