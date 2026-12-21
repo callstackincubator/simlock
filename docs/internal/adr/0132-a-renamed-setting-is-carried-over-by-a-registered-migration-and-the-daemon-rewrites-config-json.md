@@ -67,16 +67,19 @@ flowchart LR
    the file as it was is copied to `config.json.before-<version>`, where
    the version is the one that is running. It is written once, never
    overwritten and never deleted by Simlock. No backup, no rewrite.
-6. **A link is followed, a read-only file is left alone.** The rewrite
-   goes to the file a link points at, and the link stays. A file its
-   owner may not write keeps its old names; they are carried over in
-   memory at every start, with a warning.
+6. **A link is followed, a read-only file is left alone.** Every write
+   goes to the file a link points at, and the link stays. The rewrite
+   after a start leaves a file its owner may not write as it is; its old
+   names are carried over in memory at every start, with a warning. A
+   settings change the user asks for still replaces such a file, as
+   before.
 7. **An old name is read, never written.** `config set` and `settings.set`
    refuse it as an unknown key.
 
 ## Consequences
 
-- A maintainer who renames a setting writes one function and its test.
+- A maintainer who renames a setting writes one function and its test, and
+  adds it to the list of the keys' owner.
 - An operator who updates finds their file changed. The daemon log says
   what changed and where the old file is; it never holds a value.
 - An operator who goes back to an older version by hand puts the backup
