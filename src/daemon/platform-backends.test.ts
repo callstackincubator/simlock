@@ -141,20 +141,30 @@ describe("a worker over a module list with one backend more than the build's", (
 
 // why: B7 case 2 and B9 case 2 (ADR 0131): the same worker, on a Mac, over the iOS modules the build has plus one test backend that rejects, and one that runs.
 describe("a worker on a Mac over the build's iOS backends and test backends of its own", () => {
-  async function mac(listed: readonly string[], tags: readonly string[] = []) {
-    const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-platform-backends-ios-"));
-    temporaryDirectories.push(dataDirectory);
+  async function mac(
+    listed: readonly string[],
+    tags: readonly string[] = [],
+    again?: {
+      readonly dataDirectory: string;
+      readonly probe: ReturnType<typeof testBackendModule>;
+    },
+  ) {
+    const dataDirectory =
+      again?.dataDirectory ?? (await mkdtemp(join(tmpdir(), "simlock-platform-backends-ios-")));
+    if (again === undefined) temporaryDirectories.push(dataDirectory);
     const clock = new FakeClock(0);
-    const probe = testBackendModule({
-      clock,
-      fake: {
-        availableOsVersions: ["18.4"],
-        knownModels: ["iPhone 16"],
-        modelClasses: { "iPhone 16": "phone" },
-      },
-      id: "probe",
-      platform: "ios",
-    });
+    const probe =
+      again?.probe ??
+      testBackendModule({
+        clock,
+        fake: {
+          availableOsVersions: ["18.4"],
+          knownModels: ["iPhone 16"],
+          modelClasses: { "iPhone 16": "phone" },
+        },
+        id: "probe",
+        platform: "ios",
+      });
     const down = testBackendModule({
       clock,
       engineDown: () =>
@@ -177,39 +187,60 @@ describe("a worker on a Mac over the build's iOS backends and test backends of i
       tcpProbe: new FakeTcpProbe(),
       workerLockPath: join(dataDirectory, "worker.lock"),
     });
-    return { ...started, probe };
+    return { ...started, dataDirectory, probe };
   }
 
-  it("leases a device of a test backend listed in ios.virtualDevices, with no edit to shared code, and shows its id in the grant and the catalog", async () => {
-    const { daemon, probe } = await mac(["probe"]);
+  it("leases a device of a test backend listed in ios.virtualDevices, with no edit to shared code, reads it back from the backend's own table after a restart, and releases it", async () => {
+    const first = await mac(["probe"]);
+    const request = { model: "iPhone 16", osVersion: "18.4", platform: "ios", requesterId: "a" };
 
-    const grant = (await daemon.dispatch(
-      "lease.request",
-      { model: "iPhone 16", osVersion: "18.4", platform: "ios", requesterId: "a" },
-      AGENT,
-    )) as { readonly device: { readonly spec: { readonly backend?: string } } };
-    const catalog = (await daemon.dispatch("catalog.get", { platform: "ios" }, AGENT)) as {
-      readonly platforms: readonly { readonly platform: string; readonly virtualTags?: string[] }[];
+    const grant = (await first.daemon.dispatch("lease.request", request, AGENT)) as {
+      readonly device: { readonly id: string; readonly spec: { readonly backend?: string } };
+      readonly lease: { readonly id: string };
     };
 
     expect(grant.device.spec.backend).toBe("probe");
-    expect(probe.started.running).toBeGreaterThan(0);
+    expect(first.probe.started.running).toBeGreaterThan(0);
+    const catalog = (await first.daemon.dispatch("catalog.get", { platform: "ios" }, AGENT)) as {
+      readonly platforms: readonly { readonly platform: string; readonly virtualTags?: string[] }[];
+    };
     expect(catalog.platforms.find((entry) => entry.platform === "ios")?.virtualTags).toContain(
       "probe",
     );
+    const status = (await first.daemon.dispatch("status.get", {}, ADMIN)) as {
+      readonly devices: readonly { readonly id: string; readonly state: string }[];
+    };
+    expect(status.devices.find((device) => device.id === grant.device.id)?.state).toBe("leased");
+    const stored = await tableRows(first.dataDirectory, "probe_test_device_data");
+    expect(stored).toEqual([
+      { device_id: grant.device.id, serial: expect.stringMatching(/^fake-ios-/) },
+    ]);
+
+    await first.daemon.stop();
+    const second = await mac(["probe"], [], first);
+    const after = (await second.daemon.dispatch("status.get", {}, ADMIN)) as {
+      readonly devices: readonly { readonly id: string; readonly state: string }[];
+    };
+    expect(after.devices.map((device) => device.id)).toContain(grant.device.id);
+    // why: the registry loaded the device by reading the backend's own table, so the row is the one written before the stop, whole.
+    expect(await tableRows(first.dataDirectory, "probe_test_device_data")).toEqual(stored);
+    await second.daemon.dispatch("lease.release", { leaseId: grant.lease.id }, AGENT);
+    const released = (await second.daemon.dispatch("status.get", {}, ADMIN)) as {
+      readonly devices: readonly { readonly id: string; readonly state: string }[];
+    };
+    expect(released.devices.find((device) => device.id === grant.device.id)?.state).not.toBe(
+      "leased",
+    );
   });
 
-  it("shows a tag that is the id of a running simulator backend on its devices only, never as a capability of the worker, and an operator's tag of a phone backend's id as an ordinary one", async () => {
-    const { daemon } = await mac(["probe"], ["probe", "adb", "lab"]);
+  it("shows a tag that is the id of a running simulator backend on its devices only, never as a capability of the worker, and an ordinary tag beside it as one", async () => {
+    const { daemon } = await mac(["probe"], ["probe", "lab"]);
 
     const status = (await daemon.dispatch("status.get", {}, ADMIN)) as {
       readonly capabilities: readonly { readonly name: string; readonly state: string }[];
     };
 
-    expect(
-      status.capabilities.filter((entry) => ["probe", "adb", "lab"].includes(entry.name)),
-    ).toEqual([
-      { name: "adb", state: "available" },
+    expect(status.capabilities.filter((entry) => ["probe", "lab"].includes(entry.name))).toEqual([
       { name: "lab", state: "available" },
     ]);
   });

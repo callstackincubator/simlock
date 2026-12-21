@@ -2,6 +2,7 @@ import type { BackendModule, Driver, PlatformBackend } from "../../driver-api/in
 import type { PlatformDriverShared } from "../platform/index.js";
 import { devicectlBackendDefinition, simctlBackendDefinition } from "./definition.js";
 import { iosSimctlDeviceData } from "./device-data.js";
+import { iosSourceDataOwner } from "./source-data.js";
 import type { IosSimctlDriver } from "./index.js";
 
 /** why: ADR 0131 I12: what the iOS platform lends to its backend modules: the one driver, until `devicectl` (#2713) and `simctl` (#2714) each take their own part of it. */
@@ -73,6 +74,7 @@ function simctlBackend(driver: IosSimctlDriver): PlatformBackend {
 const simctlModule: BackendModule<IosServices> = {
   data: iosSimctlDeviceData,
   definition: simctlBackendDefinition,
+  tables: [iosSourceDataOwner],
   open: ({ driver }) => {
     const loaded = async (): Promise<PlatformBackend> => simctlBackend(driver);
     return { start: loaded, startDrained: loaded };

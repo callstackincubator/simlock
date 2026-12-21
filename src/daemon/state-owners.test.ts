@@ -9,7 +9,7 @@ import {
   androidDeviceDataTable,
   androidSourceDataOwner,
 } from "../drivers/android/index.js";
-import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { iosBackendModules, iosSourceDataOwner } from "../drivers/ios/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
@@ -243,9 +243,11 @@ describe("the seed tables' one-ready-seed-per-kind index (#1367)", () => {
     const names = (owners: readonly SqliteSchemaOwner[]) => owners.map((owner) => owner.name);
     expect(names(stateOwners("worker", productionDeviceDataTables()))).toEqual(
       names(
-        stateOwners("worker", productionDeviceDataTables(androidBackendModules), [
-          ...androidBackendModules,
-        ]),
+        stateOwners(
+          "worker",
+          productionDeviceDataTables([...androidBackendModules, ...iosBackendModules]),
+          [...androidBackendModules, ...iosBackendModules],
+        ),
       ),
     );
     expect(productionDeviceDataTables().get("android")).toBe(androidDeviceDataTable);

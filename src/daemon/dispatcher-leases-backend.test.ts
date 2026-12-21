@@ -2,13 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { FakeDriver, fakeDeviceDataTable } from "../driver-api/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
-import { registryOwner } from "../core/index.js";
+import { baselinesOwner, registryOwner } from "../core/index.js";
 import {
   createDriver,
   defaultSetListed,
   image,
   imagesListed,
-  listDevicesInvocation,
   listFixture,
   listInvocation,
   memorySourceDatabase,
@@ -71,10 +70,11 @@ async function updatedIosWorker(
     { match: listInvocation, result: { code: 0, stderr: "", stdout: listFixture } },
     imagesListed([image("26.5", "23F79")]),
     defaultSetListed({}),
-    {
-      match: listDevicesInvocation,
-      result: { code: 0, stderr: "", stdout: JSON.stringify({ devices: {} }) },
-    },
+    // why: the lease reads the runtimes and the simulators, and the removal reads both again before it judges the runtime in use.
+    ...Array.from({ length: 3 }, () => [
+      imagesListed([image("26.5", "23F79")]),
+      defaultSetListed({}),
+    ]).flat(),
   ]);
   const filesystem = new MemoryFilesystem();
   const database = await memorySourceDatabase();
@@ -119,8 +119,27 @@ async function updatedIosWorker(
           udid: SIMULATOR_UDID,
         }),
       });
-      // why: the step an update runs on a state.db that holds these rows with no backend (ADR 0131 S1).
+      // why: Simlock installed this runtime, so a removal of it is judged by its devices, not refused as a runtime it never installed.
+      state.database
+        .prepare(
+          "INSERT INTO components (platform, version, installed_at) VALUES ('ios', '26.5', 1)",
+        )
+        .run();
+      const receipt = state.database.prepare(
+        "INSERT INTO component_receipt (platform, version, key, value) VALUES ('ios', '26.5', ?, ?)",
+      );
+      receipt.run("build", "23F79");
+      receipt.run("image", "IMG-26.5-23F79");
+      // why: an iOS baseline saved before the update names no backend (ADR 0131 S2).
+      state.database
+        .prepare(
+          `INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id)
+           VALUES ('app', 1, 'ios', 'iPhone 16', '26.5', 'full', '2026-11-02T13:40:00.000Z', 'src-app')`,
+        )
+        .run();
+      // why: the steps an update runs on a state.db that holds these rows with no backend (ADR 0131 S1 and S2).
       state.database.exec(registryOwner.migrations.at(-1)!);
+      state.database.exec(baselinesOwner.migrations.at(-1)!);
     },
   });
   return { ...worker, runner };
@@ -176,6 +195,11 @@ describe("Dispatcher: an iOS device's backend, on the real iOS driver", () => {
     expect(components.components).toEqual([
       expect.objectContaining({ devices: 1, version: "26.5" }),
     ]);
+    const removal = await dispatcher
+      .dispatch("component.remove", { platform: "ios", version: "26.5" }, admin)
+      .catch((error: unknown) => error);
+    // why: the simulator that holds the lease is a device of simctl, which serves the runtime: its removal is refused while the lease stands.
+    expect(classifyError(removal)).toBe("COMPONENT_IN_USE");
     expect(runner.calls.filter((call) => call.args.some((arg) => arg === "create"))).toEqual([]);
   });
 });
@@ -289,5 +313,37 @@ describe("Dispatcher: a caller names a backend on an iOS or phone lease", () => 
     );
 
     expect(grant.device).toMatchObject({ id: "dev_sim", spec: { backend: "simctl" } });
+  });
+
+  it("serves a request for an iOS baseline saved before the update with --requires simctl as a simulator's, and refuses it where simulators are off", async () => {
+    const ask = async (listed: readonly string[]) => {
+      const { dispatcher } = await updatedIosWorker({ listed });
+      return await dispatcher
+        .dispatch(
+          "lease.request",
+          {
+            baseline: "app",
+            noWait: true,
+            platform: "ios",
+            requesterId: "a",
+            requires: ["simctl"],
+          },
+          session({ principal: "tok_owner" }),
+        )
+        .catch((error: unknown) => ({
+          code: classifyError(error),
+          message: (error as Error).message,
+        }));
+    };
+
+    // why: the saved source is not on this scripted disk, so the request gets as far as the simulator driver and is refused there, past the backend check that refused it before the update.
+    expect(await ask(["simctl"])).toEqual({
+      code: "PROVISION_FAILED",
+      message: "iOS keeps no ready source src-app",
+    });
+    expect(await ask([])).toEqual({
+      code: "CAPABILITY_MISSING",
+      message: "This worker cannot serve simctl",
+    });
   });
 });

@@ -37,7 +37,6 @@ import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidBackendModules, androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosBackendModules } from "../drivers/ios/index.js";
-import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -212,7 +211,6 @@ export function stateOwners(
         baselinesOwner,
         tokensOwner,
         handoversOwner,
-        iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
         ...backendModules.flatMap((module) => module.tables ?? []),

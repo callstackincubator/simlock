@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { baselinesOwner } from "../core/index.js";
-import { androidSourceDataOwner } from "../drivers/android/testing.js";
+import { androidBackendModules } from "../drivers/android/index.js";
+import { iosBackendModules } from "../drivers/ios/index.js";
 import { openMemoryState } from "../state/testing.js";
 import type { BackendDefinition } from "../driver-api/index.js";
 import type { VirtualDevice } from "../driver-api/index.js";
@@ -8,6 +9,7 @@ import {
   backendRamFigures,
   recordedDeviceBackends,
   recordedSourceBackends,
+  tagBackends,
   workerTagSources,
 } from "./worker-composition.js";
 
@@ -58,6 +60,26 @@ describe("workerTagSources", () => {
   });
 });
 
+// why: X9 over the production definitions: a phone's backend id (`adb`, `devicectl`) is no reserved tag, so an operator's tag of that word stays a capability, while each virtual backend's id is reserved.
+describe("tagBackends over the production backends", () => {
+  it("reserves the id of each virtual backend on both platforms and none of a phone's, so a tag of adb or devicectl stays an ordinary capability", async () => {
+    const reserved = tagBackends(
+      [...androidBackendModules, ...iosBackendModules].map((module) => module.definition),
+    );
+
+    expect(reserved.map((backend) => `${backend.platform}:${backend.id}`).sort()).toEqual([
+      "android:avd",
+      "android:redroid",
+      "ios:simctl",
+    ]);
+    const sources = workerTagSources(
+      ["adb", "devicectl", "simctl", "avd", "lab"],
+      reserved.map((backend) => backend.id),
+    );
+    expect(sources.map((source) => source.name)).toEqual(["adb", "devicectl", "lab"]);
+  });
+});
+
 describe("recordedDeviceBackends", () => {
   it("names each backend of the platform a record that still holds a device names, once, and none for a deleted record or another platform's records", () => {
     const device = (
@@ -84,13 +106,8 @@ describe("recordedSourceBackends", () => {
   const baseline = (platform: string, backend: string | null): string =>
     `INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id, backend)
      VALUES ('b-${platform}-${backend}', 1, '${platform}', 'model', '1', 'full', 'now', 'src-${platform}-${backend}', ${backend === null ? "NULL" : `'${backend}'`})`;
-  const seed = `INSERT INTO android_source_data (source_id, kind, state, spec_key, model, os_version,
-       image_tag, folder, avd_name, image_identity, emulator_version, created_at)
-     VALUES ('seed-1', 'seed', 'ready', 'key', 'Pixel 9', '15', 'google_apis', '/sources/seed-1', 'simlock', 'image', '36.1', 1)`;
-
   it.each([
     { name: "an empty state names none", rows: [], expected: [] },
-    { name: "a seed names avd", rows: [seed], expected: ["avd"] },
     {
       name: "an Android baseline names its backend",
       rows: [baseline("android", "fake")],
@@ -103,7 +120,7 @@ describe("recordedSourceBackends", () => {
     },
     { name: "an iOS baseline is not Android's", rows: [baseline("ios", "simctl")], expected: [] },
   ])("$name", async ({ rows, expected }) => {
-    const state = await openMemoryState([androidSourceDataOwner, baselinesOwner]);
+    const state = await openMemoryState([baselinesOwner]);
     try {
       for (const row of rows) state.database.exec(row);
 

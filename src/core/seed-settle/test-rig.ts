@@ -97,11 +97,19 @@ export interface RigOptions {
   readonly androidWithoutNeedsVerb?: boolean;
 }
 
+const SIMCTL_BACKEND = "simctl";
+
 /** why: the settler with a real capacity coordinator, installer and decision gate, and a fake driver per platform. */
 export async function settlerRig(options: RigOptions = {}) {
   const harness = await createHarness({
     drivers: (clock) => [
-      new FakeDriver({ availableOsVersions: ["26.5"], clock, platform: "ios" }),
+      new FakeDriver({
+        availableOsVersions: ["26.5"],
+        backend: SIMCTL_BACKEND,
+        clock,
+        defaultBackend: SIMCTL_BACKEND,
+        platform: "ios",
+      }),
       ...(options.androidApi === undefined
         ? []
         : [
@@ -138,7 +146,7 @@ export async function settlerRig(options: RigOptions = {}) {
     needsVerb = true,
   ): SettlerDriver => ({
     platform,
-    ...(platform === "android" ? { defaultBackend: AVD_BACKEND } : {}),
+    defaultBackend: platform === "android" ? AVD_BACKEND : SIMCTL_BACKEND,
     ...(early ? { settlesSeedsEarly: true } : {}),
     listSources: async () => {
       rig.listCalls += 1;

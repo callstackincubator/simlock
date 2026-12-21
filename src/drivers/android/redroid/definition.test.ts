@@ -68,3 +68,10 @@ describe("the android.redroid settings", () => {
     }
   });
 });
+
+// why: I14: the tunnel's and catalog's refusal text names a Redroid device by the noun this definition declares, so a definition without it would fall back to the generic words.
+describe("the redroid backend definition", () => {
+  it("declares the noun its devices go by in a refusal", () => {
+    expect(redroidBackendDefinition.deviceNoun).toBe("a Redroid device");
+  });
+});

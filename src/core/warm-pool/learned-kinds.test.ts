@@ -400,6 +400,18 @@ describe("warm pool learned kinds", () => {
     expect(await run(tagged, ["redroid", "avd"], ["redroid"])).toEqual(["avd"]);
   });
 
+  it("warms a plain learned iOS kind on the simulator backend now running, though it was stored with none", async () => {
+    const { backend: _none, ...unplaced } = device("d1", "ready", 0).spec;
+    const state = await openMemoryState([warmPoolOwner]);
+    new LearnedKinds(state).learn(unplaced, "l1", now - minute);
+    const rig = harness([], { backends: ["simctl"], catalog: async () => [iosListing], state });
+
+    await rig.pool.pass();
+    await rig.pool.settle();
+
+    expect(rig.provisionCalls.map((call) => call.spec.backend)).toEqual(["simctl"]);
+  });
+
   it("closes at start() the lease rows the registry no longer holds, and the first pass boots the recorded kinds", async () => {
     const ipad = {
       model: "iPad Pro",

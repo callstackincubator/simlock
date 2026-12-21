@@ -1048,7 +1048,7 @@ function defaultBackendOf(
 }
 
 /** why: ADR 0131 §5 and X9: only an id with a virtual part is reserved as a tag; a phone's backend id (`adb`, `devicectl`) is shown and is no tag, so an operator's tag of that word stays an ordinary one. */
-function tagBackends(
+export function tagBackends(
   definitions: readonly BackendDefinition[],
 ): readonly { readonly id: string; readonly platform: Platform }[] {
   return definitions
@@ -1066,7 +1066,7 @@ function modulesOfPlatform<Services>(
   ) as unknown as readonly BackendModule<Services>[];
 }
 
-/** why: ADR 0102 §4 and §3: a seed or a saved baseline on disk counts as a record that names its backend (the platform's default for a seed and for a baseline that names none), so the default loads as drained when the list leaves it out and the sources stay reachable (baseline list, remove and nuke). */
+/** why: ADR 0102 §4 and §3: a saved baseline counts as a record that names its backend (the platform's default where it names none), so that backend loads as drained when the list leaves it out and the baseline stays reachable (list, remove and nuke). The default itself is always loaded (ADR 0131 §4), so a seed on disk needs no record here. */
 export function recordedSourceBackends(
   database: Pick<SqliteDatabase, "prepare">,
   platform: Platform,
@@ -1078,13 +1078,6 @@ export function recordedSourceBackends(
       .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(table) !== undefined;
   const backends = new Set<string>();
-  const sources = SOURCE_TABLES[platform];
-  if (
-    exists(sources) &&
-    database.prepare(`SELECT 1 AS found FROM ${sources} LIMIT 1`).get() !== undefined
-  ) {
-    backends.add(defaultBackend);
-  }
   if (exists("baselines")) {
     for (const row of database
       .prepare("SELECT DISTINCT COALESCE(backend, ?) AS backend FROM baselines WHERE platform = ?")
@@ -1094,12 +1087,6 @@ export function recordedSourceBackends(
   }
   return [...backends];
 }
-
-/** why: each driver keeps its seeds and sources in a table of its own, whose rows exist while a seed is on disk. */
-const SOURCE_TABLES: Readonly<Record<Platform, string>> = {
-  android: "android_source_data",
-  ios: "ios_source_data",
-};
 
 /** why: ADR 0102 §4: the backends of a platform the registry's devices name, which discovery loads as drained when the list no longer holds them; a `deleted` record needs no cleanup. */
 export function recordedDeviceBackends(
