@@ -26,6 +26,14 @@ case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/testing.md`.
   8). A log line is tested only when the user docs describe it.
 - For a defect found in a PR, reuse or extend the nearest scenario. A bug that reached `main` keeps its reproduction as its regression
   test (rule 9).
+- Write none, or extend another, when the test (rule 11):
+  - repeats a behaviour in another role ("through a gateway") that only
+    forwards, or in a state or row that takes the same branch;
+  - copies a check every route or command shares;
+  - counts calls, or shows one was not made, where the call is not the harm;
+  - restates a default or a message;
+  - tests a library, a test helper or a check that runs on every commit;
+  - covers one more interleaving with the same outcome.
 
 ## 2. Pick the level and the seam
 
@@ -83,11 +91,15 @@ tests are built: the fakes, the helpers, what stays in another lane.
   helper module keeps outlives the file: empty it per test, with
   `onTestFinished` where the helper makes it or a `beforeEach` in each
   file, never with a hook the helper registers when it loads.
-- Spend no time the claim does not need (rule 11): await the answer
-  instead of polling, start one daemon or process for all rows, keep one
-  row per outcome, and pass a short bound instead of waiting out a real
-  one. Read the time Vitest prints: over 300 ms in the unit lane or 5 s in
-  e2e needs a reason you can name.
+- Waste no time (rule 11). Over 300 ms in the unit lane or 5 s in e2e,
+  look for one of these:
+  - a poll for what a promise already answers: await the promise;
+  - a real timeout waited out: pass a short bound;
+  - a wait to prove nothing happened: drive the clock past it;
+  - a `sleep` in the test's own child: wait for its first output;
+  - `server.close()` with sockets open: add `closeAllConnections()`;
+  - a daemon, process or page per row: start one and loop the rows;
+  - an e2e case for a variant: move it to the in-process test.
 - The claim goes in the title, never in a comment. A comment starts with
   `why:` or the commit hook rejects it (architecture rule 17).
 
