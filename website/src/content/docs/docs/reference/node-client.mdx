@@ -26,13 +26,21 @@ await client.close();
 
 Use `connectSimlockAdmin` with an admin credential only for trusted administrative programs. An admin client can affect other agents' leases and daemon state; agent programs should use the client API and an agent token.
 
-## Common patterns
+## Calls
 
-- `requestLease` waits for a matching device and accepts progress, abort and cancellation options.
-- `exec` runs `simctl`, `adb` or `devicectl` commands against a lease. Simlock supplies the device identifier.
-- `renewLease`, `releaseLease` and `releaseRunLeases` manage leases; `getCatalog` and `getStatus` report available devices and daemon state.
-- Admin clients add fleet, configuration, event, component, baseline, token and daemon operations.
-- Subscribe to lease and connection events with the client listeners; remove listeners using the returned unsubscribe function.
+Agent client (`simlock/client`):
+
+- `requestLease` waits for a matching device and accepts progress, abort and cancellation options. `cancelLease`, `renewLease`, `handoverLease`, `releaseLease`, `releaseRunLeases` and `listLeases` manage leases.
+- `exec` runs `simctl`, `adb` or `devicectl` commands against a lease; Simlock supplies the device identifier. `resolvePassthrough` returns the scoped command line for a caller that runs it itself, and `rotate` turns an iOS phone or tablet simulator.
+- `getCatalog`, `getStatus`, `identity`, `listComponents` and `runDoctor` report devices, daemon state, your principal, installed components and checks. `principal`, `role` and `daemonVersion` are properties.
+- `onLeaseLost`, `onDeviceUnhealthy`, `onDeviceRecovered` and `onConnectionLost` subscribe to events; each returns an unsubscribe function. `close` ends the connection.
+
+Admin client (`simlock/admin`) has every agent call and adds:
+
+- `makeSeed` makes and settles a kind's seed, and `onProgress` hears each stage. `installComponent`, `installComponentOnWorkers` and `removeComponent` manage components.
+- `list`, `releaseAllLeases`, `runCleanup`, `runNuke` and `forgetWarmKind` manage fleet devices and leases; `saveBaseline`, `listBaselines` and `removeBaseline` manage baselines; `addDevice`, `listAttachedPhones`, `removeDevice` and `tagDevice` manage devices.
+- `getConfig`, `getSettings`, `setSettings`, `stopDaemon`, `restartDaemon`, `updateDaemon`, `replayEvents`, `usage` and `subscribeEvents` cover configuration, the daemon and events.
+- `createToken`, `listTokens`, `revokeToken`, `listWorkers`, `drainWorker`, `undrainWorker`, `removeWorker`, `updateWorker` and `testAlertDestination` cover tokens, workers and alerts.
 
 The connection does not reconnect or renew leases automatically. Reconnect after a connection loss; closing the client does not release a lease.
 

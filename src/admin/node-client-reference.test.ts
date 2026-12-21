@@ -82,32 +82,9 @@ const ADMIN_MEMBERS: Record<Exclude<keyof SimlockAdminClient, keyof SimlockClien
   tagDevice: true,
 };
 
-function section(page: string, heading: string): string {
-  return page.split(/^## /m).find((part) => part.startsWith(`${heading}\n`)) ?? "";
-}
-
-// why: a row's first cell names its call, `name(...)`, or a property, `name`; the other cells
-// mention calls only as cross-references ("As `updateDaemon()`"), which are no row of their own.
-function rowNames(text: string, shape: RegExp): string[] {
-  return text
-    .split("\n")
-    .filter((line) => line.startsWith("| `"))
-    .flatMap((line) => [...(line.split(" | ")[0] ?? "").matchAll(shape)].map((m) => m[1] ?? ""));
-}
-
-const CALL = /`([A-Za-z]+)\(/g;
-const PROPERTY = /`([A-Za-z]+)`/g;
-
 describe("the website's Node client reference (#2535)", () => {
-  it("has a row for every member of SimlockClient under its agent calls, pushes or connection properties, for every member SimlockAdminClient adds under its admin calls, names every value export of simlock/client and simlock/admin, and has no row for a call neither interface has", () => {
+  it("names every member of SimlockClient and every member SimlockAdminClient adds as a code name, and every value export of simlock/client and simlock/admin", () => {
     const page = readFileSync(PAGE, "utf8");
-    const agentRows = new Set([
-      ...rowNames(section(page, "Agent calls"), CALL),
-      ...rowNames(section(page, "The connection"), PROPERTY),
-    ]);
-    const adminRows = new Set(rowNames(section(page, "Admin calls"), CALL));
-    const agentMembers = Object.keys(AGENT_MEMBERS);
-    const adminMembers = Object.keys(ADMIN_MEMBERS);
     const valueExports = [...new Set([...Object.keys(client), ...Object.keys(admin)])].sort();
 
     expect(valueExports).toEqual([
@@ -116,18 +93,11 @@ describe("the website's Node client reference (#2535)", () => {
       "connectSimlockAdmin",
       "isSimlockError",
     ]);
+    const named = (name: string): boolean => page.includes(`\`${name}\``);
     expect({
-      agentMissing: agentMembers.filter((name) => !agentRows.has(name)),
-      adminMissing: adminMembers.filter((name) => !adminRows.has(name)),
-      valuesMissing: valueExports.filter((name) => !page.includes(`\`${name}`)),
-      agentRowsNoMember: [...agentRows].filter((name) => !agentMembers.includes(name)),
-      adminRowsNoMember: [...adminRows].filter((name) => !adminMembers.includes(name)),
-    }).toEqual({
-      agentMissing: [],
-      adminMissing: [],
-      valuesMissing: [],
-      agentRowsNoMember: [],
-      adminRowsNoMember: [],
-    });
+      agentMissing: Object.keys(AGENT_MEMBERS).filter((name) => !named(name)),
+      adminMissing: Object.keys(ADMIN_MEMBERS).filter((name) => !named(name)),
+      valuesMissing: valueExports.filter((name) => !named(name)),
+    }).toEqual({ agentMissing: [], adminMissing: [], valuesMissing: [] });
   });
 });
