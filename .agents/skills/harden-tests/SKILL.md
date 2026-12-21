@@ -34,7 +34,7 @@ code it changes and who reads its result:
 
 - **kill**: a user or caller would notice it (a wrong outcome, stored
   record or event), or it does one of the harms testing rule 3 lists for
-  strict areas;
+  strict areas. A line that does such a harm is always here;
 - **equivalent**: it changes nothing observable;
 - **low value**: it changes only a detail nothing depends on (a log line's
   wording or module name, a guard on a value that is never missing), or
@@ -53,18 +53,15 @@ groups may go that way. Of the groups that need a new test, take the five
 worst: a run adds at most five, so the suite does not grow back a little
 each week. List the rest under Not killed as `over the limit`.
 
-The next run starts from this PR's commit and never sees those lines again.
-So one `bug:new` issue, linked from the PR body, lists each line over the
-limit that does a harm rule 3 lists, with the harm, and each line of dead
-code with why.
-If no test change remains, report the evidence and `PR: none` and stop.
+Dead code goes in one `bug:new` issue listing each line and why, linked
+from the PR body. If no test change remains, report the evidence and `PR: none` and stop.
 
 ## 3. Kill
 
 Split the uncovered groups by scenario, and the five new tests between
 them: at most 25 mutants per helper, all of one source file's mutants with
-one helper, and no two helpers on the same test file. Start one standard worker per group in parallel. Give each
-the worktree, its mutant lines, the test files it owns, the number of new
+one helper, and no two helpers on the same test file. Start one standard
+worker per group in parallel. Give each the worktree, its mutant lines, the test files it owns, the number of new
 tests it may add, and this brief:
 
 ```markdown
@@ -80,6 +77,11 @@ line per mutant and nothing else:
 `<file>:<line> not killed: <why, at most 15 words>`.
 ```
 
+The next run starts from this PR's commit and never sees these lines again.
+So when every worker has answered, open one `task:draft` issue for the
+lines left Not killed that do a harm rule 3 lists: each with its harm and
+the scenario that would show it. None: no issue.
+
 If no tests changed, report the evidence and `PR: none` and stop.
 Otherwise run each changed test file once more, then:
 
@@ -93,7 +95,7 @@ gh api -X POST repos/<owner>/<repo>/pulls -f title="test(harden): kill the mutan
 The body: `<base>..<head>`, the mutant and survivor counts, the number of
 files `mutate.txt` says it skipped, the number of tests added, then one line
 per survivor under Killed, Equivalent, Low value and Not killed, each with
-its reason, the issue's link, and `*Written by an agent.*`.
+its reason, the links of the issues opened, and `*Written by an agent.*`.
 
 ## 4. Review and merge
 
