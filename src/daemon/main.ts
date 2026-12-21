@@ -29,6 +29,7 @@ import {
 import { type DeviceDataTable, type Platform } from "../driver-api/index.js";
 import {
   backendDefinitionsOf,
+  componentForOf,
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
@@ -355,6 +356,7 @@ async function composeDaemon(
   if (role === "gateway") {
     return startGatewayDaemon({
       auth,
+      ...(options.backendModules === undefined ? {} : { backendModules: options.backendModules }),
       clock,
       config,
       dataDirectory,
@@ -418,6 +420,8 @@ async function composeDaemon(
 
 interface GatewayDaemonOptions {
   readonly auth: Auth;
+  /** why: I13/I15: a build that registers its own backends (a test) has their definitions give the gateway's component ids. */
+  readonly backendModules?: StartDaemonOptions["backendModules"];
   readonly clock: Clock;
   readonly config: Config;
   readonly dataDirectory: string;
@@ -509,6 +513,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
           },
         }),
     clock,
+    componentFor: componentForOf(options.backendModules),
     directory: gatewayService,
     downloads: config.gateway.downloads,
     endedLeaseIds: new StateEndedLeaseIds({

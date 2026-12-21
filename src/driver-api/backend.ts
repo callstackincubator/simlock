@@ -24,6 +24,8 @@ export interface BackendDefinition {
   readonly id: string;
   /** why: ADR 0131 §4: the platform's declared default backend answers where nothing names one; exactly one definition per platform has it, which a test over the registry holds. */
   readonly default?: true;
+  /** why: I14: how the tunnel module words a device of this backend that opens no emulator port ("a Redroid device"); a backend that leaves it out is worded by its platform. */
+  readonly deviceNoun?: string;
   /** why: present exactly when the backend has a virtual part: only those ids may be listed in `virtualDevices` or are reserved as tags. */
   readonly virtual?: {
     /** why: whether a lease request may name an image tag on this backend (`avd` only). */

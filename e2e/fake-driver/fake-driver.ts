@@ -678,6 +678,7 @@ export class OutOfProcessFakeDriver implements Driver {
       class: device.class ?? "phone",
       driverDeviceId: canonical ?? id,
       enrollable: true,
+      ...(device.backend === undefined ? {} : { backend: device.backend }),
       model: device.model ?? "Fake Phone",
       osVersion: device.osVersion ?? "1.0",
       ...(device.hardwareSerial === undefined ? {} : { hardwareSerial: device.hardwareSerial }),

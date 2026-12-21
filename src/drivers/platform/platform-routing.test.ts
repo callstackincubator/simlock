@@ -86,8 +86,8 @@ async function rig() {
     { parts: { physical: true, virtual: false } },
     { physicalDevices: [{ ids: ["R58M123ABC"] }] },
   );
-  const avd = module("avd", 11, { default: true, imageTags: true });
-  const other = module("fake", 22);
+  const avd = module("avd", 11, { default: true, deviceNoun: "an avd device", imageTags: true });
+  const other = module("fake", 22, { deviceNoun: "a fake device" });
   const old = module("old", 44);
   const redroid = module("redroid", 55, { engineDown: () => DOWN });
   const down = module("down", 66, { engineDown: () => DOWN });
@@ -592,5 +592,32 @@ describe("the platform driver routes the verbs of Android", () => {
     other.fake.cpuRoot = () => undefined;
     expect(driver.cpuRoot!(device("fake"), processes)).toBeUndefined();
     expect(driver.cpuRoot!(device("redroid"), processes)).toBeUndefined();
+  });
+
+  it("words a device by the noun its own backend declares, the default backend's for a virtual device that names none, and the platform's for a phone", async () => {
+    const { driver } = await rig();
+    const virtual = (backend?: string): VirtualDriverDevice => ({
+      address: "",
+      ...(backend === undefined ? {} : { backend }),
+      deviceId: "device-1",
+      driverData: {},
+      physical: false,
+    });
+    const phone = (backend?: string): PhysicalDriverDevice => ({
+      address: "R58M123ABC",
+      ...(backend === undefined ? {} : { backend }),
+      deviceId: "phone-1",
+      driverData: {},
+      enrolledApps: [],
+      physical: true,
+    });
+
+    expect([
+      driver.deviceNoun!(virtual("fake")),
+      driver.deviceNoun!(virtual("avd")),
+      driver.deviceNoun!(virtual()),
+      driver.deviceNoun!(phone()),
+      driver.deviceNoun!(phone("phones")),
+    ]).toEqual(["a fake device", "an avd device", "an avd device", undefined, undefined]);
   });
 });

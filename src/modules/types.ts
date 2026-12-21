@@ -246,6 +246,10 @@ export interface ModuleDeviceTcp {
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,
   ): boolean;
+  deviceNoun(
+    platform: Platform,
+    device: VirtualDriverDevice | PhysicalDriverDevice,
+  ): string | undefined;
   connectEmulatorPort(
     platform: Platform,
     device: VirtualDriverDevice | PhysicalDriverDevice,

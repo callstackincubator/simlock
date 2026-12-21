@@ -10,6 +10,7 @@ import { ScriptedProcessRunner } from "../ports/process/testing.js";
 import type { Logger } from "../ports/logging/index.js";
 import type { WorkerDirectory, WorkerDispatchTarget } from "./fleet-ports.js";
 import { FleetLeaseCoordinator } from "./fleet-coordinator.js";
+import type { ComponentFor } from "./fleet-download-policy.js";
 import { FleetLeaseIndex } from "./lease-index.js";
 import { createRoutingPolicy, type RoutingPolicy } from "./routing.js";
 import {
@@ -110,6 +111,10 @@ export class RecordingLogger implements Logger {
   }
 }
 
+/** why: stands in for the composition root's `componentFor` (I13): the gateway's tests name one backend whose images have an id of their own, `redroid-<level>`, and every other request is its version. */
+export const testComponentFor: ComponentFor = (platform, requires, version) =>
+  platform === "android" && requires?.includes("redroid") === true ? `redroid-${version}` : version;
+
 export function buildFleet(
   overrides: {
     readonly admission?: AdmissionOptions;
@@ -132,6 +137,7 @@ export function buildFleet(
   const directory = new FakeDirectory();
   const leaseIndex = new FleetLeaseIndex(GATEWAY_PREFIX);
   const coordinator = new FleetLeaseCoordinator({
+    componentFor: testComponentFor,
     ...(overrides.admission === undefined ? {} : { admission: overrides.admission }),
     ...(overrides.downloads === undefined ? {} : { downloads: overrides.downloads }),
     clock,

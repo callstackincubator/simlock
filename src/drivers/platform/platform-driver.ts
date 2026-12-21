@@ -360,6 +360,12 @@ class PlatformDriver<Services> implements Driver {
     return this.#shared.revalidateRoot();
   }
 
+  /** why: I14: the noun the device's own backend declares for it; a phone without a backend, or a backend that declares none, is worded by its platform. */
+  deviceNoun(device: VirtualDriverDevice | PhysicalDriverDevice): string | undefined {
+    const id = device.backend ?? (device.physical ? undefined : this.#defaultId);
+    return id === undefined ? undefined : this.#modules.get(id)?.definition.deviceNoun;
+  }
+
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
     const maker = this.#makerOf(request.backend);
     const id = request.backend ?? this.#defaultId!;

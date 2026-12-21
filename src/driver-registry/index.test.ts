@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../core/config/index.js";
 import { MemoryFilesystem } from "../ports/filesystem/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
-import { backendDefinitions, driverConfigEntries } from "./index.js";
+import { backendDefinitions, componentForOf, driverConfigEntries } from "./index.js";
 
 const configPath = "/home/agent/.simlock/config.json";
 
@@ -46,5 +46,36 @@ describe("the backend registry the config loader reads", () => {
       ["android", ["avd"]],
       ["ios", ["simctl"]],
     ]);
+  });
+
+  it("names a request's component by the backend it requires: redroid's image by level, any other request by its version, and a module's own backend by its own id", () => {
+    const componentFor = componentForOf();
+    expect([
+      componentFor("android", ["redroid"], "33"),
+      componentFor("android", ["avd"], "34"),
+      componentFor("android", undefined, "34"),
+      componentFor("ios", ["redroid"], "18.4"),
+      componentFor("ios", ["simctl"], "18.4"),
+    ]).toEqual(["redroid-33", "34", "34", "18.4", "18.4"]);
+
+    const own = componentForOf([
+      {
+        definition: {
+          id: "microvm",
+          platform: "ios",
+          virtual: {
+            components: {
+              idFor: (version) => `microvm-${version}`,
+              owns: (id) => id.startsWith("microvm-"),
+              ownsReceipt: () => false,
+              versionOf: (id) => id.slice("microvm-".length),
+            },
+            imageTags: false,
+          },
+        },
+      },
+    ]);
+    expect(own("ios", ["microvm"], "18.4")).toBe("microvm-18.4");
+    expect(own("android", ["redroid"], "33")).toBe("33");
   });
 });

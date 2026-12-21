@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION_RANGE } from "../contract/protocol/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Logger } from "../ports/logging/index.js";
-import { installVersion, refuseDownload } from "./fleet-download-policy.js";
+import { installVersion, refuseDownload, type ComponentFor } from "./fleet-download-policy.js";
 import type { FleetFacts, FleetOutcomes } from "./fleet-facts.js";
 import type { FleetGrants } from "./fleet-grant.js";
 import { classifyRelayedError, type FleetForwarding } from "./fleet-forwarding.js";
@@ -85,6 +85,7 @@ export interface FleetDispatchOptions {
   readonly outcomes: FleetOutcomes;
   readonly grants: FleetGrants;
   readonly downloads?: GatewayDownloads;
+  readonly componentFor: ComponentFor;
 }
 
 export class FleetDispatch {
@@ -313,7 +314,11 @@ export class FleetDispatch {
       this.#installs.recheck(waiter);
       return true;
     }
-    const target = installVersion(waiter, this.options.downloads ?? { policy: "never" });
+    const target = installVersion(
+      waiter,
+      this.options.downloads ?? { policy: "never" },
+      this.options.componentFor,
+    );
     if (target === undefined) return false;
     return this.#installs.start(waiter, target, request, new Set(tooOld?.keys()));
   }
@@ -369,6 +374,7 @@ export class FleetDispatch {
             verdict,
             this.options.downloads ?? { policy: "never" },
             this.#runtimeMissingWorker(waiter, views),
+            this.options.componentFor,
           )
         : undefined) ?? new DispatchError(verdict.code, verdict.message, verdict.details),
       verdict.reason,

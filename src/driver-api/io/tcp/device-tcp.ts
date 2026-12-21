@@ -30,12 +30,12 @@ export function unsupportedEmulatorPortMessage(
   name: string,
   platform: string,
   physical: boolean,
-  backend?: string,
+  deviceNoun?: string,
 ): string {
   let noun = `a ${platform} device`;
   if (platform === "ios") noun = physical ? "an iPhone" : "an iOS simulator";
   else if (platform === "android" && physical) noun = "an Android phone";
-  else if (platform === "android" && backend === "redroid") noun = "a Redroid device";
+  else if (deviceNoun !== undefined) noun = deviceNoun;
   return `emulator ${name}: the lease is on ${noun}; emulator ports need an Android emulator`;
 }
 

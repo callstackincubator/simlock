@@ -43,6 +43,8 @@ export interface TestBackendOptions {
   readonly keepFakeData?: true;
   /** why: when it answers an error, the verbs that ask the backend's engine (resolve, provision, find and install a component) fail with it, as an engine that stopped between two checks. */
   readonly verbFails?: () => Error | undefined;
+  /** why: I14: the noun the backend's definition declares for its devices, as Redroid's "a Redroid device"; absent, it declares none. */
+  readonly deviceNoun?: string;
   /** why: which source ids the backend says it made; absent, it claims every id. */
   readonly ownsSource?: (sourceId: string) => boolean;
   /** why: the backend's own words for a component it does not know, as Redroid's; absent, it has none and the platform's refusal stands. */
@@ -222,6 +224,7 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     },
     definition: {
       ...(options.default === true ? { default: true as const } : {}),
+      ...(options.deviceNoun === undefined ? {} : { deviceNoun: options.deviceNoun }),
       id,
       platform,
       ...(hasVirtual

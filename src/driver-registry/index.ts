@@ -1,5 +1,5 @@
 import type { Config, DriverConfigEntry } from "../core/config/index.js";
-import type { BackendDefinition } from "../driver-api/index.js";
+import type { BackendDefinition, Platform } from "../driver-api/index.js";
 import {
   adbBackendDefinition,
   androidDriverConfig,
@@ -29,6 +29,26 @@ export function backendDefinitionsOf(
   modules?: readonly { readonly definition: BackendDefinition }[],
 ): readonly BackendDefinition[] {
   return modules === undefined ? backendDefinitions : modules.map((module) => module.definition);
+}
+
+/**
+ * why: I13: the component id a worker's `component.install` takes for a request's runtime: the id its
+ * backend gives the version when the request requires that backend, else the version itself. The
+ * composition root hands this to the gateway, which names no backend.
+ */
+export function componentForOf(
+  modules?: readonly { readonly definition: BackendDefinition }[],
+): (platform: Platform, requires: readonly string[] | undefined, version: string) => string {
+  const definitions = backendDefinitionsOf(modules);
+  return (platform, requires, version) => {
+    const components = definitions.find(
+      (definition) =>
+        definition.platform === platform &&
+        definition.virtual?.components !== undefined &&
+        requires?.includes(definition.id) === true,
+    )?.virtual?.components;
+    return components === undefined ? version : components.idFor(version);
+  };
 }
 
 export const driverConfigEntries: readonly DriverConfigEntry[] = [

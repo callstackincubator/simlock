@@ -443,6 +443,7 @@ export async function composeWorker(
         reverse: (platform, device, devicePort, signal) =>
           catalog.reverseDevicePort(platform, device, devicePort, signal),
         supportsEmulatorPort: (platform, device) => catalog.supportsEmulatorPort(platform, device),
+        deviceNoun: (platform, device) => catalog.deviceNoun(platform, device),
         connectEmulatorPort: (platform, device, name, signal) =>
           catalog.connectEmulatorPort(platform, device, name, signal),
       },
