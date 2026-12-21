@@ -26,7 +26,7 @@ export interface ChannelOwner {
 /** why: the owner of a device's channels, or a throw of `BackendNotRunningError` when its backend does not run. */
 export type RouteChannels = (device: AnyDevice) => ChannelOwner;
 
-/** why: the platform's capture asks its readiness of the first owner that has one (the phone part's, else a backend's) and opens a device's picture through its own owner. */
+/** why: the platform's capture asks its readiness of the first loaded owner that has one (the running backends in the order they started, then the drained ones) and opens a device's picture through its own owner. */
 export function routedScreenCapture(route: RouteChannels, readiness: ScreenCapture): ScreenCapture {
   return {
     open: async (device, settings, signal) => {
