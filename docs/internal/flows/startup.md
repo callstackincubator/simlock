@@ -76,11 +76,10 @@ Before step 16, a driver with `deviceTcp` sweeps the reverse rules into 47000-47
 22. `queue.changed` with the first depth. Converge done → health `running`.
 
 Arm (skipped when a stop already ran):
-
 23. Owner-routed push subscription.
 24. `daemon.started` (redacted config), then one event per driver rejection.
 25. Health monitor and physical device watcher start.
-26. Rewrite `config.json` (`startDaemon`, ADR 0132 §4 to §6), nothing awaited by the start: once the event history's start has answered and `DaemonServer.stopping` is still false, `Settings.migrate()` runs in the queue of `settings.set`. A file with old names gets one backup, `config.json.before-<version>`, then the new names, through a link; a file with mode 0444, one that no longer loads and a failed write are left as they are with a `warn` line. It logs `config.json was checked for old setting names` at `debug` each time and never rejects. A start that fails, was stopped on the way, or whose history refused (`startDaemon` resolves for those two, so only `stopping` says the daemon does not run) never reaches it.
+26. Both roles: `Settings.migrate()` rewrites `config.json` (ADR 0132) once the history has started, unless the daemon is stopping.
 
 Converge throws → health `failed`; parked requests get `DAEMON_STARTUP_FAILED`;
 stop `convergence-failed`; the start rejects.
@@ -118,7 +117,6 @@ A device of a backend the listing reports unreadable (ADR 0102 §7) keeps its le
 4. Converge — `GatewayService.start`, then `FleetLeaseCoordinator.start`. A worker
    that dials before it ends is refused and redials.
 5. `daemon.started`. The gateway's dispatcher never parks a request.
-6. The `config.json` rewrite of worker step 26, on the gateway's own file.
 
 ## Stop
 
