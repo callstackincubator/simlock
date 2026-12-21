@@ -329,7 +329,7 @@ export async function createHarness(
               systemStats: new FakeSystemStats({ cpuCount: 8, totalRamBytes: 32 * gibibyte }),
             },
             live,
-            logger: { info: () => {}, warn: () => {} },
+            logger: { debug: () => {}, info: () => {}, warn: () => {} },
             role: "worker",
             running: config,
             version: "0.0.0-test",
