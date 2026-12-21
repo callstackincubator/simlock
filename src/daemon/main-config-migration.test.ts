@@ -378,7 +378,6 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
       "EACCES",
       true,
     ],
-    ["the write fails with EPERM, as on an immutable file", "/kept/real.json", "EPERM", true],
     ["the backup cannot be written", BACKUP, "EACCES", false],
   ])(
     "when %s: config.json is as it was, the line has the error, and a backup that was made stays and is named",

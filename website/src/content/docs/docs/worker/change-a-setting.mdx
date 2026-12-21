@@ -74,7 +74,7 @@ Restart the daemon after you save. The CLI checks the file before it starts the 
 | Invalid JSON | Fails with `Invalid JSON in config file`. |
 | A `mode` key | Refused. A daemon started with `--gateway` is a gateway; any other is a worker. Remove the key. |
 
-`simlock config set` saves the file readable by your user only, because it can hold secrets such as a gateway join token. A file you create yourself keeps the permissions you give it until Simlock writes it. The rewrite after an update, described below, leaves the file readable by your user only.
+`simlock config set` saves the file readable by your user only, because it can hold secrets such as a gateway join token. A file you create yourself keeps the permissions you give it until Simlock writes it. When the daemon writes the file in the rewrite after an update, described below, it leaves the file readable by your user only. A file it does not write keeps its permissions.
 
 ### After an update renames a setting
 
