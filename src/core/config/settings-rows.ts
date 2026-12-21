@@ -172,11 +172,16 @@ function allCandidates(input: SettingsRowsInput): Candidate[] {
   return [...candidates, ...extras.sort((left, right) => (left.key < right.key ? -1 : 1))];
 }
 
+/** why: ADR 0129: a gateway reads `gateway.admission`, never the worker's own `lease.admission`. */
+const WORKER_ONLY_KEYS: Readonly<Record<string, readonly string[]>> = {
+  gateway: WORKER_ONLY_GATEWAY_KEYS,
+  lease: ["admission"],
+};
+
 function gatewayReads(key: string, modules: SettingsRowsInput["modules"]): boolean {
   const [section, name, field] = key.split(".");
   if (section === undefined || !GATEWAY_CONFIG_KEYS.includes(section)) return false;
-  if (section === "gateway") return !WORKER_ONLY_GATEWAY_KEYS.includes(name ?? "");
-  if (section !== "capabilities") return true;
+  if (section !== "capabilities") return !WORKER_ONLY_KEYS[section]?.includes(name ?? "");
   const entry = modules.find((module) => module.name === name);
   return entry !== undefined && (field === "enabled" || entry.gatewayKeys.includes(field ?? ""));
 }

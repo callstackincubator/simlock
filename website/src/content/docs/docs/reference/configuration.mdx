@@ -21,7 +21,7 @@ Durations are in milliseconds and sizes in bytes unless noted. See [Change a set
 | `lease.maxRequestRecords` | `10000` | Maximum lease requests kept; the oldest finished ones are dropped first. | Both |
 | `lease.endedIdRetentionMs` | `86400000` (24 h) | How long a lease ID you chose is refused with `LEASE_ENDED` after its lease ends. | Both |
 | `lease.admission.command` | Not set | Program the worker runs for each new local lease request to prioritize or refuse it. See [On a worker](/simlock/docs/gateway/admission#on-a-worker). | Worker |
-| `lease.admission.timeoutMs` | `5000` | Maximum run time for the worker's admission command. | Worker |
+| `lease.admission.timeoutMs` | `5000` | How long the worker's admission command may run before Simlock stops it. A command that ignores the stop signal is killed 10 seconds later. | Worker |
 | `lease.identity.ios`, `lease.identity.android` | `reusable` | No effect; accepted for older config files. | Worker |
 
 For fleet leases, the gateway sets the lease length and each worker's own maximum still applies.

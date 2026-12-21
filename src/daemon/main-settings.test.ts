@@ -411,6 +411,8 @@ describe("settings.get on a gateway", () => {
     );
     for (const absent of [
       "idle.shutdownAfterMs",
+      "lease.admission.command",
+      "lease.admission.timeoutMs",
       "gateway.token",
       "gateway.headers",
       "gateway.localLeases",
