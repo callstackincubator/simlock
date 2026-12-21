@@ -34,6 +34,8 @@ interface AndroidPrerequisitesOptions {
   readonly processRunner: ProcessRunner;
   /** why: I13: the backends the worker lists, and the `android` config section whole (a backend reads `section[<its id>]`); each listed module's findings join the platform's one check, so a platform that is not running says "restart" once. */
   readonly backends?: {
+    /** why: the host the engine's remedy is worded for; the daemon's `hostPlatform`, which a test sets apart from the machine it runs on, so it is not `platform` (the SDK's file names). */
+    readonly hostPlatform: NodeJS.Platform;
     readonly listed: readonly string[];
     readonly section: Readonly<Record<string, unknown>>;
   };
@@ -62,7 +64,7 @@ async function missingBackendPrerequisites(
         env: options.env,
         filesystem: options.filesystem,
         homeDirectory: options.homeDirectory,
-        hostPlatform: options.platform ?? process.platform,
+        hostPlatform: options.backends?.hostPlatform ?? options.platform ?? process.platform,
         processRunner: options.processRunner,
         section: typeof own === "object" && own !== null ? (own as Record<string, unknown>) : {},
       })) ?? []),

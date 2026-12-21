@@ -194,6 +194,7 @@ export async function discoverDrivers(options: DriverDiscoveryContext): Promise<
     drivers,
     prerequisiteChecks: platformPrerequisiteChecks({
       backends: {
+        hostPlatform: options.hostPlatform,
         listed: listedAndroidBackends(options.androidVirtualDevices),
         section: { ...options.androidConfig },
       },
@@ -217,6 +218,7 @@ function platformPrerequisiteChecks(options: {
   readonly hostPlatform: NodeJS.Platform;
   readonly processRunner: ProcessRunner;
   readonly backends: {
+    readonly hostPlatform: NodeJS.Platform;
     readonly listed: readonly string[];
     readonly section: Readonly<Record<string, unknown>>;
   };
