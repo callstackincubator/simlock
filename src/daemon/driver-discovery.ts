@@ -26,6 +26,7 @@ import {
   type AndroidDriverDiagnostic,
   type AndroidDriverConfig,
   androidDeviceDataTable,
+  androidDeviceDataTableOf,
   androidBackendModules,
   androidPrerequisites,
   androidShared,
@@ -134,9 +135,11 @@ export interface DriverDiscovery {
 }
 
 /** why: both tables whatever the host's platform, so a device whose driver was refused still loads. */
-export function productionDeviceDataTables(): ReadonlyMap<Platform, DeviceDataTable> {
+export function productionDeviceDataTables(
+  modules?: readonly BackendModule<AndroidServices>[],
+): ReadonlyMap<Platform, DeviceDataTable> {
   return new Map([
-    ["android", androidDeviceDataTable],
+    ["android", modules === undefined ? androidDeviceDataTable : androidDeviceDataTableOf(modules)],
     ["ios", iosDeviceDataTable],
   ]);
 }
@@ -148,10 +151,11 @@ export function productionDeviceDataTables(): ReadonlyMap<Platform, DeviceDataTa
  */
 export async function resolveDeviceDataTables(options: {
   readonly deviceDataTables?: ReadonlyMap<Platform, DeviceDataTable> | undefined;
+  readonly backendModules?: readonly BackendModule<AndroidServices>[] | undefined;
 }): Promise<ReadonlyMap<Platform, DeviceDataTable>> {
   if (options.deviceDataTables !== undefined) return options.deviceDataTables;
   const modulePath = process.env.SIMLOCK_DRIVERS_MODULE;
-  if (modulePath === undefined) return productionDeviceDataTables();
+  if (modulePath === undefined) return productionDeviceDataTables(options.backendModules);
   const imported = (await import(pathToFileURL(resolve(modulePath)).href)) as {
     deviceDataTables?: unknown;
   };

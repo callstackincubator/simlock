@@ -1074,7 +1074,7 @@ export function hostAbiFor(architecture: string): string {
   return architecture === "arm64" ? "arm64-v8a" : "x86_64";
 }
 
-export { androidDeviceDataTable } from "./device-data.js";
+export { androidDeviceDataTable, androidDeviceDataTableOf } from "./device-data.js";
 export { androidSourceDataOwner } from "./source-data.js";
 export { androidPrerequisites } from "./prerequisites.js";
 

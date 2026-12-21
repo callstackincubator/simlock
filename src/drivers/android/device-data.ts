@@ -68,10 +68,17 @@ export const androidAvdDeviceData: BackendDeviceData = {
   },
 };
 
-export const androidDeviceDataTable: DeviceDataTable = platformDeviceDataTable({
-  data: [androidAvdDeviceData, redroidModule.data!],
-  migrations: [
-    `CREATE TABLE android_device_data (
+/** why: S3: the one `android-device-data` table, whose rows are read and written by the module that owns each, so a module the build adds brings its own data. */
+export function androidDeviceDataTableOf(
+  modules: readonly { readonly data?: BackendDeviceData }[],
+): DeviceDataTable {
+  return platformDeviceDataTable({
+    data: [
+      androidAvdDeviceData,
+      ...modules.flatMap((module) => (module.data ? [module.data] : [])),
+    ],
+    migrations: [
+      `CREATE TABLE android_device_data (
        device_id TEXT PRIMARY KEY,
        avd_name TEXT NOT NULL,
        config_hash TEXT NOT NULL,
@@ -79,9 +86,12 @@ export const androidDeviceDataTable: DeviceDataTable = platformDeviceDataTable({
        port INTEGER NOT NULL,
        serial TEXT NOT NULL
      ) STRICT`,
-    "ALTER TABLE android_device_data ADD COLUMN avd_home TEXT",
-    REDROID_DEVICE_DATA_MIGRATION,
-  ],
-  name: "android-device-data",
-  platform: "android",
-});
+      "ALTER TABLE android_device_data ADD COLUMN avd_home TEXT",
+      REDROID_DEVICE_DATA_MIGRATION,
+    ],
+    name: "android-device-data",
+    platform: "android",
+  });
+}
+
+export const androidDeviceDataTable: DeviceDataTable = androidDeviceDataTableOf([redroidModule]);

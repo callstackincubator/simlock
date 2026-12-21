@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
+import { testBackendModule } from "../drivers/platform/testing.js";
+import { FakeClock } from "../ports/clock/index.js";
 import { NodeFilesystem } from "../ports/filesystem/index.js";
 import {
   NodeSqliteOpener,
@@ -15,6 +17,7 @@ import {
 import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase } from "../state/index.js";
 import { productionDeviceDataTables } from "./driver-discovery.js";
+import { androidDeviceDataTableOf } from "../drivers/android/index.js";
 import { stateOwners } from "./main.js";
 
 const directories: string[] = [];
@@ -206,4 +209,19 @@ describe("the seed tables' one-ready-seed-per-kind index (#1367)", () => {
       ).toEqual(owners.map((owner) => ({ migrations: owner.version, name: owner.name })));
     },
   );
+
+  it("a backend module's own table is one more schema owner, and its data is read through the platform's device data table", () => {
+    const module = testBackendModule({ clock: new FakeClock(1), id: "extra", platform: "android" });
+
+    const owners = stateOwners("worker", productionDeviceDataTables([module]), [module]);
+
+    expect(owners.map((owner) => owner.name)).toContain(module.tables![0]!.name);
+    expect(productionDeviceDataTables([module]).get("android")).not.toBe(
+      productionDeviceDataTables().get("android"),
+    );
+    expect(androidDeviceDataTableOf([module]).name).toBe("android-device-data");
+    expect(stateOwners("gateway", productionDeviceDataTables([module]), [module])).toEqual(
+      stateOwners("gateway", productionDeviceDataTables()),
+    );
+  });
 });

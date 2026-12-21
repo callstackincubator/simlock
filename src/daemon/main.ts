@@ -198,6 +198,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 export function stateOwners(
   role: DaemonMode,
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
+  backendModules: readonly { readonly tables?: readonly SqliteSchemaOwner[] }[] = [],
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
     ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
@@ -210,6 +211,7 @@ export function stateOwners(
         iosSourceDataOwner,
         androidSourceDataOwner,
         ...new Set(deviceDataTables.values()),
+        ...backendModules.flatMap((module) => module.tables ?? []),
       ];
 }
 
@@ -249,7 +251,7 @@ async function composeDaemon(
     })),
     backends: backendDefinitions,
     driverSections: driverConfigEntries,
-    hostPlatform: process.platform,
+    hostPlatform: options.hostPlatform ?? process.platform,
     ...(options.configOverrides === undefined ? {} : { overrides: options.configOverrides }),
     role,
     systemStats,
@@ -316,7 +318,7 @@ async function composeDaemon(
     filesystem: new NodeFilesystem(),
     logger: logger.child("state"),
     oldFiles: role === "gateway" ? ["tokens.json", "workers.json"] : ["state.json", "tokens.json"],
-    owners: stateOwners(role, deviceDataTables),
+    owners: stateOwners(role, deviceDataTables, options.backendModules),
     sqlite: new NodeSqliteOpener(),
     upgradeStep: role === "gateway" ? GATEWAY_UPGRADE_STEP : WORKER_UPGRADE_STEP,
   });

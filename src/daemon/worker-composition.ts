@@ -9,7 +9,7 @@ import { type ProtocolRange } from "../contract/protocol/index.js";
 import { HostLoadSampler, MemoryPressureTracker } from "../host-load/index.js";
 import { type EventHistoryHandle, HISTORY_DB_NAME } from "../history/index.js";
 import { type Config, driverConfig } from "../core/config/index.js";
-import type { BackendDefinition } from "../driver-api/index.js";
+import type { BackendDefinition, BackendModule } from "../driver-api/index.js";
 import {
   type ModelPreferences,
   type ServiceCheck,
@@ -42,7 +42,11 @@ import {
 import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
-import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
+import {
+  androidDriverConfig,
+  redroidDriverConfig,
+  type AndroidServices,
+} from "../drivers/android/index.js";
 import { iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
@@ -96,6 +100,10 @@ import { errorMessage } from "../shared/error-message/index.js";
 import { stableError } from "../shared/stable-error/index.js";
 
 export interface WorkerOptions {
+  /** why: I15: every backend module the build knows; a test adds one of its own, with its own table, to the list. */
+  readonly backendModules?: readonly BackendModule<AndroidServices>[];
+  /** why: test-only, which platform's tooling the host has, `process.platform` in production. */
+  readonly hostPlatform?: NodeJS.Platform;
   readonly defaultRequesterId?: string;
   readonly drivers?: readonly Driver[];
   readonly hostLoadProbe?: HostLoadProbe | null;
@@ -240,6 +248,9 @@ export async function composeWorker(
           acceptAndroidLicenses: config.downloads.acceptAndroidLicenses,
           androidVirtualDevices: config.android.virtualDevices,
           backendStartSink,
+          ...(options.backendModules === undefined
+            ? {}
+            : { androidBackendModules: options.backendModules }),
           recordedBackends: new Map([["android", recordedBackends]]),
           clock,
           database: state.database,
@@ -250,7 +261,7 @@ export async function composeWorker(
           eventBus,
           filesystem,
           hostArch: hostSystem.arch,
-          hostPlatform: process.platform,
+          hostPlatform: options.hostPlatform ?? process.platform,
           idGenerator,
           instanceId,
           logger,
