@@ -101,7 +101,7 @@ describe("recordedDeviceBackends", () => {
   });
 });
 
-// why: ADR 0102 §3 and I16: a seed or a saved baseline on disk is a record that names a backend, so the sources stay reachable when the list leaves avd out.
+// why: ADR 0102 §3 and I16: a saved baseline is a record that names a backend, so it stays reachable when the list leaves avd out.
 describe("recordedSourceBackends", () => {
   const baseline = (platform: string, backend: string | null): string =>
     `INSERT INTO baselines (name, version, platform, model, os_version, mode, saved_at, source_id, backend)
