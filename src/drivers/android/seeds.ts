@@ -42,7 +42,12 @@ import { anyRunning, emulatorPidsOnPort } from "./emulator-pids.js";
 import { OWNERSHIP_PROBE_TIMEOUT_MS, type Ownership } from "./ownership.js";
 import { activeJobs, savedKindOf } from "./seed-readings.js";
 import { SeedTurns } from "./seed-turns.js";
-import { AndroidSourceTable, type SourceRow } from "./source-data.js";
+import {
+  AndroidSourceTable,
+  BASELINE_ID_PREFIX,
+  SEED_ID_PREFIX,
+  type SourceRow,
+} from "./source-data.js";
 import { systemImagePackage, type SystemImages } from "./system-images.js";
 import { errorMessage } from "../../shared/error-message/index.js";
 
@@ -342,7 +347,7 @@ export class Seeds {
     return this.#deviceTable.withLock(this.#adbTools.avdFolder(data), async () => {
       const state = this.#deviceTable.get(data);
       const kind = await this.#kindOfDevice(data, state, device.deviceId);
-      const sourceId = `baseline_${this.#idGenerator.generate()}`;
+      const sourceId = `${BASELINE_ID_PREFIX}${this.#idGenerator.generate()}`;
       const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
       const emulatorVersion = await this.#emulator.version();
       this.#sources.insertMaking({
@@ -531,7 +536,7 @@ export class Seeds {
     sourceId: string,
     options: { readonly signal: AbortSignal; readonly capAfterReadyMs?: number },
   ): Promise<DriverSettleResult> {
-    const settleId = `seed_${this.#idGenerator.generate()}`;
+    const settleId = `${SEED_ID_PREFIX}${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, settleId);
     const quick = await this.#deviceTable.withLock(
       `seed:${this.#quickSeed(sourceId).specKey}`,
@@ -1054,7 +1059,7 @@ export class Seeds {
     if (profile.kind === "library") {
       assertLibraryProfileWritable(profile);
     }
-    const sourceId = `seed_${this.#idGenerator.generate()}`;
+    const sourceId = `${SEED_ID_PREFIX}${this.#idGenerator.generate()}`;
     const folder = join(this.#deviceRoot, SOURCES_DIRECTORY, sourceId);
     const avdFolder = join(folder, `${SEED_AVD_NAME}.avd`);
     const imageIdentity = `${image.path}@${image.version}`;

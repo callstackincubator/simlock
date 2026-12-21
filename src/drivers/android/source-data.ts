@@ -4,6 +4,14 @@ import {
   type SqliteSchemaOwner,
 } from "../../ports/storage/index.js";
 
+/** why: the ids this driver gives a baseline and a seed, and by which it tells its own sources from another backend's. */
+export const BASELINE_ID_PREFIX = "baseline_";
+export const SEED_ID_PREFIX = "seed_";
+
+export function isAndroidSourceId(sourceId: string): boolean {
+  return sourceId.startsWith(BASELINE_ID_PREFIX) || sourceId.startsWith(SEED_ID_PREFIX);
+}
+
 export const androidSourceDataOwner: SqliteSchemaOwner = {
   migrations: [
     `CREATE TABLE android_source_data (

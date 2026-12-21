@@ -41,6 +41,12 @@ export interface TestBackendOptions {
   readonly checkFails?: () => BackendRejectedError | undefined;
   /** why: a test over a registry whose table is the fake driver's keeps the fake's own `driverData`, which that table stores; the backend's table is then never written. */
   readonly keepFakeData?: true;
+  /** why: when it answers an error, the verbs that ask the backend's engine (resolve, provision, find and install a component) fail with it, as an engine that stopped between two checks. */
+  readonly verbFails?: () => Error | undefined;
+  /** why: which source ids the backend says it made; absent, it claims every id. */
+  readonly ownsSource?: (sourceId: string) => boolean;
+  /** why: the backend's own words for a component it does not know, as Redroid's; absent, it has none and the platform's refusal stands. */
+  readonly unknownComponent?: true;
   /** why: when set, both `start` and the drained start reject with it, as a backend whose engine is down: it serves no device of its own either way. */
   readonly engineDown?: () => BackendRejectedError | undefined;
 }
@@ -50,7 +56,11 @@ export interface TestBackendModule extends BackendModule<unknown> {
   readonly fake: FakeDriver;
   readonly table: SqliteSchemaOwner;
   /** why: how many times the platform driver started this backend, drained or not. */
-  readonly started: { readonly running: number; readonly drained: number };
+  readonly started: {
+    readonly running: number;
+    readonly drained: number;
+    readonly disposed: number;
+  };
 }
 
 const DATA_KEYS = new Set(["serial", "testBackend"]);
@@ -78,7 +88,11 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     name,
     version: 1,
   };
-  const counts = { drained: 0, running: 0 };
+  const counts = { disposed: 0, drained: 0, running: 0 };
+  const verbFailure = () => {
+    const failure = options.verbFails?.();
+    if (failure !== undefined) throw failure;
+  };
   const prefix = options.componentPrefix ?? "";
   const ownsAny = options.default === true || options.componentPrefix !== undefined;
   const own = <Device extends DriverDevice>(device: Device): Device =>
@@ -108,6 +122,9 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
             if (failure !== undefined) throw failure;
           },
         }),
+    dispose: async () => {
+      counts.disposed += 1;
+    },
     leaseEnvironment: (device) => fake.leaseEnvironment(device),
     ...(hasPhysical
       ? {
@@ -135,22 +152,34 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
               return fake.listManaged();
             },
             components: {
-              find: async (component) => fake.findComponent(component),
+              find: async (component) => {
+                verbFailure();
+                return fake.findComponent(component);
+              },
               footprint: (component) => fake.componentFootprint(component),
-              install: async (component, install) => fake.installComponent(component, install),
+              install: async (component, install) => {
+                verbFailure();
+                return fake.installComponent(component, install);
+              },
               list: async (list) => fake.listComponents(list),
               remove: async (receipt, remove) => fake.removeComponent(receipt, remove),
             },
             makeReady: async (device, ready) => own(await fake.makeReady(device, ready)),
-            provision: async (spec, provision) => own(await fake.provision(spec, provision)),
-            resolveSpec: async (request) => fake.resolveSpec(request),
+            provision: async (spec, provision) => {
+              verbFailure();
+              return own(await fake.provision(spec, provision));
+            },
+            resolveSpec: async (request) => {
+              verbFailure();
+              return fake.resolveSpec(request);
+            },
             shutdown: async (device) => fake.shutdown(device),
             ...(options.saveRefusal === undefined
               ? {
                   sources: {
                     destroy: async (sourceId) => fake.destroySource(sourceId),
                     list: async () => fake.listSources(),
-                    owns: () => true,
+                    owns: options.ownsSource ?? (() => true),
                     save: async (device: VirtualDriverDevice) => fake.saveSource(device),
                     ...(options.seeds === undefined ? {} : { seeds: options.seeds }),
                   },
@@ -214,6 +243,9 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
         : {}),
     },
     fake,
+    ...(options.unknownComponent === true
+      ? { unknownComponent: (component: string) => new Error(`Unknown component ${component}`) }
+      : {}),
     open: () => ({
       start: async () => {
         const rejection = options.engineDown?.() ?? options.rejects?.();
@@ -229,6 +261,9 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
       },
     }),
     started: {
+      get disposed() {
+        return counts.disposed;
+      },
       get drained() {
         return counts.drained;
       },

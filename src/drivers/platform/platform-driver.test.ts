@@ -122,7 +122,7 @@ for (const platform of ["android", "ios"] as const) {
       await expect(
         first.driver.resolveSpec({ backend: "main", model: MODEL[platform], platform }),
       ).rejects.toBeInstanceOf(BackendNotRunningError);
-      expect(main.started, "the default starts drained and not running").toEqual({
+      expect(main.started, "the default starts drained and not running").toMatchObject({
         drained: 1,
         running: 0,
       });
@@ -233,5 +233,169 @@ describe("components, sources and the catalog of the platform driver", () => {
     await expect(unlisted.driver.findComponent("engine-34")).rejects.toBeInstanceOf(
       BackendNotRunningError,
     );
+  });
+});
+
+const INSTALL = { onProgress: () => {}, signal: new AbortController().signal };
+
+describe("a backend whose engine stops under one verb", () => {
+  const stopped = () => new BackendRejectedError("engine-asleep", "the engine sleeps");
+
+  async function engineOver(verbFails: () => Error | undefined) {
+    const main = backend("android", { default: true, id: "main" });
+    const engine = backend("android", { componentPrefix: "engine-", id: "engine", verbFails });
+    return build("android", [main, engine], ["main", "engine"]);
+  }
+
+  it.each([
+    [
+      "resolveSpec",
+      (driver: Driver) =>
+        driver.resolveSpec({ backend: "engine", model: "Pixel 9", platform: "android" }),
+    ],
+    [
+      "provision",
+      async (driver: Driver) =>
+        driver.provision({
+          ...(await driver.resolveSpec({ model: "Pixel 9", platform: "android" })),
+          backend: "engine",
+        }),
+    ],
+    ["findComponent", (driver: Driver) => driver.findComponent("engine-18.0")],
+    ["installComponent", (driver: Driver) => driver.installComponent("engine-18.0", INSTALL)],
+  ])(
+    "%s answers BackendNotRunningError and takes the backend out of service, the platform's other backend going on",
+    async (_verb, run) => {
+      const failure = { value: undefined as Error | undefined };
+      const { driver } = await engineOver(() => failure.value);
+      failure.value = stopped();
+
+      await expect(run(driver)).rejects.toBeInstanceOf(BackendNotRunningError);
+
+      expect(driver.backends!()).toEqual(["main"]);
+      expect((await lease(driver, "android", "main")).backend).toBe("main");
+    },
+  );
+
+  it("refuses a component of a listed backend whose engine is down as not running, and one of a backend the worker does not list in the backend's own words", async () => {
+    const down = () => new BackendRejectedError("engine-unreachable", "the engine does not answer");
+    const make = () => [
+      backend("android", { default: true, id: "main" }),
+      backend("android", {
+        componentPrefix: "engine-",
+        engineDown: down,
+        id: "engine",
+        unknownComponent: true,
+      }),
+    ];
+    const listed = await build("android", make(), ["main", "engine"]);
+    const unlisted = await build("android", make(), ["main"]);
+
+    await expect(listed.driver.findComponent("engine-18.0")).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+    await expect(listed.driver.installComponent("engine-18.0", INSTALL)).rejects.toBeInstanceOf(
+      BackendNotRunningError,
+    );
+    await expect(unlisted.driver.findComponent("engine-18.0")).rejects.toThrow(
+      "Unknown component engine-18.0",
+    );
+    await expect(unlisted.driver.installComponent("engine-18.0", INSTALL)).rejects.toThrow(
+      "Unknown component engine-18.0",
+    );
+  });
+
+  it("rejects a listing with the first failure when one backend's listing errors while another's engine stops, never an empty answer", async () => {
+    const main = backend("android", {
+      default: true,
+      id: "main",
+      listFails: () => new Error("main cannot list"),
+    });
+    const engine = backend("android", { id: "engine", listFails: stopped });
+    const { driver } = await build("android", [main, engine], ["main", "engine"]);
+
+    await expect(driver.listManaged()).rejects.toThrow("main cannot list");
+  });
+});
+
+describe("the sources of a platform driver over several backends", () => {
+  const make = (ownsSource: (id: string) => boolean = () => false) => {
+    const main = backend("android", { default: true, id: "main", ownsSource });
+    const other = backend("android", { id: "other", ownsSource: (id) => id.startsWith("other_") });
+    return { main, other };
+  };
+
+  it("settles and destroys a source on the backend that says it made it, and refuses one that none claims", async () => {
+    const { main, other } = make((id) => id.startsWith("main_"));
+    const { driver } = await build("android", [main, other], ["main", "other"]);
+
+    await driver.destroySource("other_1");
+    await driver.destroySource("main_1");
+
+    expect(other.fake.calls.map((call) => [call.operation, call.arguments])).toEqual([
+      ["destroySource", ["other_1"]],
+    ]);
+    expect(main.fake.calls.map((call) => [call.operation, call.arguments])).toEqual([
+      ["destroySource", ["main_1"]],
+    ]);
+    await expect(driver.destroySource("stray_1")).rejects.toThrow("holds the source stray_1");
+  });
+
+  it("leaves a registered backend that this worker neither lists nor records out of its sources, so listing and destroying go on", async () => {
+    const { main, other } = make((id) => id.startsWith("main_"));
+    const idle = backend("android", { id: "idle" });
+    const { driver } = await build("android", [main, other, idle], ["main"]);
+
+    await expect(driver.listSources()).resolves.toEqual([]);
+    await driver.destroySource("main_1");
+
+    expect(main.fake.calls.map((call) => call.operation)).toEqual(["listSources", "destroySource"]);
+    expect(other.fake.calls).toEqual([]);
+    expect(idle.fake.calls).toEqual([]);
+  });
+});
+
+describe("the components and the stop of a platform driver", () => {
+  it("writes the backend's id on every component a backend lists, finds or installs, whatever the backend wrote, so the removal check counts that backend's devices", async () => {
+    const wrote = { "18.0": { osVersion: "18.0" } };
+    const main = backend("android", {
+      default: true,
+      fake: { componentServes: wrote },
+      id: "main",
+    });
+    const engine = backend("android", {
+      componentPrefix: "engine-",
+      fake: { componentServes: wrote },
+      id: "engine",
+    });
+    const { driver } = await build("android", [main, engine], ["main", "engine"]);
+
+    const installed = await driver.installComponent("engine-18.0", INSTALL);
+    const found = await driver.findComponent("engine-18.0");
+    const listed = await driver.listComponents();
+    const listedOne = await driver.listComponents({ component: "engine-18.0" });
+
+    expect(installed.serves.backend).toBe("engine");
+    expect(found?.serves.backend).toBe("engine");
+    expect(listedOne).not.toEqual([]);
+    expect(listedOne.every((component) => component.serves.backend === "engine")).toBe(true);
+    expect(listed.map((component) => [component.version, component.serves.backend]).sort()).toEqual(
+      expect.arrayContaining([["18.0", "engine"]]),
+    );
+    expect(listed.every((component) => component.serves.backend !== undefined)).toBe(true);
+  });
+
+  it("disposes every backend it started, the default one started drained beside its listed twin too", async () => {
+    const main = backend("android", { default: true, id: "main" });
+    const engine = backend("android", { id: "engine" });
+    const { driver } = await build("android", [main, engine], ["main", "engine"], {
+      recorded: ["main"],
+    });
+
+    await driver.dispose!();
+
+    expect(main.started).toMatchObject({ disposed: main.started.running + main.started.drained });
+    expect(main.started.disposed).toBeGreaterThan(0);
+    expect(engine.started.disposed).toBe(engine.started.running);
   });
 });

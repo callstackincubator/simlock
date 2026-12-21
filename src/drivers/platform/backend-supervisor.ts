@@ -38,6 +38,8 @@ export class BackendSupervisor {
   readonly #options: BackendSupervisorOptions;
   // why: keyed by the starter, not its id: the default backend may be listed and rejected while its drained load runs.
   readonly #running = new Map<BackendStarter, PlatformBackend>();
+  // why: a backend taken out of service still holds what it opened, so a stop disposes every one that ever started.
+  readonly #everStarted = new Set<PlatformBackend>();
   // why: the reason the operator was last told for a backend that is not running, so one reason is said once.
   readonly #said = new Map<string, Reason>();
   #timer: TimerHandle | undefined;
@@ -80,6 +82,11 @@ export class BackendSupervisor {
   /** why: ADR 0102 §4: the drained backends that run now, which serve the verbs of the devices they made and make none. */
   drainedEntries(): readonly BackendEntry[] {
     return this.#loaded(true);
+  }
+
+  /** why: every backend that ever started, listed or drained, running or not now, so a stop disposes each one, a drained twin of a listed default backend included. */
+  started(): readonly PlatformBackend[] {
+    return [...this.#everStarted];
   }
 
   /** why: ids the platform loads that do not run now, whether they never started or stopped. */
@@ -125,7 +132,9 @@ export class BackendSupervisor {
 
   async #tryStart(starter: BackendStarter): Promise<BackendRejection | undefined> {
     try {
-      this.#running.set(starter, await starter.start());
+      const started = await starter.start();
+      this.#everStarted.add(started);
+      this.#running.set(starter, started);
       if (starter.drained !== true) this.#said.delete(starter.id);
       return undefined;
     } catch (error: unknown) {

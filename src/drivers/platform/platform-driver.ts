@@ -12,6 +12,7 @@ import {
   type DriverEstimate,
   type DriverReality,
   DriverTimeoutError,
+  type InstalledComponent,
   type ExactDeviceRequest,
   type PassthroughContext,
   PassthroughRefusedError,
@@ -159,7 +160,9 @@ class PlatformDriver<Services> implements Driver {
     );
     if (virtual.some((part) => part.nameForLease !== undefined)) {
       this.nameForLease = async (device, label) =>
-        this.#channelsBackend(device)?.virtual?.nameForLease?.(device, label);
+        this.#guarded(device.backend ?? this.#defaultId ?? "", async () =>
+          this.#channelsBackend(device)?.virtual?.nameForLease?.(device, label),
+        );
     }
     if (virtual.some((part) => part.slimTurnsOff !== undefined)) {
       this.slimTurnsOff = (needs) =>
@@ -173,17 +176,24 @@ class PlatformDriver<Services> implements Driver {
     );
     if (seeds.length > 0) {
       if (seeds.some((seed) => seed.settlesEarly === true)) this.settlesSeedsEarly = true;
-      this.ensureSeed = async (spec) => this.#seedsOf(spec).ensure(spec);
+      this.ensureSeed = async (spec) =>
+        this.#guarded(this.#idOf(spec), async () => this.#seedsOf(spec).ensure(spec));
       this.needsSeedMake = async (spec) =>
-        (await this.#seedsOfOrNone(spec))?.needsMake(spec) ?? false;
+        this.#guarded(
+          this.#idOf(spec),
+          async () => (await this.#seedsOfOrNone(spec))?.needsMake(spec) ?? false,
+        );
       this.defaultSeedImageTag = async (spec) =>
-        (await this.#seedsOfOrNone(spec))?.defaultImageTag?.(spec);
+        this.#guarded(this.#idOf(spec), async () =>
+          (await this.#seedsOfOrNone(spec))?.defaultImageTag?.(spec),
+        );
       if (seeds.some((seed) => seed.settle !== undefined)) {
         this.settleSeed = async (sourceId, settle) => {
-          const settleOf = this.#sourceOwner(sourceId).seeds?.settle;
+          const owner = this.#sourceOwner(sourceId);
+          const settleOf = owner.sources.seeds?.settle;
           if (settleOf === undefined)
             throw new Error(`No ${this.#platform} backend settles ${sourceId}`);
-          return settleOf(sourceId, settle);
+          return this.#guarded(owner.id, async () => settleOf(sourceId, settle));
         };
       }
     }
@@ -276,11 +286,19 @@ class PlatformDriver<Services> implements Driver {
   }
 
   #physicalOrThrow(id: string | undefined): NonNullable<PlatformBackend["physical"]> {
-    const backend = this.#physicalOf(id);
-    if (backend?.physical === undefined) {
+    return this.#physicalEntryOrThrow(id).backend.physical!;
+  }
+
+  #physicalEntryOrThrow(id: string | undefined): {
+    readonly id: string;
+    readonly backend: PlatformBackend;
+  } {
+    const physical = this.#physical();
+    const entry = physical.find((own) => own.id === id) ?? physical[0];
+    if (entry === undefined) {
       throw new Error(`This worker has no ${this.#platform} backend for physical devices`);
     }
-    return backend.physical;
+    return entry;
   }
 
   #ownerOf(device: AnyDevice): PlatformBackend {
@@ -345,14 +363,18 @@ class PlatformDriver<Services> implements Driver {
   async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
     const maker = this.#makerOf(request.backend);
     const id = request.backend ?? this.#defaultId!;
-    return writeBackend(await maker.virtual!.resolveSpec(request), id);
+    return writeBackend(
+      await this.#guarded(id, async () => maker.virtual!.resolveSpec(request)),
+      id,
+    );
   }
 
   async provision(spec: VirtualSpec, options?: Parameters<Driver["provision"]>[1]) {
     const maker = this.#makerOf(spec.backend);
+    const id = spec.backend ?? this.#defaultId!;
     return writeBackend(
-      await maker.virtual!.provision(spec, options),
-      spec.backend ?? this.#defaultId!,
+      await this.#guarded(id, async () => maker.virtual!.provision(spec, options)),
+      id,
     );
   }
 
@@ -385,8 +407,13 @@ class PlatformDriver<Services> implements Driver {
     id: string,
     run: (backend: PlatformBackend) => Promise<Result>,
   ): Promise<Result> {
+    return this.#guarded(id, async () => run(this.#deviceBackendOf(id)));
+  }
+
+  /** why: ADR 0131 I1: `BackendRejectedError` from any verb means the engine is gone, so the one place every verb goes through takes the backend out of service at once and answers `BackendNotRunningError`, whichever verb said it. */
+  async #guarded<Result>(id: string, run: () => Promise<Result>): Promise<Result> {
     try {
-      return await run(this.#deviceBackendOf(id));
+      return await run();
     } catch (error: unknown) {
       if (!(error instanceof BackendRejectedError)) throw error;
       this.#supervisor.markDown(id, error);
@@ -417,7 +444,10 @@ class PlatformDriver<Services> implements Driver {
         this.#supervisor.markDown(id, result.reason);
       else failures.push({ error: result.reason, id });
     }
-    if (failures.length > 0 && failures.length === readable.length) throw failures[0]!.error;
+    // why: B12: a listing that read nothing and failed is no empty answer: a backend whose engine stopped beside it does not make it one.
+    if (failures.length > 0 && settled.every((result) => result.status === "rejected")) {
+      throw failures[0]!.error;
+    }
     for (const failure of failures) {
       this.#logger?.warn("A backend could not list its devices", {
         backend: failure.id,
@@ -455,13 +485,18 @@ class PlatformDriver<Services> implements Driver {
 
   async listCatalog(options?: Parameters<Driver["listCatalog"]>[0]) {
     if (options?.backend !== undefined) {
-      return this.#makerOf(options.backend).virtual!.listCatalog(options);
+      const maker = this.#makerOf(options.backend);
+      return this.#guarded(options.backend, async () => maker.virtual!.listCatalog(options));
     }
     const makers = this.#running().flatMap((entry) =>
-      entry.backend.virtual === undefined ? [] : [entry.backend.virtual],
+      entry.backend.virtual === undefined ? [] : [{ id: entry.id, virtual: entry.backend.virtual }],
     );
     if (makers.length === 0) return PHONES_ONLY_CATALOG;
-    const settled = await Promise.allSettled(makers.map((virtual) => virtual.listCatalog(options)));
+    const settled = await Promise.allSettled(
+      makers.map(async (maker) =>
+        this.#guarded(maker.id, async () => maker.virtual.listCatalog(options)),
+      ),
+    );
     const answered = settled.filter((result) => result.status === "fulfilled");
     if (answered.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
     return mergeBackendCatalogs(answered.map((result) => result.value));
@@ -541,7 +576,11 @@ class PlatformDriver<Services> implements Driver {
     const id = module.definition.id;
     const backend = this.#componentBackendOf(module);
     if (backend?.virtual?.components === undefined) {
-      throw module.unknownComponent?.(component) ?? new BackendNotRunningError(this.#platform, id);
+      // why: ADR 0131 I4: a component of a backend this worker lists is "not running"; one it does not list is unknown, in the backend's own words.
+      if (this.#listed.has(id) || module.unknownComponent === undefined) {
+        throw new BackendNotRunningError(this.#platform, id);
+      }
+      throw module.unknownComponent(component);
     }
     return { backend, components: backend.virtual.components };
   }
@@ -549,7 +588,10 @@ class PlatformDriver<Services> implements Driver {
   async findComponent(component: string) {
     const owner = this.#ownerOfComponent(component);
     if (owner === undefined) return undefined;
-    return this.#componentsOf(owner, component).components.find(component);
+    const id = owner.definition.id;
+    const { components } = this.#componentsOf(owner, component);
+    const found = await this.#guarded(id, async () => components.find(component));
+    return found === undefined ? undefined : servedBy(found, id);
   }
 
   componentServes(component: string) {
@@ -564,7 +606,9 @@ class PlatformDriver<Services> implements Driver {
   async installComponent(...args: Parameters<Driver["installComponent"]>) {
     const owner = this.#ownerOfComponent(args[0]);
     if (owner === undefined) throw new Error(`No ${this.#platform} backend installs ${args[0]}`);
-    return this.#componentsOf(owner, args[0]).components.install(...args);
+    const id = owner.definition.id;
+    const { components } = this.#componentsOf(owner, args[0]);
+    return servedBy(await this.#guarded(id, async () => components.install(...args)), id);
   }
 
   /** why: an image of an engine lives on the engine's disk, so such a component reserves none; the default backend's decides for its own. */
@@ -596,7 +640,9 @@ class PlatformDriver<Services> implements Driver {
       throw new BackendNotRunningError(this.#platform, id);
     }
     const { backend, components } = this.#componentsOf(owner, component);
-    return this.#whileItAnswers(id, backend, async () => components.list());
+    return this.#whileItAnswers(id, backend, async () =>
+      (await components.list()).map((listed) => servedBy(listed, id)),
+    );
   }
 
   /** why: a display listing (`partial`) keeps what the default backend lists and leaves out only an engine's, and says why; a listing that is not `partial` rejects while an engine cannot be read. */
@@ -624,7 +670,7 @@ class PlatformDriver<Services> implements Driver {
       return [];
     }
     try {
-      return await components.list();
+      return (await components.list()).map((listed) => servedBy(listed, id));
     } catch (error: unknown) {
       return this.#componentsUnreadable(id, backend, error, partial);
     }
@@ -632,8 +678,8 @@ class PlatformDriver<Services> implements Driver {
 
   /** why: a backend without an engine fails as it does; one with an engine that cannot be read is out of service from this call on, and a display listing leaves it out. */
   #componentsUnreadable(id: string, backend: PlatformBackend, error: unknown, partial: boolean) {
-    if (backend.check === undefined) throw error;
     if (error instanceof BackendRejectedError) this.#supervisor.markDown(id, error);
+    if (backend.check === undefined) throw error;
     if (!partial) throw error;
     if (!(error instanceof BackendRejectedError)) {
       this.#logger?.warn("A driver could not list its installed components", {
@@ -669,14 +715,10 @@ class PlatformDriver<Services> implements Driver {
     backend: PlatformBackend,
     run: () => Promise<Result>,
   ): Promise<Result> {
-    if (backend.check === undefined) return run();
     try {
-      return await run();
+      return await this.#guarded(id, run);
     } catch (error: unknown) {
-      if (error instanceof BackendRejectedError) {
-        this.#supervisor.markDown(id, error);
-        throw new BackendNotRunningError(this.#platform, id);
-      }
+      if (error instanceof BackendNotRunningError || backend.check === undefined) throw error;
       if (error instanceof DriverTimeoutError) {
         this.#supervisor.markDown(
           id,
@@ -694,42 +736,58 @@ class PlatformDriver<Services> implements Driver {
 
   // why: Sources and seeds: a source is the backend's that owns it, whatever the order of the operator's list (ADR 0102 §3).
 
-  /** why: the backends that keep sources, read while they run or are drained: one that cannot load makes its sources unreadable, never gone. */
-  #sourceBackends(): readonly NonNullable<NonNullable<PlatformBackend["virtual"]>["sources"]>[] {
+  /** why: the backends that keep sources and that this worker loads (listed, named by a record, or the default), read while they run or are drained: one that cannot load makes its sources unreadable, never gone. A registered backend that is none of these holds no source of this worker. */
+  #sourceBackends(): readonly {
+    readonly id: string;
+    readonly sources: NonNullable<NonNullable<PlatformBackend["virtual"]>["sources"]>;
+  }[] {
     return this.#order.flatMap((id) => {
       const module = this.#modules.get(id)!;
       if (module.definition.virtual === undefined || module.saveRefusal !== undefined) return [];
+      const loaded =
+        this.#listed.has(id) || this.#recorded.has(id) || module.definition.default === true;
+      if (!loaded) return [];
       const sources = this.#virtualOf(id).sources;
-      return sources === undefined ? [] : [sources];
+      return sources === undefined ? [] : [{ id, sources }];
     });
   }
 
+  /** why: a source is the backend's that says it made it; one that none claims is refused, never handed to the first backend, which would destroy or settle another backend's source. */
   #sourceOwner(sourceId: string) {
-    const owners = this.#sourceBackends();
-    const owner = owners.find((sources) => sources.owns(sourceId)) ?? owners[0];
+    const owner = this.#sourceBackends().find((entry) => entry.sources.owns(sourceId));
     if (owner === undefined)
       throw new Error(`No ${this.#platform} backend holds the source ${sourceId}`);
     return owner;
   }
 
   async listSources() {
-    const lists = await Promise.all(this.#sourceBackends().map(async (sources) => sources.list()));
+    const lists = await Promise.all(
+      this.#sourceBackends().map(async (entry) =>
+        this.#guarded(entry.id, async () => entry.sources.list()),
+      ),
+    );
     return lists.flat();
   }
 
   async destroySource(sourceId: string) {
-    return this.#sourceOwner(sourceId).destroy(sourceId);
+    const owner = this.#sourceOwner(sourceId);
+    return this.#guarded(owner.id, async () => owner.sources.destroy(sourceId));
   }
 
   async saveSource(device: VirtualDriverDevice) {
+    const id = device.backend ?? this.#defaultId!;
     const sources = this.#virtualOf(device.backend).sources;
     if (sources === undefined) throw new Error(`This device's backend keeps no baselines`);
-    return sources.save(device);
+    return this.#guarded(id, async () => sources.save(device));
   }
 
   saveRefusal(device: VirtualDriverDevice): string | undefined {
     const id = device.backend ?? this.#defaultId;
     return id === undefined ? undefined : this.#modules.get(id)?.saveRefusal;
+  }
+
+  #idOf(spec: VirtualSpec): string {
+    return spec.backend ?? this.#defaultId ?? "";
   }
 
   /** why: a spec's seeds are its backend's; one whose backend keeps none has no seed to make or to tag. */
@@ -748,7 +806,8 @@ class PlatformDriver<Services> implements Driver {
 
   async reclaim(device: AnyDevice, options: { readonly clean: "standard" | "full" }) {
     if (!device.physical) throw new DriverCrashError("virtual devices are not reclaimed");
-    return this.#physicalOrThrow(device.backend).reclaim(device, options);
+    const owner = this.#physicalEntryOrThrow(device.backend);
+    return this.#guarded(owner.id, async () => owner.backend.physical!.reclaim(device, options));
   }
 
   reclaimStrategy(device: AnyDevice, options: { readonly clean: "standard" | "full" }) {
@@ -762,7 +821,9 @@ class PlatformDriver<Services> implements Driver {
     if (physical.length === 0) this.#physicalOrThrow(undefined);
     let refusal: PhysicalInspection | undefined;
     for (const entry of physical) {
-      const inspection = await entry.backend.physical!.inspect(id);
+      const inspection = await this.#guarded(entry.id, async () =>
+        entry.backend.physical!.inspect(id),
+      );
       if (inspection.enrollable) return inspection;
       refusal ??= inspection;
     }
@@ -772,13 +833,16 @@ class PlatformDriver<Services> implements Driver {
   async listPresentPhysical(enrolled: Parameters<Driver["listPresentPhysical"]>[0]) {
     const physical = this.#physical();
     if (physical.length === 0) return [];
-    return physical[0]!.backend.physical!.listPresent(enrolled);
+    const first = physical[0]!;
+    return this.#guarded(first.id, async () => first.backend.physical!.listPresent(enrolled));
   }
 
   /** why: every physical backend's list joined, sorted, each id once; a backend that cannot read fails the call, never an empty list. */
   async listAttachedPhysical() {
     const lists = await Promise.all(
-      this.#physical().map(async (entry) => entry.backend.physical!.listAttached()),
+      this.#physical().map(async (entry) =>
+        this.#guarded(entry.id, async () => entry.backend.physical!.listAttached()),
+      ),
     );
     return [...new Set(lists.flat())].sort();
   }
@@ -801,14 +865,18 @@ class PlatformDriver<Services> implements Driver {
 
   async findLegacy(driverDeviceId: string) {
     for (const entry of this.#loaded()) {
-      const found = await entry.backend.virtual?.findLegacy?.(driverDeviceId);
+      const found = await this.#guarded(entry.id, async () =>
+        entry.backend.virtual?.findLegacy?.(driverDeviceId),
+      );
       if (found !== undefined) return found;
     }
     return undefined;
   }
 
   async destroyLegacy(device: VirtualDriverDevice) {
-    return this.#virtualOf(device.backend).destroyLegacy?.(device);
+    const id = device.backend ?? this.#defaultId!;
+    const virtual = this.#virtualOf(device.backend);
+    return this.#guarded(id, async () => virtual.destroyLegacy?.(device));
   }
 
   async advisories() {
@@ -825,7 +893,8 @@ class PlatformDriver<Services> implements Driver {
 
   async dispose() {
     this.#supervisor.stop();
-    for (const entry of this.#loaded()) await entry.backend.dispose?.();
+    // why: every backend that was started, not only the ones answering: the default backend started drained beside its listed twin is a second object with its own resources.
+    for (const backend of new Set(this.#supervisor.started())) await backend.dispose?.();
     return this.#shared.dispose?.();
   }
 }
@@ -839,6 +908,16 @@ function estimateOn(
   return estimate.operation === "boot" && estimate.device !== undefined
     ? owner.estimate({ ...estimate, device: estimate.device, operation: "boot" }, spec)
     : owner.estimate(estimate, spec);
+}
+
+/** why: ADR 0131 I1: the platform driver, never the backend, writes the backend's id on a component, so the removal check counts the devices of that backend and level whatever the backend wrote. */
+function servedBy<Component extends InstalledComponent>(
+  component: Component,
+  backend: string,
+): Component {
+  return component.serves.backend === backend
+    ? component
+    : { ...component, serves: { ...component.serves, backend } };
 }
 
 function named(reading: DriverReality, backend: string): DriverReality {
