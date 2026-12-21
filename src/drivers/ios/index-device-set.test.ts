@@ -267,7 +267,7 @@ describe("IosSimctlDriver device set", () => {
           await fs.mkdirp(`${ownRoot}-sources/${second}`);
         },
         {
-          message: `Refusing the ios device set: Simlock's sources set at ${ownRoot}-sources still holds 1 simulator(s) (${second}). Run \`simlock nuke --delete-devices --platform ios\`, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot}-sources delete <udid>\`. Run \`simlock nuke --delete-devices --platform ios\` again afterwards, so Simlock drops its record of them.`,
+          message: `Refusing the ios device set: Simlock's sources set at ${ownRoot}-sources still holds 1 simulator(s) (${second}). Run \`simlock nuke --delete-devices --platform ios\`, then restart the daemon. Delete any that remain with \`xcrun simctl --set ${ownRoot}-sources delete <udid>\`. Run \`simlock nuke --delete-devices --platform ios\` again afterwards, so Simlock drops its record of them, then restart the daemon again.`,
           path: `${ownRoot}-sources`,
           reason: "device-set-changed",
         },
