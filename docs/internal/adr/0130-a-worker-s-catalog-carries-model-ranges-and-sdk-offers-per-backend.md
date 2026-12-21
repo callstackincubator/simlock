@@ -74,7 +74,8 @@ unknown.
 
 An Android catalog entry gains one optional part, keyed by backend (`avd`,
 `redroid`): the installed versions, per model the versions that pair with
-it and the range it runs, and the versions the backend can install. The
+it, the range it runs and whether the worker tries it for a request that
+names only a class, and the versions the backend can install. The
 existing lists keep their content and meaning, and routing still reads only
 those. What a backend can install is never in an installed list.
 
@@ -114,7 +115,7 @@ report backends, the merged entry has none: a partial answer would read as
 - The gateway answers an impossible request at once instead of after a
   worker's refusal.
 - A worker with a gateway runs `sdkmanager --list` about once an hour, in
-  the background; a standalone worker only when somebody asks. The first
+  the background, and after failures at growing intervals up to an hour; a standalone worker only when somebody asks. The first
   refusal for a missing version may take as long as that read.
 - An image Google publishes can be unknown to a lease until the kept list
   runs out. `simlock component install` finds it at once.
