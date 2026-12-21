@@ -8,7 +8,7 @@
 //     current hardware proof when required, and the feature target needs integration;
 //   - the last line is not `*Written by an agent.*` (rule 12);
 //   - there is no `## Review` section, or its first line is not a head-bound journey
-//     receipt, a direct docs-only editorial check or the native counts line
+//     receipt, a docs-only editorial check or the native counts line
 //     `Spec review: <b> blocking, <m> fixed, <k> notes. Code review: ... Claims review: ...`
 //     (`skipped` in place of the counts for a review the diff's kind left out) (rule 14);
 //   - a line under `Rejected:` is not tagged `spec:`, `code:` or `claims:` (rule 14);
@@ -68,6 +68,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { option, repository } from "./cli-args.mjs";
+import { documentationPage } from "./surface-paths.mjs";
 import { qualityFailure } from "./delivery-quality.mjs";
 import { localPaths, withoutLocalPaths } from "./local-paths.mjs";
 
@@ -418,13 +419,29 @@ function checkDiff() {
   checkSeenOn();
 }
 
+function routedEditorial(base) {
+  return (
+    /^(bug|task)\/\d+$/.test(branch) &&
+    base &&
+    status?.some((line) => line.startsWith("Routing: ")) &&
+    status.some((line) => line.startsWith("State: "))
+  );
+}
+
 function checkEditorial(kind) {
+  const base = mergeBase();
+  const paths = base
+    ? git(["diff", "--name-only", "-z", "--no-renames", base, diffHead, "--"])
+        .split("\0")
+        .filter(Boolean)
+    : [];
   if (
-    !branch.startsWith("docs/") ||
+    (!branch.startsWith("docs/") && !routedEditorial(base)) ||
     kind !== "docs-only" ||
-    first !== `Editorial checked: ${diffHead}`
+    first !== `Editorial checked: ${diffHead}` ||
+    (base && (!paths.length || !paths.every(documentationPage)))
   )
-    failures.push("editorial checks require a direct docs-only branch at the checked head");
+    failures.push("editorial checks require documentation pages at the checked head");
 }
 
 function checkSeenOn() {

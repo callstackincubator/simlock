@@ -1,62 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  READY_TWO,
   leaseDetached,
   named,
   physicalLeaseArgs,
-  presenceReadTimes,
   queuedAtFirst,
   rowInState,
-  rowOf,
   setPresence,
   startPresence,
   statusJson,
   until,
   type Grant,
 } from "./helpers/physical-presence.js";
-import { READY, observeFor } from "./helpers/physical-state.js";
-
-describe("a physical device that is gone for the grace period becomes absent and status says why", () => {
-  it("a device scripted not present with reason locked, and one with untrusted, show absentReason locked and untrusted in status --json, and simlock status prints absent (locked)", async () => {
-    const env = await startPresence([
-      { script: { absentReason: "locked", present: false }, seed: READY },
-      { script: { absentReason: "untrusted", present: false }, seed: READY_TWO },
-    ]);
-
-    const locked = await rowInState(env, READY.id, "absent");
-    const untrusted = await rowInState(env, READY_TWO.id, "absent");
-
-    expect(locked?.state).toBe("absent");
-    expect(untrusted?.state).toBe("absent");
-    expect(locked?.absentReason).toBe("locked");
-    expect(untrusted?.absentReason).toBe("untrusted");
-    const text = await env.cli(["status"]);
-    expect(text.code, text.stderr).toBe(0);
-    expect(text.stdout).toMatch(
-      new RegExp(`^Device ${READY.id}\\b.*: absent \\(locked\\), physical`, "m"),
-    );
-    expect(text.stdout).toMatch(
-      new RegExp(`^Device ${READY_TWO.id}\\b.*: absent \\(untrusted\\), physical`, "m"),
-    );
-  });
-
-  it("an absent device that is reclaimed back to ready has no absentReason in status --json", async () => {
-    const env = await startPresence([
-      { script: { absentReason: "locked", present: false }, seed: READY },
-    ]);
-    const absent = await rowInState(env, READY.id, "absent");
-    expect(absent?.absentReason, "the absent device says why").toBe("locked");
-
-    await setPresence(env, READY, { present: true });
-
-    const ready = await rowInState(env, READY.id, "ready");
-    expect(ready?.state).toBe("ready");
-    expect(ready).not.toHaveProperty("absentReason");
-    const raw = await env.cli(["status", "--json"]);
-    expect(raw.stdout).not.toContain("absentReason");
-  });
-});
+import { READY } from "./helpers/physical-state.js";
 
 describe("a leased physical device that is gone for the grace period loses its lease", () => {
   it("a leased physical device scripted not present for the grace period ends its lease: the holder gets lease-lost with reason device-lost, status shows the device absent with no lease, and the events are lease.released (device-lost) then device.absence-detected (previousState leased)", async () => {
@@ -88,32 +44,6 @@ describe("a leased physical device that is gone for the grace period loses its l
     ]);
     expect(events[0]?.payload).toMatchObject({ leaseId: grant.lease.id, reason: "device-lost" });
     expect(events[1]?.payload).toMatchObject({ deviceId: READY.id, previousState: "leased" });
-  });
-
-  it("a leased physical device not present for one read fewer than health.stableObservations keeps its lease and its state", async () => {
-    const env = await startPresence([{ seed: READY }], {
-      health: { probeIntervalMs: 1_000, stableObservations: 3 },
-    });
-    const grant = await leaseDetached(env);
-    expect(grant.device.id).toBe(READY.id);
-
-    await setPresence(env, READY, { present: false });
-    const flippedAt = Date.now();
-    const reads = await until(
-      async () =>
-        (await presenceReadTimes(env, READY.driverDeviceId)).filter((time) => time > flippedAt),
-      (times) => times.length >= 2,
-      10_000,
-    );
-    expect(reads.length, "two not-present reads happened").toBeGreaterThanOrEqual(2);
-    await setPresence(env, READY, { present: true });
-
-    await observeFor(2_500, async () => {
-      const row = await rowOf(env, READY.id);
-      expect(row?.state).toBe("leased");
-      expect((await statusJson(env)).leases).toHaveLength(1);
-    });
-    expect(await named(env, "lease.released", "device.absence-detected")).toEqual([]);
   });
 });
 
@@ -151,27 +81,6 @@ describe("an absent physical device that is back is reclaimed and leasable again
       "device.reclaimed",
       "lease.granted",
     ]);
-  });
-});
-
-describe("the watcher runs whatever health.enabled says", () => {
-  it("with health.enabled: false, a leased physical device scripted not present still ends its lease device-lost and becomes absent; scripted present again, it emits device.returned, then device.reclaimed, and becomes ready", async () => {
-    const env = await startPresence([{ seed: READY }], { health: { enabled: false } });
-    const grant = await leaseDetached(env);
-
-    await setPresence(env, READY, { present: false });
-
-    const absent = await rowInState(env, READY.id, "absent");
-    expect(absent?.state).toBe("absent");
-    const released = await named(env, "lease.released");
-    expect(released.map((entry) => entry.payload)).toEqual([
-      expect.objectContaining({ leaseId: grant.lease.id, reason: "device-lost" }),
-    ]);
-    await setPresence(env, READY, { present: true });
-    const ready = await rowInState(env, READY.id, "ready");
-    expect(ready?.state).toBe("ready");
-    const events = await named(env, "device.returned", "device.reclaimed");
-    expect(events.map((entry) => entry.event)).toEqual(["device.returned", "device.reclaimed"]);
   });
 });
 

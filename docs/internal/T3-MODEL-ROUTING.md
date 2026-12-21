@@ -26,34 +26,84 @@ a manager on each small bug or introducing another level of writers.
 
 ## 2. Policy and provider availability
 
-[The policy](../../.agents/model-routing.json) pins model and effort.
+[The policy](../../.agents/model-routing.json) gives each tier a family:
+models in order of preference, with an effort. A profile names the
+providers it may use; a model can name the efforts it runs at, and takes
+the nearest. Verification prefers another provider than implementation
+when the profile has one. The router takes the first family member the
+profile allows and the catalog offers, at launch. The journal pins that
+model for the attempt. A refusal after launch stops that route. A
+provider outside the profile is never chosen unless the maintainer
+approves it in the local file below; the refusal says how.
+
 Dispatch checks the target machine before launch. The router checks
 the child provider, cross-provider support, constraints, named model
 and effort. It prefers a capable inherited instance and otherwise needs
 one unambiguous match. Catalog presence gives no quota guarantee.
-A refusal stops that route. No automatic substitution.
+
+A machine switches provider without a commit in
+`.agents/model-routing.local.json`, which git ignores. It is read from
+the worktree, else from the clone's main checkout, so every worktree
+shares it. Its keys are in the header of the
+[resolver](../../.agents/scripts/model-policy.mjs):
+
+```json
+{ "profile": "antigravity", "prefer": ["pi"], "exclude": ["hydrogen"], "approve": ["codex"] }
+```
+
+For account-specific T3 routing use local names with the actual instance
+IDs from that host. For example, on a machine with these two IDs:
+
+```json
+{
+  "profile": "gpt",
+  "routes": {
+    "gpt": { "profile": "openai", "instance": "codex_2", "fallback": "oss" },
+    "oss": { "profile": "claude", "instance": "claude-oss" }
+  }
+}
+```
+
+Set up the same route names in each clone with its own IDs. When dispatching
+remotely use the target's mapping via `SIMLOCK_MODEL_LOCAL` for planning.
+A pinned route refuses another inherited account or an unavailable instance.
+A quota fallback is a single explicit move following
+[recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
+For a desk session pass its choice with each start. Use `--route` for one
+delivery. Leave the machine default alone for both overrides.
 
 Choose a profile before starting the parent. For example, tell dispatch
-“Deliver this issue with the `openai` profile.” For new launches `--route`
-takes priority over `SIMLOCK_MODEL_PROFILE`, then the policy default
-(`balanced`). An existing thread's model is already set. Pass the profile
-name in the launch message; another host may have a different default.
-Resume with the saved profile. Review lenses inherit their coordinator's
-profile from the journal.
+"Deliver this issue with the `openai` profile." For new launches `--route`
+takes priority over `SIMLOCK_MODEL_PROFILE`, then the local file's
+`profile`, then the policy default (`balanced`). An existing thread's
+model is already set. Pass the profile name in the launch message;
+another host may have a different default.
+Resume with the saved profile unless the maintainer names another:
+`--route` on any later step moves the remaining stages, and each journaled
+attempt keeps the profile it ran under. Review lenses inherit their
+coordinator's profile from the journal.
 
-| Profile | Provider selection |
+| Profile | Providers |
 | --- | --- |
-| `openai` (`codex` alias) | OpenAI models through Codex for every tier |
-| `copilot` | GitHub Copilot through OpenCode for every tier |
-| `claude` | Claude Code for every tier |
-| `mixed` | Claude orchestration and implementation, OpenAI discovery, verification and advanced work |
-| `balanced` | Claude orchestration, implementation and advanced work, OpenAI discovery and verification |
+| `openai` (`codex` alias) | Codex |
+| `copilot` | GitHub Copilot through OpenCode |
+| `antigravity` (`gemini` alias) | Antigravity and Pi; the families put Pi Apex first for economy and advanced work |
+| `claude` | Claude Code |
+| `mixed` | Claude Code and Codex, advanced work on Codex only |
+| `balanced` | Claude Code and Codex, each tier in its family's order |
+
+The [T3 capture hook](../../.agents/scripts/t3-capture.mjs) saves raw catalogs
+and bound results under the issuing clone's private journal. It binds
+only a matching assignment. The host still owns delegation and completion
+wakes. The planner refuses an implementer's incomplete checklist before it
+reads GitHub and asks the worker that wrote it for one correction. After a
+second refusal follow [recovery](../../.agents/skills/deliver/t3.md#recovery-and-accounting).
 
 Use `model-router.mjs parent <caps> --route <profile>` for a thread's
 `modelSelection`. `--role dispatch` selects the scheduled worker. For a
 helper use `model-router.mjs target <caps> --role <tier> --route <profile>`;
 the target must also support delegation. The [resolver](../../.agents/scripts/model-policy.mjs)
-checks each provider's actual model ID and effort option. The policy maps
+checks each provider's actual model ID and effort option. The roles map
 economy to discovery, standard to implementation, advanced to planning
 and consequential review, orchestrator to the parent and verification to
 independent acceptance. Review uses [risk routing](../../.agents/skills/review/REVIEW.md#routing),
@@ -68,7 +118,12 @@ describe inherited models and missing capabilities outside T3.
 
 The [flow selection](../../.agents/skills/deliver/t3.md#select-the-flow-once)
 is saved independently of the model profile. Missing flow on an older run
-means full. Shadow compares one combined verifier (the profile's acceptance
+means full. New standalone bugs and tasks default to journey. Use full
+for consequential or uncertain work. The planner checks the actual diff
+for protected paths and changes spanning source components. It confines
+documentation repairs to pages and regression tests. An explicit editorial
+scope needs author evidence and a pages-only diff to skip the verifier.
+Shadow is opt-in and compares one combined verifier (the profile's acceptance
 model) against the full path. Its journal is private; reconcile misses after
 the independent checks. Journey runs use the builder's observation and
 self-audit followed by that verifier. It can send affected claims directly
@@ -78,15 +133,19 @@ feature integration. A hardware obligation expands the journey to full.
 
 For full checks, after audit and before independent review, a fresh
 agent tries the promised user journey and recovery without reading the
-diff or the builder's narrative. Another inventories affected claims
-including unchanged references. The writer compares them with observed
-behaviour and the approved promise. For stale instructions the writer
-supplies replacement copy. For broken behaviour it returns a reproducer.
-The guarded implementer owns the commit in either case.
+diff or the builder's narrative. That same agent then finds affected
+claims, including unchanged references, and checks them against observed
+behaviour. It supplies all replacement copy together or a reproducer
+for broken behaviour. Unrelated drift stays a note. Pending legacy
+checks can finish under their original contract.
 
-A push or stack sync invalidates approval of the old head. After the
-specialists check the new commit, a reviewer checks the delta from the
-last reviewed commit and any required device checks run again. The
+On the same base, a change confined to Markdown, comments or tests
+can reuse behavioural observations. A fresh verifier checks the delta,
+including affected claims and changed tests. Missing evidence, changes
+to production or a new base require full probes. Every approval still
+pins the current head. Later reviewers use the patch from the last
+reviewed commit. A changed base requires full coverage. Required device
+checks run again. The
 planner preserves an outstanding review round and parks after two
 unsuccessful quality repairs. Missing proof parks.
 The owner advises on consequential choices. The parent verifies and
@@ -122,17 +181,39 @@ Local assignments and gates use revision-bound reports on routed runs.
 One issue lock serializes updates. Pending work resumes by ID. A requested
 repair survives interruption until the matching report arrives.
 
+A build, fix or audit continues the thread of the last one of its kind when
+the parent, profile, model and kit commit are the same and the worker did not
+report `context: exhausted`. It is still an attempt of its own, with its own
+ID, task and usage. `previousWorker` in `model-router.mjs` holds the rule.
+
 The private journal saves intent before launch, binds one task ID and
 records terminal results. Acceptance requires a matching attempt, stage,
 issue, PR, branch, candidate, prior state, reported model and effort,
 successful completion, no outstanding requests or children, and the
-stage's evidence. An explicit execution mismatch always fails. When OpenCode
+stage's evidence. An explicit execution mismatch always fails. When Antigravity reports `executedModel` as
+`<model>-<thought_level>`, both model and effort must match the requested target. When OpenCode
 omits `executedModel`, the requested target must still match and the journal
 counts the execution model as unconfirmed. Recover a lost reply before retrying. An interrupted
-status update can reuse the same result. A different machine lacks this
-journal, so keep recovery on the original clone. A device handoff sends
+status update can reuse the same result. Live attempts stay on the original clone. A device handoff sends
 only the pinned verification work to the designated spare and returns the
 original report to that clone. Silence never transfers ownership.
+
+### Planned machine handover
+
+Mark the host draining in picker inputs before reserving it. Reconcile all
+workers, unpushed changes and queued writes. For a stopped standalone PR
+with a clean pushed branch, save the exact Status section privately and run
+`node .agents/scripts/delivery-checkpoint.mjs export <status> <head> <base>`
+with full commit IDs. Protect stdout like the journal. Send it only over a
+trusted private channel. Never import data from issue comments or PR text.
+The checksum detects corruption only. Keep the original journal.
+
+After explicit writer release, verify the live Status, head and base on the
+destination. Run `node .agents/scripts/delivery-checkpoint.mjs import <status> <head> <base> --released`
+with the private export on stdin. Resume the parked delivery from current
+origin/main. Missing evidence, conflicts, inaccessible owners and live tasks
+wait for reconciliation. Feature stacks and device handoffs stay with their
+original owner.
 
 ## 5. Measurement and rollout
 
@@ -194,8 +275,9 @@ delivery, a clean fix and a feature with an unchanged downstream caller.
 Hide expected defects. Compare the combined verifier against the full checks
 at the same revisions. Include time to first useful result, repair rounds,
 hardware wait versus execution, and the full cost of rejected attempts. Hold
-model choice fixed while comparing flows, then vary models separately. Only
-promote a class after equivalent protection and a measured saving. Return
+model choice fixed while comparing flows, then vary models separately. Require
+equivalent protection and a measured saving before widening the default
+to another class. Return
 new work to full on a consequential miss; keep in-flight runs pinned.
 
 ### Testing use cases
@@ -250,7 +332,7 @@ run: pass  ci: unchecked
 issue: 7  branch: task/7  pr: 9  mode: audit  head: 1111111
 Assessment: complete
 tests: 2/2  cycles: 2/2
-audit: stale 0  replaced 0  donewhen 2/2  probed 2/2  covered 0/0
+audit: stale 0  replaced 0  donewhen 2/2  probed 2  covered 0/0
 hardware: none
 run: pass  ci: unchecked
 ```

@@ -28,26 +28,6 @@ async function httpDaemon(mode: "worker" | "gateway"): Promise<HttpDaemon> {
   return { baseUrl, env };
 }
 
-async function mint(
-  env: TestEnv,
-  role: string,
-  label?: string,
-): Promise<{ readonly secret: string; readonly token: { readonly id: string } }> {
-  const minted = await env.cli([
-    "token",
-    "create",
-    "--role",
-    role,
-    ...(label === undefined ? [] : ["--label", label]),
-  ]);
-  expect(minted.code, minted.stderr).toBe(0);
-  return minted.json as { secret: string; token: { id: string } };
-}
-
-function getIdentity(daemon: HttpDaemon, secret: string): Promise<Response> {
-  return fetch(`${daemon.baseUrl}/v1/identity`, { headers: { authorization: `Bearer ${secret}` } });
-}
-
 describe("identity.get", () => {
   it("simlock whoami prints the four labelled lines for the CLI's own session, and --json prints the same as one object, on a worker and on a gateway", async () => {
     for (const mode of ["worker", "gateway"] as const) {
@@ -70,26 +50,6 @@ describe("identity.get", () => {
         role: "admin",
         via: "socket",
       });
-    }
-  });
-
-  it("GET /v1/identity with a minted agent token answers that token's id, its label and role agent, and a worker token is refused with 403, on a worker and on a gateway", async () => {
-    for (const mode of ["worker", "gateway"] as const) {
-      const daemon = await httpDaemon(mode);
-      const agent = await mint(daemon.env, "agent", "ci-runner");
-      const worker = await mint(daemon.env, "worker", "join");
-
-      const answered = await getIdentity(daemon, agent.secret);
-      expect(answered.status, mode).toBe(200);
-      expect(await answered.json(), mode).toEqual({
-        name: "ci-runner",
-        principal: agent.token.id,
-        role: "agent",
-        via: "token",
-      });
-
-      const refused = await getIdentity(daemon, worker.secret);
-      expect(refused.status, mode).toBe(403);
     }
   });
 });

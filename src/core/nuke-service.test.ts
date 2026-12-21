@@ -675,7 +675,7 @@ describe("NukeService", () => {
     await registry.transitionDevice(
       ghostShutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: ghostShutdown.id, initiator: "lease-engine" }),
     );
     const provisionedShutdown = await driver.provision(ios);
     const healthyShutdown = await register(
@@ -686,7 +686,7 @@ describe("NukeService", () => {
     await registry.transitionDevice(
       healthyShutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: healthyShutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: healthyShutdown.id, initiator: "lease-engine" }),
     );
 
     await expect(service.nuke(true)).resolves.toEqual({

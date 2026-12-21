@@ -158,12 +158,12 @@ describe("DeviceProvisioner", () => {
     const handoff = await harness.provisioner.provision(spec, { reservation: reservation() });
 
     await expect(
-      harness.lifecycle.shutdown(handoff.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff.device, "lease-engine", "cleanup"),
     ).resolves.toBeUndefined();
 
     handoff.claim.release();
     await expect(
-      harness.lifecycle.shutdown(handoff.device, "test", "cleanup"),
+      harness.lifecycle.shutdown(handoff.device, "lease-engine", "cleanup"),
     ).resolves.toMatchObject({ state: "shutdown" });
   });
 

@@ -8,51 +8,33 @@ description: 'Run a spec session on an issue — explore, ask the maintainer (on
 You turn a request into a feature and its tasks, with the maintainer, in
 one session. Rules: `docs/internal/agent-rules/delivery.md` 3 to 7.
 
-Load and reconcile first. For a new spec, use the [worked journey](journey.md)
-unless a state migration, protocol change or consequential cross-task contract
-needs the full design. Continue an existing format through revisions. For a
-worked journey, use the interview for unresolved choices only; it replaces
-the diagram, design tables, row skeletons and task-count checks below.
+## Choose the work
 
-Full design stages (read each file when its stage starts):
-
-| Stage        | Read                                            | Done when                                                                                                   |
-| ------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 1. Load      | below                                           | the issue, its request and the comments after its last edit are read                                        |
-| 2. Explore   | `.agents/skills/explore-before-change/SKILL.md` | today's flow is drawn from lines you opened                                                                 |
-| 3. Interview | `interview.md`                                  | no decision is open, and every claim about today has a source                                               |
-| 4. Design    | `design.md`                                     | the feature is posted, the lint and the design check pass, and it is approved or nothing was left to decide |
-| 5. Tasks     | `tasks.md`                                      | every task is `task:ready` and the feature `feature:planned`                                                |
-
-Stage 5 may start in a new session: once the design is settled and
-posted, everything it needs is on the issue, and a new session does not
-pay for the interview and the checks at every turn. Attended, offer it
-in one line and go on if the maintainer says nothing; unattended, go on.
-
-Two rules hold in every stage:
-
-- **One home for each fact.** A design fact is written once, in the
-  feature row that owns it. An ADR holds the decision and its reasons; a
-  task names row ids. To change a fact, change its row.
-- **Nothing is guessed.** What source can answer, you read. What only the
-  maintainer can decide and is expensive to reverse, changes scope, or
-  changes what a user sees, you ask. The rest you decide, and list under
-  the feature's Decisions as `Decided in the session: <what>, because
-  <why>`, so the approval covers it.
+1. Load and reconcile below. Explore before asking questions. Resolve
+   facts locally. Ask only for scope, authority, user-visible outcomes or
+   costly choices. Use [the interview](interview.md) for questions and briefs.
+   Follow its ADR section for decisions binding multiple tasks or costly
+   to reverse. Record small decisions and their reasons in Decisions.
+2. New feature, including a stub with only a Problem: follow the
+   [worked journey](journey.md), including for shared contracts, migrations
+   and protocol changes. Keep each guarantee in the parent once.
+3. Preserve the format of an existing spec and its tasks. Only for a
+   table-based design, follow [design](design.md) and [tasks](tasks.md)
+   from the start. Use the same review and approval rules for both formats.
 
 Argument: an issue number, optionally `revise` or `brief`.
 
-- A `request:new` issue: create the feature from it (stage 1), then run
+- A `request:new` issue: create the feature from it, then run
   the whole session on the feature.
 - A `feature:spec` feature: the whole session. Its Open questions are
   where it starts.
 - A `task:draft` task: load its feature, explore only what the task
-  touches, settle its open choices, then stage 5 for that task. The
+  touches, settle its open choices, then write and check just that task. The
   feature becomes `feature:planned` only when all its tasks are ready.
-- `revise`, on a feature or a task: reconcile (stage 1), then interview
-  only for the amendments. A changed row goes through the design check
-  again before any task that names it is touched.
-- `brief`, on a `request:new` issue: stages 1 and 2 without the stub
+- `revise`, on a feature or a task: reconcile, then interview
+  only for the amendments. Check changed guarantees and their consumers
+  before updating affected tasks.
+- `brief`, on a `request:new` issue: load and explore without the stub
   feature, then post round 1 on the request (`interview.md`) and stop.
   Runs unattended. Skip an issue that already has a `Spec brief` comment.
   A request whose four facts all say small change (delivery rule 19; the
@@ -115,34 +97,18 @@ its tasks.
 
 ## 2. Explore
 
-For every explorer or checker in this skill, use the general worker
-procedure in `.agents/skills/deliver/references/launch.md`. Give a checker
-`issue: <N>` and its `scope:` (e.g. `design consistency`, `tasks`).
+Map today's user flow, docs, ADRs and open work. Use
+`.agents/skills/explore-before-change/SKILL.md` for unfamiliar code.
+Reuse verified evidence at the same revision. Search directly by default.
+For a bounded request, do this yourself. Only when an independent search
+would save substantial context, batch questions into one `spec-explorer`
+for the session. Supply
+`issue`, `request`, `area`, commit and `questions`. Verify relied-on
+claims against the sources. Bring unresolved conflicts to the first round.
 
-Before the first question, map the code, the docs and ADRs, and the open
-work the request touches. Search directly for a known symbol; start
-`spec-explorer` helpers together for broader independent areas, each with
-`issue`, `request`, `area`, the commit and concrete `questions`.
+Use `.agents/skills/deliver/references/launch.md` for all workers. Give a
+checker the feature `issue`, `scope` and specific risk. Never start a
+worker per platform, question or finding.
 
-1. Open every line an explorer cites. Keep a fact only when the line
-   bears it out.
-2. Check each contradiction and conflict against its sources; drop the
-   ones that do not hold. One that a rule, an accepted ADR or the code's
-   handling of the same case does not settle is a question for the first
-   round.
-3. Draw today's flow as the user sees it: a Mermaid diagram of at most
-   ten boxes.
-
-## Stopping part way
-
-The maintainer may stop the session. Write the feature as far as it is
-settled, with every open decision under Open questions. The feature stays
-`feature:spec`; the next session starts there.
-
-## Writing for the maintainer
-
-Short sentences, a user's words. Explain a term from the code, an ADR or a
-rule the first time, with an example, and add it to Words used. Say the
-reason, never a rule or ADR number. A rule that accepts, rejects or
-matches input gets a table of example inputs, odd cases included, with
-today's result (run the tool on `main`) beside the proposed one.
+If stopped during a spec, save settled work and Open questions on the
+`feature:spec` issue. Resume there. Explain terms in the user's words.

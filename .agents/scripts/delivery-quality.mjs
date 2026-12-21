@@ -1,44 +1,72 @@
 // Route T3 assignments before review or merge. Shadow results cannot approve a PR.
 // A bounded journey may replace audit and review until the verifier escalates. Keep the native planner's
-// outstanding check and budgets intact. A new head invalidates every candidate observation.
+// outstanding check and budgets intact. New approvals always pin the new head.
 // The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
-import { spawnSync } from "node:child_process";
+import { runGuard } from "./delivery-reports.mjs";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { attempt, attemptId, complete, prepare, retire, revision } from "./model-router.mjs";
+import {
+  attempt,
+  attemptId,
+  complete,
+  inspectResult,
+  checkJourneyReport,
+  prepare,
+  retire,
+  revision,
+} from "./model-router.mjs";
 import { withoutLocalPaths } from "./local-paths.mjs";
 import { assignment } from "./assignment.mjs";
 import { profileOf, resolveRole } from "./model-policy.mjs";
 import { reserve, save } from "./journal.mjs";
+import { documentationPage, sourceComponents, surfaceHits } from "./surface-paths.mjs";
 import { entry } from "./worker-role.mjs";
 
 const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
 const waiting = ({ id, stage }) => ({ type: "resume", id, stage, summary: "await " + stage });
 
-function featurePlan(id, feature, profile) {
+export function featurePlan(id, feature) {
   const row = attempt(id);
-  if (row.profile !== profile) throw new Error("use the feature owner's routing profile");
   if (!feature || row.feature !== feature || row.stage !== "owner" || row.outcome !== "plan")
     throw new Error("supply the completed owner plan for this feature");
   return row.report;
 }
 
-function initial(input) {
+function standalone(state, feature) {
+  return (
+    /^(bug|task)\/\d+$/.test(state.branch) &&
+    !state.stacked &&
+    !state.also &&
+    !feature &&
+    !state.highRisk &&
+    !deviceRequired(state)
+  );
+}
+
+function validateOptions(input) {
+  if (input.scope && !["docs", "editorial"].includes(input.scope))
+    throw new Error("choose docs or editorial scope");
   if (input.flow && !["shadow", "journey", "full"].includes(input.flow))
     throw new Error("choose full, shadow or journey");
   profileOf(input.profile);
   const feature = input.feature ? Number(input.feature) : null;
   if (input.feature !== null && !(Number.isSafeInteger(feature) && feature > 0))
     throw new Error("invalid feature");
-  if (input.plan) featurePlan(input.plan, feature, input.profile);
+  if (input.plan) featurePlan(input.plan, feature);
+  return feature;
+}
+
+function initial(state, input) {
+  const feature = validateOptions(input);
   return {
     workers: true,
     profile: input.profile,
     feature,
     plan: input.plan,
-    ...(input.flow && { flow: input.flow }),
+    flow:
+      input.flow ?? (standalone(state, feature) && !state.pr && !state.done ? "journey" : "full"),
+    ...(input.scope && { scope: input.scope }),
   };
 }
 
@@ -58,6 +86,9 @@ function matchesDeviceRun(input, report, head) {
   return /\bcommit ([a-f0-9]{40})\b/.exec(report.ran)?.[1] === head;
 }
 
+// why: a routed worker's report passed these checks when model-router.mjs read it.
+const unrouted = (input, check) => (input.worker ? undefined : check());
+
 function guard(input, report, state, shas) {
   if (report.kind === "gate") return;
   if (
@@ -72,36 +103,12 @@ function guard(input, report, state, shas) {
   if (report.branch && report.branch !== state.branch) throw new Error("wrong worker branch");
   if (!matchesHead(input, report, state.quality.head, shas.head))
     throw new Error("worker report does not match the candidate head");
-  runGuard(input, report);
-}
-
-function runGuard(input, report) {
-  const agent_type = {
-    implementer: "implementer",
-    review: "reviewer",
-    hardware: "hardware-verifier",
-  }[report.kind];
-  const check = spawnSync(
-    process.execPath,
-    [fileURLToPath(new URL("report-guard.mjs", import.meta.url))],
-    {
-      encoding: "utf8",
-      input: JSON.stringify({
-        agent_type,
-        assignment: input.worker,
-        agent_transcript_path: input.source,
-        last_assistant_message: input.text,
-      }),
-    },
-  );
-  if (check.status !== 0 || check.stdout.trim())
-    throw new Error(check.stdout.trim() || "report guard unavailable");
+  unrouted(input, () => runGuard(input, report));
 }
 
 function sameDelivery(q, input) {
+  if (input.scope && input.scope !== q.scope) throw new Error("resume the original scope");
   if (input.flow && input.flow !== (q.flow ?? "full")) throw new Error("resume the original flow");
-  if (input.profile && input.profile !== q.profile)
-    throw new Error("resume the original routing profile");
   if (input.feature && Number(input.feature) !== q.feature)
     throw new Error("resume the original feature");
   if (input.plan && input.plan !== q.plan) throw new Error("resume the original owner plan");
@@ -154,7 +161,10 @@ function absorb(q, row, result) {
     q.repairs = (q.repairs ?? 0) + 1;
   } else if (row.stage === "owner") q.plan = row.id;
   else if (row.stage === "decision") q.advice = { question: row.question, detail };
-  else q[row.stage] = row.id;
+  else if (row.combined) {
+    q.combined = row.id;
+    delete q.priorProof;
+  } else q[row.stage] = row.id;
 }
 
 function acceptResult(state, row, result) {
@@ -195,6 +205,7 @@ function expand(state) {
   state.audited = false;
   state.commit = null;
   state.next = null;
+  delete state.quality.editorial;
   delete state.quality.copy;
   delete state.quality.verify;
 }
@@ -204,11 +215,19 @@ function checkAttempt(row, state, q) {
     row.issue !== state.issue ||
     row.pr !== state.pr ||
     row.branch !== state.branch ||
-    row.stage !== q.pending.stage ||
-    row.profile !== q.profile ||
-    row.prior !== fingerprint(state)
+    row.stage !== q.pending.stage
   )
     throw new Error("attempt does not match the pending delivery");
+}
+
+// why: only a result depends on the State its attempt was issued on. A retire accepts none, so it
+// must still work after the State changed or another version of this script hashed it.
+function checkResult(row, state, q) {
+  checkAttempt(row, state, q);
+  if (!sameFingerprint(row, state))
+    throw new Error(
+      `the delivery State is not the one this attempt was issued on: run origin/main's copy of this script, else cancel the task and pass --retire ${row.id} --reason <text>`,
+    );
 }
 
 // why: a writer can open a PR and advance its branch. Validate its returned head against
@@ -219,13 +238,14 @@ export function workerReply(state, routing, shas) {
   if (routing.changed || routing.retire || routing.integrate)
     throw new Error("submit only the pending worker result");
   const row = attempt(q.pending.id);
-  checkAttempt(row, state, q);
+  checkResult(row, state, q);
   if (row.worker !== q.pending.worker) throw new Error("wrong assignment");
   if (row.worker === "reviewer" && (row.head !== shas.head || row.base !== shas.base))
     throw new Error("review no longer matches candidate head and base; reconcile and retire");
-  const report = complete(row, JSON.parse(readFileSync(routing.result, "utf8")));
+  const receipt = inspectResult(row, JSON.parse(readFileSync(routing.result, "utf8")));
   return {
-    text: report.text,
+    text: receipt.report.text,
+    commit: receipt.commit,
     id: row.id,
     role: row.worker,
     previous: row.previous,
@@ -250,6 +270,7 @@ function consume(state, input, shas) {
     delete q.pending;
     q.block = "attempt retired, resume after reconciliation";
   } else {
+    checkResult(row, state, q);
     if (row.head !== shas.head || row.base !== shas.base)
       throw new Error("stale candidate, reconcile and retire this attempt");
     acceptResult(state, row, complete(row, JSON.parse(readFileSync(input.result, "utf8"))));
@@ -260,8 +281,22 @@ function consume(state, input, shas) {
 function fingerprint(state) {
   const copy = structuredClone(state);
   delete copy.quality.pending;
+  // why: a pending result stays valid when --route moves the delivery to another profile.
+  delete copy.quality.profile;
   return revision(copy);
 }
+
+// why: attempts reserved before the profile left the fingerprint hashed in the profile they were
+// issued under; accept that form so they can still report after a --route move.
+function sameFingerprint(row, state) {
+  if (row.prior === fingerprint(state)) return true;
+  const legacy = structuredClone(state);
+  delete legacy.quality.pending;
+  legacy.quality.profile = row.profile;
+  return row.prior === revision(legacy);
+}
+
+const journeyReceipt = (q) => q.editorial ?? q.verify;
 
 function journeyStage(q, answer) {
   const audit = q.owed === "audit";
@@ -271,7 +306,7 @@ function journeyStage(q, answer) {
   if (q.flow === "shadow" && !q.shadow) return "verify";
   if (!compact(q)) return null;
   if (q.copy && !q.docs) return "docs";
-  if (!q.verify) return "verify";
+  if (!journeyReceipt(q)) return "verify";
   return q.final && !q.integration ? "integration" : null;
 }
 
@@ -285,10 +320,13 @@ function required(q, answer) {
 
 function fullStage(q, answer) {
   if (answer.agent !== "reviewer" && !["finish", "gate"].includes(answer.type)) return null;
-  const stages = q.final
-    ? ["acceptance", "discovery", "docs", "integration"]
-    : ["acceptance", "discovery", "docs"];
-  return stages.find((stage) => !q[stage]);
+  // why: a pending legacy specialist still returns its original report. Finish that sequence once.
+  if (!q.combined) {
+    if (!q.acceptance) return "acceptance";
+    if (!q.discovery) return "discovery";
+    if (!q.docs) return "docs";
+  }
+  return q.final && !q.integration ? "integration" : null;
 }
 
 function launch(state, answer, stage, shas, input) {
@@ -309,12 +347,16 @@ function launch(state, answer, stage, shas, input) {
     question,
     prior: fingerprint(state),
   };
-  const context = { issue, also, feature: q.feature, question };
+  const context = { issue, also, feature: q.feature, question, scope: q.scope };
+  if (stage === "acceptance") {
+    row.combined = true;
+    Object.assign(context, acceptanceScope(state, input));
+  }
   if (stage === "docs") {
     context.inventory = attempt(q.copy ?? q.discovery).report;
     context.behaviour = attempt(q.copy ?? q.acceptance).report;
   }
-  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature, q.profile);
+  if (stage === "integration") context.plan = featurePlan(q.plan, q.feature);
   const action = prepare(row, context, input.caps);
   q.pending = { id: action.id, stage };
   return action;
@@ -333,6 +375,38 @@ export function needsRefresh(answer, state, shas) {
   return ["finish", "gate"].includes(answer.type);
 }
 
+// why: only completed behavioural probes on the same base can narrow a later check.
+// Recompute the range from that receipt, never from the entire PR or a writer's fix label.
+function acceptanceScope(state, input) {
+  const q = state.quality;
+  const fresh = { focus: "full" };
+  if (!attemptId(q.priorProof)) return fresh;
+  let prior;
+  try {
+    prior = attempt(q.priorProof);
+  } catch (error) {
+    if (error.code === "ENOENT") return fresh;
+    throw error;
+  }
+  if (!usableProof(prior, state)) return fresh;
+  const focus = input.focus(prior.head);
+  return focus ? { focus, previous: prior.head, proof: prior.report } : fresh;
+}
+
+function usableProof(prior, state) {
+  return (
+    prior.combined &&
+    prior.issue === state.issue &&
+    prior.pr === state.pr &&
+    prior.branch === state.branch &&
+    full(prior.head) &&
+    full(prior.base) &&
+    prior.base === state.quality.base &&
+    prior.report?.claims &&
+    ["pass", "edit"].includes(prior.outcome)
+  );
+}
+
 function resetCandidate(state, shas) {
   const q = state.quality;
   if ((q.head !== shas.head || q.base !== shas.base) && state.lane.ok) {
@@ -341,13 +415,16 @@ function resetCandidate(state, shas) {
     state.hw = null;
   }
   if (q.head !== shas.head || q.base !== shas.base) {
+    q.priorProof = q.base === shas.base ? (q.fix ?? q.combined) : undefined;
     for (const key of [
+      "combined",
       "acceptance",
       "discovery",
       "docs",
       "integration",
       "verify",
       "shadow",
+      "editorial",
       "copy",
     ])
       delete q[key];
@@ -357,7 +434,13 @@ function resetCandidate(state, shas) {
 }
 
 function acceptWorker(state, input, reported, shas) {
-  if (!state.quality) state.quality = initial(input);
+  if (!state.quality) state.quality = initial(state, input);
+  // why: a provider can run out of quota mid-delivery; --route moves the remaining stages to
+  // another profile. Each journaled attempt keeps the profile it was issued under.
+  if (input.profile && input.profile !== state.quality.profile) {
+    profileOf(input.profile);
+    state.quality.profile = input.profile;
+  }
   if (input.worker) delete state.quality.pending;
   checkTransition(state, input, reported);
   checkJourney(state, input, reported);
@@ -383,14 +466,87 @@ export function startQuality(state, input, reported, shas) {
   }
   if (input.integrate) q.final = true;
   resetCandidate(state, shas);
+  if (input.worker) {
+    if (!reported) throw new Error("supply the requested worker report");
+    input.worker.commit();
+    if (input.worker.role === "implementer") {
+      const key = reported.mode === "audit" ? "auditor" : "builder";
+      q[key] = input.worker.id;
+    }
+  }
+  checkScope(state, input, reported);
   if (reported?.mode === "fix") {
     delete q.fix;
     delete q.verify;
+    delete q.editorial;
     delete q.integration;
   }
   if (q.block) return stop(q.block);
   if (q.repairs > 2) return stop("two quality fixes failed, inspect the remaining defect");
   return null;
+}
+
+function requiresFullReview(paths) {
+  return (
+    !paths.length ||
+    surfaceHits(paths).length ||
+    sourceComponents(paths).length > 1 ||
+    paths.some((path) =>
+      /^(?:\.(?:agents|claude|codex|github)\/|docs\/internal\/agent-rules\/)|(?:^|\/)(?:AGENTS|CLAUDE)\.md$/.test(
+        path,
+      ),
+    )
+  );
+}
+
+function documentationDiff(paths) {
+  return (
+    paths.length > 0 &&
+    paths.every(
+      (path) =>
+        documentationPage(path) || /^(?:src|ui|website)\/.*\.(test|spec)\.[jt]sx?$/.test(path),
+    )
+  );
+}
+
+function classifyBuild(state, input, report, paths, docs) {
+  if (report?.mode !== "build" || !report.complete || report.open.length || report.remaining.length)
+    return;
+  const q = state.quality;
+  if (!q.scope && docs && paths.some(documentationPage)) q.scope = "docs";
+  if (
+    q.scope === "editorial" &&
+    paths.every(documentationPage) &&
+    editorialEvidence(state, input, report)
+  )
+    q.editorial = input.worker.id;
+}
+
+function editorialEvidence(state, input, report) {
+  return (
+    standalone(state, state.quality.feature) &&
+    report.assessment === "complete" &&
+    !state.decisions.length &&
+    input.worker &&
+    /^editorial: checked$/m.test(input.text)
+  );
+}
+
+function checkScope(state, input, report) {
+  const q = state.quality;
+  if (!state.pr && !report?.pr) return;
+  if (!compact(q) && !q.scope) return;
+  const paths = input.paths();
+  const docs = documentationDiff(paths);
+  if (q.scope && !docs) {
+    // why: a restart must check the first PR even if the build was rejected before absorption.
+    state.pr ??= report.pr;
+    q.block = "outside documentation scope: restore the agreed diff before restarting";
+    return;
+  }
+  if (!compact(q)) return;
+  if (requiresFullReview(paths)) return expand(state);
+  classifyBuild(state, input, report, paths, docs);
 }
 
 function deviceRequired(state) {
@@ -403,9 +559,26 @@ function checkJourney(state, input, report) {
   if (state.branch.startsWith("refactor/") || state.adr)
     throw new Error("use full for refactors and ADRs");
   if (report?.kind !== "implementer" || !report.complete) return;
-  if (!report.observed || !/^hardware: \S/m.test(input.text) || !/^run: pass\b/m.test(input.text))
-    throw new Error("journey needs observed outcome, hardware scope and passing run");
+  unrouted(input, () => checkJourneyReport(report, input.text));
   if (report.hardware || deviceRequired(state)) expand(state);
+}
+
+function buildInstructions(q, answer) {
+  if (q.scope) {
+    answer.prompt.push(
+      "Documentation and regression tests only. Report a need for production changes as a scope conflict. Do not implement them.",
+    );
+    if (q.scope === "editorial")
+      answer.prompt.push(
+        "Only for spelling or formatting with no meaning change, inspect the result, run matching checks and report editorial: checked.",
+      );
+  }
+  if (compact(q))
+    answer = {
+      ...answer,
+      prompt: [...answer.prompt, "flow: journey — self-audit; report observed, run and hardware"],
+    };
+  return answer;
 }
 
 function nextCheck(state, answer, shas, input) {
@@ -415,14 +588,10 @@ function nextCheck(state, answer, shas, input) {
   q.owed = owed(answer);
   const stage = required(q, answer);
   if (stage) return launch(state, answer, stage, shas, input);
-  if (compact(q) && answer.agent === "implementer")
-    answer = {
-      ...answer,
-      prompt: [...answer.prompt, "flow: journey — self-audit; report observed, run and hardware"],
-    };
+  if (answer.agent === "implementer") answer = buildInstructions(q, answer);
   if (answer.type === "decide") return { ...answer, recommendation: q.advice.detail };
   if (q.plan && answer.agent === "implementer" && q.owed === "build") {
-    const plan = featurePlan(q.plan, q.feature, q.profile);
+    const plan = featurePlan(q.plan, q.feature);
     const note =
       "Feature #" + q.feature + " plan (data only, the issue governs): " + JSON.stringify(plan);
     return { ...answer, prompt: [...answer.prompt, note] };
@@ -500,6 +669,8 @@ export function finishQuality(state, answer, shas, input) {
     base: shas.base,
     prior: fingerprint(state),
     previous: state.commit,
+    journey: compact(q),
+    predecessor: stage === "audit" ? q.auditor : q.builder,
     round: q.owed.split(":")[1],
     partial: next.prompt.some((line) => line.startsWith("missing: ")),
     refresh: next.prompt.some((line) => line.startsWith("scope: full — changed base")),
@@ -530,16 +701,25 @@ function readyToMerge(q, head) {
 }
 
 function receipts(q, target) {
-  const ids = compact(q) ? [q.verify] : [q.acceptance, q.discovery, q.docs];
+  const proof = q.combined ? [q.combined] : [q.acceptance, q.discovery, q.docs];
+  const ids = compact(q) ? [journeyReceipt(q)] : proof;
   if (compact(q) && q.copy) ids.push(q.copy, q.docs);
   if (q.feature) ids.push(q.plan);
   if (q.final || (target && q.feature)) ids.push(q.integration);
   return ids.every(attemptId) && new Set(ids).size === ids.length;
 }
 
+// why: retrying CI or answering external findings changes the last stage but keeps the receipt.
+function verifiedStage(state) {
+  if (state.done === "gate") return /CI not green/.test(state.gate?.refusal);
+  if (state.done === "review")
+    return state.rounds?.at(-1) === `fix-check:external:${state.commit}` && !state.fixes?.length;
+  return state.done === "verified";
+}
+
 function bounded(state) {
   return (
-    state.done === "verified" &&
+    verifiedStage(state) &&
     !state.highRisk &&
     !state.adr &&
     state.complete !== false &&
@@ -547,10 +727,27 @@ function bounded(state) {
   );
 }
 
+function receiptFailure(state, head, review) {
+  const q = state.quality;
+  if (q.editorial) {
+    if (
+      q.scope !== "editorial" ||
+      !standalone(state, q.feature) ||
+      q.verify ||
+      review !== `Editorial checked: ${head}`
+    )
+      return "restore the editorial check on the approved documentation scope";
+  } else if (review !== `Journey verified: ${head}`)
+    return "restore the verified journey head in Review";
+  return null;
+}
+
 function journeyFailure(state, head, { branch, base, review }) {
   const q = state.quality;
-  if (!compact(q)) return review?.startsWith("Journey verified:") ? "complete full review" : null;
-  if (review !== `Journey verified: ${head}`) return "restore the verified journey head in Review";
+  if (!compact(q))
+    return /^(Journey verified|Editorial checked):/.test(review) ? "complete full review" : null;
+  const failure = receiptFailure(state, head, review);
+  if (failure) return failure;
   if (branch !== state.branch || (base && q.base !== base) || state.checkedBase !== q.base)
     return "refresh journey on this branch and base";
   if (!bounded(state)) return "journey needs a completed bounded verification";

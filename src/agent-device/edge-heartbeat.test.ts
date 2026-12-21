@@ -535,7 +535,7 @@ describe("the agent-device front, through the whole worker daemon", () => {
     expect(calls).toBeGreaterThan(0);
     expect(frontCalls(tap)).toHaveLength(calls);
     expect(await listed(rig)).toEqual([]);
-  }, 60_000);
+  });
 
   it("when the command ends, the lease is renewed once more, and its deadline does not move again over the next TTL", async () => {
     const rig = await setUp();

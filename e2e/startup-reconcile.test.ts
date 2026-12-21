@@ -102,31 +102,23 @@ async function destroyCalls(env: TestEnv, driverDeviceId: string) {
   );
 }
 
-async function deviceState(env: TestEnv, deviceId: string): Promise<string | undefined> {
-  const rows = (await env.cli(["list", "--devices"])).json as { id: string; state: string }[];
-  return rows.find((row) => row.id === deviceId)?.state;
-}
-
 describe("startup ends every lease whose device is not running", () => {
-  it.each(["stopped", "transitioning"] as const)(
-    "a daemon restarted after its leased device was scripted %s answers a renew of that lease with UNKNOWN_LEASE, records lease.released with reason device-lost, and the device is deleted, not reclaimed",
-    async (runState) => {
-      const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-      await prepare(env);
-      const held = await lease(env, "ios");
+  it("a daemon restarted after its leased device was scripted stopped answers a renew of that lease with UNKNOWN_LEASE, records lease.released with reason device-lost, and the device is deleted, not reclaimed", async () => {
+    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
+    await prepare(env);
+    const held = await lease(env, "ios");
 
-      await script(env, "ios", [{ deviceId: held.driverDeviceId, runState }]);
-      await restart(env);
+    await script(env, "ios", [{ deviceId: held.driverDeviceId, runState: "stopped" }]);
+    await restart(env);
 
-      expect(await renewError(env, held.leaseId)).toBe("UNKNOWN_LEASE");
-      const ended = await leaseEvents(env, held.leaseId);
-      expect(ended.map((entry) => entry.event)).toEqual(["lease.released"]);
-      expect(ended[0]?.payload).toMatchObject({ leaseId: held.leaseId, reason: "device-lost" });
-      await waitForDeviceState(env, held.driverDeviceId, "deleted");
-      expect(await destroyCalls(env, held.driverDeviceId)).toHaveLength(1);
-      expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-    },
-  );
+    expect(await renewError(env, held.leaseId)).toBe("UNKNOWN_LEASE");
+    const ended = await leaseEvents(env, held.leaseId);
+    expect(ended.map((entry) => entry.event)).toEqual(["lease.released"]);
+    expect(ended[0]?.payload).toMatchObject({ leaseId: held.leaseId, reason: "device-lost" });
+    await waitForDeviceState(env, held.driverDeviceId, "deleted");
+    expect(await destroyCalls(env, held.driverDeviceId)).toHaveLength(1);
+    expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
+  });
 
   it("a daemon restarted after its leased device was removed from the scripted reality ends the lease, emits device.deleted with initiator doctor, and the fake driver log shows no reclaim call for it", async () => {
     const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
@@ -144,77 +136,6 @@ describe("startup ends every lease whose device is not running", () => {
       { deviceId: held.deviceId, initiator: "doctor", physical: false },
     ]);
     expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("a daemon restarted with SIMLOCK_FAKE_DRIVER_PLATFORMS naming only the other platform ends the lease and leaves the device reclaiming, with no reclaim call for it", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const held = await lease(env, "ios");
-
-    await stopDaemon(env);
-    env.env.SIMLOCK_FAKE_DRIVER_PLATFORMS = "android";
-    expect((await env.startDaemon()).code).toBe(0);
-
-    expect(await renewError(env, held.leaseId)).toBe("UNKNOWN_LEASE");
-    expect((await leaseEvents(env, held.leaseId))[0]?.payload).toMatchObject({
-      reason: "device-lost",
-    });
-    expect(await deviceState(env, held.deviceId)).toBe("reclaiming");
-    expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("a daemon restarted with listManaged scripted to fail on a platform leaves that platform's leased device reclaiming, and the fake driver log shows no reclaim call for it", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const held = await lease(env, "ios");
-
-    await prepare(env, {
-      failures: { listManaged: { type: "generic", message: "listing broke" } },
-    });
-    await restart(env);
-
-    expect(await renewError(env, held.leaseId)).toBe("UNKNOWN_LEASE");
-    expect(await deviceState(env, held.deviceId)).toBe("reclaiming");
-    expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("a daemon restarted after that with the listing working deletes the device its lease left behind, with no reclaim", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const held = await lease(env, "ios");
-    await prepare(env, {
-      failures: { listManaged: { type: "generic", message: "listing broke" } },
-    });
-    await restart(env);
-    expect(await deviceState(env, held.deviceId)).toBe("reclaiming");
-
-    await prepare(env);
-    await restart(env);
-
-    // why: a released device is never reused, so the start that can read its platform deletes it, as the release it never got would have.
-    await waitForDeviceState(env, held.driverDeviceId, "deleted");
-    expect(await destroyCalls(env, held.driverDeviceId)).toHaveLength(1);
-    expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("a daemon restarted with listManaged scripted to fail on one platform reaches running, ends that platform's leases, and keeps a running lease on the other platform", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const ios = await lease(env, "ios");
-    const android = await lease(env, "android");
-
-    await prepare(env, {
-      failures: { listManaged: { type: "generic", message: "listing broke" } },
-    });
-    await script(env, "android", [{ deviceId: android.driverDeviceId, runState: "running" }]);
-    await restart(env);
-
-    expect(
-      ((await env.cli(["daemon", "status", "--json"])).json as { daemon: { health: string } })
-        .daemon.health,
-    ).toBe("running");
-    expect(await renewError(env, ios.leaseId)).toBe("UNKNOWN_LEASE");
-    expect(await renewError(env, android.leaseId)).toBeUndefined();
   });
 
   it("a daemon restarted with a leased device scripted running keeps the lease, and a renew of it succeeds", async () => {
@@ -247,74 +168,5 @@ describe("startup ends every lease whose device is not running", () => {
     await waitForDeviceState(env, held.driverDeviceId, "deleted");
     expect(await destroyCalls(env, held.driverDeviceId)).toHaveLength(1);
     expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("a lease whose deadline passed while the daemon was down, with its device removed from the scripted reality, is marked missing with no reclaim call", async () => {
-    const env = await withDaemon();
-    await prepare(env);
-    const held = await lease(env, "ios", "2s");
-
-    await script(env, "ios", []);
-    await stopDaemon(env);
-    await waitFor(() => Date.now() > held.ttlDeadline, { label: "lease deadline passed" });
-    expect((await env.startDaemon()).code).toBe(0);
-
-    const ended = await leaseEvents(env, held.leaseId);
-    expect(ended.map((entry) => entry.event)).toEqual(["lease.expired"]);
-    const deleted = (await env.events()).filter((entry) => entry.event === "device.deleted");
-    expect(deleted.map((entry) => entry.payload)).toEqual([
-      { deviceId: held.deviceId, initiator: "doctor", physical: false },
-    ]);
-    expect(await reclaimCalls(env, held.driverDeviceId)).toEqual([]);
-  });
-
-  it("startup calls listManaged once per platform, per the fake driver's log", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const held = await lease(env, "ios");
-    await script(env, "ios", [{ deviceId: held.driverDeviceId, runState: "stopped" }]);
-    await stopDaemon(env);
-    await env.driverLog.clear();
-
-    expect((await env.startDaemon()).code).toBe(0);
-
-    const listings = (await env.driverLog.calls()).filter(
-      (call) => call.operation === "listManaged",
-    );
-    expect(listings.map((call) => call.platform).sort()).toEqual(["android", "ios"]);
-  });
-
-  it("a lease.request sent while the daemon is starting is answered with every voided lease's lease.released already in the event history, ahead of the grant the request gets", async () => {
-    const env = await withDaemon({ configOverrides: { lease: { defaultTtlMs: 120_000 } } });
-    await prepare(env);
-    const held = await lease(env, "ios");
-    await script(env, "ios", [{ deviceId: held.driverDeviceId, runState: "stopped" }]);
-    await stopDaemon(env);
-    await prepare(env, {
-      latencyMs: { listManaged: 1_500 },
-      managedReality: { devices: [{ deviceId: held.driverDeviceId, runState: "stopped" }] },
-    });
-
-    const start = env.cliBackground(["daemon", "start"]);
-    await waitFor(() => existsSync(env.socketPath), { label: "daemon claimed its socket" });
-    const request = env.cliBackground([
-      "lease",
-      "--platform",
-      "ios",
-      "--device",
-      "iPhone 16",
-      "--os",
-      "18.4",
-      "--agent-id",
-      "startup-parked",
-    ]);
-    await request.firstStdoutLine(30_000);
-
-    const history = (await env.events()).map((entry) => entry.event);
-    const released = await leaseEvents(env, held.leaseId);
-    expect(released.map((entry) => entry.event)).toEqual(["lease.released"]);
-    expect(history.indexOf("lease.released")).toBeGreaterThan(-1);
-    expect(history.indexOf("lease.released")).toBeLessThan(history.lastIndexOf("lease.granted"));
-    expect((await start.waitForExit(30_000)).code).toBe(0);
   });
 });

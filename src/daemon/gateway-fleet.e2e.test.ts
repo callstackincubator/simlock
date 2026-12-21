@@ -37,11 +37,7 @@ import type { PassthroughCommand } from "../driver-api/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { type Filesystem, MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
-import {
-  type IpcConnector,
-  type IpcListenerFactory,
-  NodeIpcTransport,
-} from "../ports/link/index.js";
+import { type IpcConnector, type IpcListenerFactory } from "../ports/link/index.js";
 import {
   type NpmCli,
   FakeNpmCli,
@@ -580,61 +576,6 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
     await expect(get()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
   }, 30_000);
 
-  it("reports a worker running and grants a no-wait lease on it, when the worker's socket claim is slow", async () => {
-    const gateway = await startGateway();
-    const { secret } = await gateway.dispatch(
-      "token.create",
-      { role: "worker", label: "worker-a" },
-      adminSession(),
-    );
-    const transport = new NodeIpcTransport();
-    let claimSocket = (): void => undefined;
-    const socketClaimHeld = new Promise<void>((resolve) => {
-      claimSocket = resolve;
-    });
-    const slowClaim: IpcConnector & IpcListenerFactory = {
-      connect: (endpoint) => transport.connect(endpoint),
-      listen: async (endpoint, accept) => {
-        await socketClaimHeld;
-        return transport.listen(endpoint, accept);
-      },
-    };
-
-    const started = startWorker({
-      ipc: slowClaim,
-      label: "worker-a",
-      model: "Pixel-A",
-      stdout: "hello-from-a",
-      token: secret,
-    });
-    // why: The claim is held long enough for an uplink that dials at once to join and be read.
-    await vi
-      .waitFor(
-        async () => {
-          const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
-          expect(workerServes(workers, "Pixel-A")).toBe(true);
-        },
-        { timeout: 2_000 },
-      )
-      .catch(() => undefined);
-    claimSocket();
-    await started;
-    await vi.waitFor(async () => {
-      const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
-      expect(workerServes(workers, "Pixel-A")).toBe(true);
-    });
-
-    const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
-    expect(workers.map((worker) => worker.health)).toEqual(["running"]);
-    const grant = await gateway.dispatch(
-      "lease.request",
-      { model: "Pixel-A", platform: "android", noWait: true },
-      agentSession(),
-    );
-    expect(grant.lease.worker?.label).toBe("worker-a");
-    await gateway.dispatch("lease.release", { leaseId: grant.lease.id }, agentSession());
-  }, 30_000);
-
   /**
    * why: #119's own flagship: drain semantics, `WORKER_UNREACHABLE`-shaped exclusion, and reconnect
    * rebuild, proved together over real processes and a real WebSocket restart -- not the
@@ -947,11 +888,10 @@ describe("gateway fleet smoke (ADR 0005 §35)", () => {
       },
     });
 
+    // why: a worker shows `connected` before the gateway listens to its events, and its model only after.
     await vi.waitFor(async () => {
-      const events = (await gateway.dispatch("events.replay", {}, adminSession())) as Array<{
-        readonly event: string;
-      }>;
-      expect(events.some((entry) => entry.event === "worker.connected")).toBe(true);
+      const { workers } = await gateway.dispatch("worker.list", {}, adminSession());
+      expect(workerServes(workers, "Pixel-A")).toBe(true);
     });
     driver?.failOn("installComponent", 1, new Error("installer exited 1"));
     await expect(

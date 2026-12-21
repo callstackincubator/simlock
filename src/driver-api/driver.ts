@@ -378,6 +378,10 @@ export interface Driver {
    * why: ADR 0123: whether a provision of `spec` with no source would make a new seed now, so core stops a background settle for it. Reads only: takes no lock, deletes nothing, starts no make. Absent on a driver without seeds.
    */
   needsSeedMake?(spec: VirtualSpec): Promise<boolean>;
+  /**
+   * why: #2606: the image tag a seed of `spec` is made under when the spec names none, so core finds a settled seed by it. Reads only. Absent on a driver whose seeds carry no tag.
+   */
+  defaultSeedImageTag?(spec: VirtualSpec): Promise<string | undefined>;
   /** why: ADR 0090 §4: the kind's fresh ready seed, made as a provision would if it is missing or stale. */
   ensureSeed?(spec: VirtualSpec): Promise<{
     readonly sourceId: string;

@@ -95,15 +95,18 @@ your report.
 
 ## 5. Review and merge
 
-Direct `docs/` correction of spelling or formatting only, no change to a
-claim, policy, agent instruction, decision or example: inspect the result
+For spelling or formatting only on documentation pages in `docs/` or
+`website/src/content/docs/`, with no change to a claim, policy, agent
+instruction, decision, example or executable MDX: inspect the result
 and run the matching contract checks yourself. For configuration reference
 changes run `pnpm exec vitest run --project unit src/core/config/config-reference.test.ts`.
+Use a direct `docs/` branch or the T3 planner's checked editorial receipt.
 For this path alone use `## Review` with `Editorial checked: <full HEAD>`
 and `Assessment: complete`, run the body check, mark ready and use the same
 merge gate below. Uncertain impact or a change in meaning takes review.
 
-Follow `references/finish.md`. Fix what the findings require. For direct work:
+For changes requiring review, follow `references/finish.md` and fix what
+the findings require. Both paths use the same gate for direct work.
 
 - Run `.agents/scripts/merge-pr.sh <M>` in the background and go on to
   the report when it merges. Red CI: the `fix-red-ci` skill.

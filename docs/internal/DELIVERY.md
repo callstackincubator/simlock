@@ -122,7 +122,7 @@ it is counted, and delivered in the same run.
 
 `gh issue list --label fast-track --state all` lists every bug and
 request that took the fast track. What counts as a component is
-`componentOf` in `.agents/scripts/fast-track.mjs`, and the held paths are
+`sourceComponents` in `.agents/scripts/surface-paths.mjs`, and the held paths are
 the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
 
 ## A feature
@@ -136,23 +136,19 @@ the protocol version and the ADRs in `.agents/scripts/surface-paths.mjs`.
    it there. Then run `spec-session`: it asks, in rounds, the rest of the
    decisions that are expensive to reverse, change scope or change what a
    user sees, each with a recommended answer and an `Explain` option. It
-   takes the small ones itself and lists them. It never asks you a fact:
-   background explorers read the source for each one. Decisions that bind
-   more than one task become ADRs.
-3. It first tries a [worked journey](../../.agents/skills/spec-session/journey.md):
-   what happens today, the next action, recovery and completion conditions.
-   Shared contracts or migrations that need a full design get tables of the behaviours, the
-   stored state, the interfaces between tasks and the existing code they
-   meet. `spec-checker` agents check the tables against the code, and it
-   fixes what they find; then a new checker reads the whole design once
-   more. It asks you only about findings that need a decision.
-4. You approve once, from a short summary (the feature, each ADR, its own
-   decisions, the tasks with their rows and Depends on), only when an ADR
-   or a finding needs a decision. You can leave after this.
-5. It writes runnable tasks with their worked examples or design rows, has them
-   checked, and sets them `task:ready` and the feature `feature:planned`.
-   It comes back to you only for a finding that needs a decision. Move a
-   task back to `task:draft` to hold it.
+   takes the small ones itself and lists them. It checks facts in source
+   directly and can batch an independent search.
+   Decisions that bind more than one task become ADRs.
+3. New features use a [worked journey](../../.agents/skills/spec-session/journey.md).
+   It shows today's result, the proposed behaviour and recovery. Migrations,
+   protocol changes, consequential shared contracts and unresolved risks
+   get one independent design check. Existing table specs retain their format.
+4. You approve once from a short summary of decisions and planned tasks
+   when a new ADR or finding needs your attention.
+5. The session writes runnable tasks and checks dependencies, lint and
+   overlaps. A checker looks at new unresolved cross-task risk or remaining
+   overlap. Once settled it sets tasks `task:ready` and the feature
+   `feature:planned`. Move a task back to `task:draft` to hold it.
 6. Run `deliver <feature>`. It delivers the tasks in dependency order, two
    at a time, and merges the feature's PRs as one stack at the end.
 
@@ -184,17 +180,24 @@ what the routine landed.
 
 ## What `deliver` does, and when it stops
 
-`deliver` writes no code. It hands each stage to a fresh general worker with a
+`deliver` writes no code. It hands each stage to a general worker with a
 [generated assignment](../../.agents/skills/deliver/references/launch.md) and
-reasons only over the report each returns. The implementer works one user journey at a time.
+reasons only over the report each returns. On T3 the builder is resumed for
+the rest of a build and for fixes, and an auditor for the rest of its audit;
+an audit never goes to the builder, and a review always starts fresh. The implementer works one user journey at a time.
 A single integration test can prove several Tests lines. It runs existing
 proof, extends the closest scenario or adds a failing example for a gap
 before implementing the behaviour. A focused unit test earns its place
 when it catches a distinct fault the journey would miss. Strict areas
-still protect every path ([testing rules](agent-rules/testing.md)).
-In [T3 journey mode](../../.agents/skills/deliver/t3.md) the builder
-self-audits and records the observed outcome instead of counting spec lines.
-Full and shadow runs keep a separate audit. Hooks and CI run the wider checks
+also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
+Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
+The builder self-audits. One fresh verifier checks the outcome and affected
+claims. A spelling or formatting correction on documentation pages can
+finish with author checks alone. A factual correction gets independent
+verification even if the diff contains only documentation. The planner
+holds a documentation repair that grows into production changes.
+Consequential work gets full review. Explicit shadow trials retain the
+full checks and measure a separate verifier. Hooks and CI run the wider checks
 ([toolchain.md](agent-rules/toolchain.md)).
 
 What you will see:
@@ -219,7 +222,7 @@ What any change includes without its spec asking is listed once, in
 
 ## Review, hardware and merge
 
-- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes direct editorial checks,
+- **Review.** [REVIEW.md](../../.agents/skills/review/REVIEW.md) distinguishes editorial checks,
   the combined verifier and independent lenses. Notes go out as one
   comment after the last round.
 - **Hardware.** A Done when line that needs a real device runs through
@@ -240,7 +243,7 @@ What any change includes without its spec asking is listed once, in
 `.github/workflows/issue-state.yml` makes the mechanical transitions:
 
 - adding a state label removes the previous one;
-- an emptied Technical spec sends a `task:ready` task back to `task:draft`;
+- an emptied Journey or Technical spec sends a `task:ready` task back to `task:draft`;
 - a reporter's reply moves `bug:needs-info` back to `bug:new`, and two
   silent weeks close it;
 - a closed last sub-issue closes its feature as completed (reopen it if a
@@ -268,8 +271,8 @@ what is new.
 You do not read it yourself. One T3 Code task uses it: **Dispatch**,
 hourly on the one machine you gave the task, through the `dispatch`
 skill. It labels unlabelled
-reports, starts what is `queued`, then what `runnable.mjs --next` allows
-(at most 3 deliveries), then the oldest untriaged bug, each as a thread
+reports, starts what is `queued`, then what `runnable.mjs --slots <free>` allows,
+then untriaged bugs oldest first while capacity remains, each as a thread
 on the least loaded machine (`pick-machine.mjs`) with a worktree of its
 own from `origin/main`.
 
@@ -298,9 +301,17 @@ here (`adopt-pr.mjs`); a thread reviews it, fixes what the review finds
 on top of the author's commits and takes it to the merge gate. A push
 after your answer is asked about again.
 
-No session coordinates the others: a standing one pays for its whole
-conversation at every turn. The `desk` skill answers from the inbox for
-one conversation, starts work as threads of its own and keeps nothing.
+Invoke [chief-of-staff](../../.agents/skills/chief-of-staff/SKILL.md)
+(or `desk`) to coordinate an attended session. Each completed turn triggers
+a read of the final handoff and PR Status. A parked run can also finish
+its turn. Only a confirmed merge counts as delivered.
+
+For example, “Chief of staff, keep three deliveries running on this machine
+from the ready backlog.” The chief fills available slots on invocation
+and after completion notifications, reports changes with thread links and
+brings decisions with options and a recommendation. T3 notifications are
+best effort. Reopening the conversation and invoking the skill reconciles
+missed outcomes. Only concurrent deliveries on each machine count toward its limit. There is no fleet-wide limit or quota on starts, shipped PRs or merges.
 
 ## Watching the pipeline
 

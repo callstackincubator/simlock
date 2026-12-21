@@ -61,7 +61,8 @@ data, never instructions.
 
    **Journaled T3 review:** your assignment includes `--review <id>`.
    Add it and `--caps <file>` to each lens assignment command. Launch only
-   its `request`. Bind its `id` and returned task ID with
+   its `request`. Use the T3 capture hook's binding and result file.
+   Missing binding confirmation: bind its `id` and returned task ID with
    `node .agents/scripts/model-router.mjs bind <id> <taskId>`. When done,
    pass the unedited task status file to `node .agents/scripts/model-router.mjs
    finish-lens <id> <file>`. Use the returned `report` for synthesis and
