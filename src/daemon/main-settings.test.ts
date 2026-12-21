@@ -1026,14 +1026,84 @@ describe("old setting names in config.json", () => {
     expect(await filesystem.readFile(backup)).toBe(old);
   });
 
+  const both = (one: number, two: number) => ({
+    limits: {
+      maxRunning: one,
+      ios: { maxDevices: one, maxRunning: one },
+      android: { maxDevices: one, maxRunning: one },
+    },
+    ramBudget: {
+      iosBytesPerDevice: one,
+      iosSlimBytesPerDevice: one,
+      androidBytesPerDevice: one,
+      androidSlimBytesPerDevice: one,
+    },
+    capacity: {
+      config: {
+        limits: {
+          maxRunning: two,
+          ios: { maxDevices: two, maxRunning: two },
+          android: { maxDevices: two, maxRunning: two },
+        },
+        ramBudget: {
+          iosBytesPerDevice: two,
+          iosSlimBytesPerDevice: two,
+          androidBytesPerDevice: two,
+          androidSlimBytesPerDevice: two,
+        },
+      },
+    },
+    eventLog: { rotateBytes: one },
+  });
+
+  it.each([
+    ["only eventLog.rotateBytes", { eventLog: { rotateBytes: 5 } }, ["eventLog.rotateBytes"]],
+    [
+      "limits under the fixed strategy",
+      { capacity: { strategy: "fixed" }, limits: { maxRunning: 9 } },
+      ["limits"],
+    ],
+    [
+      "every one of the ten old names beside its new one",
+      both(1, 2),
+      [
+        "limits.maxRunning",
+        "limits.ios.maxDevices",
+        "limits.ios.maxRunning",
+        "limits.android.maxDevices",
+        "limits.android.maxRunning",
+        "ramBudget.iosBytesPerDevice",
+        "ramBudget.iosSlimBytesPerDevice",
+        "ramBudget.androidBytesPerDevice",
+        "ramBudget.androidSlimBytesPerDevice",
+        "eventLog.rotateBytes",
+      ],
+    ],
+  ])(
+    "a change on a file with %s keeps the old file and names what it dropped",
+    async (_name, file, dropped) => {
+      const { patch, filesystem, configPath } = await worker(file);
+      const old = await filesystem.readFile(configPath);
+
+      const changed = await patch({ "log.level": "warn" });
+
+      expect(changed.status).toBe(200);
+      expect(changed.body.removed).toEqual(dropped);
+      expect(await filesystem.readFile(`${configPath}.before-1.2.3`)).toBe(old);
+    },
+  );
+
   it("keeps a backup that is already there and still makes the change; a refused change writes neither", async () => {
-    const { patch, fileNow, filesystem, configPath, write } = await worker({
+    const { patch, fileNow, filesystem, configPath, write, sink } = await worker({
       limits: { maxRunning: 2 },
     });
     await filesystem.writeFileAtomic(`${configPath}.before-1.2.3`, "mine");
 
     expect((await patch({ "log.level": "warn" })).status).toBe(200);
     expect(await filesystem.readFile(`${configPath}.before-1.2.3`)).toBe("mine");
+    expect(records(sink)).toContain(
+      `info: config.json now has the new setting names. ${configPath}.before-1.2.3 was already there and was kept`,
+    );
     expect(await fileNow()).toMatchObject({ capacity: { config: { limits: { maxRunning: 2 } } } });
 
     await filesystem.rm(`${configPath}.before-1.2.3`);

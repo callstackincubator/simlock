@@ -1308,6 +1308,38 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
     );
   });
 
+  it("makes a backup for a file whose only old name is dropped, and reports a backup that was already there as kept", async () => {
+    const { filesystem, output } = await setup({ eventLog: { rotateBytes: 5 } });
+    await filesystem.writeFileAtomic("/simlock/config.json.before-0.0.0", "mine");
+    const first = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+    const backup = (await filesystem.readdir("/simlock")).find(
+      (name) => name.startsWith("config.json.before-") && name !== "config.json.before-0.0.0",
+    );
+    expect(first).toBe(0);
+    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual({
+      eventLog: { rotateBytes: 5 },
+    });
+
+    await filesystem.writeFileAtomic(
+      "/simlock/config.json",
+      JSON.stringify({ eventLog: { rotateBytes: 6 } }),
+    );
+    const again = outputCapture(realCliEnvironmentPorts(filesystem));
+    const second = await runCli(
+      ["config", "set", "log.level", "info"],
+      again.environmentWith(absent),
+    );
+
+    expect(second).toBe(0);
+    expect(again.stderr).toContain(`/simlock/${backup} was already there and was kept.`);
+    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual({
+      eventLog: { rotateBytes: 5 },
+    });
+  });
+
   it("refuses to set an old name with exit 2 and writes nothing, even on an empty file", async () => {
     const { filesystem, output } = await setup({ limits: { maxRunning: 2 } });
 

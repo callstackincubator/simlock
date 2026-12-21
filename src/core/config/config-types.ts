@@ -282,10 +282,6 @@ export interface Config {
   };
 }
 
-/**
- * why: the pre-`capacity` spelling of the resource options, which a test may still pass as an
- * override; core's migration carries it over (ADR 0132) before anything downstream sees it.
- */
 /** why: ADR 0132 §1: one registered step that turns old setting names into new ones; a name is dotted inside the section it is handed and never carries a value. */
 export interface ConfigRename {
   readonly from: string;
@@ -308,12 +304,16 @@ export interface ConfigMigration {
   migrate(section: Record<string, unknown>): ConfigMigrationResult | undefined;
 }
 
-export interface LegacyCapacityOverrides {
+/**
+ * why: the old top-level names of the resource options, which a test may still pass as an
+ * override; core's migration carries them over (ADR 0132) before anything downstream sees them.
+ */
+export interface OldNameOverrides {
   readonly limits?: DeepPartial<CapacityLimits>;
   readonly ramBudget?: DeepPartial<ResourceStrategyOptions["ramBudget"]>;
 }
 
-export type ConfigOverrides = DeepPartial<Config> & LegacyCapacityOverrides;
+export type ConfigOverrides = DeepPartial<Config> & OldNameOverrides;
 
 // why: a platform's section also holds its driver's own keys, which the loader carries without reading one.
 type DriverConfigSection = Readonly<Record<string, unknown>>;

@@ -121,6 +121,15 @@ describe("loadConfig modes (ADR 0005)", () => {
     },
   );
 
+  it("a gateway with limits carries them over, then ignores capacity as it does for the new name", async () => {
+    const warn = vi.fn();
+    await load({ limits: { maxRunning: 2 } }, { role: "gateway", warn });
+
+    expect(warn.mock.calls).toEqual([
+      ['Ignoring "capacity": it configures a worker, and this daemon runs in gateway mode.'],
+    ]);
+  });
+
   it("turns HTTP on by default in gateway mode -- a gateway is the fleet's contact point", async () => {
     const config = await load({}, { role: "gateway" });
 
