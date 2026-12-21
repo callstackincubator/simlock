@@ -265,7 +265,13 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     try {
       // why: `stat` follows a link, so the mode read is that of the file the write would replace.
       const { mode } = await options.filesystem.stat(options.configPath);
-      if (mode !== undefined && (mode & 0o200) === 0) return keeps("it is read-only");
+      // why: ADR 0132 §6: the mode bits say it for most files, and the platform says it for the rest (an ACL, an immutable flag, a root that ignores the bits).
+      if (
+        (mode !== undefined && (mode & 0o200) === 0) ||
+        !(await options.filesystem.isWritable(options.configPath))
+      ) {
+        return keeps("it is read-only");
+      }
       const { backup } = await saveConfigFile(options.filesystem, {
         configPath: options.configPath,
         original: text,

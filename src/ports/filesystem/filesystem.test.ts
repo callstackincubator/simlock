@@ -154,6 +154,26 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     expect((await filesystem.stat(file)).identity).not.toBe(original);
   });
 
+  it("says a file is writable until its write permission goes, follows a link, and says no for a path with nothing there", async () => {
+    // why: a root account writes any file, so the permission cases only mean something to another user.
+    const ordinaryUser = name === "memory filesystem" || process.getuid?.() !== 0;
+    const filesystem = create();
+    await filesystem.mkdirp(temporaryDirectory);
+    const file = `${temporaryDirectory}/config.json`;
+    const linked = `${temporaryDirectory}/link.json`;
+    await filesystem.writeFileAtomic(file, "{}");
+    await link(filesystem, linked, file);
+
+    expect(await filesystem.isWritable(file)).toBe(true);
+    expect(await filesystem.isWritable(linked)).toBe(true);
+    expect(await filesystem.isWritable(`${temporaryDirectory}/none.json`)).toBe(false);
+    if (ordinaryUser && !posixOnly(name)) {
+      await filesystem.chmod(file, 0o444);
+      expect(await filesystem.isWritable(file)).toBe(false);
+      expect(await filesystem.isWritable(linked)).toBe(false);
+    }
+  });
+
   it("creates nested directories idempotently", async () => {
     const filesystem = create();
     const directory = `${temporaryDirectory}/devices/ready`;

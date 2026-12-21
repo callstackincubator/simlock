@@ -343,13 +343,21 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
   };
 
   it.each([
-    ["has mode 0444", async () => filesystemWith(old), CONFIG],
-    ["is a link to a file with mode 0444", linked, "/kept/real.json"],
+    ["has mode 0444", async () => filesystemWith(old), CONFIG, "mode"],
+    ["is a link to a file with mode 0444", linked, "/kept/real.json", "mode"],
+    [
+      "is locked against writes, as by a deny rule or an immutable flag",
+      async () => filesystemWith(old),
+      CONFIG,
+      "lock",
+    ],
+    ["is a link to a locked file", linked, "/kept/real.json", "lock"],
   ])(
     "a file that %s: no backup, the read-only line, the file as it was",
-    async (_name, make, target) => {
+    async (_name, make, target, how) => {
       const filesystem = await make();
-      filesystem.defineAttributes(target, { mode: 0o444 });
+      if (how === "mode") filesystem.defineAttributes(target, { mode: 0o444 });
+      else filesystem.defineLocked(target);
 
       const { daemon, sink } = await begin("worker", filesystem);
       await checked(sink);
@@ -364,13 +372,19 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
   );
 
   it.each([
-    ["the write fails with EACCES", "/kept/real.json", true],
-    ["the backup cannot be written", BACKUP, undefined],
+    [
+      "the write fails with EACCES, as under a deny rule on delete",
+      "/kept/real.json",
+      "EACCES",
+      false,
+    ],
+    ["the write fails with EPERM, as on an immutable file", "/kept/real.json", "EPERM", false],
+    ["the backup cannot be written", BACKUP, "EACCES", undefined],
   ])(
-    "when %s: config.json is as it was and the line has the error",
-    async (_name, failing, backedUp) => {
+    "when %s: config.json is as it was, no backup is left, and the line has the error",
+    async (_name, failing, code, backedUp) => {
       const filesystem = await linked();
-      filesystem.defineFailure(failing, "EACCES");
+      filesystem.defineFailure(failing, code);
 
       const { daemon, sink } = await begin("worker", filesystem);
       await checked(sink);
@@ -383,7 +397,7 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
         ),
       );
       expect(keeping).toHaveLength(1);
-      expect(keeping[0]).toContain("EACCES");
+      expect(keeping[0]).toContain(code);
       // why: a path made to fail fails an existence check too, so only the write's case can say whether the backup was made first.
       if (backedUp !== undefined) expect(await filesystem.exists(BACKUP)).toBe(backedUp);
     },

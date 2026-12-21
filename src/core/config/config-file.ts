@@ -41,6 +41,13 @@ export async function saveConfigFile(
     backup = { path, kept };
   }
   // why: owner-only on every write: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
-  await filesystem.writeFileAtomic(target, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  try {
+    await filesystem.writeFileAtomic(target, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
+  } catch (error: unknown) {
+    // why: a write that fails leaves the file as it was, so the copy this call made would be the only change; one that was already there is the first update's, and stays.
+    if (backup !== undefined && !backup.kept)
+      await filesystem.rm(backup.path).catch(() => undefined);
+    throw error;
+  }
   return backup === undefined ? {} : { backup };
 }

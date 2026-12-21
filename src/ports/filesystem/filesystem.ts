@@ -1,5 +1,6 @@
 import { constants, createWriteStream } from "node:fs";
 import {
+  access,
   chmod,
   copyFile,
   cp,
@@ -140,6 +141,8 @@ export interface Filesystem {
    */
   mkdir(path: string, options?: { readonly mode?: number }): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
+  /** why: whether the platform lets this user write the file a path names (a link is followed), asked as the platform answers it: permission bits, ACLs and immutable flags count. Never rejects; a path with nothing there is not writable. */
+  isWritable(path: string): Promise<boolean>;
   realpath(path: string): Promise<string>;
   readdir(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
@@ -456,6 +459,13 @@ export class NodeFilesystem implements Filesystem {
     await chmod(path, mode);
   }
 
+  async isWritable(path: string): Promise<boolean> {
+    return access(path, constants.W_OK).then(
+      () => true,
+      () => false,
+    );
+  }
+
   async realpath(path: string): Promise<string> {
     return realpath(path);
   }
@@ -577,6 +587,7 @@ const NO_FOLLOW = (constants.O_NOFOLLOW as number | undefined) ?? 0;
 export class MemoryFilesystem implements Filesystem {
   readonly #entries = new Map<string, MemoryEntry>();
   readonly #failures = new Map<string, string>();
+  readonly #locked = new Set<string>();
   #nextIdentity = 1;
 
   readonly #freeDiskBytes: number;
@@ -872,6 +883,20 @@ export class MemoryFilesystem implements Filesystem {
   async chmod(path: string, mode: number): Promise<void> {
     path = this.#failIfDefined(path);
     this.#rawEntryAt(path).mode = mode & 0o777;
+  }
+
+  async isWritable(path: string): Promise<boolean> {
+    try {
+      const resolved = this.#resolveLinks(memoryPath(path), 0);
+      return (this.#rawEntryAt(resolved).mode & 0o200) !== 0 && !this.#locked.has(resolved);
+    } catch {
+      return false;
+    }
+  }
+
+  /** why: Test-only: the file refuses a write whatever its mode bits say, as an ACL's deny rule or an immutable flag does; `isWritable` answers false. */
+  defineLocked(path: string): void {
+    this.#locked.add(memoryPath(path));
   }
 
   async realpath(path: string): Promise<string> {
