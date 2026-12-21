@@ -20,8 +20,10 @@ claim. Check the changed behaviour and its interactions again after a fix.
   protocol compatibility, real hardware or uncertain impact needs separate
   review. Name the risk even if both probes passed.
 - `defect`: give the smallest reproducer, actual result and expected outcome.
-- `copy`: behaviour is right but instructions drift. Give the affected paths,
-  stale claims and observed behaviour so the writer can supply replacements.
+- `copy`: behaviour is right but this change introduces a false claim or
+  invalidates an instruction. Give the affected paths, stale claims and
+  observed behaviour so the writer can supply replacements. Record unrelated
+  drift as a nonblocking note.
 - `pass`: give distinct consumer and subsequent-state observations, or the
   source comparison and omission probe for documentation. Include what the
   diff and claim check established. Use `blocked` if evidence is unavailable.

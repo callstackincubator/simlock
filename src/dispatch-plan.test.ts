@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 const input = {
   issue: 2593,
+  parent: null,
   environmentId: "lab",
   projectId: "repo",
   available: true,
@@ -47,4 +48,9 @@ it("starts from main once, leaves the existing branch to the builder and refuses
   expect(plan({ environmentId: "other" }).action).toBe("unknown");
   expect(plan({ available: false }).action).toBe("queued");
   expect(plan({ reconciled: false }).action).toBe("unknown");
+});
+
+it("routes a child through its feature before allocating a delivery", () => {
+  expect(plan({ parent: 125 })).toMatchObject({ action: "feature", issue: 125 });
+  expect(plan({ parent: undefined }).action).toBe("unknown");
 });

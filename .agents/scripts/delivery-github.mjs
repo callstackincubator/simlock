@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { repository } from "./cli-args.mjs";
-import { parseTriage } from "./delivery-reports.mjs";
+import { option, repository } from "./cli-args.mjs";
+import { parseShas, parseTriage } from "./delivery-reports.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -86,4 +86,30 @@ export function writeStatus(pr, text) {
   rmSync(dir, { recursive: true, force: true });
   if (done.status !== 0)
     fail(`could not write ### Status of #${pr}: ${said(done.stderr)}; run it again`);
+}
+
+export function candidatePaths(inputs, previous) {
+  if (option("--status-file") !== null)
+    return [...inputs.shas.matchAll(/^path (.+)$/gm)].map((match) => match[1]);
+  const { mergeBase, head } = parseShas(inputs.shas);
+  const from = previous ?? mergeBase;
+  if (![from, head].every((sha) => /^[0-9a-f]{40}$/.test(sha)))
+    throw new Error("fetch the candidate and merge base before checking scope");
+  const diff = run("git", ["diff", "--name-only", "-z", "--no-renames", from, head, "--"]);
+  if (previous && diff.status !== 0) return [];
+  if (diff.status !== 0) throw new Error(said(diff.stderr));
+  return diff.stdout.split("\0").filter(Boolean);
+}
+
+export function fixFocus(inputs, previous) {
+  const paths = candidatePaths(inputs, previous);
+  if (!paths.length) return null;
+  const test = (path) => /^(?:src|ui|website|e2e)\/.*\.(test|spec)\.[jt]sx?$/.test(path);
+  const page = (path) => path.endsWith(".md") && !path.startsWith("docs/internal/adr/");
+  if (paths.every(page)) return "docs";
+  if (paths.every((path) => page(path) || test(path))) return "tests";
+  if (option("--status-file") !== null || !paths.every((p) => page(p) || /\.tsx?$/.test(p)))
+    return null;
+  const kind = node("diff-kind.mjs", previous, parseShas(inputs.shas).head);
+  return kind.status === 0 && kind.stdout.trim() === "comments-only" ? "docs" : null;
 }

@@ -123,6 +123,24 @@ export function assignment(role, lines, profile = defaultProfile(), high = false
   };
 }
 
+function checkLensInputs(parent, inputs) {
+  const read = (name) => readFileSync(join(inputs, name), "utf8").trim();
+  if (read("commit") !== parent.head || read("base") !== parent.base)
+    throw new Error("lens inputs do not match the assigned candidate");
+  if (parent.refresh && !existsSync(join(inputs, "diff.patch")))
+    throw new Error("changed base requires the full pinned diff");
+  if (
+    parent.previous &&
+    parent.round !== "1" &&
+    !parent.refresh &&
+    (!existsSync(join(inputs, "fix.patch")) ||
+      existsSync(join(inputs, "diff.patch")) ||
+      read("previous") !== parent.previous)
+  )
+    throw new Error("later lenses require only the fix patch from the assigned previous commit");
+  return read("kind");
+}
+
 function lensRequest(parent, worker, lines, caps) {
   const inputs = field(lines, "inputs");
   if (
@@ -132,11 +150,7 @@ function lensRequest(parent, worker, lines, caps) {
     field(lines, "round") !== parent.round
   )
     throw new Error("supply the active parent review and its round");
-  const read = (name) => readFileSync(join(inputs, name), "utf8").trim();
-  if (read("commit") !== parent.head || read("base") !== parent.base)
-    throw new Error("lens inputs do not match the assigned candidate");
-  if (parent.refresh && !existsSync(join(inputs, "diff.patch")))
-    throw new Error("changed base requires the full pinned diff");
+  const kind = checkLensInputs(parent, inputs);
   const { issue, pr, head, base, profile, flow, branch } = parent;
   return prepare(
     {
@@ -153,7 +167,7 @@ function lensRequest(parent, worker, lines, caps) {
       round: parent.round,
       lens: field(lines, "lens") ?? "-",
       worker: worker.role,
-      kind: read("kind"),
+      kind,
     },
     null,
     caps,

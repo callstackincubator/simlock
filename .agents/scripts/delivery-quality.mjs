@@ -1,6 +1,6 @@
 // Route T3 assignments before review or merge. Shadow results cannot approve a PR.
 // A bounded journey may replace audit and review until the verifier escalates. Keep the native planner's
-// outstanding check and budgets intact. A new head invalidates every candidate observation.
+// outstanding check and budgets intact. New approvals always pin the new head.
 // The PR carries compact receipts. Detailed results and task IDs stay in the local journal.
 import { runGuard } from "./delivery-reports.mjs";
 import { randomUUID } from "node:crypto";
@@ -26,7 +26,7 @@ const full = (sha) => /^[a-f0-9]{40}$/.test(sha);
 const stop = (reason) => ({ type: "park", reason, summary: "parked: " + reason });
 const waiting = ({ id, stage }) => ({ type: "resume", id, stage, summary: "await " + stage });
 
-function featurePlan(id, feature) {
+export function featurePlan(id, feature) {
   const row = attempt(id);
   if (!feature || row.feature !== feature || row.stage !== "owner" || row.outcome !== "plan")
     throw new Error("supply the completed owner plan for this feature");
@@ -161,7 +161,10 @@ function absorb(q, row, result) {
     q.repairs = (q.repairs ?? 0) + 1;
   } else if (row.stage === "owner") q.plan = row.id;
   else if (row.stage === "decision") q.advice = { question: row.question, detail };
-  else q[row.stage] = row.id;
+  else if (row.combined) {
+    q.combined = row.id;
+    delete q.priorProof;
+  } else q[row.stage] = row.id;
 }
 
 function acceptResult(state, row, result) {
@@ -317,10 +320,13 @@ function required(q, answer) {
 
 function fullStage(q, answer) {
   if (answer.agent !== "reviewer" && !["finish", "gate"].includes(answer.type)) return null;
-  const stages = q.final
-    ? ["acceptance", "discovery", "docs", "integration"]
-    : ["acceptance", "discovery", "docs"];
-  return stages.find((stage) => !q[stage]);
+  // why: a pending legacy specialist still returns its original report. Finish that sequence once.
+  if (!q.combined) {
+    if (!q.acceptance) return "acceptance";
+    if (!q.discovery) return "discovery";
+    if (!q.docs) return "docs";
+  }
+  return q.final && !q.integration ? "integration" : null;
 }
 
 function launch(state, answer, stage, shas, input) {
@@ -342,6 +348,10 @@ function launch(state, answer, stage, shas, input) {
     prior: fingerprint(state),
   };
   const context = { issue, also, feature: q.feature, question, scope: q.scope };
+  if (stage === "acceptance") {
+    row.combined = true;
+    Object.assign(context, acceptanceScope(state, input));
+  }
   if (stage === "docs") {
     context.inventory = attempt(q.copy ?? q.discovery).report;
     context.behaviour = attempt(q.copy ?? q.acceptance).report;
@@ -365,6 +375,38 @@ export function needsRefresh(answer, state, shas) {
   return ["finish", "gate"].includes(answer.type);
 }
 
+// why: only completed behavioural probes on the same base can narrow a later check.
+// Recompute the range from that receipt, never from the entire PR or a writer's fix label.
+function acceptanceScope(state, input) {
+  const q = state.quality;
+  const fresh = { focus: "full" };
+  if (!attemptId(q.priorProof)) return fresh;
+  let prior;
+  try {
+    prior = attempt(q.priorProof);
+  } catch (error) {
+    if (error.code === "ENOENT") return fresh;
+    throw error;
+  }
+  if (!usableProof(prior, state)) return fresh;
+  const focus = input.focus(prior.head);
+  return focus ? { focus, previous: prior.head, proof: prior.report } : fresh;
+}
+
+function usableProof(prior, state) {
+  return (
+    prior.combined &&
+    prior.issue === state.issue &&
+    prior.pr === state.pr &&
+    prior.branch === state.branch &&
+    full(prior.head) &&
+    full(prior.base) &&
+    prior.base === state.quality.base &&
+    prior.report?.claims &&
+    ["pass", "edit"].includes(prior.outcome)
+  );
+}
+
 function resetCandidate(state, shas) {
   const q = state.quality;
   if ((q.head !== shas.head || q.base !== shas.base) && state.lane.ok) {
@@ -373,7 +415,9 @@ function resetCandidate(state, shas) {
     state.hw = null;
   }
   if (q.head !== shas.head || q.base !== shas.base) {
+    q.priorProof = q.base === shas.base ? (q.fix ?? q.combined) : undefined;
     for (const key of [
+      "combined",
       "acceptance",
       "discovery",
       "docs",
@@ -657,7 +701,8 @@ function readyToMerge(q, head) {
 }
 
 function receipts(q, target) {
-  const ids = compact(q) ? [journeyReceipt(q)] : [q.acceptance, q.discovery, q.docs];
+  const proof = q.combined ? [q.combined] : [q.acceptance, q.discovery, q.docs];
+  const ids = compact(q) ? [journeyReceipt(q)] : proof;
   if (compact(q) && q.copy) ids.push(q.copy, q.docs);
   if (q.feature) ids.push(q.plan);
   if (q.final || (target && q.feature)) ids.push(q.integration);

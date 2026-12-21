@@ -113,7 +113,10 @@ Only concurrent deliveries per machine count. Do not cap starts or merges by run
    Retry with both results as a JSON array, newest last. If still refused,
    report the missing target and leave the work waiting.
    For deliveries use `node .agents/scripts/dispatch-plan.mjs < snapshot.json`.
-   Supply the numeric issue, environmentId, projectId, profile, catalog
+   Supply the numeric issue and, for new deliveries, `parent` (its open
+   feature number for a task, otherwise null). On `feature`, reconcile
+   that owner and plan the returned feature instead of launching the child.
+   Include environmentId, projectId, profile, catalog
    (original capabilities tagged by the capture hook with environmentId),
    worktrees (all local refs from `t3_worktree_list` on that host), available
    (a picker slot),

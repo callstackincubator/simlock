@@ -8,6 +8,9 @@
 // sub-issue), one `waiting #<t>: <why>` line per open task it leaves out, and last `runnable:
 // #<a> #<b>` (or `runnable: none`).
 //
+// --after <ready PR> prints one unclaimed next task or none for the feature owner.
+// Never advance past a draft, an incomplete graph or an unplanned feature.
+//
 // A task is runnable when it is open, `task:ready` and unassigned, and every issue under its
 // Depends on is closed, or is a sub-issue of this feature with an open PR out of draft that
 // closes it. Exit 1 on a cycle or a missing number, 2 on a usage error. `--world <f>` reads
@@ -83,6 +86,16 @@ if (feature === null) {
   console.error(`runnable: #${target} does not exist`);
   process.exit(2);
 }
+if (args.includes("--after")) {
+  const pr = Number(option("--after"));
+  const ready = feature.tasks.some((task) =>
+    task.prs.some((pull) => pull.number === pr && !pull.draft),
+  );
+  if (!ready || !feature.planned || feature.result.findings.some((f) => f.level === "B"))
+    answer("verify the feature graph and its ready PR before continuing");
+  const next = feature.tasks.find((t) => !t.prs.length && feature.ready.includes(t.number));
+  answer(null, next?.number ?? "none");
+}
 for (const f of feature.result.findings) printFinding(f);
 if (feature.result.chain !== null) {
   console.log(`chain ${feature.result.chain} of ${feature.tasks.length} tasks`);
@@ -113,7 +126,11 @@ function readFeature(n) {
   const subs = new Map(tasks.map((t) => [t.number, t]));
   const waits = open.map((task) => [task.number, blocker(task, subs, known)]);
   const free = waits.filter(([, why]) => why === null).map(([task]) => task);
-  return { result, tasks, waits, ready: result.cycle === null ? free : [] };
+  const planned =
+    root.state === "open" &&
+    root.labels.includes("feature:planned") &&
+    tasks.length === root.subIssues.length;
+  return { result, tasks, waits, planned, ready: result.cycle === null ? free : [] };
 }
 
 function blocker(task, subs, known) {
