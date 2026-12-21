@@ -1,5 +1,4 @@
 export {
-  connectedRedroidSerials,
   createRedroidBackend,
   missingRedroidPrerequisites,
   REDROID_DEVICE_DATA_MIGRATION,

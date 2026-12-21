@@ -55,12 +55,12 @@ export const redroidModule: BackendModule<AndroidServices> = {
       writeRedroidDeviceData(database, deviceId, driverData as RedroidDriverData),
   },
   definition: redroidBackendDefinition,
-  open: ({ adbServer, driver }) => {
+  open: (services) => {
     // why: B29: a Redroid container outlives the daemon like an emulator, and its serial would be lost with the server.
-    adbServer.keepWhile(async (attached) => connectedRedroidSerials(attached).length > 0);
+    services.adbServer.keepWhile(async (attached) => connectedRedroidSerials(attached).length > 0);
     return {
       start: async () => {
-        const options: RedroidBackendOptions = driver.redroidBackendOptions();
+        const options: RedroidBackendOptions = services.driver.redroidBackendOptions();
         return redroidPlatformBackend(await startRedroidBackend(options));
       },
     };
