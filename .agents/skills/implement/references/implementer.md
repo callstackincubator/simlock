@@ -91,9 +91,9 @@ self-audit, `observed: <action and result>`, `run:` and `hardware:` (write
 `none` explicitly if no device needed). Omit tests and cycles. Under
 `remaining` name any unmet outcomes. Otherwise retain cumulative ratios for
 build. Refactor uses its own counts. On an editorial assignment include
-`editorial: checked` only after inspecting a spelling or formatting change
-and running matching checks. Omit it for any change of meaning, example,
-policy, instruction or executable MDX. List each unmet audit item under `open` before returning.
+`editorial: checked` only after inspecting the change and running matching
+checks. Omit it when a page outside `website/src/content/docs/` changes in
+more than spelling or formatting. List each unmet audit item under `open` before returning.
 Under `open` goes only what someone else must decide or unblock; work you
 did not get to goes under `remaining`, and you are resumed with it. Add
 `context: exhausted` when a fresh worker should take over instead.
