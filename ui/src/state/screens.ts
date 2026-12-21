@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import { documentVisibility } from "../data/live/browser";
 import { TABLE_SIZES } from "../model/paging";
@@ -53,6 +53,7 @@ export function useScreens() {
       setSearch(writeWatch(window.location.search, remembered), { replace: true });
   }, [search]);
   const watched = useWatched(every.kind === "ready" ? every.data : undefined, keys);
+  const reasons = useEndReasons(keys);
   const watching = new Set(watched.map((tile) => tile.key));
   const write = (next: readonly string[]) => {
     remembered = next;
@@ -71,6 +72,8 @@ export function useScreens() {
       if (paging.page !== 1) paging.go(1);
     },
     connected: connection.phase === "connected",
+    // why: handed to the picture so the reason its stream ended outlives the picture itself.
+    endOf: (tile: ScreenTile): EndReason => reasons(tile.key),
     filter,
     full: watched.length >= WATCH_LIMIT,
     isWatched: (tile: ScreenTile) => watching.has(tile.key),
@@ -91,6 +94,30 @@ function useWatched(listed: readonly ScreenTile[] | undefined, keys: readonly st
   for (const key of kept.current.keys()) if (!keys.includes(key)) kept.current.delete(key);
   for (const tile of listed ?? []) if (keys.includes(tile.key)) kept.current.set(tile.key, tile);
   return listed === undefined ? [] : watchedOf(listed, keys, kept.current);
+}
+
+export interface EndReason {
+  readonly reason: string | undefined;
+  readonly set: (reason: string | undefined) => void;
+}
+
+// why: the reason a watched device's lease ended comes from its stream, and the picture that holds
+// the stream goes away while the tab is hidden or the connection is lost, so it is kept here, above
+// the tiles, by watched key. It is pruned to the watched keys in render, as `useWatched` does, so a
+// device watched again later starts without its old reason.
+function useEndReasons(keys: readonly string[]) {
+  const kept = useRef(new Map<string, string>());
+  const [, render] = useReducer((count: number) => count + 1, 0);
+  for (const key of kept.current.keys()) if (!keys.includes(key)) kept.current.delete(key);
+  return (key: string): EndReason => ({
+    reason: kept.current.get(key),
+    set: (reason) => {
+      if (kept.current.get(key) === reason) return;
+      if (reason === undefined) kept.current.delete(key);
+      else kept.current.set(key, reason);
+      render();
+    },
+  });
 }
 
 // why: a watched screen pauses while the browser tab is hidden and resumes when it is shown.

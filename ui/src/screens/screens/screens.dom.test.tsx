@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -88,6 +88,25 @@ describe("the Screens page", () => {
       expect(await screen.findByText("No running devices.")).toBeVisible();
       expect(tile()).not.toBeNull();
       expect(said()).not.toBeNull();
+
+      // why: a hidden tab swaps the picture for a notice and drops what the picture held, so the
+      // reason has to be kept above it to be there when the tab is shown again.
+      const visibility = (state: "hidden" | "visible") => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => state,
+        });
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      };
+      visibility("hidden");
+      try {
+        await waitFor(() => expect(said()).toBeNull());
+      } finally {
+        visibility("visible");
+      }
+      await waitFor(() => expect(said()).not.toBeNull());
     },
   );
 });
