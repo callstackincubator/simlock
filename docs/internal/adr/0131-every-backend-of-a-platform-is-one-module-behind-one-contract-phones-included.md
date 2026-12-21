@@ -134,9 +134,12 @@ id named in code outside its folder and the registration lists.
 - Behaviour stays the same for operators and lease holders, apart from the
   backend ids that become visible, which the feature lists.
 - Stored iOS and phone records gain a backend id.
+- The contract and its shared tests come first. Android and iOS then move
+  in parallel, phones first on each: the phone parts are small, and moving
+  them leaves only one kind of device in the class that remains.
 - The emulator's extraction is the largest step: about 5,500 lines that
-  today share one class with the phones and the adb server. It comes last,
-  when the contract has held for four backends.
+  today share one class with the phones and the adb server. It is the last
+  one on Android, when `adb` and `redroid` already fit the contract.
 - x86Sim (#2429) becomes a backend of the iOS driver, with no physical
   part. Its design is revised after `simctl` is a backend.
 - A third platform is not made easier: the platform names are still a
