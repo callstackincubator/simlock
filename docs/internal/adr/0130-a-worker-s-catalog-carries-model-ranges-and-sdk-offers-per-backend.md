@@ -40,15 +40,22 @@ gateway has nothing to correct its advice with.
 
 ### 1. A worker reads what its Android SDK offers
 
-The worker runs `sdkmanager --list` when a refusal needs the answer or its
-catalog is asked for, and keeps the result in memory for a bounded time.
+The worker runs `sdkmanager --list` when a refusal is about to be shown, when
+a lease is about to install, or when its catalog is asked for, and keeps the
+result in memory for a bounded time. A lease that some backend can serve never
+waits for it, and a warm-pool pass never starts it.
+
 The answer has three values: **offered**, **not offered** and **unknown**.
 It is unknown when there is no current result and the list cannot be read
 in full. `sdkmanager` exits 0 with no network, so the exit code alone does
-not make a list read.
+not make a list read. An install has the same trap: with no network,
+`sdkmanager --install` says a package that exists was not found. That answer
+counts only when the SDK could be read; otherwise the download failed.
 
 An unknown answer changes no permission: a lease that may download still
-tries the install. It never produces an install command, and never a claim
+tries the install. When one worker runs several backends, a lease installs on
+the first the list does not rule out, and a refusal names the first that is
+sure to work. An unknown answer never produces an install command, and never a claim
 that the image does not exist.
 
 The list decides advice and whether a lease starts an install, on the worker
@@ -90,9 +97,10 @@ flowchart TD
   Q -->|every one ruled out| N[Refuse at once with the reason;<br/>no command, no install]
 ```
 
+A worker that does not run a backend the request requires is ruled out too.
 An install skips the workers that are ruled out. A worker that refuses the
 install as unable to run it no longer ends the request: ranges and SDKs
-differ between workers, so the next one is asked.
+differ between workers, so the next one is asked. For iOS it still does.
 
 ### 5. The merged catalog shows backends only when every worker reports them
 
