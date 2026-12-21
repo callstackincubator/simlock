@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Config } from "../core/config/index.js";
 import { OWNED_ROOT_MARKER_FILE, type OwnedRootError } from "../drivers/device-root/index.js";
@@ -9,6 +9,7 @@ import {
   fakeBackendModule,
   installedImage,
   memoryAndroidSourceDatabase,
+  withWindowsExtension,
 } from "../drivers/android/testing.js";
 import { androidBackendModules, type AndroidServices } from "../drivers/android/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
@@ -555,10 +556,14 @@ describe("discoverDrivers on a host with an Android SDK", () => {
         JSON.stringify({ pid: 4242, port: 5038, startedAt: 1 }),
       );
       const previousPath = process.env.PATH;
+      // why: the driver locates the SDK for `process.platform`, not for the `hostPlatform` the test names, so this PATH is the running host's own.
       if (adbOnPath) {
         await filesystem.mkdirp("/opt/tools");
-        await filesystem.writeFileAtomic("/opt/tools/adb", "binary");
-        process.env.PATH = ["/usr/bin", "/opt/tools"].join(":");
+        await filesystem.writeFileAtomic(
+          withWindowsExtension("/opt/tools/adb", process.platform, ".exe"),
+          "binary",
+        );
+        process.env.PATH = ["/usr/bin", "/opt/tools"].join(delimiter);
       }
       try {
         // why: the default backend is loaded drained when no list names it, and a listing reads its devices too.
