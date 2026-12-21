@@ -153,6 +153,8 @@ export interface DoctorQuarantine {
 
 export type DoctorConfig = Pick<Config, "stalledTransition" | "warmPool"> & {
   readonly android: Pick<Config["android"], "virtualDevices">;
+  /** why: under `never` a missing-runtime finding says downloads are disabled and names no `component install` (#2594). */
+  readonly downloads: Pick<Config["downloads"], "policy">;
   /** why: `modes` is the list a `mode-unavailable` finding names (ADR 0082 §2). */
   readonly ios: Pick<Config["ios"], "modes" | "virtualDevices">;
 };

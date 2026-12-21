@@ -52,6 +52,7 @@ describe("Doctor: warm pool targets", () => {
     readonly driver?: Omit<ConstructorParameters<typeof FakeDriver>[0], "clock">;
     readonly virtualDevices?: Partial<Record<"ios" | "android", boolean>>;
     readonly platforms?: readonly ("ios" | "android")[];
+    readonly downloadsPolicy?: Config["downloads"]["policy"];
   }): Promise<DoctorFinding[]> {
     const clock = new FakeClock(10_000);
     const eventBus = new EventBus(clock);
@@ -62,6 +63,7 @@ describe("Doctor: warm pool targets", () => {
       clock,
       config: {
         ...base,
+        downloads: { policy: options.downloadsPolicy ?? base.downloads.policy },
         android: { virtualDevices: options.virtualDevices?.android ?? true },
         ios: { ...base.ios, virtualDevices: options.virtualDevices?.ios ?? true },
         warmPool: {
@@ -135,6 +137,52 @@ describe("Doctor: warm pool targets", () => {
       ]);
     },
   );
+
+  it.each([
+    ["never", "never", "iOS 27.0 is not installed", "run simlock component install ios 27.0"],
+    [
+      "the default policy",
+      undefined,
+      "iOS 27.0 is not installed",
+      "run simlock component install ios 27.0",
+    ],
+  ] as const)(
+    "under %s a missing exact runtime names the install command only when downloads may run",
+    async (_policy, downloadsPolicy, message, installRemedy) => {
+      const found = await findings({
+        ...(downloadsPolicy === undefined ? {} : { downloadsPolicy }),
+        figures: figuresOf([{ model: "iPhone 17", osVersion: "27.0", short: "runtime-missing" }]),
+      });
+
+      expect(found).toStrictEqual([
+        expect.objectContaining(
+          downloadsPolicy === "never"
+            ? {
+                message: `${message} (downloads are disabled by configuration: downloads.policy is "never")`,
+                remedy:
+                  "remove the target from warmPool.targets, or install the runtime outside Simlock",
+              }
+            : { message, remedy: installRemedy },
+        ),
+      ]);
+    },
+  );
+
+  it("under never a missing runtime range and a missing runtime with no version say downloads are disabled and name no component install", async () => {
+    const found = await findings({
+      downloadsPolicy: "never",
+      figures: figuresOf([
+        { model: "iPhone 17", osVersion: ">=27", short: "runtime-missing" },
+        { model: "iPhone 17", short: "runtime-missing" },
+      ]),
+    });
+
+    expect(found.map((finding) => (finding as { message: string }).message)).toStrictEqual([
+      'no installed iOS runtime satisfies >=27 (downloads are disabled by configuration: downloads.policy is "never")',
+      'iOS runtime is not installed (downloads are disabled by configuration: downloads.policy is "never")',
+    ]);
+    expect(JSON.stringify(found)).not.toContain("component install");
+  });
 
   it("keeps the install text for a version the platform's catalog does not list", async () => {
     const found = await findings({

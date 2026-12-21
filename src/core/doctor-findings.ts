@@ -8,6 +8,7 @@ import {
   type Platform,
   type Driver,
   type DriverCatalogEntry,
+  RuntimeMissingError,
   type DriverDevice,
   type DriverRejection,
   type MissingPrerequisite,
@@ -166,6 +167,10 @@ export function absentBackendTagFindings(
 
 const PLATFORM_NAMES: Readonly<Record<Platform, string>> = { android: "Android", ios: "iOS" };
 
+/** why: the policy is the reason no `component install` fixes the target, so the remedy leaves that command out (the #2569 Decision, #2594). */
+const DOWNLOADS_DISABLED_REMEDY =
+  "remove the target from warmPool.targets, or install the runtime outside Simlock";
+
 function isRange(osVersion: string): boolean {
   const parsed = parseOsConstraint(osVersion);
   return parsed.ok && parsed.constraint.kind === "range";
@@ -177,6 +182,7 @@ export function unreachableTarget(
   catalog: DriverCatalogEntry | undefined,
   virtualDevices: boolean,
   servedModes: readonly DeviceMode[],
+  downloadsDisabled: boolean,
 ): DoctorFinding[] {
   const { model, osVersion, platform, short } = target;
   const named = [model, osVersion, target.mode].filter((part) => part !== undefined).join(" / ");
@@ -198,10 +204,12 @@ export function unreachableTarget(
       return [
         {
           kind: "warm-pool-target-unreachable",
-          message: `no installed ${name} runtime satisfies ${osVersion}`,
+          message: `no installed ${name} runtime satisfies ${osVersion}${downloadsDisabled ? ` ${RuntimeMissingError.DOWNLOADS_DISABLED}` : ""}`,
           platform,
           reason: short,
-          remedy: `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
+          remedy: downloadsDisabled
+            ? DOWNLOADS_DISABLED_REMEDY
+            : `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version> for one inside ${osVersion}`,
           target: named,
         },
       ];
@@ -227,11 +235,12 @@ export function unreachableTarget(
     return [
       {
         kind: "warm-pool-target-unreachable",
-        message: `${name} ${osVersion ?? "runtime"} is not installed`,
+        message: `${name} ${osVersion ?? "runtime"} is not installed${downloadsDisabled ? ` ${RuntimeMissingError.DOWNLOADS_DISABLED}` : ""}`,
         platform,
         reason: short,
-        remedy:
-          osVersion === undefined
+        remedy: downloadsDisabled
+          ? DOWNLOADS_DISABLED_REMEDY
+          : osVersion === undefined
             ? `run simlock component list --platform ${platform} to see the versions, then simlock component install ${platform} <version>`
             : `run simlock component install ${platform} ${osVersion}`,
         target: named,

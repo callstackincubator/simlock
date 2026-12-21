@@ -573,6 +573,7 @@ export class Doctor {
         catalogs.get(target.platform),
         this.options.config[target.platform].virtualDevices !== false,
         ios.modes,
+        this.options.config.downloads.policy === "never",
       ),
     );
     const reserves = reservedRunning(
