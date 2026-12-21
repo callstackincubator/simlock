@@ -80,6 +80,26 @@ Without a service, the daemon keeps running after you close the terminal, but it
 
 The service is a LaunchAgent at `~/Library/LaunchAgents/com.callstack.simlock.worker.plist`.
 
+#### Start at boot, without a login
+
+When nobody can log in at the screen after a reboot, for example because FileVault is on and macOS offers no automatic login, install the service to start at boot instead:
+
+```sh
+simlock daemon install --at-boot
+```
+
+```text
+Service installed: com.callstack.simlock.worker (launchd at boot)
+Daemon running
+It starts after a reboot, before anyone logs in.
+```
+
+- Run it as the user the worker runs as, not with `sudo`. It asks for your `sudo` password once, and the daemon still runs as you.
+- It replaces the login service. Plain `simlock daemon install` switches back.
+- Simulators have no window. With `ios.simulator.headless` set to `false`, `--at-boot` is refused.
+- After `simlock daemon stop`, commands do not start the daemon without your password. Start it with `sudo launchctl kickstart system/com.callstack.simlock.worker`.
+- Installing again after a Node or Simlock upgrade, and `simlock daemon uninstall`, ask for the password too.
+
 System Settings > General > Login Items lists the service as `env`, because the service runs Node through `/usr/bin/env`. After you upgrade Node, run `simlock daemon install` again: macOS keeps the same item and shows no new "Background Items Added" alert.
 
 A service installed by an older version runs at launchd's throttled priority, so leases start slower than from a terminal. Run `simlock daemon install` again to switch it to the interactive priority: an installed service keeps its old plist until you do.
@@ -183,6 +203,7 @@ It never starts the daemon. It prints `Daemon stopped` (`Gateway not running` fo
 | --- | --- | --- |
 | `Service: not installed` | You have not run `simlock daemon install`. | Install it if you want the daemon at login. |
 | `Service: installed (launchd, com.callstack.simlock.worker)` | The service is set up and works. | Nothing. |
+| `Service: installed (launchd at boot, com.callstack.simlock.worker)` | The service starts at boot, before anyone logs in. | Nothing. |
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. | Log in at the screen, or turn on linger on Linux. |
 | `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run the command it names. |
 

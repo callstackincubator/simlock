@@ -269,12 +269,13 @@ simlock daemon stop [--json]
 simlock daemon restart [--json]
 simlock daemon status [--json]
 simlock daemon logs [--follow | --json]
-simlock daemon install [--json]
+simlock daemon install [--at-boot] [--json]
 simlock daemon uninstall [--json]
 ```
 
 - `stop` and `restart` keep active leases running.
 - `install` registers a login service (`launchd`, `systemd`, or Task Scheduler); `uninstall` removes it and stops the daemon.
+- `install --at-boot` (macOS, worker only) registers a service that starts at boot, before anyone logs in, and runs as your user. It asks for your `sudo` password.
 - `logs` prints the last 100 lines of `daemon.log`. With no log yet it prints nothing (`{"logs":""}` with `--json`) and exits 0.
 
 ## simlock config

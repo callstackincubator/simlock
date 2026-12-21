@@ -6,7 +6,11 @@ import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
 import type { StatusGetOutput } from "../../admin/index.js";
-import type { ServiceDefinition, ServiceManager } from "../../ports/service/index.js";
+import type {
+  AtBootAccount,
+  ServiceDefinition,
+  ServiceManager,
+} from "../../ports/service/index.js";
 import type { CommandContext } from "../tree.js";
 
 const RESTART_LOST_MESSAGES = {
@@ -22,6 +26,8 @@ function serviceAccess(
   readonly definition: () => Promise<ServiceDefinition>;
   readonly user: () => string;
   readonly checkConfig: () => Promise<void>;
+  readonly home: string;
+  readonly iosHeadless: () => Promise<boolean>;
 } {
   const { service } = environment;
   if (service?.manager === undefined) {
@@ -32,7 +38,32 @@ function serviceAccess(
     definition: service.definition,
     user: service.user,
     checkConfig: service.checkConfig,
+    home: service.home,
+    iosHeadless: service.iosHeadless,
   };
+}
+
+/** why: ADR 0134 §1, §2 and §6: the refusals of `install --at-boot`, all before anything changes. */
+async function atBootAccount(
+  access: ReturnType<typeof serviceAccess>,
+  service: ServiceDefinition,
+): Promise<AtBootAccount> {
+  if (access.manager.manager !== "launchd") {
+    throw new UsageError("--at-boot is supported on macOS only");
+  }
+  if (service.role !== "worker") throw new UsageError("--at-boot installs a worker's service only");
+  const user = access.user();
+  if (user === "root") {
+    throw new UsageError(
+      "Run simlock daemon install --at-boot as the worker's user, not as root; it asks for sudo where it needs it",
+    );
+  }
+  if (!(await access.iosHeadless())) {
+    throw new UsageError(
+      "--at-boot needs ios.simulator.headless true: with nobody logged in there is no screen to show simulators on",
+    );
+  }
+  return { user, home: access.home };
 }
 
 /** why: a container run with a uid that has no passwd entry makes the lookup throw; the hint is
@@ -153,18 +184,22 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   const { environment, token } = context;
   const { command, flagArgs } = subcommand(argv, context.path);
   const values = commandArgs(flagArgs, {
+    "at-boot": { type: "boolean" },
     follow: { type: "boolean" },
     help: { type: "boolean", short: "h" },
     json: { type: "boolean" },
   });
   if (command === undefined || isHelp(command) || values.help) {
     environment.stdout.write(
-      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install|uninstall>\n",
+      "Usage: simlock daemon <start|stop|restart|status|logs [--follow]|install [--at-boot]|uninstall>\n",
     );
     return 0;
   }
   if (values.positionals.length > 0) throw new UsageError("daemon accepts exactly one subcommand");
   if (values.follow && command !== "logs") throw new UsageError("--follow applies only to logs");
+  if (values["at-boot"] && command !== "install") {
+    throw new UsageError("--at-boot applies only to install");
+  }
   if (command === "start") {
     const status = await startDaemon(context);
     if (values.json) writeResult((value) => environment.stdout.write(value), { status: "running" });
@@ -172,16 +207,13 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     return 0;
   }
   if (command === "install") {
-    const {
-      manager,
-      definition,
-      user: lookupUser,
-      checkConfig,
-    } = serviceAccess(environment, "install");
+    const access = serviceAccess(environment, "install");
+    const { manager, definition, user: lookupUser, checkConfig } = access;
     const service = await definition();
+    const atBoot = values["at-boot"] === true ? await atBootAccount(access, service) : undefined;
     await checkConfig();
     const stopped = await stopRunningDaemon(environment, token);
-    await manager.install(service);
+    await manager.install(service, atBoot === undefined ? undefined : { atBoot });
     const status = await startDaemon(context);
     if (values.json) {
       writeResult((value) => environment.stdout.write(value), {
@@ -191,15 +223,19 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
           state: "installed",
           manager: manager.manager,
           name: service.name,
-          path: service.path,
+          path: atBoot === undefined ? service.path : (service.bootPath ?? service.path),
+          ...(atBoot === undefined ? {} : { atBoot: true }),
         },
       });
     } else {
       if (stopped) environment.stdout.write("Stopped the running daemon; leases are kept.\n");
-      environment.stdout.write(`Service installed: ${service.name} (${manager.manager})\n`);
+      const kind = atBoot === undefined ? "" : " at boot";
+      environment.stdout.write(`Service installed: ${service.name} (${manager.manager}${kind})\n`);
       environment.stdout.write(runningLines(status));
       environment.stdout.write(
-        manager.manager === "systemd"
+        atBoot !== undefined
+          ? "It starts after a reboot, before anyone logs in.\n"
+          : manager.manager === "systemd"
           ? `To start after a reboot without logging in, run: loginctl enable-linger ${userForHint(lookupUser)}\n`
           : "To start after a reboot, turn on automatic login for this user.\n",
       );

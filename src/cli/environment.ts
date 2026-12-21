@@ -480,6 +480,19 @@ export function buildCliEnvironment(
             platform: service.platform,
             user: service.user,
             checkConfig,
+            home: service.home,
+            iosHeadless: async () => {
+              const { loadConfig } = await import("../core/config/index.js");
+              const config = await loadConfig({
+                configPath,
+                filesystem,
+                ...(await configSections()),
+                role: daemonHome.role,
+                systemStats,
+              });
+              const simulator = (config.ios as Readonly<Record<string, unknown>>)["simulator"];
+              return (simulator as { readonly headless?: unknown } | undefined)?.headless !== false;
+            },
             definition: async () => {
               const { serviceDefinition } = await import("../ports/service/index.js");
               return serviceDefinition({
