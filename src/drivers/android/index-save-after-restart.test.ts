@@ -5,6 +5,7 @@ import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { recorded } from "../test-recordings.js";
 import { avdDirectory, createDriver, ok, RecordingRunner } from "./testing.js";
 import { seedWorld } from "./test-seed-world.js";
 
@@ -89,9 +90,7 @@ describe("AndroidDriver saveSource after a restart", () => {
       ...runner,
       run: async (command, args, options) => {
         const result = await runner.run(command, args, options);
-        return args.join(" ").endsWith("shell reboot -p")
-          ? { code: 255, stderr: "", stdout: "" }
-          : result;
+        return args.join(" ").endsWith("shell reboot -p") ? recorded("adb", args) : result;
       },
     }));
 

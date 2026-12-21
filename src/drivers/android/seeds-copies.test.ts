@@ -8,6 +8,7 @@ import { NoopLogger, type Logger } from "../../ports/logging/index.js";
 import type { ProcessHandle, ProcessResult } from "../../ports/process/index.js";
 import type { ScriptedProcessExpectation } from "../../ports/process/testing.js";
 
+import { recorded } from "../test-recordings.js";
 import { portAllocatorFor } from "./console-ports.js";
 import type { AndroidEmulatorLaunchOptions } from "./definition.js";
 import { createPart, sources, seedHome, seedHarness } from "./test-seeds.js";
@@ -352,11 +353,13 @@ describe("Seeds", () => {
     });
 
     it("makes the seed when adb exits 255 with nothing printed at `reboot -p` and the emulator powers off, as on API 26", async () => {
+      const powerOffOnApi26 = recorded("adb", ["-s", "emulator-5586", "shell", "reboot", "-p"]);
+      expect(powerOffOnApi26).toEqual({ code: 255, stderr: "", stdout: "" });
       const stage = seedStages();
       const harness = await seedHarness(
         makingTheSeed().map((step) =>
           "args" in step.match && step.match.args?.includes("reboot")
-            ? { ...stage.powerOff, result: { code: 255, stderr: "", stdout: "" } }
+            ? { ...stage.powerOff, result: powerOffOnApi26 }
             : step,
         ),
       );
