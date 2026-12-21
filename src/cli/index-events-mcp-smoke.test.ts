@@ -13,7 +13,7 @@ import { FakeClock } from "../ports/clock/index.js";
 import { FakeDaemonLauncher, resolveDaemonSocketPath } from "../ports/service/index.js";
 import { MemoryFilesystem, NodeFilesystem } from "../ports/filesystem/index.js";
 import { FakeKeySetFetcher } from "../ports/keys/index.js";
-import { NodeIpcTransport } from "../ports/link/index.js";
+import { IpcError, NodeIpcTransport } from "../ports/link/index.js";
 import { NoopLogger } from "../ports/logging/index.js";
 import { FakeSystemStats } from "../ports/stats/index.js";
 import { createAuth, tokensOwner } from "../auth/index.js";
@@ -263,6 +263,42 @@ describe("CLI: events history", () => {
     expect(fileRead).toBe(false);
     expect(output.stderr).toContain("PROTOCOL_VERSION_UNSUPPORTED");
   });
+
+  it.each([
+    [
+      "drops the connection at hello",
+      new SimlockError("DAEMON_CONNECTION_LOST", "transport", "Daemon connection closed", {}),
+      "DAEMON_CONNECTION_LOST",
+    ],
+    [
+      "has a socket this user may not open",
+      new IpcError("unknown", "connect EACCES /simlock/daemon.sock", undefined),
+      "INTERNAL",
+    ],
+  ])(
+    "events --since reports a daemon that %s rather than reading the file",
+    async (_case, failure, code) => {
+      const output = outputCapture();
+      let fileRead = false;
+      const exitCode = await runCli(
+        ["events", "--since", "1h"],
+        output.environmentWith({
+          connectExistingAdmin: async () => {
+            throw failure;
+          },
+          readEventHistory: async () => {
+            fileRead = true;
+            return [];
+          },
+        }),
+      );
+
+      expect(exitCode).toBe(1);
+      expect(fileRead).toBe(false);
+      expect(output.stdout).toBe("");
+      expect(JSON.parse(output.stderr)).toEqual({ error: { code, message: failure.message } });
+    },
+  );
 
   it("events --since with a daemon listening replays through the daemon", async () => {
     const output = outputCapture();
