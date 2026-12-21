@@ -85,10 +85,15 @@ export function backendContract(name: string, options: BackendContractOptions): 
           // why: ADR 0131 I1: the platform driver writes the backend's id on what it lists, never the backend, so the listing read is the driver's, with a device of this backend provisioned first: a listing of none proves no id.
           const provisioned = await driver.provision(spec);
           try {
-            const own = (await driver.listManaged()).devices.find(
-              (device) => device.deviceId === provisioned.deviceId,
-            );
-            expect(own?.backend, "the backend the driver's listing names for the device").toBe(id);
+            const listing = (await driver.listManaged()).devices;
+            expect(
+              listing.map((device) => device.deviceId),
+              "the driver lists the device it provisioned",
+            ).toContain(provisioned.deviceId);
+            expect(
+              listing.filter((device) => device.backend !== id),
+              "devices the driver's listing names for another backend or none",
+            ).toEqual([]);
           } finally {
             await driver.destroy({ ...provisioned, physical: false });
           }
