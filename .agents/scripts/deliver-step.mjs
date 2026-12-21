@@ -17,6 +17,7 @@
 //                      --expect <revision>. A delegate action goes to T3 once, resume
 //                      reconciles a previous launch. Bind via model-router.mjs, then use
 //                      --result <task_status.json> or --retire <id> --reason <text> after cancellation.
+//                      A result needs the State its attempt was issued on, a retire does not.
 //   --feature <issue>  plan milestones once. Later tasks reuse --plan <owner attempt ID>.
 //   --integrate        require combined proof on the final synced feature head.
 //   --report <file>    the report of the stage that just ended: the agent's output file (the
