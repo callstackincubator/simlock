@@ -33,10 +33,9 @@ import {
 } from "../drivers/android/index.js";
 import {
   IOS_PASSTHROUGH_TOOLS,
-  IosSimctlDriver,
   type IosDriverConfig,
   type IosServices,
-  type IosSimctlDriverOptions,
+  type IosServicesOptions,
   type SlimmedFact,
   defaultIosDeviceRoot,
   iosBackendModules,
@@ -44,7 +43,8 @@ import {
   iosDeviceDataTableOf,
   iosDriverConfig,
   iosPrerequisites,
-  iosShared,
+  createIosCleanupDriver,
+  createIosServices,
 } from "../drivers/ios/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
@@ -274,7 +274,7 @@ async function discoverIosDriver(
   readonly rejection?: DriverRejection;
 }> {
   try {
-    const simctl = await IosSimctlDriver.create(iosOptions(options, logger));
+    const ios = await createIosServices(iosOptions(options, logger));
     const modules = options.iosBackendModules ?? iosBackendModules;
     const started = await createPlatformDriver({
       clock: options.clock,
@@ -299,8 +299,8 @@ async function discoverIosDriver(
       },
       platform: "ios",
       recorded: options.recordedBackends?.get("ios") ?? [],
-      services: { driver: simctl },
-      shared: iosShared(simctl),
+      services: ios.services,
+      shared: ios.shared,
     });
     for (const { payload } of started.rejections) {
       logger.warn("Skipped iOS backend", { backend: payload.backend, reason: payload.reason });
@@ -353,7 +353,7 @@ async function iosCleanupDriver(
       : defaultIosDeviceRoot(options.simlockHome);
   if (!(await options.filesystem.exists(root))) return undefined;
   try {
-    return await IosSimctlDriver.create(
+    return await createIosCleanupDriver(
       iosOptions(
         {
           ...options,
@@ -379,7 +379,7 @@ function cleanupConfig(config: IosDriverConfig | undefined): IosDriverConfig {
   return { ...base, simulator: { ...base.simulator, headless: true } };
 }
 
-function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosSimctlDriverOptions {
+function iosOptions(options: DriverDiscoveryContext, logger: Logger): IosServicesOptions {
   return {
     clock: options.clock,
     coreSimulatorRoot: `${homedir()}/Library/Developer/CoreSimulator`,
