@@ -1160,7 +1160,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       removed: ["eventLog.rotateBytes"],
     });
     expect(removed.stderr).toContain(
-      "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.\n",
+      "Removed eventLog.rotateBytes from /simlock/config.json: that name is no longer used.\n",
     );
   });
 
@@ -1343,18 +1343,21 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
   });
 
   it("refuses to set an old name with exit 2 and writes nothing, even on an empty file", async () => {
-    const { filesystem, output } = await setup({ limits: { maxRunning: 2 } });
+    for (const file of [{ limits: { maxRunning: 2 } }, {}]) {
+      const { filesystem, output } = await setup(file);
 
-    const exit = await runCli(
-      ["config", "set", "limits.maxRunning", "4"],
-      output.environmentWith(absent),
-    );
+      const exit = await runCli(
+        ["config", "set", "limits.maxRunning", "4"],
+        output.environmentWith(absent),
+      );
 
-    expect(exit).toBe(2);
-    expect(JSON.parse(output.stderr).error.message).toBe(
-      'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
-    );
-    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+      expect(exit).toBe(2);
+      expect(JSON.parse(output.stderr).error.message).toBe(
+        'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
+      );
+      expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+      expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual(file);
+    }
   });
 
   it("refuses a wrong value under an old name by the new name, with the old file and no backup left", async () => {
@@ -1370,6 +1373,9 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
       'Invalid config value for "capacity.config.limits.maxRunning": expected a positive integer (config.json sets it as limits.maxRunning)',
     );
     expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+    expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual({
+      limits: { maxRunning: 0 },
+    });
   });
 
   it("adds no old name to a refusal of the setting the command names", async () => {

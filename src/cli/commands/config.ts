@@ -171,7 +171,7 @@ function reportCarried(
 function reportRemoved(environment: CommandContext["environment"], removed: readonly string[]) {
   for (const key of removed) {
     environment.stderr.write(
-      `Removed ${key} from ${environment.configPath}: it is no longer used.\n`,
+      `Removed ${key} from ${environment.configPath}: that name is no longer used.\n`,
     );
   }
 }

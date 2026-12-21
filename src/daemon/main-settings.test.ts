@@ -968,12 +968,10 @@ describe("old setting names in config.json", () => {
     });
 
     const lines = records(sink);
-    expect(lines).toContain(
+    expect(lines.filter((line) => line.includes("config.json:"))).toEqual([
       'warn: config.json: limits was dropped: capacity.strategy is "fixed", which does not use it',
-    );
-    expect(lines).toContain(
       "warn: config.json: eventLog.rotateBytes was dropped: it is no longer used",
-    );
+    ]);
     expect(lines.filter((line) => line.includes("Unknown config key"))).toEqual([]);
   });
 
@@ -1158,7 +1156,11 @@ describe("old setting names in config.json", () => {
     });
     const before = await fileNow();
 
-    for (const body of [{ "limits.maxRunning": 4 }, { "limits.maxRunning": null }]) {
+    for (const body of [
+      { "limits.maxRunning": 4 },
+      { "limits.maxRunning": null },
+      { "limits.maxRunning": 4, "capacity.config": null },
+    ]) {
       const refused = await patch(body);
       expect(refused.status).toBe(400);
       expect(refused.body.error?.message).toContain('Unknown config key: "limits"');

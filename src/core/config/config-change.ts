@@ -26,8 +26,8 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   return target;
 }
 
-/** why: ADR 0132 §7: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
-function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
+/** why: a change's own keys put alone into an empty file, `null` for a key to unset. */
+function aloneFile(change: ConfigChange, unset: readonly string[]): Record<string, unknown> {
   const alone: Record<string, unknown> = {};
   const place = (key: string, value: unknown): void => {
     const segments = key.split(".");
@@ -39,13 +39,26 @@ function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
     target[segments.at(-1) as string] = value;
   };
   for (const [key, value] of Object.entries(change.set)) place(key, value);
-  for (const key of change.unset) place(key, null);
-  const { renamed, dropped } = migrateConfig(alone, options);
-  const names = [...renamed.map((r) => r.from), ...dropped.map((d) => d.key)];
-  if (names.length === 0) return;
+  for (const key of unset) place(key, null);
+  return alone;
+}
+
+/** why: ADR 0132 §7: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file, would make a migration act. A cleared `capacity` or `capacity.config` is `null` there and stops a move that the real file would see, so the file is also tried with each cleared key left out. */
+function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
+  const names = new Set<string>();
+  for (const unset of [
+    change.unset,
+    ...change.unset.map((left) => change.unset.filter((key) => key !== left)),
+  ]) {
+    const { renamed, dropped } = migrateConfig(aloneFile(change, unset), options);
+    for (const name of [...renamed.map((r) => r.from), ...dropped.map((d) => d.key)]) {
+      names.add(name);
+    }
+  }
+  if (names.size === 0) return;
   const keys = [...Object.keys(change.set), ...change.unset];
   throw new ConfigError(
-    `Invalid config after setting ${keys.join(", ")}: ${names.map((n) => `Unknown config key: "${n}"`).join("; ")}`,
+    `Invalid config after setting ${keys.join(", ")}: ${[...names].map((n) => `Unknown config key: "${n}"`).join("; ")}`,
   );
 }
 

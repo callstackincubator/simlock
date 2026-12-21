@@ -56,27 +56,35 @@ describe("config migrations (ADR 0132)", () => {
     expect(warn).not.toHaveBeenCalledWith('Unknown config key: "android.old"');
   });
 
-  it("a module entry's migration runs on capabilities.<name>, and two migrations of one entry run in order", () => {
-    const moved = migrateConfig(
-      { capabilities: { thing: { a: 1 } } },
-      {
-        modules: [
-          {
-            name: "thing",
-            validator: (value) => value,
-            defaults: {},
-            gatewayKeys: [],
-            migrations: [rename("a", "b"), rename("b", "c")],
-          },
-        ],
-      },
-    );
+  it("a module entry's migration runs on capabilities.<name> when the loader reads the file, and two migrations of one entry run in order", async () => {
+    const thing = {
+      name: "thing",
+      validator: (value: unknown) => value,
+      defaults: {},
+      gatewayKeys: [],
+      migrations: [rename("a", "b"), rename("b", "c")],
+    };
 
-    expect(moved.file).toEqual({ capabilities: { thing: { c: 1 } } });
-    expect(moved.renamed).toEqual([
+    const loaded = await load({ capabilities: { thing: { a: 1 } } }, { modules: [thing] });
+
+    expect(loaded.config.capabilities["thing"]).toMatchObject({ c: 1 });
+    expect(loaded.renamed).toEqual([
       { from: "capabilities.thing.a", to: "capabilities.thing.b" },
       { from: "capabilities.thing.b", to: "capabilities.thing.c" },
     ]);
+  });
+
+  it("a refusal of a value after chained migrations says the file sets it under the first name", async () => {
+    const entry: DriverConfigEntry = {
+      platform: "android",
+      defaults: { c: true },
+      validators: { c: booleanValue },
+      migrations: [rename("a", "b"), rename("b", "c")],
+    };
+
+    await expect(load({ android: { a: 1 } }, { driverSections: [entry] })).rejects.toThrow(
+      /Invalid config value for "android.c".*\(config.json sets it as android.a\)/,
+    );
   });
 
   it("hands no migration a section that is not an object, and the loader refuses the value", async () => {
@@ -145,6 +153,9 @@ describe("config migrations (ADR 0132)", () => {
   });
 
   it("moves a limits value that is not an object whole when capacity.config has none, so validation refuses it under the new name", async () => {
+    await expect(load({ limits: 5 })).rejects.toThrow(
+      'Invalid config value for "capacity.config.limits"',
+    );
     expect(migrateConfig({ limits: 5 }, {}).file).toEqual({
       capacity: { config: { limits: 5 } },
     });
@@ -155,6 +166,24 @@ describe("config migrations (ADR 0132)", () => {
     expect(migrateConfig(odd, {}).file).toEqual(odd);
   });
 
+  it("keeps limits when the change corrects a mistyped strategy, and drops it only under fixed", () => {
+    const file = { capacity: { strategy: "resorce" }, limits: { maxRunning: 2 } };
+
+    const corrected = applyConfigChange(
+      file,
+      { set: { "capacity.strategy": "resource" }, unset: [] },
+      {},
+    );
+
+    expect(corrected.removed).toEqual([]);
+    expect(corrected.file).toEqual({
+      capacity: { strategy: "resource", config: { limits: { maxRunning: 2 } } },
+    });
+    expect(
+      migrateConfig({ capacity: { strategy: "fixed" }, limits: { maxRunning: 2 } }, {}),
+    ).toMatchObject({ dropped: [{ key: "limits" }] });
+  });
+
   it("refuses, before reading the file, a change whose keys alone make a migration act", () => {
     expect(() => checkChangeKeys({ set: { "limits.maxRunning": 4 }, unset: [] }, {})).toThrow(
       'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
@@ -163,6 +192,12 @@ describe("config migrations (ADR 0132)", () => {
       checkChangeKeys({ set: {}, unset: ["eventLog.rotateBytes", "ramBudget.x"] }, {}),
     ).toThrow('Unknown config key: "ramBudget"; Unknown config key: "eventLog.rotateBytes"');
     expect(() => checkChangeKeys({ set: { "log.level": "warn" }, unset: [] }, {})).not.toThrow();
+    expect(() =>
+      checkChangeKeys({ set: { "limits.maxRunning": 4 }, unset: ["capacity.config"] }, {}),
+    ).toThrow('Unknown config key: "limits"');
+    expect(() =>
+      checkChangeKeys({ set: { "limits.maxRunning": 4 }, unset: ["capacity"] }, {}),
+    ).toThrow('Unknown config key: "limits"');
   });
 
   it("a change on a file with old names is made on the carried-over file", () => {
@@ -190,7 +225,7 @@ describe("saveConfigFile", () => {
       version: "9.9.9",
     });
 
-  it("writes the backup first and the file after, and no backup when nothing was carried", async () => {
+  it("writes the backup and the new file, and no backup when nothing was carried", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/cfg");
 
@@ -213,15 +248,23 @@ describe("saveConfigFile", () => {
     expect(await filesystem.readFile("/cfg/config.json")).toBe('{"old":1}');
   });
 
-  it("follows a link, and a target that refuses the write leaves link and target as they were", async () => {
+  it("follows a link, and a target that refuses the write fails with the link still in place", async () => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/cfg");
     await filesystem.mkdirp("/kept");
     await filesystem.writeFileAtomic("/kept/real.json", '{"old":1}');
     filesystem.defineSymlink("/cfg/config.json", "/kept/real.json");
+
+    await save(filesystem, false);
+
+    expect((await filesystem.lstat("/cfg/config.json")).kind).toBe("symlink");
+    expect(JSON.parse(await filesystem.readFile("/kept/real.json"))).toEqual({ new: 1 });
+
+    await filesystem.writeFileAtomic("/kept/real.json", '{"old":1}');
     filesystem.defineFailure("/kept/real.json", "EACCES");
 
     await expect(save(filesystem, false)).rejects.toThrow();
     expect((await filesystem.lstat("/cfg/config.json")).kind).toBe("symlink");
+    expect(await filesystem.exists("/cfg/config.json.before-9.9.9")).toBe(false);
   });
 });

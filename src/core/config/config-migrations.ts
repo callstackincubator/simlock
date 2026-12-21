@@ -63,14 +63,14 @@ function copyOfObject(value: unknown): Record<string, unknown> {
   return isPlainObject(value) ? { ...value } : {};
 }
 
-// why: one old name either moves value by value under the new home or, when the strategy does not use it, is dropped whole.
+// why: one old name either moves value by value under the new home or, under `fixed` (the one strategy that does not use it), is dropped whole; any other strategy value moves it, so correcting a mistyped one deletes nothing.
 function carryKey(
   key: string,
   value: unknown,
   home: { readonly strategy: unknown; readonly config: Record<string, unknown> },
   found: Found,
 ): void {
-  if (home.strategy !== undefined && home.strategy !== "resource") {
+  if (home.strategy === "fixed") {
     found.dropped.push({
       key,
       reason: `capacity.strategy is "${String(home.strategy)}", which does not use it`,
@@ -199,15 +199,16 @@ export function addOldName(
   const path = REFUSAL.exec(error.message)?.[1];
   if (path === undefined) return error;
   const { renamed } = migrateConfig(read.original, options);
-  for (const { from, to } of renamed) {
-    if (path !== to && !path.startsWith(`${to}.`)) continue;
-    const old = from + path.slice(to.length);
-    const named = read.keys.some(
-      (key) => key === path || path.startsWith(`${key}.`) || key.startsWith(`${path}.`),
-    );
-    // why: a refused value is in the carried-over file, so the file as read holds it under the old name or under the new one.
-    if (named || hasPath(read.original, path.split("."))) return error;
-    return new ConfigError(`${error.message} (config.json sets it as ${old})`);
+  // why: with chained migrations (a to b, b to c) the file sets the first name, so the renames are walked back from the last, each one that made the name moving it to where it was.
+  let old = path;
+  for (const { from, to } of renamed.toReversed()) {
+    if (old === to || old.startsWith(`${to}.`)) old = from + old.slice(to.length);
   }
-  return error;
+  if (old === path) return error;
+  const named = read.keys.some(
+    (key) => key === path || path.startsWith(`${key}.`) || key.startsWith(`${path}.`),
+  );
+  // why: a refused value is in the carried-over file, so the file as read holds it under the old name or under the new one.
+  if (named || hasPath(read.original, path.split("."))) return error;
+  return new ConfigError(`${error.message} (config.json sets it as ${old})`);
 }
