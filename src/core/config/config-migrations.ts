@@ -126,8 +126,16 @@ interface Place {
   readonly migrations: readonly ConfigMigration[];
 }
 
+const coreMigrations: readonly ConfigMigration[] = [coreMigration];
+
 function placesOf(options: MigrationEntries): Place[] {
   return [
+    {
+      prefix: "",
+      read: (file: Record<string, unknown>) => file,
+      write: (_file: Record<string, unknown>, section: Record<string, unknown>) => section,
+      migrations: coreMigrations,
+    },
     ...(options.driverSections ?? []).map((entry) => ({
       prefix: `${entry.platform}.`,
       read: (file: Record<string, unknown>) => file[entry.platform],
@@ -161,11 +169,6 @@ export function migrateConfig(file: unknown, options: MigrationEntries): Migrate
     );
     found.dropped.push(...result.dropped.map((d) => ({ key: prefix + d.key, reason: d.reason })));
   };
-  const core = coreMigration.migrate(structuredClone(current));
-  if (core !== undefined) {
-    current = core.section;
-    absorb(core, "");
-  }
   for (const place of placesOf(options)) {
     for (const migration of place.migrations) {
       const section = place.read(current);

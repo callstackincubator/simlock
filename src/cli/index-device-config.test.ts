@@ -1262,13 +1262,15 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
   const setup = async (file: unknown) => {
     const filesystem = new MemoryFilesystem();
     await filesystem.mkdirp("/simlock");
-    await filesystem.writeFileAtomic("/simlock/config.json", JSON.stringify(file), { mode: 0o644 });
-    return { filesystem, output: outputCapture(realCliEnvironmentPorts(filesystem)) };
+    // why: the backup is the file's own text, so the seed has spacing and a trailing newline a re-serialisation would change.
+    const text = `${JSON.stringify(file, null, "\t")}\n`;
+    await filesystem.writeFileAtomic("/simlock/config.json", text, { mode: 0o644 });
+    return { filesystem, text, output: outputCapture(realCliEnvironmentPorts(filesystem)) };
   };
 
   it("carries the old names over in the write, keeps the old file once, and says so on stderr", async () => {
     const old = { limits: { maxRunning: 2 }, eventLog: { rotateBytes: 5 } };
-    const { filesystem, output } = await setup(old);
+    const { filesystem, text, output } = await setup(old);
 
     const exit = await runCli(
       ["config", "set", "log.level", "debug"],
@@ -1284,7 +1286,7 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
     const backup = (await filesystem.readdir("/simlock")).find((name) =>
       name.startsWith("config.json.before-"),
     );
-    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual(old);
+    expect(await filesystem.readFile(`/simlock/${backup}`)).toBe(text);
     expect(((await filesystem.stat(`/simlock/${backup}`)).mode ?? 0) & 0o777).toBe(0o600);
     expect(output.stderr).toBe(
       [

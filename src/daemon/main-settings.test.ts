@@ -17,6 +17,9 @@ import { businessEvent, eventPayload } from "../test-support/events.js";
 afterEach(stopDaemons);
 afterEach(stopTestDaemons);
 
+// why: a backup is the file's own text, so a test seeds spacing and a trailing newline a re-serialisation would change.
+const pretty = (contents: unknown): string => `${JSON.stringify(contents, null, "\t")}\n`;
+
 const operator = {
   manageEventSubscription: () => undefined,
   via: "socket",
@@ -1024,12 +1027,14 @@ describe("old setting names in config.json", () => {
   });
 
   it("carries the old names over in the change's own write, keeps the old file once, and reports what it dropped", async () => {
-    const { patch, fileNow, filesystem, sink, configPath } = await worker({
-      limits: { maxRunning: 2 },
-      ramBudget: { iosBytesPerDevice: 5 },
-      capacity: { config: { limits: { maxRunning: 7 } } },
-      eventLog: { rotateBytes: 5 },
-    });
+    const { patch, fileNow, filesystem, sink, configPath } = await worker(
+      pretty({
+        limits: { maxRunning: 2 },
+        ramBudget: { iosBytesPerDevice: 5 },
+        capacity: { config: { limits: { maxRunning: 7 } } },
+        eventLog: { rotateBytes: 5 },
+      }),
+    );
     const old = await filesystem.readFile(configPath);
 
     const atStart = records(sink).length;
@@ -1118,7 +1123,7 @@ describe("old setting names in config.json", () => {
   ])(
     "a change on a file with %s keeps the old file and names what it dropped",
     async (_name, file, dropped) => {
-      const { patch, filesystem, configPath } = await worker(file);
+      const { patch, filesystem, configPath } = await worker(pretty(file));
       const old = await filesystem.readFile(configPath);
 
       const changed = await patch({ "log.level": "warn" });
