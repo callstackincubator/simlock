@@ -91,7 +91,7 @@ export function backendContract(name: string, options: BackendContractOptions): 
               "the backend lists the device it provisioned",
             ).toContain(provisioned.deviceId);
             expect(
-              own.filter((device) => device.backend !== undefined && device.backend !== id),
+              own.filter((device) => device.backend !== id),
               "devices the backend itself lists that name another backend",
             ).toEqual([]);
           } finally {

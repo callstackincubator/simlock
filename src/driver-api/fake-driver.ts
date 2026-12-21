@@ -782,6 +782,8 @@ export class FakeDriver implements Driver {
     }
     const devices = [...this.#devices.entries()].map(([deviceId, status]) => ({
       address: this.#addressOf(deviceId, this.#bootCounts.get(deviceId) ?? 0),
+      // why: a backend names itself on what it lists, as Redroid's listing does, and a fake of no backend names none.
+      ...(this.#backend === undefined ? {} : { backend: this.#backend }),
       deviceId,
       driverData: { fakeDeviceId: deviceId },
       runState: runStateFor(status),

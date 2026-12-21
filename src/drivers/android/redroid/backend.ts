@@ -464,6 +464,7 @@ export function createRedroidBackend(options: RedroidBackendOptions): RedroidBac
       devices.push({
         // why: Reconnaissance only: an observed device is never granted, and the registry's own row holds the image.
         address: "",
+        backend: "redroid",
         deviceId: row.deviceId,
         driverData: { container: row.name, image: "", imageId: "", port: row.port, serial },
         runState,
