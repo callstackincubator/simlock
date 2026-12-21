@@ -4,7 +4,11 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { androidSourceDataOwner } from "../drivers/android/index.js";
+import {
+  androidBackendModules,
+  androidDeviceDataTable,
+  androidSourceDataOwner,
+} from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
 import { FakeClock } from "../ports/clock/index.js";
@@ -17,7 +21,6 @@ import {
 import { NoopLogger } from "../ports/logging/index.js";
 import { openStateDatabase } from "../state/index.js";
 import { productionDeviceDataTables } from "./driver-discovery.js";
-import { androidDeviceDataTableOf } from "../drivers/android/index.js";
 import { stateOwners } from "./main.js";
 
 const directories: string[] = [];
@@ -210,18 +213,41 @@ describe("the seed tables' one-ready-seed-per-kind index (#1367)", () => {
     },
   );
 
-  it("a backend module's own table is one more schema owner, and its data is read through the platform's device data table", () => {
+  it("a backend module's own table is one more schema owner, and its device data is written and read back through the platform's device data table", async () => {
     const module = testBackendModule({ clock: new FakeClock(1), id: "extra", platform: "android" });
+    const modules = [...androidBackendModules, module];
+    const tables = productionDeviceDataTables(modules);
+    const owners = stateOwners("worker", tables, modules);
+    const state = await open(await newDirectory(), owners);
+    try {
+      const table = tables.get("android")!;
+      table.write(state.database, "dev_extra", { serial: "fake-android-9", testBackend: "extra" });
 
-    const owners = stateOwners("worker", productionDeviceDataTables([module]), [module]);
+      expect(owners.map((owner) => owner.name)).toContain(module.tables![0]!.name);
+      expect(table.read(state.database, "dev_extra")).toEqual({
+        serial: "fake-android-9",
+        testBackend: "extra",
+      });
+      expect(state.database.prepare("SELECT serial FROM extra_test_device_data").all()).toEqual([
+        { serial: "fake-android-9" },
+      ]);
+      expect(stateOwners("gateway", tables, modules)).toEqual(
+        stateOwners("gateway", productionDeviceDataTables()),
+      );
+    } finally {
+      state.close();
+    }
+  });
 
-    expect(owners.map((owner) => owner.name)).toContain(module.tables![0]!.name);
-    expect(productionDeviceDataTables([module]).get("android")).not.toBe(
-      productionDeviceDataTables().get("android"),
+  it("the production owners and tables are the registered module list's", () => {
+    const names = (owners: readonly SqliteSchemaOwner[]) => owners.map((owner) => owner.name);
+    expect(names(stateOwners("worker", productionDeviceDataTables()))).toEqual(
+      names(
+        stateOwners("worker", productionDeviceDataTables(androidBackendModules), [
+          ...androidBackendModules,
+        ]),
+      ),
     );
-    expect(androidDeviceDataTableOf([module]).name).toBe("android-device-data");
-    expect(stateOwners("gateway", productionDeviceDataTables([module]), [module])).toEqual(
-      stateOwners("gateway", productionDeviceDataTables()),
-    );
+    expect(productionDeviceDataTables().get("android")).toBe(androidDeviceDataTable);
   });
 });

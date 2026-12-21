@@ -4,6 +4,7 @@ import { BackendRejectedError, type BackendRejection } from "../../driver-api/in
 import { FakeClock } from "../../ports/clock/index.js";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { createPlatformDriver } from "../platform/index.js";
+import { androidServicesOf } from "./index.js";
 import { adbModule, androidShared, avdModule } from "./modules.js";
 import { redroidModuleOver } from "./redroid/index.js";
 import { androidFilesystem, avdDirectory, createDriver, EmulatorHost } from "./testing.js";
@@ -37,7 +38,7 @@ describe("the Android platform driver of a worker that does not run avd", () => 
       onRejected: (payload) => rejected.push(payload),
       platform: "android",
       recorded: [],
-      services: { driver: phones },
+      services: androidServicesOf(phones),
       shared: androidShared(phones),
     });
     return { driver, filesystem, rejected, running };

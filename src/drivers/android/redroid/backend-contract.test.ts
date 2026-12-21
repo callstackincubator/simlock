@@ -3,7 +3,7 @@ import { FakeClock } from "../../../ports/clock/index.js";
 import { FakeTcpProbe } from "../../../ports/tcp/index.js";
 import { createPlatformDriver } from "../../platform/index.js";
 import { REDROID_IMAGE_TAGS, REDROID_REPOSITORY } from "./images.js";
-import { androidDeviceDataTable } from "../device-data.js";
+import { androidDeviceDataTable } from "../modules.js";
 import {
   redroidModuleOver,
   redroidPlatformBackend,

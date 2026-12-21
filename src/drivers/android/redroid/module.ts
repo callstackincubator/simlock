@@ -9,6 +9,7 @@ import {
   writeRedroidDeviceData,
 } from "./device-data.js";
 import {
+  connectedRedroidSerials,
   REDROID_SAVE_REFUSAL,
   startRedroidBackend,
   type RedroidBackend,
@@ -54,12 +55,16 @@ export const redroidModule: BackendModule<AndroidServices> = {
       writeRedroidDeviceData(database, deviceId, driverData as RedroidDriverData),
   },
   definition: redroidBackendDefinition,
-  open: ({ driver }) => ({
-    start: async () => {
-      const options: RedroidBackendOptions = driver.redroidBackendOptions();
-      return redroidPlatformBackend(await startRedroidBackend(options));
-    },
-  }),
+  open: ({ adbServer, driver }) => {
+    // why: B29: a Redroid container outlives the daemon like an emulator, and its serial would be lost with the server.
+    adbServer.keepWhile(async (attached) => connectedRedroidSerials(attached).length > 0);
+    return {
+      start: async () => {
+        const options: RedroidBackendOptions = driver.redroidBackendOptions();
+        return redroidPlatformBackend(await startRedroidBackend(options));
+      },
+    };
+  },
   prerequisites: {
     check: async (host) =>
       missingRedroidPrerequisites({

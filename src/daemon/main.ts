@@ -34,7 +34,7 @@ import {
 } from "../driver-registry/index.js";
 import { createConfigSettings, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
-import { androidSourceDataOwner } from "../drivers/android/index.js";
+import { androidBackendModules, androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
 import { indexLiveLeases } from "./live-leases.js";
 import { type Auth, createAuth, handoversOwner, tokensOwner } from "../auth/index.js";
@@ -198,7 +198,9 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Dae
 export function stateOwners(
   role: DaemonMode,
   deviceDataTables: ReadonlyMap<Platform, DeviceDataTable>,
-  backendModules: readonly { readonly tables?: readonly SqliteSchemaOwner[] }[] = [],
+  backendModules: readonly {
+    readonly tables?: readonly SqliteSchemaOwner[];
+  }[] = androidBackendModules,
 ): readonly SqliteSchemaOwner[] {
   return role === "gateway"
     ? [tokensOwner, handoversOwner, drainedWorkersOwner, endedLeaseIdsOwner, relayCursorsOwner]
@@ -318,7 +320,7 @@ async function composeDaemon(
     filesystem: new NodeFilesystem(),
     logger: logger.child("state"),
     oldFiles: role === "gateway" ? ["tokens.json", "workers.json"] : ["state.json", "tokens.json"],
-    owners: stateOwners(role, deviceDataTables, options.backendModules),
+    owners: stateOwners(role, deviceDataTables, options.backendModules ?? androidBackendModules),
     sqlite: new NodeSqliteOpener(),
     upgradeStep: role === "gateway" ? GATEWAY_UPGRADE_STEP : WORKER_UPGRADE_STEP,
   });

@@ -4,7 +4,12 @@ import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.j
 import { fromWireError } from "../contract/errors/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
-import { adbModule, androidShared, avdModule } from "../drivers/android/index.js";
+import {
+  adbModule,
+  androidServicesOf,
+  androidShared,
+  avdModule,
+} from "../drivers/android/index.js";
 import { createPlatformDriver } from "../drivers/platform/index.js";
 import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
 import { recorded } from "../drivers/test-recordings.js";
@@ -187,7 +192,7 @@ async function worker(installed: readonly Image[], engineImages: readonly string
     ],
     platform: "android",
     recorded: [],
-    services: { driver: emulator },
+    services: androidServicesOf(emulator),
     shared: androidShared(emulator),
   });
   const driver = built.driver;

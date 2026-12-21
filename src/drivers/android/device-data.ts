@@ -1,7 +1,7 @@
 import type { BackendDeviceData, DeviceDataTable } from "../../driver-api/index.js";
 import { platformDeviceDataTable } from "../platform/index.js";
 import type { AndroidDriverData } from "./data.js";
-import { REDROID_DEVICE_DATA_MIGRATION, redroidModule } from "./redroid/index.js";
+import { REDROID_DEVICE_DATA_MIGRATION } from "./redroid/index.js";
 
 interface AndroidDeviceDataRow {
   readonly avd_name: string;
@@ -93,5 +93,3 @@ export function androidDeviceDataTableOf(
     platform: "android",
   });
 }
-
-export const androidDeviceDataTable: DeviceDataTable = androidDeviceDataTableOf([redroidModule]);

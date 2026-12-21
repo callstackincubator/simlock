@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeDeviceDataTable } from "../../driver-api/testing.js";
 import { openMemoryState } from "../../state/testing.js";
-import { androidDeviceDataTable } from "./device-data.js";
+import { androidDeviceDataTable } from "./modules.js";
 
 const base = {
   avdName: "simlock_1",

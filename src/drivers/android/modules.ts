@@ -1,15 +1,18 @@
 import {
   BackendRejectedError,
   type BackendModule,
+  type DeviceDataTable,
   type Driver,
   type PlatformBackend,
 } from "../../driver-api/index.js";
 import type { PlatformDriverShared } from "../platform/index.js";
 import { avdBackendDefinition } from "./definition.js";
-import { androidAvdDeviceData } from "./device-data.js";
+import { androidAvdDeviceData, androidDeviceDataTableOf } from "./device-data.js";
+import { consolePortsInUse, portsFromAdbDevices } from "./console-ports.js";
 import type { AndroidDriver } from "./index.js";
 import { redroidModule } from "./redroid/index.js";
 import type { AndroidServices } from "./services.js";
+import { isAndroidSourceId } from "./source-data.js";
 
 const ADB_BACKEND = "adb";
 
@@ -55,7 +58,7 @@ function avdBackend(driver: AndroidDriver): PlatformBackend {
       sources: {
         destroy: (sourceId) => driver.destroySource(sourceId),
         list: () => driver.listSources(),
-        owns: () => true,
+        owns: isAndroidSourceId,
         save: (device) => driver.saveSource(device),
         seeds: {
           defaultImageTag: (spec) => driver.defaultSeedImageTag(spec),
@@ -73,7 +76,14 @@ function avdBackend(driver: AndroidDriver): PlatformBackend {
 export const avdModule: BackendModule<AndroidServices> = {
   data: androidAvdDeviceData,
   definition: avdBackendDefinition,
-  open: ({ driver }) => {
+  open: ({ adbServer, driver, tcpProbe }) => {
+    // why: an emulator outlives the daemon: its adb `fork-server` would take the port once the server is gone, so the server stays while one of the console ports it lists is open.
+    adbServer.keepWhile(async (attached) => {
+      for (const port of portsFromAdbDevices(attached)) {
+        if (await consolePortsInUse(tcpProbe, port)) return true;
+      }
+      return false;
+    });
     // why: cleanup stops an emulator by its path and deletes its folder: it needs adb, not the emulator program.
     const loaded = async (): Promise<PlatformBackend> => avdBackend(driver);
     return {
@@ -115,6 +125,10 @@ export const androidBackendModules: readonly BackendModule<AndroidServices>[] = 
   adbModule,
   redroidModule,
 ];
+
+/** why: S3 and X21: the table the production daemon opens and reads is built from this list, so a module added to it brings its device data with no edit of the daemon. */
+export const androidDeviceDataTable: DeviceDataTable =
+  androidDeviceDataTableOf(androidBackendModules);
 
 /** why: what the platform driver owns itself and lends to every Android backend. */
 export function androidShared(driver: AndroidDriver): PlatformDriverShared {
