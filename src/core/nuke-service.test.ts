@@ -335,6 +335,20 @@ describe("NukeService", () => {
     ).resolves.toMatchObject({ deletedSeeds: [] });
 
     expect((await swappedSeeds.listSources()).map((source) => source.id)).toEqual(["seed-stuck"]);
+
+    const partlyProven = new FakeDriver({ clock: new FakeClock(), platform: "ios" });
+    partlyProven.setManagedReality({
+      devices: [simulator("not-ours"), simulator("ours")],
+      processes: [],
+    });
+    partlyProven.failOn("revalidateRoot", 1, new Error("simulator is not Simlock's"));
+
+    await createHarness([], () => undefined, [], undefined, [partlyProven]).service.nuke(true);
+
+    expect(
+      (await partlyProven.listManaged()).devices.map((device) => device.deviceId),
+      "a simulator failing its ownership recheck is kept and the next one is still deleted",
+    ).toEqual(["not-ours"]);
   });
 
   it("still reports the released leases and reopens admission when a baseline source will not delete, answering the names whose rows went and logging the sources left, and leaves the seeds of an avd backend that did not load", async () => {
