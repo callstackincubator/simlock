@@ -141,7 +141,7 @@ describe("a worker over a module list with one backend more than the build's", (
 
 // why: B7 case 2 and B9 case 2 (ADR 0131): the same worker, on a Mac, over the iOS modules the build has plus one test backend that rejects, and one that runs.
 describe("a worker on a Mac over the build's iOS backends and test backends of its own", () => {
-  async function mac(listed: readonly string[]) {
+  async function mac(listed: readonly string[], tags: readonly string[] = []) {
     const dataDirectory = await mkdtemp(join(tmpdir(), "simlock-platform-backends-ios-"));
     temporaryDirectories.push(dataDirectory);
     const clock = new FakeClock(0);
@@ -164,7 +164,7 @@ describe("a worker on a Mac over the build's iOS backends and test backends of i
     });
     const started = await start({
       backendModules: [...iosBackendModules, probe, down],
-      configOverrides: { ios: { virtualDevices: [...listed] } },
+      configOverrides: { ios: { virtualDevices: [...listed] }, tags: [...tags] },
       dataDirectory,
       deviceDataTables: undefined,
       drivers: undefined,
@@ -197,6 +197,21 @@ describe("a worker on a Mac over the build's iOS backends and test backends of i
     expect(catalog.platforms.find((entry) => entry.platform === "ios")?.virtualTags).toContain(
       "probe",
     );
+  });
+
+  it("shows a tag that is the id of a running simulator backend on its devices only, never as a capability of the worker, and an operator's tag of a phone backend's id as an ordinary one", async () => {
+    const { daemon } = await mac(["probe"], ["probe", "adb", "lab"]);
+
+    const status = (await daemon.dispatch("status.get", {}, ADMIN)) as {
+      readonly capabilities: readonly { readonly name: string; readonly state: string }[];
+    };
+
+    expect(
+      status.capabilities.filter((entry) => ["probe", "adb", "lab"].includes(entry.name)),
+    ).toEqual([
+      { name: "adb", state: "available" },
+      { name: "lab", state: "available" },
+    ]);
   });
 
   it("tells the bus once, as driver.backend-rejected with platform ios, of a listed backend that will not start, and goes on with the one beside it", async () => {
