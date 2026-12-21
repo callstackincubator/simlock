@@ -15,7 +15,6 @@ import {
   isPlain,
   PROGRAM_SETTING_KEYS,
   readConfigWithText,
-  configBackupPath,
   saveConfigFile,
   SECRET_SETTING_KEYS,
   settingsRows,
@@ -241,6 +240,23 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
   };
 
   // why: ADR 0132 §4 to §6. Read again here, in the queue, so a change that came first has already written the new names; checked as a start checks it, so a file that no longer loads, or holds a key nobody knows, is judged as the daemon would judge it.
+  // why: ADR 0132 §6: the mode bits first, then the system's answer to opening the file for writing (`isWritable`); root is not special-cased. `stat` follows a link, so the mode read is that of the file the write would replace.
+  const locked = async (): Promise<boolean> => {
+    const { mode } = await options.filesystem.stat(options.configPath);
+    return (
+      (mode !== undefined && (mode & 0o200) === 0) ||
+      !(await options.filesystem.isWritable(options.configPath))
+    );
+  };
+
+  // why: I5: what keeps a file from being rewritten is said in one line, and the old names go on being carried over at every start; a copy made before a failed write stays (ADR 0132 §5) and is named.
+  const keeps = (reason: string, error?: unknown): void => {
+    const backup = (error as { backup?: { path: string } } | undefined)?.backup;
+    options.logger.warn(
+      `config.json keeps its old setting names, which are carried over at every start: ${reason}${backup === undefined ? "" : `. The old file is ${backup.path}`}`,
+    );
+  };
+
   const rewrite = async (): Promise<void> => {
     const { file: original, text } = await readConfigWithText(
       options.filesystem,
@@ -258,21 +274,8 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       options.logger.warn(`config.json was not rewritten: ${messageOf(error)}`);
       return;
     }
-    // why: I5: what keeps a file from being rewritten is said in one line, and the old names go on being carried over at every start.
-    const keeps = (reason: string): void =>
-      options.logger.warn(
-        `config.json keeps its old setting names, which are carried over at every start: ${reason}`,
-      );
     try {
-      // why: `stat` follows a link, so the mode read is that of the file the write would replace.
-      const { mode } = await options.filesystem.stat(options.configPath);
-      // why: ADR 0132 §6: the mode bits first, then the system's answer to opening the file for writing (`isWritable`); root is not special-cased.
-      if (
-        (mode !== undefined && (mode & 0o200) === 0) ||
-        !(await options.filesystem.isWritable(options.configPath))
-      ) {
-        return keeps("it is read-only");
-      }
+      if (await locked()) return keeps("it is read-only");
       const { backup } = await saveConfigFile(options.filesystem, {
         configPath: options.configPath,
         original: text,
@@ -283,10 +286,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       // why: the start said what each old name became, so only where the old file is remains to say.
       if (backup !== undefined) logBackup(options.logger, backup);
     } catch (error: unknown) {
-      // why: ADR 0132 §5: a copy made before the write failed stays, and the line says where it is.
-      const copy = configBackupPath(options.configPath, options.version);
-      const kept = await options.filesystem.exists(copy).catch(() => false);
-      keeps(`${errorMessage(error)}${kept ? `. The old file is ${copy}` : ""}`);
+      keeps(errorMessage(error), error);
     }
   };
 
