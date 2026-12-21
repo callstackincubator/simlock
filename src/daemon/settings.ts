@@ -15,6 +15,7 @@ import {
   isPlain,
   PROGRAM_SETTING_KEYS,
   readConfigWithText,
+  configBackupPath,
   saveConfigFile,
   SECRET_SETTING_KEYS,
   settingsRows,
@@ -265,7 +266,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     try {
       // why: `stat` follows a link, so the mode read is that of the file the write would replace.
       const { mode } = await options.filesystem.stat(options.configPath);
-      // why: ADR 0132 §6: the mode bits say it for most files, and the platform says it for the rest (an ACL, an immutable flag, a root that ignores the bits).
+      // why: ADR 0132 §6: the mode bits first, then the system's answer to opening the file for writing (`isWritable`); root is not special-cased.
       if (
         (mode !== undefined && (mode & 0o200) === 0) ||
         !(await options.filesystem.isWritable(options.configPath))
@@ -282,7 +283,10 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       // why: the start said what each old name became, so only where the old file is remains to say.
       if (backup !== undefined) logBackup(options.logger, backup);
     } catch (error: unknown) {
-      keeps(errorMessage(error));
+      // why: ADR 0132 §5: a copy made before the write failed stays, and the line says where it is.
+      const copy = configBackupPath(options.configPath, options.version);
+      const kept = await options.filesystem.exists(copy).catch(() => false);
+      keeps(`${errorMessage(error)}${kept ? `. The old file is ${copy}` : ""}`);
     }
   };
 

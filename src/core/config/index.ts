@@ -14,7 +14,7 @@ export {
   isLiveChange,
   type LiveSettings,
 } from "./config-change.js";
-export { saveConfigFile } from "./config-file.js";
+export { configBackupPath, saveConfigFile } from "./config-file.js";
 export { type ConfigDrop, type ConfigMigration, type ConfigRename } from "./config-types.js";
 export {
   DEFAULT_DEVICES_DELETED_RETENTION_MS,

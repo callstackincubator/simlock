@@ -1,6 +1,5 @@
 import { constants, createWriteStream } from "node:fs";
 import {
-  access,
   chmod,
   copyFile,
   cp,
@@ -141,7 +140,7 @@ export interface Filesystem {
    */
   mkdir(path: string, options?: { readonly mode?: number }): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
-  /** why: whether the platform lets this user write the file a path names (a link is followed), asked as the platform answers it: permission bits, ACLs and immutable flags count. Never rejects; a path with nothing there is not writable. */
+  /** why: whether the system lets this user open the file a path names for writing (a link is followed): a read-only mode, a lock or a deny rule all say no. Never rejects; a path with nothing there is not writable. */
   isWritable(path: string): Promise<boolean>;
   realpath(path: string): Promise<string>;
   readdir(path: string): Promise<string[]>;
@@ -459,11 +458,16 @@ export class NodeFilesystem implements Filesystem {
     await chmod(path, mode);
   }
 
+  // why: opening for update goes through the system's own permission check (mode bits, ACLs, immutable flags, the Windows attribute), which `access` does not on Windows; "r+" neither creates nor truncates, so the file is left as it is.
   async isWritable(path: string): Promise<boolean> {
-    return access(path, constants.W_OK).then(
-      () => true,
-      () => false,
-    );
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(path, "r+");
+    } catch {
+      return false;
+    }
+    await handle.close().catch(() => undefined);
+    return true;
   }
 
   async realpath(path: string): Promise<string> {
@@ -894,7 +898,7 @@ export class MemoryFilesystem implements Filesystem {
     }
   }
 
-  /** why: Test-only: the file refuses a write whatever its mode bits say, as an ACL's deny rule or an immutable flag does; `isWritable` answers false. */
+  /** why: Test-only: `isWritable` answers false for the file, through a link too, whatever its mode bits say, as for a deny rule or a lock. A write is not refused by it: a test that needs one to fail uses `defineFailure`. */
   defineLocked(path: string): void {
     this.#locked.add(memoryPath(path));
   }

@@ -1,7 +1,7 @@
 import { mkdtemp } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { join, normalize } from "node:path";
+import { basename, join, normalize } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDeviceDataTables } from "../core/testing.js";
 import { DAEMON_PROTOCOL_VERSION } from "../daemon-protocol/index.js";
@@ -376,12 +376,12 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
       "the write fails with EACCES, as under a deny rule on delete",
       "/kept/real.json",
       "EACCES",
-      false,
+      true,
     ],
-    ["the write fails with EPERM, as on an immutable file", "/kept/real.json", "EPERM", false],
-    ["the backup cannot be written", BACKUP, "EACCES", undefined],
+    ["the write fails with EPERM, as on an immutable file", "/kept/real.json", "EPERM", true],
+    ["the backup cannot be written", BACKUP, "EACCES", false],
   ])(
-    "when %s: config.json is as it was, no backup is left, and the line has the error",
+    "when %s: config.json is as it was, the line has the error, and a backup that was made stays and is named",
     async (_name, failing, code, backedUp) => {
       const filesystem = await linked();
       filesystem.defineFailure(failing, code);
@@ -398,8 +398,13 @@ describe("a file that cannot be rewritten leaves the daemon running and says why
       );
       expect(keeping).toHaveLength(1);
       expect(keeping[0]).toContain(code);
-      // why: a path made to fail fails an existence check too, so only the write's case can say whether the backup was made first.
-      if (backedUp !== undefined) expect(await filesystem.exists(BACKUP)).toBe(backedUp);
+      // why: a path made to fail fails an existence check too, so the folder's listing says whether the copy is there.
+      const listed = await filesystem.readdir("/cfg");
+      expect(listed.includes(basename(BACKUP))).toBe(backedUp);
+      if (backedUp) {
+        expect(await filesystem.readFile(BACKUP)).toBe(old);
+        expect(keeping[0]).toContain(`The old file is ${BACKUP}`);
+      }
     },
   );
 

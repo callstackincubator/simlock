@@ -174,6 +174,20 @@ describe.each(implementations)("Filesystem contract: $name", ({ name, create, li
     }
   });
 
+  it("says no for a file a deny rule locks, and leaves its content as it was", async () => {
+    // why: only macOS has `chmod +a`; the ACL is the one case the mode bits cannot show.
+    if (name !== "node filesystem" || process.platform !== "darwin" || process.getuid?.() === 0)
+      return;
+    const filesystem = create();
+    await filesystem.mkdirp(temporaryDirectory);
+    const file = `${temporaryDirectory}/locked.json`;
+    await filesystem.writeFileAtomic(file, "{}");
+    await promisify(execFile)("chmod", ["+a", "everyone deny write", file]);
+
+    expect(await filesystem.isWritable(file)).toBe(false);
+    expect(await readFile(file, "utf8")).toBe("{}");
+  });
+
   it("creates nested directories idempotently", async () => {
     const filesystem = create();
     const directory = `${temporaryDirectory}/devices/ready`;

@@ -19,6 +19,11 @@ function hasCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === code;
 }
 
+/** why: ADR 0132 §5: the copy is named for the version that runs, so a caller that reports a failed write names it too. */
+export function configBackupPath(configPath: string, version: string): string {
+  return join(dirname(configPath), `${basename(configPath)}.before-${version}`);
+}
+
 /** why: ADR 0132 §5 and §6: the one writer of `config.json`. A link is followed and stays; the old text is kept first, once, beside the link, and a backup already there is the older file and is kept as it was. */
 export async function saveConfigFile(
   filesystem: Filesystem,
@@ -30,7 +35,7 @@ export async function saveConfigFile(
   });
   let backup: SavedConfigFile["backup"];
   if (carried && original !== undefined) {
-    const path = join(dirname(configPath), `${basename(configPath)}.before-${version}`);
+    const path = configBackupPath(configPath, version);
     let kept = false;
     try {
       await filesystem.writeFileExclusive(path, original, { mode: 0o600 });
@@ -41,13 +46,6 @@ export async function saveConfigFile(
     backup = { path, kept };
   }
   // why: owner-only on every write: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
-  try {
-    await filesystem.writeFileAtomic(target, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
-  } catch (error: unknown) {
-    // why: a write that fails leaves the file as it was, so the copy this call made would be the only change; one that was already there is the first update's, and stays.
-    if (backup !== undefined && !backup.kept)
-      await filesystem.rm(backup.path).catch(() => undefined);
-    throw error;
-  }
+  await filesystem.writeFileAtomic(target, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   return backup === undefined ? {} : { backup };
 }
