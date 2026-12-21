@@ -97,7 +97,7 @@ simlock daemon start
 
 **Check:** `simlock config get downloads.policy` prints `"never"`.
 
-A lease for an exact OS version or image that is not installed fails with `RUNTIME_MISSING`, and the message says what is missing and that downloads are disabled by configuration:
+A lease for an exact OS version or a Redroid image that is not installed fails with `RUNTIME_MISSING`, and the message says what is missing and that downloads are disabled by configuration:
 
 ```text
 iOS 26.0 is not installed (downloads are disabled by configuration: downloads.policy is "never")
