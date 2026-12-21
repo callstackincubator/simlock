@@ -265,7 +265,8 @@ function report(row, summary) {
   return observations(row, result, probes, claims);
 }
 
-function observations(row, { verdict, detail, evidence, claims }, probes, needsClaims) {
+function observations(row, result, probes, needsClaims) {
+  const { verdict, detail, evidence, claims } = result;
   if (
     !line(detail) ||
     !Array.isArray(evidence) ||
