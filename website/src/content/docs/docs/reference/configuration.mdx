@@ -267,6 +267,12 @@ Worker configuration can define tags that describe capabilities available on all
 
 ## Older keys
 
-| Key | Meaning |
+Simlock still reads these names and carries them over when it changes `config.json`. An old name cannot be set or cleared: `simlock config set limits.maxRunning 4` is refused as an unknown key. Set the new name instead. When both names are set, the new one wins value by value and the old value is dropped.
+
+| Old name | Replaced by |
 | --- | --- |
-| `limits`, `ramBudget` | Old top-level spelling of `capacity.config.limits` and `capacity.config.ramBudget`; still read. Move them under `capacity.config`. |
+| `limits` | `capacity.config.limits`. Dropped when `capacity.strategy` is `fixed`. |
+| `ramBudget` | `capacity.config.ramBudget`. Dropped when `capacity.strategy` is `fixed`. |
+| `eventLog.rotateBytes` | Nothing; it is no longer used. |
+
+A change that carries old names over keeps the file as it was in `config.json.before-<version>` beside it, readable only by its owner. A second change makes no second copy.

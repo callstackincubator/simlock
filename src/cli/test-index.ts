@@ -398,6 +398,7 @@ export function outputCapture(
           readAdminTokenFile: async () => undefined,
           sleep: async () => {},
           readConfigFile: async () => ({}),
+          configMigrationEntries: async () => ({ driverSections: [], modules: [] }),
           writeConfigFile: async () => {},
           validateConfig: async () => {},
           readLogFile: async () => "",

@@ -32,7 +32,7 @@ import {
   driversWithDefaults,
   driverConfigEntries,
 } from "../driver-registry/index.js";
-import { createConfigSettings, type Settings } from "./settings.js";
+import { createConfigSettings, logMigrations, type Settings } from "./settings.js";
 import { openStateDatabase, type StateDatabase } from "../state/index.js";
 import { androidSourceDataOwner } from "../drivers/android/index.js";
 import { iosSourceDataOwner } from "../drivers/ios/index.js";
@@ -254,7 +254,12 @@ async function composeDaemon(
     role,
     systemStats,
   };
-  const { config: loadedConfig, defaulted } = await loadConfigWithDefaults({
+  const {
+    config: loadedConfig,
+    defaulted,
+    renamed: renamedSettings,
+    dropped: droppedSettings,
+  } = await loadConfigWithDefaults({
     ...layerOptions,
     configPath,
     filesystem,
@@ -274,6 +279,7 @@ async function composeDaemon(
       }),
     });
   // why: the logger needs the config's log level, so what the config load found to warn about is told once the logger exists.
+  logMigrations(logger, { renamed: renamedSettings, dropped: droppedSettings });
   for (const message of configWarnings) logger.warn(message);
   if (dataDirectoryWarning !== undefined) logger.warn(dataDirectoryWarning);
   const processRunner = processRunnerFor(config.log.level, baseProcessRunner, logger, clock);
@@ -298,7 +304,9 @@ async function composeDaemon(
     filesystem,
     layerOptions,
     live,
+    logger,
     role,
+    version,
     running: { ...config, drivers: driversWithDefaults(config.drivers, dataDirectory) },
   });
   const eventHistory = openEventHistory({

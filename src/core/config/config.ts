@@ -14,7 +14,6 @@ import {
 } from "./config-defaults.js";
 import { asObject, mergeConfig } from "./config-helpers.js";
 import {
-  normalizeLayer,
   requireDownloadsAllowlist,
   requireGatewayHttp,
   resolveStrategyName,
@@ -29,6 +28,7 @@ import {
   warnTargetsWithoutEnabled,
   warnWorkerOnlyKeys,
 } from "./config-role-checks.js";
+import { addOldName, migrateConfig } from "./config-migrations.js";
 import { configValidators } from "./config-validators.js";
 import type {
   Config,
@@ -114,7 +114,24 @@ export async function loadConfigWithDefaults({
   return configFromLayers(await readConfigFile(filesystem, configPath), layerOptions);
 }
 
-export function configFromLayers(
+export function configFromLayers(fromFile: unknown, options: ConfigLayerOptions): LoadedConfig {
+  // why: ADR 0132 §3: every read carries the old names over first, so nothing below reads one; `fromFile` is kept as it was read, so a refusal can say where the file sets a value (I6).
+  const { driverSections, modules } = options;
+  const migrated = migrateConfig(fromFile, { driverSections, modules });
+  const migratedOverrides = migrateConfig(options.overrides ?? {}, { driverSections, modules });
+  try {
+    return {
+      ...layersFrom(migrated.file, { ...options, overrides: migratedOverrides.file }),
+      renamed: migrated.renamed,
+      dropped: migrated.dropped,
+    };
+  } catch (error: unknown) {
+    if (!(error instanceof ConfigError)) throw error;
+    throw addOldName(error, { original: fromFile, keys: [] }, { driverSections, modules });
+  }
+}
+
+function layersFrom(
   fromFile: unknown,
   {
     authConfigs = authStrategyConfigs,
@@ -122,13 +139,13 @@ export function configFromLayers(
     driverSections = [],
     hostPlatform,
     modules = [],
-    overrides,
+    overrides: overridesValue,
     role = "worker",
     systemStats,
     warn = () => {},
-  }: ConfigLayerOptions,
-): LoadedConfig {
-  const fromOverrides = overrides ?? {};
+  }: Omit<ConfigLayerOptions, "overrides"> & { readonly overrides?: unknown },
+): Omit<LoadedConfig, "renamed" | "dropped"> {
+  const fromOverrides = overridesValue ?? {};
 
   // why: The strategy has to be known before anything else can be validated or
   // defaulted: it decides which options block `capacity.config` is, and which
@@ -142,16 +159,8 @@ export function configFromLayers(
   }
   const validators = configValidators(strategy, modules, authConfigs, driverSections, backends);
 
-  const fileConfig = normalizeLayer(
-    validateConfigLayer(fromFile, "", warn, validators),
-    strategy,
-    warn,
-  );
-  const overrideConfig = normalizeLayer(
-    validateConfigLayer(fromOverrides, "", warn, validators),
-    strategy,
-    warn,
-  );
+  const fileConfig = validateConfigLayer(fromFile, "", warn, validators);
+  const overrideConfig = validateConfigLayer(fromOverrides, "", warn, validators);
 
   const layers = [fileConfig, overrideConfig];
   const standalone =
@@ -218,13 +227,28 @@ export function configFromLayers(
   return { config: deepFreeze(loaded), defaulted };
 }
 
-export async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
-  if (!(await filesystem.exists(configPath))) {
+async function readConfigFile(filesystem: Filesystem, configPath: string): Promise<unknown> {
+  return (await readConfigWithText(filesystem, configPath)).file;
+}
+
+/** why: the text as it is on disk (absent when there is no file) comes with the parsed file, so a backup holds exactly what was read. */
+export async function readConfigWithText(
+  filesystem: Filesystem,
+  configPath: string,
+): Promise<{ readonly file: unknown; readonly text: string | undefined }> {
+  const text = (await filesystem.exists(configPath))
+    ? await filesystem.readFile(configPath)
+    : undefined;
+  return { file: parseConfigText(text, configPath), text };
+}
+
+function parseConfigText(text: string | undefined, configPath: string): unknown {
+  if (text === undefined) {
     return {};
   }
 
   try {
-    return JSON.parse(await filesystem.readFile(configPath)) as unknown;
+    return JSON.parse(text) as unknown;
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
       throw new ConfigError(`Invalid JSON in config file: ${configPath}`);
