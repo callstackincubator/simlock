@@ -882,8 +882,8 @@ export class DriverTimeoutError extends DriverCrashError {
 
 /**
  * why: thrown by a platform driver for any verb on a device of a backend that is not running (its
- * engine is down). Core and leasing treat it as a wait; `component remove` answers it as
- * `CAPABILITY_MISSING` (`ComponentHandlers.componentRemove`).
+ * engine is down). Core and leasing treat it as a wait; `component install` and `component remove` answer it as
+ * `CAPABILITY_MISSING` (`engineNotAnswering` in `daemon/dispatcher-components.ts`).
  */
 export class BackendNotRunningError extends Error {
   constructor(
