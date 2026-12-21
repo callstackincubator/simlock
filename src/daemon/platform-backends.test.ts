@@ -109,8 +109,9 @@ describe("a worker over a module list with one backend more than the build's", (
       ADMIN,
     );
     expect(installed).toMatchObject({ component: "probe-35", outcome: "installed" });
-    expect(await tableRows(dataDirectory, "probe_test_device_data")).toEqual([
-      expect.objectContaining({ device_id: grant.device.id }),
+    const stored = await tableRows(dataDirectory, "probe_test_device_data");
+    expect(stored).toEqual([
+      { device_id: grant.device.id, serial: expect.stringMatching(/^fake-android-/) },
     ]);
 
     await first.daemon.stop();
@@ -119,6 +120,8 @@ describe("a worker over a module list with one backend more than the build's", (
       readonly devices: readonly { readonly id: string; readonly state: string }[];
     };
     expect(after.devices.map((device) => device.id)).toContain(grant.device.id);
+    // why: the registry loaded the device by reading the backend's own table, so the row is the one written before the stop, whole.
+    expect(await tableRows(dataDirectory, "probe_test_device_data")).toEqual(stored);
     await second.daemon.dispatch("lease.release", { leaseId: grant.lease.id }, AGENT);
   });
 });

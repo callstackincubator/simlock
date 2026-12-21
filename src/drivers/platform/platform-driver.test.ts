@@ -204,6 +204,13 @@ for (const platform of ["android", "ios"] as const) {
 
       const onlyFailing = await build(platform, [second], ["second"], { sink });
       await expect(onlyFailing.driver.listManaged()).rejects.toThrow("second cannot list");
+
+      const first = backend(platform, {
+        id: "first",
+        listFails: () => new Error("first cannot list"),
+      });
+      const bothFailing = await build(platform, [first, second], ["first", "second"], { sink });
+      await expect(bothFailing.driver.listManaged()).rejects.toThrow("first cannot list");
     });
   });
 }

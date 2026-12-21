@@ -68,4 +68,17 @@ describe("the Android platform driver of a worker that does not run avd", () => 
       );
     },
   );
+
+  // why: B13 (ADR 0131): Simlock's adb server never re-attaches a dropped transport, so every Android platform driver confirms a ready device before it grants it, whichever backends the worker lists.
+  it.each([
+    ["lists no backend", []],
+    ["lists only a backend whose engine is down", ["redroid"]],
+  ] as const)(
+    "confirms a ready device before it grants it when the worker %s",
+    async (_name, listed) => {
+      const { driver } = await without(listed);
+
+      expect(driver.confirmReadyBeforeGrant).toBe(true);
+    },
+  );
 });
