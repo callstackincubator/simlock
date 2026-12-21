@@ -1,3 +1,4 @@
+import { normalize } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectSimlockAdmin } from "../admin/index.js";
 import { FakeDriver } from "../driver-api/testing.js";
@@ -1014,14 +1015,14 @@ describe("old setting names in config.json", () => {
   });
 
   it("shows the new names' rows while the file still has old names", async () => {
-    const { read } = await worker({ limits: { maxRunning: 2 } });
+    const { read } = await worker({ limits: { maxRunning: 41 } });
     const machine = (await (await worker({})).read()).rows.find((row) => row.key === "capacity");
 
     const capacity = (await read()).rows.find((row) => row.key === "capacity");
     expect(capacity).toMatchObject({ inFile: true });
-    // why: the default is what the machine would run with no `capacity`, so the file's 2 is not in it.
+    // why: the default is what the machine would run with no `capacity`, so the file's 41 is not in it.
     expect(capacity?.default).toEqual(machine?.default);
-    expect(JSON.stringify(capacity?.default)).not.toContain('"maxRunning":2');
+    expect(JSON.stringify(capacity?.default)).not.toContain('"maxRunning":41');
   });
 
   it("carries the old names over in the change's own write, keeps the old file once, and reports what it dropped", async () => {
@@ -1043,7 +1044,7 @@ describe("old setting names in config.json", () => {
       eventLog: {},
       log: { level: "warn" },
     });
-    const backup = `${configPath}.before-1.2.3`;
+    const backup = normalize(`${configPath}.before-1.2.3`);
     expect(await filesystem.readFile(backup)).toBe(old);
     expect(((await filesystem.stat(backup)).mode ?? 0) & 0o777).toBe(0o600);
     expect(
@@ -1139,7 +1140,7 @@ describe("old setting names in config.json", () => {
     expect((await patch({ "log.level": "warn" })).status).toBe(200);
     expect(await filesystem.readFile(`${configPath}.before-1.2.3`)).toBe("mine");
     expect(records(sink)).toContain(
-      `info: config.json now has the new setting names. ${configPath}.before-1.2.3 was already there and was kept`,
+      `info: config.json now has the new setting names. ${normalize(`${configPath}.before-1.2.3`)} was already there and was kept`,
     );
     expect(await fileNow()).toMatchObject({ capacity: { config: { limits: { maxRunning: 2 } } } });
 

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
 import { booleanValue } from "../../shared/validation/index.js";
@@ -196,7 +197,7 @@ describe("saveConfigFile", () => {
     expect(await save(filesystem, false)).toEqual({});
     expect(await filesystem.exists("/cfg/config.json.before-9.9.9")).toBe(false);
     expect(await save(filesystem, true)).toEqual({
-      backup: { path: "/cfg/config.json.before-9.9.9", kept: false },
+      backup: { path: join("/cfg", "config.json.before-9.9.9"), kept: false },
     });
     expect(await filesystem.readFile("/cfg/config.json.before-9.9.9")).toBe('{"old":1}');
     expect(JSON.parse(await filesystem.readFile("/cfg/config.json"))).toEqual({ new: 1 });

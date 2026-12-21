@@ -1300,9 +1300,9 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
     expect(((await filesystem.stat(`/simlock/${backup}`)).mode ?? 0) & 0o777).toBe(0o600);
     expect(output.stderr).toBe(
       [
-        "limits is now capacity.config.limits in /simlock/config.json.",
-        "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.",
-        `The old file is /simlock/${backup}.`,
+        `limits is now capacity.config.limits in ${join("/simlock", "config.json")}.`,
+        `Removed eventLog.rotateBytes from ${join("/simlock", "config.json")}: it is no longer used.`,
+        `The old file is ${join("/simlock", String(backup))}.`,
         "",
       ].join("\n"),
     );
@@ -1334,7 +1334,9 @@ describe("CLI: config set with no daemon and a config.json that has old setting 
     );
 
     expect(second).toBe(0);
-    expect(again.stderr).toContain(`/simlock/${backup} was already there and was kept.`);
+    expect(again.stderr).toContain(
+      `${join("/simlock", String(backup))} was already there and was kept.`,
+    );
     expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual({
       eventLog: { rotateBytes: 5 },
     });
