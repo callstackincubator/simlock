@@ -39,6 +39,8 @@ export interface TestBackendOptions {
   readonly listWait?: Promise<unknown>;
   /** why: when it answers a rejection, the 30 s check of the running backend fails with it, as an engine that stopped; the backend has an engine to check only when this is given. */
   readonly checkFails?: () => BackendRejectedError | undefined;
+  /** why: a test over a registry whose table is the fake driver's keeps the fake's own `driverData`, which that table stores; the backend's table is then never written. */
+  readonly keepFakeData?: true;
   /** why: when set, both `start` and the drained start reject with it, as a backend whose engine is down: it serves no device of its own either way. */
   readonly engineDown?: () => BackendRejectedError | undefined;
 }
@@ -79,10 +81,13 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
   const counts = { drained: 0, running: 0 };
   const prefix = options.componentPrefix ?? "";
   const ownsAny = options.default === true || options.componentPrefix !== undefined;
-  const own = <Device extends DriverDevice>(device: Device): Device => ({
-    ...device,
-    driverData: { serial: device.deviceId, testBackend: id } satisfies TestBackendData,
-  });
+  const own = <Device extends DriverDevice>(device: Device): Device =>
+    options.keepFakeData === true
+      ? device
+      : {
+          ...device,
+          driverData: { serial: device.deviceId, testBackend: id } satisfies TestBackendData,
+        };
   // fallow-ignore-next-line complexity -- one test harness builder; each option is a plain pass-through to a part of the fake backend.
   const backend = (): PlatformBackend => ({
     ...(fake.appFiles === undefined ? {} : { appFiles: fake.appFiles }),

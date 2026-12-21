@@ -156,6 +156,35 @@ for (const platform of ["android", "ios"] as const) {
       expect(driver.defaultBackend).toBe("main");
     });
 
+    it.each([
+      ["no backend is listed", [] as string[]],
+      ["the one listed backend cannot start", ["engine"]],
+    ])("still lists, inspects and reclaims an enrolled phone when %s", async (_name, listed) => {
+      const phones = backend(platform, {
+        fake: { physicalDevices: [{ ids: ["phone-a"] }] },
+        id: "phones",
+        parts: { physical: true, virtual: false },
+      });
+      const down = backend(platform, {
+        id: "engine",
+        rejects: () => new BackendRejectedError("engine-asleep", "the engine sleeps"),
+      });
+      const main = backend(platform, { default: true, id: "main" });
+      phones.fake.setPhysicalPresence("phone-a", true);
+      const { driver } = await build(platform, [main, down, phones], listed);
+      const device = {
+        address: "phone-a",
+        deviceId: "phone-a",
+        driverData: {},
+        enrolledApps: [],
+        physical: true as const,
+      };
+
+      expect(await driver.listAttachedPhysical()).toEqual(["phone-a"]);
+      expect(await driver.inspectPhysical!("phone-a")).toBeDefined();
+      await expect(driver.reclaim(device, { clean: "standard" })).resolves.toBeDefined();
+    });
+
     it("lists the devices of the backends that answer, names an id unreadable when one listing fails and logs it, and rejects with the first failure when every listing fails", async () => {
       const sink = new MemoryLogSink();
       const failing = { value: undefined as Error | undefined };

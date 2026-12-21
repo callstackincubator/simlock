@@ -117,6 +117,8 @@ export async function androidPlatformOver(options: {
   readonly logger?: Logger;
   readonly onRejected?: (payload: BackendRejection["payload"]) => void;
   readonly onStarted?: (backend: string) => void;
+  /** why: what the platform's own driver adds to the shared parts, as `confirmReadyBeforeGrant` of Android's. */
+  readonly shared?: Partial<PlatformDriverShared>;
 }): Promise<{ readonly driver: Driver; readonly default: TestBackendModule }> {
   const fallback = testBackendModule({
     clock: options.clock,
@@ -131,6 +133,7 @@ export async function androidPlatformOver(options: {
     deviceRoot: "/devices/android",
     revalidateRoot: async () => undefined,
     virtualLeaseEnvironment: () => ({}),
+    ...options.shared,
   };
   const built = await createPlatformDriver({
     clock: options.clock,
