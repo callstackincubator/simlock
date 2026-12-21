@@ -32,9 +32,9 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
   `bug/<n>-repro` one that is not `test: reproduce #<n> — <claim>`.
 - **Push hook:** CI's Fallow command on the whole tree, the
-  `*.repo.test.ts` files, the protocol and docs-surface checks, then the
-  e2e typecheck. A test that reads the repository's files instead of
-  importing code is named `*.repo.test.ts` and runs in about a second:
+  `*.repo.test.ts` files, the protocol and docs-surface checks and the
+  e2e typecheck, side by side; lefthook prints how long each took. A test that reads the repository's files instead of
+  importing code is named `*.repo.test.ts`:
   `pnpm test:changed` selects it only when the branch edits the test
   itself, so the hook runs every one, except on `bug/<n>-repro` and
   `wip/<n>-repro`, where a triage's reproduction fails by design; CI runs
@@ -86,7 +86,7 @@ test titles, the module surfaces, the pins and the mutants. `--base <sha>
 Otherwise not part of delivery. The weekly `harden-tests` routine runs `pnpm mutate
 <base> --max-lines 1500` on `main` for the source lines changed since
 `<base>`, newest files first up to that many lines, kills the survivors that
-change behaviour a caller or user can see, and opens one tests-only PR. The
+would hurt a user, with at most five new tests, and opens one tests-only PR. The
 script first runs only the test files that import a changed file, or reach
 it through their own module's `index.ts`, or that the branch changed; a
 mutant those leave alive gets a second run with every related test file.
@@ -415,8 +415,9 @@ models, in the order of `.agents/model-routing.json`'s families.
   Between files vitest restores spies and module mocks, and
   `src/test-support/shared-worker.ts` puts back fake timers, stubbed
   globals and environment variables. State a helper module keeps outlives
-  the file; a helper registers no hook when it loads
-  (`src/unit-lane.test.ts`).
+  the file; a helper registers no hook when it loads.
+  `src/test-support/quick-waits.ts` makes `vi.waitFor` look again after
+  5 ms, not 50.
 
 ## Review measurement
 

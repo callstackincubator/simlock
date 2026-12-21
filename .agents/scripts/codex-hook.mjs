@@ -60,6 +60,7 @@ const SCRIPTS = {
     apply_patch: ["manual-hook.mjs"],
     mcp__t3_code__orchestrator_capabilities: ["t3-capture.mjs"],
     mcp__t3_code__delegate_task: ["t3-capture.mjs"],
+    mcp__t3_code__t3_thread_send: ["t3-capture.mjs"],
     mcp__t3_code_direct__delegate_task: ["t3-capture.mjs"],
     mcp__t3_code__task_status: ["t3-capture.mjs"],
   },

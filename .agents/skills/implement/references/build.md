@@ -70,8 +70,9 @@ per gap); the line `*Written by an agent.*`. Keep it current as you go.
   `bug:new` issue or one line under `open`.
 
 Stop after about ten cycles, or sooner when your context grows long: push,
-and list the Tests lines not yet built under `remaining`, in order. A fresh
-agent goes on from the branch. Before you stop, write `build-state.md` in
+and list the Tests lines not yet built under `remaining`, in order. You
+are resumed with them, or a fresh agent goes on from the branch when you
+report `context: exhausted`. Before you stop, write `build-state.md` in
 the worktree's git directory (`git rev-parse --git-dir`), at most twenty
 lines covering completed row ids, their scenarios, files, helpers and
 what the next journey needs. Started on a branch that has one:

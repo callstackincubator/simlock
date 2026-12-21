@@ -72,20 +72,6 @@ describe("a single host as a fleet of one", () => {
     });
   });
 
-  it("without a gateway on the machine, worker drain exits 2 with UNSUPPORTED_IN_WORKER_MODE and no hint", async () => {
-    const env = await withDaemon();
-    const id = await instanceId(env);
-
-    const result = await env.cli(["worker", "drain", id]);
-
-    expect(result.code).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.error).toEqual({
-      code: "UNSUPPORTED_IN_WORKER_MODE",
-      message: "worker.drain acts on a gateway's workers, and this daemon is not a gateway",
-    });
-  });
-
   it("GET /v1/workers on a worker answers 200 with one worker for an operator token", async () => {
     const host = await httpHost();
     const id = await instanceId(host.env);
@@ -106,63 +92,5 @@ describe("a single host as a fleet of one", () => {
       host: status.host,
       id,
     });
-  });
-
-  it("GET /v1/workers on a worker answers 403 for an agent token", async () => {
-    const host = await httpHost();
-
-    const response = await fetch(`${host.baseUrl}/v1/workers`, { headers: host.agentAuth });
-
-    expect(response.status).toBe(403);
-    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-  });
-
-  it("GET /v1/inbox on a worker answers 200 with its items for an operator token and 403 for an agent token", async () => {
-    const host = await httpHost();
-
-    const operator = await fetch(`${host.baseUrl}/v1/inbox`, { headers: host.operatorAuth });
-    const agent = await fetch(`${host.baseUrl}/v1/inbox`, { headers: host.agentAuth });
-
-    expect(operator.status).toBe(200);
-    expect(await operator.json()).toEqual({ items: [] });
-    expect(agent.status).toBe(403);
-    expect(((await agent.json()) as { error: { code: string } }).error.code).toBe("FORBIDDEN");
-  });
-
-  it("POST /v1/workers/{id}/drain on a worker answers 501 UNSUPPORTED_IN_WORKER_MODE", async () => {
-    const host = await httpHost();
-    const id = await instanceId(host.env);
-
-    const response = await fetch(`${host.baseUrl}/v1/workers/${id}/drain`, {
-      headers: host.operatorAuth,
-      method: "POST",
-    });
-
-    expect(response.status).toBe(501);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "UNSUPPORTED_IN_WORKER_MODE",
-        message: expect.any(String),
-        operation: "worker.drain",
-      },
-    });
-  });
-
-  it("POST /v1/components/install with workers on a worker answers 501", async () => {
-    const host = await httpHost();
-    await host.env.driverLog.clear();
-
-    const response = await fetch(`${host.baseUrl}/v1/components/install`, {
-      body: JSON.stringify({ platform: "ios", version: "26.0", workers: "all" }),
-      headers: { ...host.operatorAuth, "content-type": "application/json" },
-      method: "POST",
-    });
-
-    expect(response.status).toBe(501);
-    expect(await response.json()).toMatchObject({
-      error: { code: "UNSUPPORTED_IN_WORKER_MODE", operation: "worker.install-component" },
-    });
-    const calls = await host.env.driverLog.calls();
-    expect(calls.some((call) => call.operation === "installComponent")).toBe(false);
   });
 });

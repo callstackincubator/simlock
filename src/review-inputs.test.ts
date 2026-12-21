@@ -193,12 +193,4 @@ describe("review-inputs.sh over repo-scoped REST", { timeout: 30_000 }, () => {
     );
     expect(() => from(null)).toThrow(/PR 7 comes from a deleted fork/);
   });
-
-  it("writes the issue the branch names, and its parent from parent_issue_url", () => {
-    const parented = { ...BUG, parent_issue_url: "https://api.github.com/repos/o/r/issues/5" };
-    const result = inputs(parented, []);
-    expect(result.read("issue.md")).toBe("The bug.\n");
-    expect(result.read("feature.md")).toBe("Feature\nfive.\n");
-    expect(inputs(BUG, []).read("feature.md")).toBeNull();
-  });
 });

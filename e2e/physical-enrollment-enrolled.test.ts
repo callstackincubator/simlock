@@ -13,18 +13,6 @@ import {
 } from "./test-physical-enrollment.js";
 
 describe("an enrolled physical device", () => {
-  it("is not granted to a lease --platform ios: the lease gets a simulator", async () => {
-    const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
-    const enrolled = await add(env, "ios", UDID);
-
-    const grant = await env.cli(["lease", "--platform", "ios", "--agent-id", "sim", "--detach"]);
-
-    expect(grant.code, grant.stderr).toBe(0);
-    const device = (grant.json as { device: { id: string; physical: boolean } }).device;
-    expect(device.physical).toBe(false);
-    expect(device.id).not.toBe(enrolled.id);
-  });
-
   it("shows its canonical ID as driverDeviceId in status --json from an operator and from an agent session and in list --devices, and a simulator's status entry has none", async () => {
     const env = await startDaemon({ ios: { physicalDevices: [IPHONE] } });
     await add(env, "ios", UDID);

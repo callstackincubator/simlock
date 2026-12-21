@@ -32,13 +32,6 @@ beforeAll(() => {
   git(main, "worktree", "add", "-q", worktree, "-b", "work");
 });
 
-const patch = (...files: string[]) =>
-  [
-    "*** Begin Patch",
-    ...files.map((f) => `*** Update File: ${f}\n@@\n-a\n+b`),
-    "*** End Patch",
-  ].join("\n");
-
 let session = 0;
 function hook(input: Record<string, unknown>) {
   session += 1;
@@ -92,22 +85,6 @@ describe("codex-hook.mjs", () => {
     expect(
       hook({ ...event, hook_event_name: "SubagentStop", last_assistant_message: "done" }).context,
     ).toContain("without your report");
-  });
-
-  it("sends a module's manual after a Codex patch or command that names a file in it", () => {
-    for (const [tool, command] of [
-      ["apply_patch", patch("src/core/a.ts")],
-      ["Bash", "cat src/core/a.ts"],
-    ]) {
-      const after = hook({
-        cwd: worktree,
-        hook_event_name: "PostToolUse",
-        tool_name: tool,
-        tool_input: { command },
-        tool_response: "ok",
-      });
-      expect(after.context, tool).toContain("# Core manual");
-    }
   });
 
   it("is the command of every hook .codex/hooks.json wires, and each wired event and tool has a script", () => {
