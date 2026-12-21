@@ -144,7 +144,7 @@ The size cap counts events only. Projection rows are bounded by their
 retention alone, so figures never push events out. The file on disk is the
 events' share plus the projection rows, tens of MiB on a busy host. Because it deletes rows, an event
 older than `retention` never stays just because a newer one shares its file. `eventLog.rotateBytes` is removed: there is no file left to rotate.
-A config that still sets it gets the usual unknown-key warning.
+A config that still sets it is read, the key is dropped with a warning, and `config.json` loses it the next time Simlock changes the file.
 
 Projection rows outlive the events they came from. A row older than the
 oldest event is final: it can no longer be rebuilt.

@@ -185,7 +185,7 @@ re-buckets.
 - The history on disk can reach 256 MiB by default, against about 10 MiB
   today. A host that wants less sets `eventLog.maxBytes` or
   `eventLog.retention`.
-- A config that sets `eventLog.rotateBytes` keeps working: it still sizes
+- A config that sets `eventLog.rotateBytes` has the key dropped with a warning: it no longer sizes
   one generation.
 - ADR 0006's consequence "kept by size, not by age, with one rotated
   generation" is narrowed to §4 above.
