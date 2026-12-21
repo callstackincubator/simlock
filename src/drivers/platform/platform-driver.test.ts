@@ -372,6 +372,19 @@ describe("the sources of a platform driver over several backends", () => {
     await expect(driver.destroySource("stray_1")).rejects.toThrow("holds the source stray_1");
   });
 
+  it("destroys a leftover source no backend claims by id through the backend that lists it, and no other", async () => {
+    const { main, other } = make((id) => id.startsWith("main_"));
+    other.fake.setSources([
+      { id: "left-behind", kind: "seed", model: "unknown", orphan: true, osVersion: "unknown" },
+    ]);
+    const { driver } = await build("android", [main, other], ["main", "other"]);
+
+    await driver.destroySource("left-behind");
+
+    expect(other.fake.calls.map((call) => call.operation)).toContain("destroySource");
+    expect(main.fake.calls.map((call) => call.operation)).not.toContain("destroySource");
+  });
+
   it("leaves a registered backend that this worker neither lists nor records out of its sources, so listing and destroying go on", async () => {
     const { main, other } = make((id) => id.startsWith("main_"));
     const idle = backend("android", { id: "idle" });

@@ -189,7 +189,7 @@ class PlatformDriver<Services> implements Driver {
         );
       if (seeds.some((seed) => seed.settle !== undefined)) {
         this.settleSeed = async (sourceId, settle) => {
-          const owner = this.#sourceOwner(sourceId);
+          const owner = await this.#sourceOwner(sourceId);
           const settleOf = owner.sources.seeds?.settle;
           if (settleOf === undefined)
             throw new Error(`No ${this.#platform} backend settles ${sourceId}`);
@@ -243,7 +243,7 @@ class PlatformDriver<Services> implements Driver {
     return backend;
   }
 
-  /** why: a device's channels are a read that must not throw: a device of a backend not running has none. */
+  /** why: a device's channels are a read that must not throw: a device of a backend that is neither running nor loaded drained has none. A backend loaded drained answers too, the default backend listed and rejected included, whose devices its verbs refuse as unreadable. */
   #channelsBackend(device: AnyDevice): PlatformBackend | undefined {
     if (device.physical) return this.#physicalOf(device.backend);
     const id = device.backend ?? this.#defaultId;
@@ -752,12 +752,16 @@ class PlatformDriver<Services> implements Driver {
     });
   }
 
-  /** why: a source is the backend's that says it made it; one that none claims is refused, never handed to the first backend, which would destroy or settle another backend's source. */
-  #sourceOwner(sourceId: string) {
-    const owner = this.#sourceBackends().find((entry) => entry.sources.owns(sourceId));
-    if (owner === undefined)
-      throw new Error(`No ${this.#platform} backend holds the source ${sourceId}`);
-    return owner;
+  /** why: a source is the backend's that says it made it, else the one whose listing names it (a leftover folder no row names, which `doctor --purge-orphans` destroys through its owner); one that none claims or lists is refused, never handed to the first backend, which would destroy or settle another backend's source. */
+  async #sourceOwner(sourceId: string) {
+    const backends = this.#sourceBackends();
+    const made = backends.find((entry) => entry.sources.owns(sourceId));
+    if (made !== undefined) return made;
+    for (const entry of backends) {
+      const listed = await this.#guarded(entry.id, async () => entry.sources.list());
+      if (listed.some((source) => source.id === sourceId)) return entry;
+    }
+    throw new Error(`No ${this.#platform} backend holds the source ${sourceId}`);
   }
 
   async listSources() {
@@ -770,7 +774,7 @@ class PlatformDriver<Services> implements Driver {
   }
 
   async destroySource(sourceId: string) {
-    const owner = this.#sourceOwner(sourceId);
+    const owner = await this.#sourceOwner(sourceId);
     return this.#guarded(owner.id, async () => owner.sources.destroy(sourceId));
   }
 
