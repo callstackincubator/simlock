@@ -20,13 +20,33 @@ export interface RedroidSettings {
 }
 
 // why: the Redroid backend's light half (ADR 0102 §1): an image is chosen by API level, so a lease request names no image tag, and its devices count at the operator's `android.redroid.bytesPerDevice`.
+const COMPONENT_PREFIX = "redroid-";
+
+/** why: I12: a Redroid image is the component `redroid-<API level>`, so the platform driver sends every such id, and no other, to this backend. */
+export function isRedroidComponent(component: string): boolean {
+  return component.startsWith(COMPONENT_PREFIX);
+}
+
+/** why: the API level a `redroid-<API level>` component is the image of. */
+export function redroidLevelOf(component: string): string {
+  return component.slice(COMPONENT_PREFIX.length);
+}
+
 export const redroidBackendDefinition: BackendDefinition = {
+  deviceNoun: "container",
   id: "redroid",
   platform: "android",
   virtual: {
     bytesPerDevice: (settings) =>
       (settings["redroid"] as Partial<RedroidSettings> | undefined)?.bytesPerDevice ??
       DEFAULT_BYTES_PER_DEVICE,
+    components: {
+      idFor: (version) => `${COMPONENT_PREFIX}${version}`,
+      owns: isRedroidComponent,
+      // why: a receipt of a Redroid image holds the id the engine gave it; an SDK system image's never does.
+      ownsReceipt: (receipt) => Object.hasOwn(receipt, "imageId"),
+      versionOf: redroidLevelOf,
+    },
     imageTags: false,
   },
 };

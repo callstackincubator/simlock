@@ -1,19 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { advanceUntil } from "../../test-support/advance-until.js";
+import { advanceUntil } from "../../../test-support/advance-until.js";
 
-import { BackendRejectedError } from "../../driver-api/index.js";
-import { FakeDriver } from "../../driver-api/testing.js";
-import { FakeClock } from "../../ports/clock/index.js";
-import { ProcessSpawnError, type ProcessRunner } from "../../ports/process/index.js";
+import { BackendRejectedError } from "../../../driver-api/index.js";
+import { FakeClock } from "../../../ports/clock/index.js";
+import { ProcessSpawnError, type ProcessRunner } from "../../../ports/process/index.js";
 import {
   ScriptedProcessRunner,
   type ScriptedProcessExpectation,
-} from "../../ports/process/testing.js";
-import { FakeTcpProbe } from "../../ports/tcp/index.js";
-import { recorded } from "../test-recordings.js";
-import { BackendSupervisor } from "./backend-supervisor.js";
-import { startRedroidBackend } from "./redroid/index.js";
+} from "../../../ports/process/testing.js";
+import { FakeTcpProbe } from "../../../ports/tcp/index.js";
+import { recorded } from "../../test-recordings.js";
+import { BackendSupervisor } from "../../platform/index.js";
+import { redroidPlatformBackend, startRedroidBackend } from "./index.js";
 
 const INFO = { command: "docker", args: ["info", "--format", "{{.OSType}} {{.Architecture}}"] };
 const linux: ScriptedProcessExpectation = { match: INFO, stdoutLines: ["linux aarch64"] };
@@ -37,23 +36,25 @@ function supervisorOver<Runner extends ProcessRunner>(runner: Runner) {
     clock,
     onRejected,
     onStarted,
+    platform: "android",
     starters: [
       {
         id: "redroid",
-        imageTags: false,
         start: async () =>
-          await startRedroidBackend({
-            adb: "/sdk/adb",
-            adbServerPort: 5038,
-            baseEnv: {},
-            bootTimeoutMs: 60_000,
-            clock,
-            docker: {},
-            idGenerator: { generate: () => "dev1" },
-            instanceId: "0123456789abcdef",
-            processRunner: runner,
-            tcpProbe: new FakeTcpProbe(),
-          }),
+          redroidPlatformBackend(
+            await startRedroidBackend({
+              adb: "/sdk/adb",
+              adbServerPort: 5038,
+              baseEnv: {},
+              bootTimeoutMs: 60_000,
+              clock,
+              docker: {},
+              idGenerator: { generate: () => "dev1" },
+              instanceId: "0123456789abcdef",
+              processRunner: runner,
+              tcpProbe: new FakeTcpProbe(),
+            }),
+          ),
       },
     ],
   });
@@ -166,17 +167,17 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
     const supervisor = new BackendSupervisor({
       clock,
       onStarted,
+      platform: "android",
       starters: [
         {
           id: "redroid",
-          imageTags: false,
           start: async () => {
             attempts += 1;
             if (attempts === 1) throw new BackendRejectedError("engine-unreachable", "down");
             await new Promise<void>((resolve) => {
               finish = resolve;
             });
-            return new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" });
+            return { leaseEnvironment: () => ({}) };
           },
         },
       ],
@@ -202,16 +203,15 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
       onDrainedStarted,
       onRejected,
       onStarted,
+      platform: "android",
       starters: [
         {
           drained: true,
           id: "old",
-          imageTags: false,
-          saveRefusal: "cannot be saved",
           start: async () => {
             attempts += 1;
             if (attempts === 1) throw new BackendRejectedError("engine-unreachable", "down");
-            return new FakeDriver({ availableOsVersions: ["14"], clock, platform: "android" });
+            return { leaseEnvironment: () => ({}) };
           },
         },
       ],
@@ -221,7 +221,6 @@ describe("the Redroid backend starts when the engine answers as Linux, and is sk
       [],
     );
     expect(supervisor.drainedNotRunning()).toEqual(["old"]);
-    expect(supervisor.saveRefusalOf("old"), "the refusal needs no engine").toBe("cannot be saved");
 
     await advanceUntil(clock, () => onDrainedStarted.mock.calls.length > 0, {
       stepMs: 30_000,

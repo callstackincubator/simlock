@@ -16,10 +16,17 @@ export interface BackendContractSubject extends DriverContractSubject {
   readonly dataExample?: unknown;
 }
 
-export interface BackendContractOptions extends Omit<DriverContractOptions, "make" | "parts"> {
+export interface BackendContractOptions extends Omit<
+  DriverContractOptions,
+  "make" | "parts" | "keeps"
+> {
   readonly make: () => Promise<BackendContractSubject>;
   /** why: the parts the backend declares; a case of an absent part is not run, and a part declared but missing from the started backend is a failure. */
   readonly parts: { readonly virtual?: boolean; readonly physical?: boolean };
+  /** why: `false` for a backend whose virtual part keeps no sources: it declares `saveRefusal`, which the first case holds to the same fact. */
+  readonly sources?: boolean;
+  /** why: `false` for a backend whose devices have no process of the host's to list. */
+  readonly processes?: boolean;
 }
 
 /**
@@ -111,6 +118,8 @@ export function backendContract(name: string, options: BackendContractOptions): 
 
   driverContract(name, {
     ...options,
+    // why: a backend that refuses baselines (`saveRefusal`) keeps no sources, and Redroid's devices are containers with no host process.
+    keeps: { processes: options.processes !== false, sources: options.sources !== false },
     make: subjectOf,
     parts: { physical: options.parts.physical === true, virtual: options.parts.virtual === true },
   });

@@ -34,6 +34,8 @@ export interface DriverContractOptions {
   /** why: one bound for every case and hook; a real boot needs minutes. */
   readonly timeoutMs?: number;
   readonly tags?: readonly string[];
+  /** why: what a virtual part may leave out and still be a driver the core uses: `sources` for a backend that keeps no baselines (its save is refused beforehand), `processes` for one whose devices have no host process to read, as a container's. Absent: both are kept. */
+  readonly keeps?: { readonly sources?: boolean; readonly processes?: boolean };
   /** why: ADR 0131 §2: the parts the subject has; a case of an absent part is not run. Absent: both. */
   readonly parts?: { readonly virtual?: boolean; readonly physical?: boolean };
 }
@@ -50,6 +52,8 @@ export function driverContract(name: string, options: DriverContractOptions): vo
   // why: a backend runs only the cases of the parts it has, and a whole driver has both.
   const virtualPart = options.parts?.virtual !== false;
   const physicalPart = options.parts?.physical !== false;
+  const keepsSources = options.keeps?.sources !== false;
+  const keepsProcesses = options.keeps?.processes !== false;
   const suite = { tags: [...(options.tags ?? [])], timeout: timeoutMs };
 
   describe(`driver contract: ${name}`, suite, () => {
@@ -214,9 +218,11 @@ export function driverContract(name: string, options: DriverContractOptions): vo
             deviceId: made(device).deviceId,
           });
           expect((await observed())?.runState).toBe("running");
-          expect(
-            (await driver().listManaged()).processes.map(({ deviceId }) => deviceId),
-          ).toContain(ready.deviceId);
+          if (keepsProcesses) {
+            expect(
+              (await driver().listManaged()).processes.map(({ deviceId }) => deviceId),
+            ).toContain(ready.deviceId);
+          }
         });
 
         it("has every entry of the environment all the driver's virtual devices have, with no empty value", () => {
@@ -258,21 +264,29 @@ export function driverContract(name: string, options: DriverContractOptions): vo
           expect((await observed())?.runState).toBe("running");
         });
 
-        it("is saved as a baseline source the driver then lists, and the save leaves it stopped", async () => {
-          const saved = await driver().saveSource(made(device));
-          sourceId = saved.sourceId;
+        it.runIf(keepsSources)(
+          "is saved as a baseline source the driver then lists, and the save leaves it stopped",
+          async () => {
+            const saved = await driver().saveSource(made(device));
+            sourceId = saved.sourceId;
 
-          expect(await driver().listSources()).toContainEqual(
-            expect.objectContaining({ id: saved.sourceId, kind: "baseline" }),
-          );
-          expect((await observed())?.runState).toBe("stopped");
-        });
+            expect(await driver().listSources()).toContainEqual(
+              expect.objectContaining({ id: saved.sourceId, kind: "baseline" }),
+            );
+            expect((await observed())?.runState).toBe("stopped");
+          },
+        );
 
-        it("has its saved source deleted: the driver no longer lists it", async () => {
-          await driver().destroySource(made(sourceId));
+        it.runIf(keepsSources)(
+          "has its saved source deleted: the driver no longer lists it",
+          async () => {
+            await driver().destroySource(made(sourceId));
 
-          expect((await driver().listSources()).map(({ id }) => id)).not.toContain(made(sourceId));
-        });
+            expect((await driver().listSources()).map(({ id }) => id)).not.toContain(
+              made(sourceId),
+            );
+          },
+        );
 
         it("is no longer listed after a destroy", async () => {
           await driver().destroy(made(device));

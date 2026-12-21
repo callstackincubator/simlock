@@ -4,8 +4,9 @@ import { buildCliEnvironment, type CliEnvironment, runCli } from "../cli/index.j
 import { fromWireError } from "../contract/errors/index.js";
 import type { GatewayDownloads } from "../core/config/index.js";
 import type { Driver, DriverDevice } from "../driver-api/index.js";
-import { createAndroidPlatformDriver } from "../drivers/android/index.js";
-import { createRedroidBackend } from "../drivers/android/redroid/index.js";
+import { adbModule, androidShared, avdModule } from "../drivers/android/index.js";
+import { createPlatformDriver } from "../drivers/platform/index.js";
+import { createRedroidBackend, redroidModuleOver } from "../drivers/android/redroid/index.js";
 import { recorded } from "../drivers/test-recordings.js";
 import {
   ANDROID_SDK_ROOT,
@@ -176,13 +177,20 @@ async function worker(installed: readonly Image[], engineImages: readonly string
   });
   const host = new FakedHost(filesystem, engineImages);
   const emulator = await createDriver(filesystem, host, { clock });
-  const driver = createAndroidPlatformDriver({
-    backends: [
-      { backend: emulator, id: "avd", imageTags: true },
-      { backend: createRedroidBackend(emulator.redroidBackendOptions()), id: "redroid" },
+  const built = await createPlatformDriver({
+    clock,
+    listed: ["avd", "redroid"],
+    modules: [
+      avdModule,
+      adbModule,
+      redroidModuleOver(async () => createRedroidBackend(emulator.redroidBackendOptions())),
     ],
-    phones: emulator,
+    platform: "android",
+    recorded: [],
+    services: { driver: emulator },
+    shared: androidShared(emulator),
   });
+  const driver = built.driver;
   const { dispatcher } = await buildDispatcher({
     clock,
     engine: { modelPreferences: { android: driver.defaultModels } },

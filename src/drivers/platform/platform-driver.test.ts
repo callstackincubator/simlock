@@ -108,7 +108,17 @@ for (const platform of ["android", "ios"] as const) {
       expect({
         drained: first.driver.drainedBackends!(),
         running: first.driver.backends!(),
-      }).toEqual({ drained: ["main", "old"], running: ["engine"] });
+      }).toEqual({ drained: ["old"], running: ["engine"] });
+      // why: startup deletes the idle devices of every backend this lists, so a default backend that is listed, or that no record names, is never in it.
+      const fresh = () => [
+        backend(platform, { default: true, id: "main" }),
+        backend(platform, { id: "engine" }),
+        backend(platform, { id: "old" }),
+      ];
+      const listedDefault = await build(platform, fresh(), ["main"], { recorded: ["main", "old"] });
+      expect(listedDefault.driver.drainedBackends!()).toEqual(["old"]);
+      const recordedDefault = await build(platform, fresh(), ["engine"], { recorded: ["main"] });
+      expect(recordedDefault.driver.drainedBackends!()).toEqual(["main"]);
       await expect(
         first.driver.resolveSpec({ backend: "main", model: MODEL[platform], platform }),
       ).rejects.toBeInstanceOf(BackendNotRunningError);

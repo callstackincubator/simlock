@@ -1,11 +1,7 @@
-import type { DeviceDataTable } from "../../driver-api/index.js";
+import type { BackendDeviceData, DeviceDataTable } from "../../driver-api/index.js";
+import { platformDeviceDataTable } from "../platform/index.js";
 import type { AndroidDriverData } from "./data.js";
-import {
-  isRedroidDriverData,
-  readRedroidDeviceData,
-  REDROID_DEVICE_DATA_MIGRATION,
-  writeRedroidDeviceData,
-} from "./redroid/index.js";
+import { REDROID_DEVICE_DATA_MIGRATION, redroidModule } from "./redroid/index.js";
 
 interface AndroidDeviceDataRow {
   readonly avd_name: string;
@@ -31,31 +27,16 @@ function isAndroidDeviceData(value: unknown): value is AndroidDriverData {
   );
 }
 
-export const androidDeviceDataTable: DeviceDataTable = {
-  migrations: [
-    `CREATE TABLE android_device_data (
-       device_id TEXT PRIMARY KEY,
-       avd_name TEXT NOT NULL,
-       config_hash TEXT NOT NULL,
-       image_identity TEXT,
-       port INTEGER NOT NULL,
-       serial TEXT NOT NULL
-     ) STRICT`,
-    "ALTER TABLE android_device_data ADD COLUMN avd_home TEXT",
-    REDROID_DEVICE_DATA_MIGRATION,
-  ],
-  name: "android-device-data",
+/** why: ADR 0131 I11 and S3: the rows of an emulator in the table the platform has always had; `read` is `undefined` for a device another backend made. */
+export const androidAvdDeviceData: BackendDeviceData = {
+  owns: isAndroidDeviceData,
   read(database, deviceId) {
     const row = database
       .prepare(
         "SELECT avd_name, avd_home, config_hash, image_identity, port, serial FROM android_device_data WHERE device_id = ?",
       )
       .get(deviceId) as AndroidDeviceDataRow | undefined;
-    if (row === undefined) {
-      const redroid = readRedroidDeviceData(database, deviceId);
-      if (redroid === undefined) throw new Error(`No android driver data for device ${deviceId}`);
-      return redroid;
-    }
+    if (row === undefined) return undefined;
     return {
       ...(row.avd_home === null ? {} : { avdHome: row.avd_home }),
       avdName: row.avd_name,
@@ -65,16 +46,8 @@ export const androidDeviceDataTable: DeviceDataTable = {
       serial: row.serial,
     };
   },
-  version: 3,
   write(database, deviceId, driverData) {
-    if (isRedroidDriverData(driverData)) {
-      writeRedroidDeviceData(database, deviceId, driverData);
-      return;
-    }
-    if (!isAndroidDeviceData(driverData)) {
-      throw new Error(`Invalid android driver data for device ${deviceId}`);
-    }
-    const data = driverData;
+    const data = driverData as AndroidDriverData;
     database
       .prepare(
         `INSERT INTO android_device_data (device_id, avd_name, avd_home, config_hash, image_identity, port, serial)
@@ -94,3 +67,21 @@ export const androidDeviceDataTable: DeviceDataTable = {
       );
   },
 };
+
+export const androidDeviceDataTable: DeviceDataTable = platformDeviceDataTable({
+  data: [androidAvdDeviceData, redroidModule.data!],
+  migrations: [
+    `CREATE TABLE android_device_data (
+       device_id TEXT PRIMARY KEY,
+       avd_name TEXT NOT NULL,
+       config_hash TEXT NOT NULL,
+       image_identity TEXT,
+       port INTEGER NOT NULL,
+       serial TEXT NOT NULL
+     ) STRICT`,
+    "ALTER TABLE android_device_data ADD COLUMN avd_home TEXT",
+    REDROID_DEVICE_DATA_MIGRATION,
+  ],
+  name: "android-device-data",
+  platform: "android",
+});

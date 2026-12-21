@@ -102,6 +102,9 @@ class PlatformDriver<Services> implements Driver {
   readonly #supervisor: BackendSupervisor;
   readonly #shared: PlatformDriverShared;
   readonly #logger: Logger | undefined;
+  /** why: ids that records name and no module is registered under: their devices are unreadable for good, never gone. */
+  readonly #unknownRecorded: readonly string[];
+  readonly #recorded: ReadonlySet<string>;
   readonly platform: Platform;
   readonly defaultModels: Driver["defaultModels"];
   readonly deviceRoot: string;
@@ -133,6 +136,10 @@ class PlatformDriver<Services> implements Driver {
     this.#supervisor = supervisor;
     this.#shared = options.shared;
     this.#logger = options.logger;
+    this.#recorded = new Set(options.recorded);
+    this.#unknownRecorded = options.recorded.filter(
+      (id) => !this.#modules.has(id) && !this.#listed.has(id),
+    );
     this.platform = options.platform;
     this.defaultModels = options.shared.defaultModels;
     this.deviceRoot = options.shared.deviceRoot;
@@ -158,8 +165,11 @@ class PlatformDriver<Services> implements Driver {
       this.slimTurnsOff = (needs) =>
         this.#running().some((entry) => entry.backend.virtual?.slimTurnsOff?.(needs) === true);
     }
-    const seeds = virtual.flatMap((part) =>
-      part.sources?.seeds === undefined ? [] : [part.sources.seeds],
+    // why: seeds are made and settled by a backend that runs; the one loaded only to clean up (the default, or a recorded id) makes none, though its sources stay listed and destroyed.
+    const seeds = this.#running().flatMap((entry) =>
+      entry.backend.virtual?.sources?.seeds === undefined
+        ? []
+        : [entry.backend.virtual.sources.seeds],
     );
     if (seeds.length > 0) {
       if (seeds.some((seed) => seed.settlesEarly === true)) this.settlesSeedsEarly = true;
@@ -168,8 +178,14 @@ class PlatformDriver<Services> implements Driver {
         (await this.#seedsOfOrNone(spec))?.needsMake(spec) ?? false;
       this.defaultSeedImageTag = async (spec) =>
         (await this.#seedsOfOrNone(spec))?.defaultImageTag?.(spec);
-      this.settleSeed = async (sourceId, settle) =>
-        this.#sourceOwner(sourceId).seeds!.settle(sourceId, settle);
+      if (seeds.some((seed) => seed.settle !== undefined)) {
+        this.settleSeed = async (sourceId, settle) => {
+          const settleOf = this.#sourceOwner(sourceId).seeds?.settle;
+          if (settleOf === undefined)
+            throw new Error(`No ${this.#platform} backend settles ${sourceId}`);
+          return settleOf(sourceId, settle);
+        };
+      }
     }
   }
 
@@ -304,9 +320,13 @@ class PlatformDriver<Services> implements Driver {
 
   /** why: ADR 0102 §4: the ids loaded for cleanup only, whether or not their engine answered. */
   drainedBackends(): readonly string[] {
+    // why: the default backend is loaded drained on every worker, and is a "drained" backend only where a record names it and the list does not.
     return [
-      ...this.#supervisor.drainedEntries().map((entry) => entry.id),
-      ...this.#supervisor.drainedNotRunning(),
+      ...[
+        ...this.#supervisor.drainedEntries().map((entry) => entry.id),
+        ...this.#supervisor.drainedNotRunning(),
+      ].filter((id) => this.#recorded.has(id) && !this.#listed.has(id)),
+      ...this.#unknownRecorded,
     ];
   }
 
@@ -415,7 +435,7 @@ class PlatformDriver<Services> implements Driver {
     return {
       devices: readings.flatMap((reading) => reading.devices),
       processes: readings.flatMap((reading) => reading.processes),
-      unreadableBackends: [...new Set([...notAnswering, ...unreadable])],
+      unreadableBackends: [...new Set([...notAnswering, ...unreadable, ...this.#unknownRecorded])],
     };
   }
 

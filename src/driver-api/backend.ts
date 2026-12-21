@@ -48,7 +48,8 @@ type DriverVerb<Name extends keyof Driver> = NonNullable<Driver[Name]>;
 /** why: I1: what the backend's virtual devices have of the seeds the driver keeps (ADR 0061, ADR 0090, ADR 0123). */
 export interface BackendSeeds {
   readonly ensure: DriverVerb<"ensureSeed">;
-  readonly settle: DriverVerb<"settleSeed">;
+  /** why: a backend whose seeds cannot be settled (a driver built without a process table) leaves it out, so core never asks. */
+  readonly settle?: DriverVerb<"settleSeed">;
   readonly settlesEarly?: boolean;
   readonly needsMake: DriverVerb<"needsSeedMake">;
   readonly defaultImageTag?: DriverVerb<"defaultSeedImageTag">;
@@ -145,6 +146,7 @@ export interface BackendHost {
 /** why: I2: a backend's own device data, read and written by the backend that owns the row; the driver keeps the migrations of the tables it already had. */
 export interface BackendDeviceData {
   readonly owns: (driverData: unknown) => boolean;
+  /** why: `undefined` when the backend has no row for the device, so the platform asks the next backend. */
   readonly read: (database: SqliteDatabase, deviceId: string) => unknown;
   readonly write: (database: SqliteDatabase, deviceId: string, driverData: unknown) => void;
 }

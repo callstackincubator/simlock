@@ -856,7 +856,7 @@ export class BootTimeoutError extends Error {
 }
 
 export class DriverCrashError extends Error {
-  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and `AndroidPlatformDriver` keeps the error as it is. */
+  /** why: a removal the engine answered and did not carry out (an image a container uses, a component still there after its removal) is no engine that gives no answer: the component stays, and the platform driver keeps the error as it is. */
   readonly answered: boolean;
   /** why: a download that broke part way: the wire answers `DOWNLOAD_FAILED`, since running the same command again may succeed. */
   readonly downloadFailed: boolean;
@@ -872,7 +872,7 @@ export class DriverCrashError extends Error {
   }
 }
 
-/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (`AndroidPlatformDriver`), which a slow `create` or `stop` must not. */
+/** why: a call a driver made to its backend's engine ended by its time limit: still a crash to every caller, but a removal of the engine's image reads it as an engine that does not answer (the platform driver), which a slow `create` or `stop` must not. */
 export class DriverTimeoutError extends DriverCrashError {
   constructor(message: string) {
     super(message);

@@ -1081,8 +1081,7 @@ export { androidPrerequisites } from "./prerequisites.js";
 function virtualReclaimStrategy(clean: "standard" | "full"): "snapshot" | "wipe" {
   return clean === "full" ? "wipe" : "snapshot";
 }
-export { androidBackendFactories, type AndroidBackendFactory } from "./backends.js";
-export { createAndroidPlatformDriver } from "./platform-driver.js";
-export { BackendSupervisor, type BackendStarter } from "./backend-supervisor.js";
+export { adbModule, androidBackendModules, androidShared, avdModule } from "./modules.js";
+export type { AndroidServices } from "./services.js";
 export { redroidDriverConfig, type RedroidSettings } from "./redroid/definition.js";
 export type { RedroidPrerequisitesOptions } from "./redroid/index.js";

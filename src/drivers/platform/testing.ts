@@ -1,6 +1,7 @@
 import {
   BackendRejectedError,
   type BackendModule,
+  type BackendSeeds,
   type Driver,
   type DriverDevice,
   type Platform,
@@ -32,6 +33,14 @@ export interface TestBackendOptions {
   readonly listFails?: () => Error | undefined;
   /** why: when set, `start` rejects with it, as a backend whose engine is down. */
   readonly rejects?: () => BackendRejectedError | undefined;
+  /** why: the seeds the backend's sources keep, which `FakeDriver` has none of; a backend that keeps sources has them only when this is given. */
+  readonly seeds?: BackendSeeds;
+  /** why: a listing of the backend's devices waits for it, so a test moves the world while a listing runs. */
+  readonly listWait?: Promise<unknown>;
+  /** why: when it answers a rejection, the 30 s check of the running backend fails with it, as an engine that stopped; the backend has an engine to check only when this is given. */
+  readonly checkFails?: () => BackendRejectedError | undefined;
+  /** why: when set, both `start` and the drained start reject with it, as a backend whose engine is down: it serves no device of its own either way. */
+  readonly engineDown?: () => BackendRejectedError | undefined;
 }
 
 export interface TestBackendModule extends BackendModule<unknown> {
@@ -75,6 +84,24 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     driverData: { serial: device.deviceId, testBackend: id } satisfies TestBackendData,
   });
   const backend = (): PlatformBackend => ({
+    ...(fake.appFiles === undefined ? {} : { appFiles: fake.appFiles }),
+    ...(fake.deviceTcp === undefined ? {} : { deviceTcp: fake.deviceTcp }),
+    ...(fake.input === undefined ? {} : { input: fake.input }),
+    ...(fake.screenCapture === undefined ? {} : { screenCapture: fake.screenCapture }),
+    ...(options.fake?.passthrough === undefined
+      ? {}
+      : {
+          passthrough: (tool, device, args, context) =>
+            fake.passthrough(tool, device, args, context),
+        }),
+    ...(options.checkFails === undefined
+      ? {}
+      : {
+          check: async () => {
+            const failure = options.checkFails?.();
+            if (failure !== undefined) throw failure;
+          },
+        }),
     leaseEnvironment: (device) => fake.leaseEnvironment(device),
     ...(hasPhysical
       ? {
@@ -91,10 +118,12 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     ...(hasVirtual
       ? {
           virtual: {
+            cpuRoot: (device, processes) => fake.cpuRoot(device, processes),
             destroy: async (device) => fake.destroy(device),
             estimate: fake.estimate.bind(fake) as Driver["estimate"],
             listCatalog: async (catalog) => fake.listCatalog(catalog),
             listManaged: async () => {
+              await options.listWait;
               const failure = options.listFails?.();
               if (failure !== undefined) throw failure;
               return fake.listManaged();
@@ -117,6 +146,7 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
                     list: async () => fake.listSources(),
                     owns: () => true,
                     save: async (device: VirtualDriverDevice) => fake.saveSource(device),
+                    ...(options.seeds === undefined ? {} : { seeds: options.seeds }),
                   },
                 }
               : {}),
@@ -180,12 +210,14 @@ export function testBackendModule(options: TestBackendOptions): TestBackendModul
     fake,
     open: () => ({
       start: async () => {
-        const rejection = options.rejects?.();
+        const rejection = options.engineDown?.() ?? options.rejects?.();
         if (rejection !== undefined) throw rejection;
         counts.running += 1;
         return backend();
       },
       startDrained: async () => {
+        const down = options.engineDown?.();
+        if (down !== undefined) throw down;
         counts.drained += 1;
         return backend();
       },
