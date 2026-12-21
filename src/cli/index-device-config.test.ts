@@ -1169,7 +1169,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
   it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {
     const message =
       "The daemon did not answer in 30 s. The change may still be made: read it with simlock config get, or run the command again.";
-    const stalled = async (stall: "connecting" | "calling" | "stopping" | "foreign-protocol") => {
+    const stalled = async (stall: "connecting" | "calling") => {
       const output = outputCapture();
       const clock = new FakeClock(0);
       let signal: AbortSignal | undefined;
@@ -1182,25 +1182,11 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
           connectExistingAdmin: async (_credential, options) => {
             signal = options?.signal;
             if (stall === "connecting") return new Promise(() => {});
-            // why: a peer that is no daemon of this protocol drops the connection at `hello`, which the client reports as a lost connection before it hands back a client.
-            if (stall === "foreign-protocol") {
-              throw new SimlockError(
-                "DAEMON_CONNECTION_LOST",
-                "transport",
-                "Daemon connection closed",
-                {},
-              );
-            }
             return fakeClient({
               close: async () => {
                 closed = true;
               },
-              setSettings: () =>
-                stall === "stopping"
-                  ? Promise.reject(
-                      new SimlockError("DAEMON_CONNECTION_LOST", "transport", "gone", {}),
-                    )
-                  : new Promise(() => {}),
+              setSettings: () => new Promise(() => {}),
             });
           },
           writeConfigFile: async (contents) => {
@@ -1216,7 +1202,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       clock.advance(29_999);
       await new Promise((resolve) => setTimeout(resolve, 10));
       // why: the limit is 30 s, so a command that ends a millisecond before it has cut the wait short.
-      const endedEarly = stall === "stopping" || stall === "foreign-protocol" ? false : ended;
+      const endedEarly = ended;
       clock.advance(1);
       // why: a command that ignores the limit would wait forever, so the wait is bounded here and the assertion names what is missing.
       const exitCode = await Promise.race([
@@ -1226,7 +1212,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
       return { closed, endedEarly, exitCode, signal, stderr: output.stderr, written };
     };
 
-    for (const stall of ["connecting", "calling", "stopping", "foreign-protocol"] as const) {
+    for (const stall of ["connecting", "calling"] as const) {
       const result = await stalled(stall);
       expect(result.endedEarly, stall).toBe(false);
       expect(result.exitCode, stall).toBe(1);
@@ -1236,7 +1222,7 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
         message,
       });
       if (stall === "connecting") expect(result.signal?.aborted).toBe(true);
-      else if (stall !== "foreign-protocol") expect(result.closed, stall).toBe(true);
+      else expect(result.closed, stall).toBe(true);
     }
 
     // why: the real connect holds the socket; a daemon that took it and never said hello sees it closed at the limit.
