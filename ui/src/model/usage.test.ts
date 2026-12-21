@@ -92,9 +92,11 @@ describe("the Usage view", () => {
     ]);
   });
 
-  it("shows slots peak, mean to one decimal and max, queue peak and mean, and RAM through formatBytes only when present, with — for a null figure", () => {
+  it("shows slots peak, mean to one decimal and max, queue peak and mean, and RAM through formatBytes only when present, with — for a null figure, and Declined and Probes only above zero", () => {
     const smallRam = usageStatsFullOf({
       totals: usageFiguresOf({
+        declined: 0,
+        probes: 0,
         utilisation: {
           ram: { limitBytes: 16 * 2 ** 30, meanBytes: 900 * 2 ** 20, peakBytes: 300 * 2 ** 20 },
           slots: { max: null, mean: null, peak: null },
@@ -128,7 +130,6 @@ describe("the Usage view", () => {
       { label: "Slots", text: "peak —, mean —, of —" },
       { label: "RAM", text: "peak 300 MiB, mean 900 MiB, of 16.0 GiB" },
       { label: "Queue", text: "peak —, mean —" },
-      ...counts,
     ]);
   });
 
