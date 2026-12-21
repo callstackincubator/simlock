@@ -233,7 +233,7 @@ export async function composeWorker(
   }
   // why: I15: the definitions are the modules' own, so a module a build adds is a backend the config accepts.
   const definitions = backendDefinitionsOf(options.backendModules);
-  // why: ADR 0102 §4: the backends the registry's devices, the seeds on disk and the saved baselines name, of each platform, which discovery loads as drained when the list no longer holds them.
+  // why: ADR 0102 §4: the backends the registry's devices and the saved baselines name, of each platform, which discovery loads as drained when the list no longer holds them.
   const recordedBackends = new Map(
     PLATFORMS.map((platform) => [
       platform,

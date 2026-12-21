@@ -64,7 +64,7 @@ export interface PlatformDriverOptions<Services> {
   readonly modules: readonly BackendModule<Services>[];
   /** why: the ids of the virtual backends the operator listed, in routing order. */
   readonly listed: readonly string[];
-  /** why: ADR 0102 §4: the ids that records, seeds or baselines name; each loads as drained when it is not listed. */
+  /** why: ADR 0102 §4: the ids that records or baselines name; each loads as drained when it is not listed. */
   readonly recorded: readonly string[];
   readonly services: Services;
   readonly shared: PlatformDriverShared;
