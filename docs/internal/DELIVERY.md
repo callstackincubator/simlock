@@ -192,8 +192,9 @@ when it catches a distinct fault the journey would miss. Strict areas
 also protect each path whose loss does harm ([testing rule 3](agent-rules/testing.md)).
 Standalone T3 bugs and tasks default to [journey mode](../../.agents/skills/deliver/t3.md).
 The builder self-audits. One fresh verifier checks the outcome and affected
-claims. A spelling or formatting correction on documentation pages can
-finish with author checks alone. A factual correction gets independent
+claims. A diff of website documentation pages, or a spelling or formatting
+correction on other documentation pages, can finish with author checks
+alone. A factual correction to those other pages gets independent
 verification even if the diff contains only documentation. The planner
 holds a documentation repair that grows into production changes.
 Consequential work gets full review. Explicit shadow trials retain the
