@@ -283,10 +283,31 @@ export interface Config {
 }
 
 /**
- * why: The pre-`capacity` spelling of the resource strategy's options. Still accepted
- * everywhere the new shape is, and folded into `capacity.config` before anything
- * downstream sees it, so existing config files keep working untouched.
+ * why: the pre-`capacity` spelling of the resource options, which a test may still pass as an
+ * override; core's migration carries it over (ADR 0132) before anything downstream sees it.
  */
+/** why: ADR 0132 §1: one registered step that turns old setting names into new ones; a name is dotted inside the section it is handed and never carries a value. */
+export interface ConfigRename {
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ConfigDrop {
+  readonly key: string;
+  readonly reason: string;
+}
+
+export interface ConfigMigrationResult {
+  readonly section: Record<string, unknown>;
+  readonly renamed: readonly ConfigRename[];
+  readonly dropped: readonly ConfigDrop[];
+}
+
+export interface ConfigMigration {
+  /** why: pure and synchronous; `undefined` when no old name is there, judged by whether the name is there and never by its value. The section is never changed in place. */
+  migrate(section: Record<string, unknown>): ConfigMigrationResult | undefined;
+}
+
 export interface LegacyCapacityOverrides {
   readonly limits?: DeepPartial<CapacityLimits>;
   readonly ramBudget?: DeepPartial<ResourceStrategyOptions["ramBudget"]>;
@@ -309,6 +330,8 @@ export interface DriverConfigEntry<Section = unknown> {
   ) => Readonly<Record<string, string | number | boolean>>;
   // why: ADR 0083 I4: runs on the merged config, after both layers, where a rule that spans keys of one section can be judged; it throws a `ConfigError`.
   readonly check?: (section: never, config: Config) => void;
+  // why: ADR 0132 §1: renames and drops inside this driver's section (`file[platform]`), run in list order, a new one last.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 // why: ADR 0102 §1: the light half of an Android backend, which loads no driver code, so the loader knows which ids `android.virtualDevices` may list and the leasing path knows which take an image tag.
@@ -328,6 +351,8 @@ export interface ModuleConfigEntry {
   readonly gatewayKeys: readonly string[];
   readonly enabledByDefault?: "standalone-worker" | "macos-worker";
   readonly check?: (section: never, config: Config) => void;
+  // why: ADR 0132 §1: renames and drops inside `capabilities.<name>`, run in list order, a new one last.
+  readonly migrations?: readonly ConfigMigration[];
 }
 
 export interface ConfigLayerOptions {
@@ -353,6 +378,9 @@ export type Layer = Record<string, unknown>;
 export interface LoadedConfig {
   readonly config: Config;
   readonly defaulted: ReadonlySet<string>;
+  // why: what the migrations found in the file (not in the overrides), whole names and no value, for the daemon to log.
+  readonly renamed: readonly ConfigRename[];
+  readonly dropped: readonly ConfigDrop[];
 }
 
 export type DefaultModels = Partial<Record<DeviceClass, readonly string[]>>;

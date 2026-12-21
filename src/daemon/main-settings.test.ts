@@ -931,3 +931,174 @@ describe("settings.set on a worker", () => {
     expect(stateOf(pooled, neverLeased.id)).toBe("shutdown");
   });
 });
+
+// why: ADR 0132: a file with old names is read as the new ones, and a change carries them over with one backup.
+describe("old setting names in config.json", () => {
+  const records = (sink: { readonly records: readonly { level: string; message: string }[] }) =>
+    sink.records.map(({ level, message }) => `${level}: ${message}`);
+
+  it("applies limits and ramBudget under the new names and logs one info line each, with no value", async () => {
+    const { sink, daemon } = await worker({
+      limits: { maxRunning: 2, ios: { maxRunning: 1 } },
+      ramBudget: { iosBytesPerDevice: 999_999_937 },
+      capacity: { config: { limits: { maxRunning: 7 } } },
+    });
+    const config = (await daemon.dispatch("config.get", {}, operator)) as {
+      capacity: { config: { limits: unknown; ramBudget: { iosBytesPerDevice: number } } };
+    };
+
+    expect(config.capacity.config.limits).toMatchObject({ maxRunning: 7, ios: { maxRunning: 1 } });
+    expect(config.capacity.config.ramBudget.iosBytesPerDevice).toBe(999_999_937);
+    const lines = records(sink).filter((line) => line.includes("config.json:"));
+    expect(lines).toEqual([
+      "info: config.json: limits is now capacity.config.limits",
+      "info: config.json: ramBudget is now capacity.config.ramBudget",
+      "warn: config.json: limits.maxRunning was dropped: capacity.config.limits.maxRunning is set too",
+    ]);
+    expect(lines.join()).not.toContain("999999937");
+  });
+
+  it("drops limits under the fixed strategy and eventLog.rotateBytes with one warn line each and no unknown-key line", async () => {
+    const { sink } = await worker({
+      capacity: { strategy: "fixed" },
+      limits: { maxRunning: 9 },
+      eventLog: { rotateBytes: 5 },
+    });
+
+    const lines = records(sink);
+    expect(lines).toContain(
+      'warn: config.json: limits was dropped: capacity.strategy is "fixed", which does not use it',
+    );
+    expect(lines).toContain(
+      "warn: config.json: eventLog.rotateBytes was dropped: it is no longer used",
+    );
+    expect(lines.filter((line) => line.includes("Unknown config key"))).toEqual([]);
+  });
+
+  it("refuses a start's wrong value under an old name by the new name and says where the file sets it", async () => {
+    await expect(worker({ limits: { maxRunning: 0 } })).rejects.toThrow(
+      'Invalid config value for "capacity.config.limits.maxRunning": expected a positive integer (config.json sets it as limits.maxRunning)',
+    );
+    await expect(worker({ limits: 5 })).rejects.toThrow(
+      'Invalid config value for "capacity.config.limits": expected an object (config.json sets it as limits)',
+    );
+    await expect(
+      worker({
+        capacity: { config: { limits: { maxRunning: 0 } } },
+        limits: { ios: { maxRunning: 1 } },
+      }),
+    ).rejects.toThrow(/expected a positive integer$/);
+  });
+
+  it("shows the new names' rows while the file still has old names", async () => {
+    const { read } = await worker({ limits: { maxRunning: 2 } });
+
+    const capacity = (await read()).rows.find((row) => row.key === "capacity");
+    expect(capacity).toMatchObject({ inFile: true });
+  });
+
+  it("carries the old names over in the change's own write, keeps the old file once, and reports what it dropped", async () => {
+    const { patch, fileNow, filesystem, sink, configPath } = await worker({
+      limits: { maxRunning: 2 },
+      ramBudget: { iosBytesPerDevice: 5 },
+      capacity: { config: { limits: { maxRunning: 7 } } },
+      eventLog: { rotateBytes: 5 },
+    });
+    const old = await filesystem.readFile(configPath);
+
+    const first = await patch({ "log.level": "warn" });
+
+    expect(first.status).toBe(200);
+    expect(first.body.removed).toEqual(["limits.maxRunning", "eventLog.rotateBytes"]);
+    expect(await fileNow()).toEqual({
+      capacity: { config: { limits: { maxRunning: 7 }, ramBudget: { iosBytesPerDevice: 5 } } },
+      eventLog: {},
+      log: { level: "warn" },
+    });
+    const backup = `${configPath}.before-1.2.3`;
+    expect(await filesystem.readFile(backup)).toBe(old);
+    expect(((await filesystem.stat(backup)).mode ?? 0) & 0o777).toBe(0o600);
+    expect(records(sink)).toContain(
+      `info: config.json now has the new setting names. The old file is ${backup}`,
+    );
+
+    await patch({ "log.level": "error" });
+    expect(await filesystem.readFile(backup)).toBe(old);
+  });
+
+  it("keeps a backup that is already there and still makes the change; a refused change writes neither", async () => {
+    const { patch, fileNow, filesystem, configPath, write } = await worker({
+      limits: { maxRunning: 2 },
+    });
+    await filesystem.writeFileAtomic(`${configPath}.before-1.2.3`, "mine");
+
+    expect((await patch({ "log.level": "warn" })).status).toBe(200);
+    expect(await filesystem.readFile(`${configPath}.before-1.2.3`)).toBe("mine");
+    expect(await fileNow()).toMatchObject({ capacity: { config: { limits: { maxRunning: 2 } } } });
+
+    await filesystem.rm(`${configPath}.before-1.2.3`);
+    const refused = { limits: { maxRunning: 2 }, nope: 1 };
+    await write(refused);
+    expect((await patch({ "log.level": "warn" })).status).toBe(400);
+    expect(await fileNow()).toEqual(refused);
+    expect(await filesystem.exists(`${configPath}.before-1.2.3`)).toBe(false);
+  });
+
+  it("refuses to set or clear an old name, and a strategy the carried names do not fit, writing nothing", async () => {
+    const { patch, fileNow, filesystem, configPath, write } = await worker({
+      limits: { maxRunning: 2 },
+    });
+    const before = await fileNow();
+
+    for (const body of [{ "limits.maxRunning": 4 }, { "limits.maxRunning": null }]) {
+      const refused = await patch(body);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error?.message).toContain('Unknown config key: "limits"');
+    }
+    const strategy = await patch({ "capacity.strategy": "fixed" });
+    expect(strategy.status).toBe(400);
+    expect(strategy.body.error?.message).toContain('Unknown config key: "capacity.config.limits"');
+    expect(await fileNow()).toEqual(before);
+    expect(await filesystem.exists(`${configPath}.before-1.2.3`)).toBe(false);
+
+    await write({});
+    const empty = await patch({ "limits.maxRunning": 4 });
+    expect(empty.status).toBe(400);
+    expect(empty.body.error?.message).toBe(
+      'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
+    );
+  });
+
+  it("adds the old name to a refusal only when the change does not name the setting", async () => {
+    const { patch, write } = await worker({ limits: { maxRunning: 2 } });
+
+    const named = await patch({ "capacity.config.limits.maxRunning": 0 });
+    expect(named.status).toBe(400);
+    expect(named.body.error?.message).not.toContain("config.json sets it as");
+
+    await write({ limits: { maxRunning: 0 } });
+    const other = await patch({ "log.level": "warn" });
+    expect(other.status).toBe(400);
+    expect(other.body.error?.message).toContain("(config.json sets it as limits.maxRunning)");
+  });
+
+  it("keeps config.json a link: the target has the change and the backup is beside the link", async () => {
+    const { patch, filesystem, configPath } = await worker({ log: { level: "info" } });
+    await filesystem.mkdirp("/kept");
+    await filesystem.writeFileAtomic(
+      "/kept/real.json",
+      JSON.stringify({ limits: { maxRunning: 2 } }),
+    );
+    await filesystem.rm(configPath);
+    filesystem.defineSymlink(configPath, "/kept/real.json");
+
+    expect((await patch({ "log.level": "warn" })).status).toBe(200);
+
+    expect((await filesystem.lstat(configPath)).kind).toBe("symlink");
+    expect(JSON.parse(await filesystem.readFile("/kept/real.json"))).toEqual({
+      capacity: { config: { limits: { maxRunning: 2 } } },
+      log: { level: "warn" },
+    });
+    expect(await filesystem.exists(`${configPath}.before-1.2.3`)).toBe(true);
+  });
+});

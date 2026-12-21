@@ -1,5 +1,11 @@
 import { type Config, type ConfigLayerOptions, configFromLayers } from "./config.js";
 import { isPlain, LIVE_SETTING_KEYS, valueAt } from "./settings-rows.js";
+import {
+  addOldName,
+  type MigratedConfig,
+  type MigrationEntries,
+  migrateConfig,
+} from "./config-migrations.js";
 import { ConfigError } from "../../shared/validation/index.js";
 
 export interface ConfigChange {
@@ -19,9 +25,6 @@ function parentOf(root: Record<string, unknown>, segments: readonly string[], ma
   }
   return target;
 }
-
-// why: a key the loader still reads but nothing uses; a change drops it from the file and says so (the `removed` list of `config set`).
-const RETIRED_SETTING_KEYS = ["eventLog.rotateBytes"];
 
 const FORBIDDEN_SEGMENTS = ["__proto__", "prototype", "constructor"];
 
@@ -43,15 +46,28 @@ export function checkChangeKeys(keys: readonly string[]): void {
 }
 
 /** why: the whole file is checked as a start would load it, and a key the loader only warns about is refused too, as `config set` always refused it. */
-export function checkConfigFile(file: unknown, options: ConfigLayerOptions): Config {
+export function checkConfigFile(
+  file: unknown,
+  options: ConfigLayerOptions,
+  read?: { readonly original: unknown; readonly keys: readonly string[] },
+): Config {
   if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
   const unknownKeys: string[] = [];
-  const { config } = configFromLayers(file, {
-    ...options,
-    warn: (message) => {
-      if (message.startsWith("Unknown config key:")) unknownKeys.push(message);
-    },
-  });
+  const { config } = (() => {
+    try {
+      return configFromLayers(file, {
+        ...options,
+        warn: (message) => {
+          if (message.startsWith("Unknown config key:")) unknownKeys.push(message);
+        },
+      });
+    } catch (error: unknown) {
+      // why: I6: the file the change was made on is the carried-over one, so the old name is looked up in the file as it was read.
+      throw error instanceof ConfigError && read !== undefined
+        ? addOldName(error, read, options)
+        : error;
+    }
+  })();
   if (unknownKeys.length > 0) throw new ConfigError(unknownKeys.join("; "));
   return config;
 }
@@ -60,17 +76,17 @@ export function checkConfigFile(file: unknown, options: ConfigLayerOptions): Con
 export function applyConfigChange(
   file: unknown,
   change: ConfigChange,
-): { readonly file: Record<string, unknown>; readonly removed: string[] } {
+  options: MigrationEntries,
+): {
+  readonly file: Record<string, unknown>;
+  readonly removed: string[];
+  readonly migrated: MigratedConfig;
+} {
   if (!isPlain(file)) throw new ConfigError("config.json is not a JSON object");
-  const copy = structuredClone(file);
-  const removed = RETIRED_SETTING_KEYS.filter((key) => {
-    const segments = key.split(".");
-    const parent = parentOf(copy, segments, false);
-    const field = segments.at(-1) as string;
-    return (
-      parent !== undefined && Object.hasOwn(parent, field) && Reflect.deleteProperty(parent, field)
-    );
-  });
+  // why: ADR 0132 §5: the old names are carried over in the same write, so the change is made on the new names.
+  const migrated = migrateConfig(file, options);
+  const copy = structuredClone(migrated.file as Record<string, unknown>);
+  const removed = migrated.dropped.map((drop) => drop.key);
   for (const [key, value] of Object.entries(change.set)) {
     const segments = key.split(".");
     const parent = parentOf(copy, segments, true);
@@ -81,7 +97,30 @@ export function applyConfigChange(
     const parent = parentOf(copy, segments, false);
     if (parent !== undefined) delete parent[segments.at(-1) as string];
   }
-  return { file: copy, removed };
+  return { file: copy, removed, migrated };
+}
+
+/** why: ADR 0132 §6: an old name can no longer be set or cleared; the change's own keys, put alone into an empty file (`null` for a key to unset), would make a migration act. */
+export function refuseOldNames(change: ConfigChange, options: MigrationEntries): void {
+  const alone: Record<string, unknown> = {};
+  const place = (key: string, value: unknown): void => {
+    const segments = key.split(".");
+    let target = alone;
+    for (const segment of segments.slice(0, -1)) {
+      if (!isPlain(target[segment])) target[segment] = {};
+      target = target[segment] as Record<string, unknown>;
+    }
+    target[segments.at(-1) as string] = value;
+  };
+  for (const [key, value] of Object.entries(change.set)) place(key, value);
+  for (const key of change.unset) place(key, null);
+  const { renamed, dropped } = migrateConfig(alone, options);
+  const names = [...renamed.map((r) => r.from), ...dropped.map((d) => d.key)];
+  if (names.length === 0) return;
+  const keys = [...Object.keys(change.set), ...change.unset];
+  throw new ConfigError(
+    `Invalid config after setting ${keys.join(", ")}: ${names.map((n) => `Unknown config key: "${n}"`).join("; ")}`,
+  );
 }
 
 /** why: a key is live when at least one row equals it or lies under it and every such row is live; a field inside a json row and a key with no row are not. */

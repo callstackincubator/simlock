@@ -41,7 +41,7 @@ Connections:
 
 Settings (ADR 0099):
 
-- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time. It refuses a program key from every session whose `via` is not `socket`.
+- `settings.set` is the one writer of `config.json` while the daemon runs, one change at a time, through `saveConfigFile`. It refuses a program key from every session whose `via` is not `socket`. It carries old setting names over in the same write after one backup (`config.json.before-<version>`) and logs what moved; it refuses to set or clear an old name.
 - The running config's `idle` and `diskPressure` are live holders (`createLiveSettings`): a reader keeps the object or a function, never a copy of a number.
 
 Update:

@@ -1,0 +1,186 @@
+import { ConfigError } from "../../shared/validation/index.js";
+import { isObject as isPlainObject } from "./config-helpers.js";
+import type {
+  ConfigDrop,
+  ConfigLayerOptions,
+  ConfigMigration,
+  ConfigMigrationResult,
+  ConfigRename,
+} from "./config-types.js";
+
+export interface MigrationEntries {
+  readonly driverSections?: ConfigLayerOptions["driverSections"] | undefined;
+  readonly modules?: ConfigLayerOptions["modules"] | undefined;
+}
+
+export interface MigratedConfig {
+  readonly file: unknown;
+  readonly renamed: readonly ConfigRename[];
+  readonly dropped: readonly ConfigDrop[];
+}
+
+const NEW_HOME = "capacity.config";
+const RESOURCE_KEYS = ["limits", "ramBudget"] as const;
+
+function own(object: Record<string, unknown>, key: string): boolean {
+  return Object.hasOwn(object, key);
+}
+
+/** why: `value` moves under `target` leaf by leaf; the value already there wins, and each old value that lost is dropped under its own old name. */
+function moveInto(
+  value: unknown,
+  target: Record<string, unknown>,
+  key: string,
+  oldName: string,
+  newName: string,
+  outcome: { moved: boolean; readonly dropped: ConfigDrop[] },
+): void {
+  if (!own(target, key)) {
+    target[key] = value;
+    outcome.moved = true;
+    return;
+  }
+  const current = target[key];
+  if (isPlainObject(value) && isPlainObject(current)) {
+    for (const [child, childValue] of Object.entries(value)) {
+      moveInto(childValue, current, child, `${oldName}.${child}`, `${newName}.${child}`, outcome);
+    }
+    return;
+  }
+  outcome.dropped.push({ key: oldName, reason: `${newName} is set too` });
+}
+
+const coreMigration: ConfigMigration = {
+  migrate(file) {
+    const capacityValue = file["capacity"];
+    const capacityBlocked =
+      (capacityValue !== undefined && !isPlainObject(capacityValue)) ||
+      (isPlainObject(capacityValue) &&
+        capacityValue["config"] !== undefined &&
+        !isPlainObject(capacityValue["config"]));
+    const hasResource = RESOURCE_KEYS.some((key) => own(file, key));
+    const eventLog = file["eventLog"];
+    const hasRotate = isPlainObject(eventLog) && own(eventLog, "rotateBytes");
+    if ((!hasResource || capacityBlocked) && !hasRotate) return undefined;
+
+    const next: Record<string, unknown> = { ...file };
+    const renamed: ConfigRename[] = [];
+    const dropped: ConfigDrop[] = [];
+    if (hasResource && !capacityBlocked) {
+      const capacity: Record<string, unknown> = isPlainObject(capacityValue)
+        ? { ...capacityValue }
+        : {};
+      const config: Record<string, unknown> = isPlainObject(capacity["config"])
+        ? { ...capacity["config"] }
+        : {};
+      const strategy = typeof capacity["strategy"] === "string" ? capacity["strategy"] : "resource";
+      for (const key of RESOURCE_KEYS) {
+        if (!own(file, key)) continue;
+        delete next[key];
+        if (strategy !== "resource") {
+          dropped.push({
+            key,
+            reason: `capacity.strategy is "${strategy}", which does not use it`,
+          });
+          continue;
+        }
+        const outcome = { moved: false, dropped };
+        moveInto(file[key], config, key, key, `${NEW_HOME}.${key}`, outcome);
+        if (outcome.moved) renamed.push({ from: key, to: `${NEW_HOME}.${key}` });
+      }
+      if (renamed.length > 0 || own(capacity, "config")) capacity["config"] = config;
+      if (renamed.length > 0 || own(file, "capacity")) next["capacity"] = capacity;
+    }
+    if (hasRotate) {
+      const { rotateBytes: _unused, ...rest } = eventLog;
+      void _unused;
+      next["eventLog"] = rest;
+      dropped.push({ key: "eventLog.rotateBytes", reason: "it is no longer used" });
+    }
+    return { section: next, renamed, dropped };
+  },
+};
+
+/** why: core's own migrations, which see the whole file; a driver's or a module's sit on the entry that declares its keys (ADR 0065 §2). */
+export const CORE_CONFIG_MIGRATIONS: readonly ConfigMigration[] = [coreMigration];
+
+/** why: I2: core's list first, then the driver entries, then the module entries, each in list order; running it on its own answer changes nothing. */
+export function migrateConfig(file: unknown, options: MigrationEntries): MigratedConfig {
+  if (!isPlainObject(file)) return { file, renamed: [], dropped: [] };
+  let current: Record<string, unknown> = file;
+  const renamed: ConfigRename[] = [];
+  const dropped: ConfigDrop[] = [];
+  const absorb = (result: ConfigMigrationResult, prefix: string): void => {
+    renamed.push(...result.renamed.map((r) => ({ from: prefix + r.from, to: prefix + r.to })));
+    dropped.push(...result.dropped.map((d) => ({ key: prefix + d.key, reason: d.reason })));
+  };
+  for (const migration of CORE_CONFIG_MIGRATIONS) {
+    const result = migration.migrate(structuredClone(current));
+    if (result === undefined) continue;
+    current = result.section;
+    absorb(result, "");
+  }
+  for (const entry of options.driverSections ?? []) {
+    for (const migration of entry.migrations ?? []) {
+      const section = current[entry.platform];
+      if (!isPlainObject(section)) continue;
+      const result = migration.migrate(structuredClone(section));
+      if (result === undefined) continue;
+      current = { ...current, [entry.platform]: result.section };
+      absorb(result, `${entry.platform}.`);
+    }
+  }
+  for (const entry of options.modules ?? []) {
+    for (const migration of entry.migrations ?? []) {
+      const capabilities = current["capabilities"];
+      const section = isPlainObject(capabilities) ? capabilities[entry.name] : undefined;
+      if (!isPlainObject(capabilities) || !isPlainObject(section)) continue;
+      const result = migration.migrate(structuredClone(section));
+      if (result === undefined) continue;
+      current = {
+        ...current,
+        capabilities: { ...capabilities, [entry.name]: result.section },
+      };
+      absorb(result, `capabilities.${entry.name}.`);
+    }
+  }
+  return { file: current, renamed, dropped };
+}
+
+function hasPath(file: unknown, path: readonly string[]): boolean {
+  let current: unknown = file;
+  for (const segment of path) {
+    if (!isPlainObject(current) || !Object.hasOwn(current, segment)) return false;
+    current = current[segment];
+  }
+  return true;
+}
+
+const REFUSAL = /^Invalid config value for "([^"]+)"/;
+
+/** why: I6: a refusal under a new name says where the file sets it when the file as it was read sets only the old name and the change did not name that setting. */
+export function addOldName(
+  error: ConfigError,
+  read: { readonly original: unknown; readonly keys: readonly string[] },
+  options: MigrationEntries,
+): ConfigError {
+  const path = REFUSAL.exec(error.message)?.[1];
+  if (path === undefined) return error;
+  const { renamed } = migrateConfig(read.original, options);
+  for (const { from, to } of renamed) {
+    if (path !== to && !path.startsWith(`${to}.`)) continue;
+    const old = from + path.slice(to.length);
+    const named = read.keys.some(
+      (key) => key === path || path.startsWith(`${key}.`) || key.startsWith(`${path}.`),
+    );
+    if (
+      named ||
+      !hasPath(read.original, old.split(".")) ||
+      hasPath(read.original, path.split("."))
+    ) {
+      return error;
+    }
+    return new ConfigError(`${error.message} (config.json sets it as ${old})`);
+  }
+  return error;
+}

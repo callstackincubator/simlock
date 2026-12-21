@@ -1264,3 +1264,98 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     expect(writes).toEqual([]);
   });
 });
+
+describe("CLI: config set with no daemon and a config.json that has old setting names (ADR 0132)", () => {
+  const absent = {
+    connectExistingAdmin: async () => {
+      throw new IpcError("endpoint-not-found", "no daemon", undefined);
+    },
+  };
+  const setup = async (file: unknown) => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    await filesystem.writeFileAtomic("/simlock/config.json", JSON.stringify(file), { mode: 0o644 });
+    return { filesystem, output: outputCapture(realCliEnvironmentPorts(filesystem)) };
+  };
+
+  it("carries the old names over in the write, keeps the old file once, and says so on stderr", async () => {
+    const old = { limits: { maxRunning: 2 }, eventLog: { rotateBytes: 5 } };
+    const { filesystem, output } = await setup(old);
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(0);
+    expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual({
+      capacity: { config: { limits: { maxRunning: 2 } } },
+      eventLog: {},
+      log: { level: "debug" },
+    });
+    const backup = (await filesystem.readdir("/simlock")).find((name) =>
+      name.startsWith("config.json.before-"),
+    );
+    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual(old);
+    expect(((await filesystem.stat(`/simlock/${backup}`)).mode ?? 0) & 0o777).toBe(0o600);
+    expect(output.stderr).toBe(
+      [
+        "limits is now capacity.config.limits in /simlock/config.json.",
+        "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.",
+        `The old file is /simlock/${backup}.`,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses to set an old name with exit 2 and writes nothing, even on an empty file", async () => {
+    const { filesystem, output } = await setup({ limits: { maxRunning: 2 } });
+
+    const exit = await runCli(
+      ["config", "set", "limits.maxRunning", "4"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error.message).toBe(
+      'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
+    );
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+
+  it("refuses a wrong value under an old name by the new name, with the old file and no backup left", async () => {
+    const { filesystem, output } = await setup({ limits: { maxRunning: 0 } });
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error.message).toContain(
+      'Invalid config value for "capacity.config.limits.maxRunning": expected a positive integer (config.json sets it as limits.maxRunning)',
+    );
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+
+  it("keeps a link and writes its target, with no backup when the file has only new names", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    await filesystem.mkdirp("/kept");
+    await filesystem.writeFileAtomic("/kept/real.json", JSON.stringify({ log: { level: "info" } }));
+    filesystem.defineSymlink("/simlock/config.json", "/kept/real.json");
+    const output = outputCapture(realCliEnvironmentPorts(filesystem));
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(0);
+    expect((await filesystem.lstat("/simlock/config.json")).kind).toBe("symlink");
+    expect(JSON.parse(await filesystem.readFile("/kept/real.json"))).toEqual({
+      log: { level: "debug" },
+    });
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+});

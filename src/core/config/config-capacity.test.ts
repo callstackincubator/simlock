@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { loadConfig } from "./index.js";
+import { loadConfig, loadConfigWithDefaults } from "./index.js";
 import { resourceOptions, configPath, gibibyte, createStats } from "./test-config.js";
 
 describe("loadConfig capacity strategies", () => {
@@ -173,14 +173,28 @@ describe("loadConfig legacy capacity keys", () => {
     expect(resourceOptions(config).limits.maxRunning).toBe(4);
   });
 
-  it("warns and ignores legacy keys when another strategy is selected", async () => {
-    const warn = vi.fn();
-    const config = await load(
-      { capacity: { strategy: "fixed", config: { maxRunning: 3 } }, limits: { maxRunning: 8 } },
-      { warn },
+  it("drops legacy keys, and says so in what it answers, when another strategy is selected", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/home/agent/.simlock");
+    await filesystem.writeFileAtomic(
+      configPath,
+      JSON.stringify({
+        capacity: { strategy: "fixed", config: { maxRunning: 3 } },
+        limits: { maxRunning: 8 },
+      }),
     );
+    const warn = vi.fn();
+    const loaded = await loadConfigWithDefaults({
+      configPath,
+      filesystem,
+      systemStats: createStats(),
+      warn,
+    });
 
-    expect(config.capacity).toEqual({ strategy: "fixed", config: { maxRunning: 3 } });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring limits"));
+    expect(loaded.config.capacity).toEqual({ strategy: "fixed", config: { maxRunning: 3 } });
+    expect(loaded.dropped).toEqual([
+      { key: "limits", reason: 'capacity.strategy is "fixed", which does not use it' },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

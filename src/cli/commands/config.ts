@@ -61,7 +61,10 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (value === null) {
       throw new UsageError(`Cannot set ${key} to null: a setting is set to a value`);
     }
-    const { applyConfigChange, checkChangeKeys } = await import("../../core/config/index.js");
+    const { applyConfigChange, checkChangeKeys, refuseOldNames } =
+      await import("../../core/config/index.js");
+    const change = { set: { [key]: value }, unset: [] };
+    const entries = await environment.configMigrationEntries();
     try {
       checkChangeKeys([key]);
     } catch (error: unknown) {
@@ -78,26 +81,37 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     }
     // why: a file that is not JSON or not an object is refused as the daemon's `settings.set` refuses it, so the exit code is the same with or without a daemon; a read that fails on the disk is not.
     const refuse = (error: unknown): never => {
+      if (
+        error instanceof ConfigError &&
+        error.message.startsWith("Invalid config after setting")
+      ) {
+        throw new UsageError(error.message);
+      }
       throw new UsageError(`Invalid config after setting ${key}: ${errorMessage(error)}`);
     };
-    const { file: config, removed } = await (async () => {
+    const {
+      file: config,
+      migrated,
+      original,
+    } = await (async () => {
       try {
-        return applyConfigChange(await environment.readConfigFile(), {
-          set: { [key]: value },
-          unset: [],
-        });
+        // why: ADR 0132 §6: an old name is refused before the file is read, as the daemon refuses it.
+        refuseOldNames(change, entries);
+        const original = await environment.readConfigFile();
+        return { ...applyConfigChange(original, change, entries), original };
       } catch (error: unknown) {
         if (error instanceof ConfigError) return refuse(error);
         throw error;
       }
     })();
     try {
-      await environment.validateConfig(config);
+      await environment.validateConfig(config, { original, keys: [key] });
     } catch (error: unknown) {
       refuse(error);
     }
-    await environment.writeConfigFile(config);
-    reportRemoved(environment, removed);
+    const carried = migrated.renamed.length > 0 || migrated.dropped.length > 0;
+    const saved = await environment.writeConfigFile(config, { carried });
+    reportCarried(environment, migrated, saved ?? {});
     environment.stdout.write(
       `Updated ${key} in ${environment.configPath}; takes effect on daemon restart.\n`,
     );
@@ -130,6 +144,30 @@ async function setThroughDaemon(
   } catch (error: unknown) {
     if (isSimlockError(error) && error.code === "BAD_REQUEST") throw new UsageError(error.message);
     throw error;
+  }
+}
+
+// why: I8: with no daemon no log is written, so stderr says what the log would have.
+function reportCarried(
+  environment: CommandContext["environment"],
+  migrated: {
+    readonly renamed: readonly { readonly from: string; readonly to: string }[];
+    readonly dropped: readonly { readonly key: string; readonly reason: string }[];
+  },
+  saved: { readonly backup?: { readonly path: string; readonly kept: boolean } },
+) {
+  for (const { from, to } of migrated.renamed) {
+    environment.stderr.write(`${from} is now ${to} in ${environment.configPath}.\n`);
+  }
+  for (const { key, reason } of migrated.dropped) {
+    environment.stderr.write(`Removed ${key} from ${environment.configPath}: ${reason}.\n`);
+  }
+  if (saved.backup !== undefined) {
+    environment.stderr.write(
+      saved.backup.kept
+        ? `${saved.backup.path} was already there and was kept.\n`
+        : `The old file is ${saved.backup.path}.\n`,
+    );
   }
 }
 

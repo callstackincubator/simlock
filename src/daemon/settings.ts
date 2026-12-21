@@ -14,7 +14,11 @@ import {
   type LiveSettings,
   isPlain,
   PROGRAM_SETTING_KEYS,
-  readConfigFile,
+  migrateConfig,
+  parseConfigText,
+  readConfigText,
+  refuseOldNames,
+  saveConfigFile,
   SECRET_SETTING_KEYS,
   settingsRows,
   valueAt,
@@ -24,6 +28,8 @@ import { errorMessage } from "../shared/error-message/index.js";
 import type { EventBus } from "../bus/index.js";
 import { driversWithDefaults } from "../driver-registry/index.js";
 import type { Filesystem } from "../ports/filesystem/index.js";
+import type { Logger } from "../ports/logging/index.js";
+import type { ConfigDrop, ConfigRename } from "../core/config/index.js";
 
 export interface SettingsAnswer {
   readonly rows: SettingsRow[];
@@ -53,6 +59,23 @@ export interface ConfigSettingsOptions {
   readonly role: DaemonMode;
   /** why: what `config.get` answers, unmasked. */
   readonly running: Config;
+  readonly logger: Pick<Logger, "info" | "warn">;
+  /** why: the running package's own version, which names the backup. */
+  readonly version: string;
+}
+
+// why: the contract holds `removed` to this many names; the log has them all.
+const REMOVED_MAX = 10;
+
+/** why: I5: what became of the old names, said once each and never with a value. */
+export function logMigrations(
+  logger: Pick<Logger, "info" | "warn">,
+  found: { readonly renamed: readonly ConfigRename[]; readonly dropped: readonly ConfigDrop[] },
+): void {
+  for (const { from, to } of found.renamed) logger.info(`config.json: ${from} is now ${to}`);
+  for (const { key, reason } of found.dropped) {
+    logger.warn(`config.json: ${key} was dropped: ${reason}`);
+  }
 }
 
 type Plain = Record<string, unknown>;
@@ -94,8 +117,13 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     let saved: Config | undefined;
     let fileProblem: string | undefined;
     try {
-      file = await readConfigFile(options.filesystem, options.configPath);
-      saved = load(file);
+      const raw = parseConfigText(
+        await readConfigText(options.filesystem, options.configPath),
+        options.configPath,
+      );
+      // why: the rows are those of the new names, so the file is read as the loader reads it.
+      file = migrateConfig(raw, options.layerOptions).file;
+      saved = load(raw);
     } catch (error: unknown) {
       fileProblem = messageOf(error);
     }
@@ -136,10 +164,21 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
     } catch (error: unknown) {
       refuse(error);
     }
-    const { changed, checked, removed } = await (async () => {
+    try {
+      refuseOldNames(input, options.layerOptions);
+    } catch (error: unknown) {
+      refuse(error);
+    }
+    const { changed, checked, removed, migrated, text } = await (async () => {
       try {
-        const before = await readConfigFile(options.filesystem, options.configPath);
-        const { file: changed, removed } = applyConfigChange(before, input);
+        const text = await readConfigText(options.filesystem, options.configPath);
+        const original = parseConfigText(text, options.configPath);
+        const {
+          file: changed,
+          removed,
+          migrated,
+        } = applyConfigChange(original, input, options.layerOptions);
+        const before = migrated.file;
         // why: ADR 0099 §5: the file before and after is compared, so a parent key and a removal are refused as the key itself is.
         const program =
           caller.via === "socket"
@@ -155,7 +194,13 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
             `${program} names a program the daemon runs. Set it on the daemon's machine with simlock config set.`,
           );
         }
-        return { changed, removed, checked: checkConfigFile(changed, options.layerOptions) };
+        return {
+          changed,
+          removed,
+          migrated,
+          text,
+          checked: checkConfigFile(changed, options.layerOptions, { original, keys }),
+        };
       } catch (error: unknown) {
         if (!(error instanceof ConfigError)) throw error;
         return refuse(
@@ -163,12 +208,24 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
         );
       }
     })();
-    // why: owner-only on every write, as `config set` does: the file can hold `gateway.token`, and the atomic rename replaces a mode set by hand.
-    await options.filesystem.writeFileAtomic(
-      options.configPath,
-      `${JSON.stringify(changed, null, 2)}\n`,
-      { mode: 0o600 },
-    );
+    const carried = migrated.renamed.length > 0 || migrated.dropped.length > 0;
+    const { backup } = await saveConfigFile(options.filesystem, {
+      configPath: options.configPath,
+      original: text,
+      file: changed,
+      carried,
+      version: options.version,
+    });
+    if (carried) {
+      logMigrations(options.logger, migrated);
+      if (backup !== undefined) {
+        options.logger.info(
+          backup.kept
+            ? `config.json now has the new setting names. ${backup.path} was already there and was kept`
+            : `config.json now has the new setting names. The old file is ${backup.path}`,
+        );
+      }
+    }
     options.live.swap(checked, keys);
     const answer = await get();
     options.eventBus.emit(
@@ -180,7 +237,7 @@ export function createConfigSettings(options: ConfigSettingsOptions): Settings {
       },
       "daemon",
     );
-    return { ...answer, removed };
+    return { ...answer, removed: removed.slice(0, REMOVED_MAX) };
   };
 
   // why: ADR 0099 §1: one change at a time, so two calls at once each read the file the other wrote.

@@ -194,11 +194,11 @@ describe("loadConfig modes (ADR 0005)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("raises the unknown-key warning for eventLog.rotateBytes in a gateway config", async () => {
+  it("carries eventLog.rotateBytes over in a gateway config with no unknown-key warning", async () => {
     const warn = vi.fn();
     await load({ eventLog: { rotateBytes: 1024 } }, { role: "gateway", warn });
 
-    expect(warn).toHaveBeenCalledWith('Unknown config key: "eventLog.rotateBytes"');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("warns about android.emulator on a gateway without refusing the config", async () => {
