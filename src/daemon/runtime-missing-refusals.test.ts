@@ -515,7 +515,7 @@ async function overTheUplink<Answer>(answer: Promise<Answer>): Promise<Answer> {
 async function fleetOver(
   workers: Readonly<Record<string, Worker>>,
   options: {
-    readonly downloads?: GatewayDownloads;
+    readonly downloads?: GatewayDownloads | undefined;
     readonly onInstall?: (answer: Promise<unknown>) => void;
   } = {},
 ) {
@@ -1035,10 +1035,7 @@ describe("RUNTIME_MISSING refusals through a gateway of workers whose downloads.
       const workers: Record<string, Worker> = {};
       for (const id of row.never) workers[id] = await worker([GOOGLE_34], [], "never");
       for (const id of row.others) workers[id] = await worker([GOOGLE_34], []);
-      const gateway = await fleetOver(
-        workers,
-        row.downloads === undefined ? {} : { downloads: row.downloads },
-      );
+      const gateway = await fleetOver(workers, { downloads: row.downloads });
       const refusal: unknown = await gateway
         .dispatch(
           "lease.request",
