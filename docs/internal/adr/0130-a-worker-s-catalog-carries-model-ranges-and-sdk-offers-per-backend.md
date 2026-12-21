@@ -1,6 +1,6 @@
 # 0130. A worker's catalog carries what each Android backend has, can run and can install, so its gateway gives no advice that cannot work
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-21
 - **Issue:** [#2693](https://github.com/callstackincubator/simlock/issues/2693) (request [#2565](https://github.com/callstackincubator/simlock/issues/2565); it groups #2514, #2529 and #2601). Field shapes, messages, limits and the cases are in the feature's design tables, not here.
 - **Narrows:** [ADR 0115](0115-a-gateway-may-install-a-missing-runtime-for-a-lease-request-before-routing-it.md)
