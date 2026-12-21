@@ -42,6 +42,7 @@ worker daemon ── uplink (WebSocket to /v1/uplink, worker dials) ──┘
 | daemon | Composition root, socket server, `Dispatcher`, sessions, uplink dialler | [daemon](../../src/daemon/AGENTS.md) |
 | leasing | Every lease rule: admit, queue, plan, grant, renew, end | [leasing](../../src/leasing/AGENTS.md) |
 | core | Registry, device lifecycle, reclaim, quarantine, cleanup, components, baselines, doctor | [core](../../src/core/AGENTS.md) |
+| drivers/platform | The one driver of a platform over its backend modules, which names no backend | [platform](../../src/drivers/platform/AGENTS.md) |
 | drivers/device-root | The owned device root and its marker file, which both drivers take | [drivers](../../src/drivers/AGENTS.md) |
 | core/warm-pool | What stays booted, and warm targets | [warm-pool](../../src/core/warm-pool/AGENTS.md) |
 | core/seed-settle | When a quick seed is settled in the background | [seed-settle](../../src/core/seed-settle/AGENTS.md) |

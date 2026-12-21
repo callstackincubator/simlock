@@ -29,13 +29,13 @@ import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { stableError } from "../../shared/stable-error/index.js";
 import type { BackendSupervisor } from "./backend-supervisor.js";
 import { isRedroidComponent, redroidLevelOf, unknownRedroidComponent } from "./redroid/index.js";
-import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "./catalog-merge.js";
+import { mergeBackendCatalogs, PHONES_ONLY_CATALOG } from "../platform/catalog-merge.js";
 import {
   routedDeviceTcp,
   routedInput,
   routedScreenCapture,
   type ChannelOwner,
-} from "./platform-channels.js";
+} from "../platform/platform-channels.js";
 
 type AnyDevice = VirtualDriverDevice | PhysicalDriverDevice;
 
@@ -43,14 +43,14 @@ type AnyDevice = VirtualDriverDevice | PhysicalDriverDevice;
 function routedChannels(
   owners: readonly ChannelOwner[],
   route: (device: AnyDevice) => ChannelOwner,
-  channelsOf: Parameters<typeof routedDeviceTcp>[2],
+  channelsOf: Parameters<typeof routedDeviceTcp>[3],
 ): Pick<Driver, "screenCapture" | "input" | "deviceTcp"> {
   const readiness = owners.find((owner) => owner.screenCapture !== undefined)?.screenCapture;
   return {
     screenCapture: readiness === undefined ? undefined : routedScreenCapture(route, readiness),
     input: owners.some((owner) => owner.input !== undefined) ? routedInput(route) : undefined,
     deviceTcp: owners.some((owner) => owner.deviceTcp !== undefined)
-      ? routedDeviceTcp(route, owners, channelsOf)
+      ? routedDeviceTcp("android", route, owners, channelsOf)
       : undefined,
   };
 }

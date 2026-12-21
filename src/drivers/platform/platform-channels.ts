@@ -1,4 +1,9 @@
-import type { PhysicalDriverDevice, VirtualDriverDevice } from "../../driver-api/index.js";
+import type {
+  Platform,
+  PhysicalDriverDevice,
+  VirtualDriverDevice,
+} from "../../driver-api/index.js";
+import { AppFilesError, type AppFiles } from "../../driver-api/io/app-files/index.js";
 import type { DeviceInputFactory } from "../../driver-api/io/input/index.js";
 import { ScreenNotSupportedError, type ScreenCapture } from "../../driver-api/io/screen/index.js";
 import {
@@ -15,6 +20,7 @@ export interface ChannelOwner {
   readonly screenCapture?: ScreenCapture | undefined;
   readonly input?: DeviceInputFactory | undefined;
   readonly deviceTcp?: DeviceTcp | undefined;
+  readonly appFiles?: AppFiles | undefined;
 }
 
 /** why: the owner of a device's channels, or a throw of `BackendNotRunningError` when its backend does not run. */
@@ -46,6 +52,7 @@ export function routedInput(route: RouteChannels): DeviceInputFactory {
 
 /** why: a tunnel is set on the owner of its device; the sweep gives each owner's `deviceTcp` the devices that owner made, once. */
 export function routedDeviceTcp(
+  platform: Platform,
   route: RouteChannels,
   owners: readonly ChannelOwner[],
   routable: (device: AnyDevice) => ChannelOwner | undefined,
@@ -55,7 +62,7 @@ export function routedDeviceTcp(
     if (tcp === undefined) {
       throw new DeviceTcpError(
         "TUNNEL_UNSUPPORTED",
-        unsupportedTunnelMessage("android", device.physical),
+        unsupportedTunnelMessage(platform, device.physical),
       );
     }
     return tcp;
@@ -91,5 +98,21 @@ export function routedDeviceTcp(
       }
       await Promise.all([...groups].map(async ([tcp, own]) => tcp.sweep(own)));
     },
+  };
+}
+
+/** why: a copy into or out of an app is the device's own owner's; an owner with no `appFiles` supports none, so the lease's push or pull is refused as unsupported. */
+export function routedAppFiles(route: (device: AnyDevice) => ChannelOwner | undefined): AppFiles {
+  const filesOf = (device: AnyDevice): AppFiles => {
+    const files = route(device)?.appFiles;
+    if (files === undefined) {
+      throw new AppFilesError("BAD_REQUEST", "this device's backend takes no app files");
+    }
+    return files;
+  };
+  return {
+    read: async (device, request, signal) => await filesOf(device).read(device, request, signal),
+    supports: (device) => route(device)?.appFiles?.supports(device) ?? false,
+    write: async (device, request, signal) => await filesOf(device).write(device, request, signal),
   };
 }

@@ -1,0 +1,204 @@
+import {
+  BackendRejectedError,
+  type BackendModule,
+  type Driver,
+  type DriverDevice,
+  type Platform,
+  type PlatformBackend,
+  type VirtualDriverDevice,
+} from "../../driver-api/index.js";
+import { FakeDriver, type FakeDriverOptions } from "../../driver-api/testing.js";
+import type { Clock } from "../../ports/clock/index.js";
+import type { SqliteDatabase, SqliteSchemaOwner } from "../../ports/storage/index.js";
+
+/**
+ * why: Test-only: a backend of a platform with a table of its own, which a test lists to prove that a backend is a folder and its registration lines (ADR 0131 §3). Only a `*.test.ts` file, a `test-*.ts` helper or another `testing.ts` may import this file.
+ */
+export interface TestBackendOptions {
+  readonly id: string;
+  readonly platform: Platform;
+  readonly clock: Clock;
+  /** why: the parts the backend has; the virtual part is the default. */
+  readonly parts?: { readonly virtual?: boolean; readonly physical?: boolean };
+  readonly default?: true;
+  readonly imageTags?: boolean;
+  /** why: what `baseline save` answers for a device of a backend whose virtual part keeps no sources; absent, the backend keeps sources. */
+  readonly saveRefusal?: string;
+  /** why: how the fake behind the verbs is set up (models, runtimes, phones). */
+  readonly fake?: Partial<Omit<FakeDriverOptions, "clock" | "platform" | "backend">>;
+  /** why: the prefix of the component ids this backend owns, as `redroid-` is an engine's; absent, a backend that is the default owns every id and another owns none. */
+  readonly componentPrefix?: string;
+  /** why: when it answers an error, a listing of the backend's devices fails with it. */
+  readonly listFails?: () => Error | undefined;
+  /** why: when set, `start` rejects with it, as a backend whose engine is down. */
+  readonly rejects?: () => BackendRejectedError | undefined;
+}
+
+export interface TestBackendModule extends BackendModule<unknown> {
+  /** why: the fake whose verbs the backend answers, so a test scripts and reads it. */
+  readonly fake: FakeDriver;
+  readonly table: SqliteSchemaOwner;
+  /** why: how many times the platform driver started this backend, drained or not. */
+  readonly started: { readonly running: number; readonly drained: number };
+}
+
+const DATA_KEYS = new Set(["serial", "testBackend"]);
+
+/** why: what a test backend stores of its devices, in its own table. */
+export interface TestBackendData {
+  readonly serial: string;
+  readonly testBackend: string;
+}
+
+export function testBackendModule(options: TestBackendOptions): TestBackendModule {
+  const { id, platform } = options;
+  const hasVirtual = options.parts?.virtual !== false;
+  const hasPhysical = options.parts?.physical === true;
+  const fake = new FakeDriver({
+    ...options.fake,
+    backend: id,
+    clock: options.clock,
+    imageTags: options.imageTags ?? false,
+    platform,
+  });
+  const name = `${id.replaceAll("-", "_")}_test_device_data`;
+  const table: SqliteSchemaOwner = {
+    migrations: [`CREATE TABLE ${name} (device_id TEXT PRIMARY KEY, serial TEXT NOT NULL) STRICT`],
+    name,
+    version: 1,
+  };
+  const counts = { drained: 0, running: 0 };
+  const prefix = options.componentPrefix ?? "";
+  const ownsAny = options.default === true || options.componentPrefix !== undefined;
+  const own = <Device extends DriverDevice>(device: Device): Device => ({
+    ...device,
+    driverData: { serial: device.deviceId, testBackend: id } satisfies TestBackendData,
+  });
+  const backend = (): PlatformBackend => ({
+    leaseEnvironment: (device) => fake.leaseEnvironment(device),
+    ...(hasPhysical
+      ? {
+          physical: {
+            estimate: (estimate, spec) => fake.estimate(estimate as never, spec) as never,
+            inspect: async (deviceId) => fake.inspectPhysical(deviceId),
+            listAttached: async () => fake.listAttachedPhysical(),
+            listPresent: async (enrolled) => fake.listPresentPhysical(enrolled),
+            reclaim: async (device, reclaim) => fake.reclaim(device, reclaim),
+            reclaimStrategy: (device, reclaim) => fake.reclaimStrategy(device, reclaim),
+          },
+        }
+      : {}),
+    ...(hasVirtual
+      ? {
+          virtual: {
+            destroy: async (device) => fake.destroy(device),
+            estimate: fake.estimate.bind(fake) as Driver["estimate"],
+            listCatalog: async (catalog) => fake.listCatalog(catalog),
+            listManaged: async () => {
+              const failure = options.listFails?.();
+              if (failure !== undefined) throw failure;
+              return fake.listManaged();
+            },
+            components: {
+              find: async (component) => fake.findComponent(component),
+              footprint: (component) => fake.componentFootprint(component),
+              install: async (component, install) => fake.installComponent(component, install),
+              list: async (list) => fake.listComponents(list),
+              remove: async (receipt, remove) => fake.removeComponent(receipt, remove),
+            },
+            makeReady: async (device, ready) => own(await fake.makeReady(device, ready)),
+            provision: async (spec, provision) => own(await fake.provision(spec, provision)),
+            resolveSpec: async (request) => fake.resolveSpec(request),
+            shutdown: async (device) => fake.shutdown(device),
+            ...(options.saveRefusal === undefined
+              ? {
+                  sources: {
+                    destroy: async (sourceId) => fake.destroySource(sourceId),
+                    list: async () => fake.listSources(),
+                    owns: () => true,
+                    save: async (device: VirtualDriverDevice) => fake.saveSource(device),
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+  });
+  return {
+    ...(hasVirtual && options.saveRefusal !== undefined
+      ? { saveRefusal: options.saveRefusal }
+      : {}),
+    data: {
+      owns: (driverData) =>
+        typeof driverData === "object" &&
+        driverData !== null &&
+        (driverData as Record<string, unknown>)["testBackend"] === id,
+      read: (database: SqliteDatabase, deviceId) => {
+        const row = database
+          .prepare(`SELECT serial FROM ${name} WHERE device_id = ?`)
+          .get(deviceId) as { serial: string } | undefined;
+        return row === undefined ? undefined : { serial: row.serial, testBackend: id };
+      },
+      write: (database: SqliteDatabase, deviceId, driverData) => {
+        const data = driverData as Record<string, unknown>;
+        if (
+          typeof data["serial"] !== "string" ||
+          !Object.keys(data).every((key) => DATA_KEYS.has(key))
+        ) {
+          throw new Error(`Invalid ${id} driver data for device ${deviceId}`);
+        }
+        database
+          .prepare(
+            `INSERT INTO ${name} (device_id, serial) VALUES (?, ?)
+             ON CONFLICT (device_id) DO UPDATE SET serial = excluded.serial`,
+          )
+          .run(deviceId, data["serial"]);
+      },
+    },
+    definition: {
+      ...(options.default === true ? { default: true as const } : {}),
+      id,
+      platform,
+      ...(hasVirtual
+        ? {
+            virtual: {
+              // why: ids no other backend owns are the default's, and a backend that is not the default owns none.
+              components: {
+                idFor: (version: string) => `${prefix}${version}`,
+                owns: (component: string) => component.startsWith(prefix) && ownsAny,
+                ownsReceipt: (receipt: Readonly<Record<string, string>>) =>
+                  options.componentPrefix === undefined
+                    ? ownsAny
+                    : (receipt["version"] ?? "").startsWith(prefix),
+                versionOf: (component: string) => component.slice(prefix.length),
+              },
+              imageTags: options.imageTags ?? false,
+            },
+          }
+        : {}),
+    },
+    fake,
+    open: () => ({
+      start: async () => {
+        const rejection = options.rejects?.();
+        if (rejection !== undefined) throw rejection;
+        counts.running += 1;
+        return backend();
+      },
+      startDrained: async () => {
+        counts.drained += 1;
+        return backend();
+      },
+    }),
+    started: {
+      get drained() {
+        return counts.drained;
+      },
+      get running() {
+        return counts.running;
+      },
+    },
+    table,
+    tables: [table],
+  };
+}
