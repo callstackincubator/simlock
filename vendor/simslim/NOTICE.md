@@ -119,7 +119,7 @@ The libraries inside the programs, from their own build information:
 ```sh
 go version -m "$VENDOR/simslim-darwin-arm64"   # one `dep` line per module in the table above
 "$VENDOR/simslim-darwin-arm64" version         # simslim 0.18.0-simlock.1
-"$VENDOR/simslim-darwin-arm64" on --help       # lists --no-boot
+"$VENDOR/simslim-darwin-arm64" --help | grep -- --no-boot   # prints the --no-boot option of `on`
 ```
 
 The Intel program runs on an Apple silicon Mac under Rosetta.

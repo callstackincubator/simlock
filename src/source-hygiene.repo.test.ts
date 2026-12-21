@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -390,6 +390,22 @@ describe("a vendored artifact pinned by a SHA256SUMS.txt", () => {
       return actual === expected ? [] : [`${name}: ${actual} != ${expected}`];
     });
     expect(wrong).toEqual([]);
+  });
+
+  it("prints --no-boot from the help command its NOTICE.md tells a maintainer to run", () => {
+    // why: the notice's verification lines are the maintainer's proof of the patch, and a line
+    // naming a command that exits 1 (`on --help` does) sends them looking for a fault that is not there.
+    const notice = readFileSync(join(REPO_ROOT, "vendor/simslim/NOTICE.md"), "utf8");
+    const line = notice.split("\n").find((l) => l.includes("| grep -- --no-boot"));
+    expect(line).toBe(
+      '"$VENDOR/simslim-darwin-arm64" --help | grep -- --no-boot   # prints the --no-boot option of `on`',
+    );
+    if (process.platform !== "darwin" || process.arch !== "arm64") return;
+    const help = spawnSync(join(REPO_ROOT, "vendor/simslim/simslim-darwin-arm64"), ["--help"], {
+      encoding: "utf8",
+    });
+    expect(help.status).toBe(0);
+    expect(`${help.stdout}${help.stderr}`).toContain("--no-boot");
   });
 
   it("is exactly the vendored file that a raw NUL byte would make unsearchable", () => {
