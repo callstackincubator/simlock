@@ -97,7 +97,7 @@ Searches: \`loadConfig\` (2 hits).
 
 ### Tests
 
-Seam: \`loadConfig\`, modelled on \`src/diff-kind.test.ts\`.
+Seam: \`loadConfig\`, modelled on \`src/core/config/config-capacity.test.ts\`.
 
 - B1: an operator's config is read: a number or an object accepted, a bad value refused.
 - B2: an operator sees the path of a config that does not parse.
