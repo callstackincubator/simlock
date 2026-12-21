@@ -5,6 +5,8 @@ Flows: [device selection](../../../docs/internal/flows/device-selection.md), [dr
 
 ## Rules
 
+The backends `avd`, `adb` (the phones) and `redroid` are modules (`modules.ts`) over this driver's services, loaded by `../platform/`.
+
 Containment:
 
 - Ownership is root membership, proven at boot and in running observations by `emu avd path` against the device's own folder; every copy's AVD is named `simlock`, so never a name.

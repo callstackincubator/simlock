@@ -20,6 +20,7 @@ your case: `sed -n '/^<n>\. /,/^<n+1>\. /p' docs/internal/agent-rules/architectu
 | A distinct functionality with its own state or rules            | a module           | 2         |
 | Something a daemon runs only when an operator turns it on       | an optional module | 2, then 4 |
 | A new platform's devices                                        | a driver           | 5         |
+| Another way to make one platform's devices (an engine, a host)  | a backend          | 5a        |
 | A second implementation of a policy, a strategy or a format     | an extension point | 6         |
 
 One implementation and none named in an accepted ADR or the spec: write a
@@ -114,6 +115,32 @@ core (rules 1 to 3).
   the registry: `src/driver-registry/AGENTS.md`.
 - No platform concept (a UDID, an AVD, an adb serial) appears outside its
   directory, in code or in config (rule 2).
+
+## 5a. A backend of a platform
+
+A backend is one `BackendModule` (`driver-api/backend.ts`) that the
+platform's one driver (`src/drivers/platform/`, ADR 0131) loads. The
+platform driver names no backend: a new one touches its own folder and
+its registration lines, and nothing else.
+
+- Its folder is `src/drivers/<platform>/backends/<id>/` (Redroid's is
+  `src/drivers/android/redroid/` until it moves), entered through its `index.ts`,
+  which exports the module. `definition.ts` holds the `BackendDefinition`
+  (id, platform, its virtual and physical parts, `default`) and imports
+  none of the folder's code, so the config and the CLI load it alone.
+- The module holds `open(services)`, which starts the backend, and what
+  the backend adds of its own: its `tables`, its `data` for `driverData`,
+  its `prerequisites`. It takes the driver's services by name and never
+  imports another backend.
+- The registration lines: the platform's module list (`src/drivers/android/modules.ts`),
+  the registry's `backendDefinitions` (`src/driver-registry/index.ts`),
+  and the config entry in the same registry when it has settings.
+- Its id is written nowhere else. `src/backend-names.repo.test.ts` and the
+  `backends-not-each-other` and `backend-by-its-index` rules name the file.
+- Prove it with `testBackendModule` (`src/drivers/platform/testing.ts`) in
+  `backendContract`, and add it to `WorkerOptions.backendModules` in a
+  test as `src/daemon/platform-backends.test.ts` does: it leases a device
+  with no file of the daemon edited.
 
 ## 6. An extension point
 
