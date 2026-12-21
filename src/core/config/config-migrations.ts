@@ -205,13 +205,8 @@ export function addOldName(
     const named = read.keys.some(
       (key) => key === path || path.startsWith(`${key}.`) || key.startsWith(`${path}.`),
     );
-    if (
-      named ||
-      !hasPath(read.original, old.split(".")) ||
-      hasPath(read.original, path.split("."))
-    ) {
-      return error;
-    }
+    // why: a refused value is in the carried-over file, so the file as read holds it under the old name or under the new one.
+    if (named || hasPath(read.original, path.split("."))) return error;
     return new ConfigError(`${error.message} (config.json sets it as ${old})`);
   }
   return error;
