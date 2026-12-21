@@ -40,12 +40,13 @@ when and assumptions; retain earlier evidence for unaffected claims. With
   Remove duplicates only after verifying the retained test catches the
   same fault. Preserve regressions and independent risks (testing 3, 7, 9).
 - **Covered, in strict test areas only** (use the full list under
-  "Project checks" in `toolchain.md`). List changed functions by file.
-  Remove each changed body, branch or argument in turn, run its test
+  "Project checks" in `toolchain.md`). List the changed functions with a
+  path whose loss does one of the harms testing rule 3 lists, and the
+  harm. Leave out the rest. Remove each such path in turn, run its test
   and restore the code.
   Reuse one scenario for several paths. If no assertion fails, extend
   the nearest proof or add a focused test, or report the gap under
-  `open`. Report `covered <c>/<f>` for functions with all paths proven
+  `open`. Report `covered <c>/<f>` for functions with all those paths proven
   out of functions listed, `0/0` outside strict areas.
 
 **Check every test you added or changed**, including setup or assertions
