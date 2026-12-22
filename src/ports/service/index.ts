@@ -27,6 +27,7 @@ export {
   LaunchdServiceManager,
   productionServiceManager,
   ServiceFailedError,
+  type AtBootAccount,
   type ServiceDefinition,
   type ServiceManager,
   serviceDefinition,

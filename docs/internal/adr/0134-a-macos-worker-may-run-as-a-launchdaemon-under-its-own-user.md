@@ -114,7 +114,10 @@ flowchart LR
 4. **A start needs no root and never spawns beside a loaded
    LaunchDaemon.** `daemon start` and every auto-start run `launchctl
    kickstart` as the user, as ADR 0041 §6 does for the agent. A kickstart
-   that fails is `SERVICE_FAILED`, not an unsupervised daemon.
+   that fails is `SERVICE_FAILED`, not an unsupervised daemon. A LaunchDaemon
+   whose Node or `main.js` is gone is the exception: it can run no daemon to
+   collide with, so a start spawns one and says so, as ADR 0041 §6 does for
+   any broken service, and no command waits on a `sudo` password.
 5. **The state is reported as for the agent.** `daemon status` prints
    `Service: installed (launchd at boot, <name>)`, and the broken check of
    ADR 0041 §9 covers the LaunchDaemon.

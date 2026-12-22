@@ -14,8 +14,8 @@ export interface ProcessRunOptions {
   readonly stdio?: "pipe" | "ignore" | { readonly file: string };
   readonly input?: string;
   /**
-   * why: ends the child when the caller no longer wants its answer: aborting kills the child's
-   * whole process group, and `run` answers `endedBy: "aborted"`.
+   * why: ends the child when the caller no longer wants its answer: aborting kills the child
+   * as `kill` does, and `run` answers `endedBy: "aborted"`.
    */
   readonly signal?: AbortSignal;
   /**
@@ -33,8 +33,8 @@ export interface ProcessRunOptions {
    */
   readonly lineEnd?: LineEnd;
   /**
-   * why: `kill` ends the child's whole process group, or on Windows the child alone, and a
-   * grandchild can be a process others use (the first emulator's qemu starts the host's one
+   * why: `kill` ends the child's whole process group (off Windows a `keepsTerminal` child alone),
+   * or on Windows the child alone, and a grandchild can be a process others use (the first emulator's qemu starts the host's one
    * `netsimd`, and every emulator's network goes through it), and an `adb` client can start the
    * shared adb server, so no adb command sets this. With this, `kill` ends the child alone off
    * Windows, and on Windows also the child's own children (`emulator.exe` runs qemu). Under
@@ -44,8 +44,8 @@ export interface ProcessRunOptions {
   readonly killChildren?: boolean;
   /**
    * why: a long-lived child the daemon starts for others to use (the emulator, Simlock's adb
-   * server) must outlive the daemon (ADR 0004, ADR 0019). Off Windows every child is detached
-   * already; on Windows only a detached child leaves Node's kill-on-exit job, which would end it
+   * server) must outlive the daemon (ADR 0004, ADR 0019). Off Windows every child but a
+   * `keepsTerminal` one is detached already; on Windows only a detached child leaves Node's kill-on-exit job, which would end it
    * with the daemon while its own children live on and hold the logon task's console open
    * (#1759). On Windows it also runs under `conhost.exe --headless` (`headlessLaunch`), so the qemu
    * of an emulator opens no window; `kill` still ends the wrapper's program and, with
@@ -53,6 +53,12 @@ export interface ProcessRunOptions {
    * supervisor ends it (ADR 0086 section 2).
    */
   readonly outlivesCaller?: boolean;
+  /**
+   * why: off Windows any other child leads a session of its own, so it has no terminal and `sudo`
+   * cannot ask for a password there, nor find the approval it got on one. With this the child stays in the
+   * caller's session, and `kill` ends the child alone: its process group is the caller's own. On Windows it changes only `kill`, which then acts as under `killChildren`.
+   */
+  readonly keepsTerminal?: boolean;
 }
 
 export type LineEnd = "newline" | "carriage-return-too";
