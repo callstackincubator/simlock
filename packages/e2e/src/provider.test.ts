@@ -753,6 +753,19 @@ describe("createProvider release", () => {
       `simlock: releasing lease ${stuck.id} failed: farm unreachable; it runs out by itself`,
     ]);
 
+    const stopped = farm({
+      release: () => {
+        throw new Error("farm unreachable.");
+      },
+    });
+    const third = provider(stopped.load);
+    const stranded = await third.acquire(request().request);
+    const doubled: string[] = [];
+    await third.release(stranded, ending(doubled));
+    expect(doubled).toEqual([
+      `simlock: releasing lease ${stranded.id} failed: farm unreachable; it runs out by itself`,
+    ]);
+
     const idle = farm();
     await expect(
       provider(idle.load).release({ id: "0".repeat(32) }, ending()),
@@ -1104,6 +1117,8 @@ describe("createProvider acquire runs setup", () => {
 
     const refused = await execFarm(json(500, ""));
     const url = refused.url;
+    // why: a kept-alive connection holds `close` back for seconds.
+    for (const server of servers) server.closeAllConnections();
     await Promise.all(
       servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve))),
     );

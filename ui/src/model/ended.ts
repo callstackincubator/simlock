@@ -63,7 +63,7 @@ export function workerRemovedText(
 const DELETED_TEXT: Readonly<Record<string, string>> = {
   "baseline-remove": "The device was deleted because the baseline it was made from was removed.",
   "baseline-replaced":
-    "The device was deleted because a newer version of its baseline replaced the one it was made from.",
+    "The device was deleted because its baseline was removed or replaced by a newer version.",
   "baseline-save": "The device was deleted after a baseline was saved from it.",
   doctor: "The device was deleted because it was missing.",
   "lease-end": "The device was deleted when its lease ended.",

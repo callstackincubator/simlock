@@ -28,7 +28,7 @@ describe("LeaseAcquisitionCoordinator", () => {
           await registry.transitionDevice(
             device.id,
             "shutdown",
-            businessEvent("device.shutdown", { deviceId: device.id, initiator: "test" }),
+            businessEvent("device.shutdown", { deviceId: device.id, initiator: "lease-engine" }),
           );
           return lifecycle.nameForLease(device, ...args);
         },
@@ -395,7 +395,7 @@ describe("LeaseAcquisitionCoordinator", () => {
     await bootHarness.registry.transitionDevice(
       ready.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: ready.id, initiator: "lease-engine" }),
     );
     const progress: string[] = [];
     const provisionsBefore = bootHarness.driver.calls.filter(
@@ -440,7 +440,7 @@ describe("LeaseAcquisitionCoordinator", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
     harness.driver.hangMakeReady();
     const makeReadyBeforeRequest = harness.driver.calls.filter(
@@ -493,7 +493,7 @@ describe("LeaseAcquisitionCoordinator", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
 
     const queued = harness.coordinator.request(request, {
@@ -588,7 +588,7 @@ describe("LeaseAcquisitionCoordinator", () => {
     await harness.registry.transitionDevice(
       shutdown.id,
       "shutdown",
-      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "test" }),
+      businessEvent("device.shutdown", { deviceId: shutdown.id, initiator: "lease-engine" }),
     );
     harness.driver.hangMakeReady();
 

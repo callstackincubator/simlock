@@ -96,7 +96,7 @@ describe("createLeasing: capacity.changed and queue.changed", () => {
     const warm = await seedReady(harness);
     expect(capacityEvents(harness).at(-1)).toMatchObject({ ios: { warm: 1, running: 1 } });
 
-    await harness.registry.markDeviceMissing(warm.id, "test");
+    await harness.registry.markDeviceMissing(warm.id, "lease-engine");
     expect(capacityEvents(harness).at(-1)).toMatchObject({ ios: { warm: 0, running: 0 } });
     expect(capacityEvents(harness).at(-1)).toEqual(currentFigures(harness));
   });

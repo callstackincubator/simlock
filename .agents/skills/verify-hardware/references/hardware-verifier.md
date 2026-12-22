@@ -46,14 +46,16 @@ try once more. Still busy: report `busy` with the holder the script printed.
 
 ## 3. Wait for the result
 
-Poll in steps of at most nine minutes until `$log.exit` exists:
+Poll in steps of at most nine minutes until `$log.exit` exists. A poll
+that finds no exit file prints the lane script's `status`, the tests so
+far:
 
 ```bash
-for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit" 2>/dev/null
+for _ in $(seq 18); do [ -f "$log.exit" ] && break; sleep 30; done; cat "$log.exit" 2>/dev/null || scripts/slow-e2e.sh status
 ```
 
-Between polls, the lane script's `status` shows the tests so far. Read
-only its output and each failing test's assertion, not the whole log.
+Read only the `status` output and each failing test's assertion, not the
+whole log.
 
 ## 4. Sort each failure
 

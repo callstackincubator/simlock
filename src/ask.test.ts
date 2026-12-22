@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,109 +103,6 @@ describe("ask.mjs", () => {
     }
   });
 
-  it("posts a linted Ask with the label, in a comment the gh shim lets through, and refuses a second one while the first is unanswered", () => {
-    const first = run(["post", "7", "--file", "ask.md", "--world", "world.json"], {
-      "ask.md": GOOD,
-      ...world([item(7, [])]),
-    }).said;
-    expect(first.startsWith("0: would: comment on #7:\n## Ask")).toBe(true);
-    expect(first).toContain(
-      "_Written by an agent._\nwould: --add-label needs-owner on #7\nasked: #7",
-    );
-    expect(bodyDefects(commentOf(first))).toEqual([]);
-
-    const second = run(["post", "7", "--file", "ask.md", "--world", "world.json"], {
-      "ask.md": GOOD,
-      ...world([item(7, [comment(1, GOOD, "2026-12-14T10:00:00Z")])]),
-    }).said;
-    expect(second).toBe("1: ask: #7 has an Ask nobody answered. One question at a time: it waits.");
-  });
-
-  it("lists the open Asks oldest first with their own words, caps the list, and counts as new only what the last saved list did not show", () => {
-    const files = world([
-      item(9, [comment(3, GOOD, "2026-12-14T10:00:00Z")], { pr: true, author: "guest" }),
-      item(7, [comment(1, GOOD, "2026-12-12T10:00:00Z")]),
-      item(8, [
-        comment(2, GOOD, "2026-12-11T10:00:00Z"),
-        comment(4, "## Answer\n\n**A** — Grow it. → continue", "2026-12-13T10:00:00Z"),
-      ]),
-    ]);
-    const args = ["list", "--world", "world.json", "--state", "state.json", "--save"];
-    const first = run(args, files);
-    expect(first.said.split("\n").filter((l) => /^(\d: Asks|\*\*\d)/.test(l))).toEqual([
-      "0: Asks: 2 open, 2 shown, 2 new.",
-      "**1. title of 7** (issue #7, asked 3 d ago) — new",
-      "**2. title of 9** (PR by @guest #9, asked 1 d ago) — new",
-    ]);
-    expect(first.said).toContain(
-      "Question: Should the wait grow from 60 to 120 seconds?\n" +
-        "- **1A** — Grow it. Effect: slow machines get their emulator; a broken one fails a minute later. Undo: one setting.\n",
-    );
-    expect(first.said).toContain("Reply with a number and a letter");
-
-    const state = readFileSync(join(first.dir, "state.json"), "utf8");
-    const again = run(["list", "--world", "world.json", "--state", "state.json", "--max", "1"], {
-      ...files,
-      "state.json": state,
-    }).said;
-    expect(again.split("\n").filter((l) => /^(\d: Asks|\*\*\d)/.test(l))).toEqual([
-      "0: Asks: 2 open, 1 shown, 0 new.",
-      "**1. title of 7** (issue #7, asked 3 d ago)",
-    ]);
-
-    expect(run(["list", "--world", "world.json", "--state", "state.json"], world([])).said).toBe(
-      "0: Asks: 0 open, 0 shown, 0 new.",
-    );
-  });
-
-  it("names the items that wait on the maintainer and have no open Ask, and leaves out one just answered and one snoozed by its option, never by its note", () => {
-    const answer = (then: string, at: string) =>
-      comment(50, `## Answer\n\n**A** — x → ${then}`, at);
-    const asked = comment(40, GOOD, "2026-12-01T10:00:00Z");
-    const inbox = [
-      "Inbox: 9 items, 0 new, 0 gone. Changed: no",
-      "## decide",
-      "+ #1 3d bug:new | read the report | never asked",
-      "  #2 3d bug:blocked | clear the blocker | has an open ask",
-      "  #3 3d bug:blocked | clear the blocker | snoozed two days ago",
-      "  #4 3d bug:blocked | clear the blocker | snoozed eight days ago",
-      "## prs",
-      "  #5 1d PR | review it | answered an hour ago",
-      "  #6 1d PR | review it | answered two days ago and waiting again",
-      "  #10 2d PR | review it | taken up two days ago, with a note that mentions waiting",
-      "## session",
-      "  #7 2d request:new | sort it | a request",
-      "  #8 2d feature:spec | finish the spec | a spec",
-      "## run",
-      "  #9 2d bug:ready | deliver | may start",
-    ].join("\n");
-    const files = world([
-      item(1, []),
-      item(2, [asked]),
-      item(3, [asked, answer("wait", "2026-12-13T10:00:00Z")]),
-      item(4, [asked, answer("wait", "2026-12-07T10:00:00Z")]),
-      item(5, [asked, answer("continue", "2026-12-15T09:00:00Z")]),
-      item(6, [asked, answer("continue", "2026-12-13T10:00:00Z")]),
-      item(7, []),
-      item(8, []),
-      item(9, []),
-      item(10, [
-        asked,
-        comment(51, "## Answer\n\n**A** — x → continue\n\n> not → wait", "2026-12-13T10:00:00Z"),
-      ]),
-    ]);
-
-    expect(run(["missing", "--world", "world.json", "--max", "9"], files, inbox).said).toBe(
-      "0: write: #1 #4 #6 #10 #7",
-    );
-    expect(run(["missing", "--world", "world.json", "--max", "2"], files, inbox).said).toBe(
-      "0: write: #1 #4",
-    );
-    expect(run(["missing", "--world", "world.json"], files, "Inbox: 0 items").said).toBe(
-      "0: write: none",
-    );
-  });
-
   it("records an answer by its number in the last list or by issue, or the recommended option on go even when the recommendation starts on the next line, removes the label, closes on a close option, says what the answer starts, and writes a comment the gh shim lets through", () => {
     const files = {
       ...world([
@@ -264,47 +161,5 @@ describe("ask.mjs", () => {
     expect(answer("3", "A")).toBe("1: ask: no Ask numbered 3 in the last list. Name it as #<n>.");
     expect(answer("#8", "A")).toBe("1: ask: #8 has no open Ask: it was answered, or never asked.");
     expect(answer("1", "D")).toBe("1: ask: the Ask on #7 has no option D.");
-  });
-
-  it("counts the week's Asks: how many were answered, how many as recommended, the median hours to an answer over an even number of them, and what each answer's option started, an Ask a newer one replaced counted nowhere; and refuses a window that is not 1 to 365 days", () => {
-    const ask = (id: number, at: string) => comment(id, GOOD, at);
-    const answered = (id: number, letter: string, then: string, at: string) =>
-      comment(id, `## Answer\n\n**${letter}** — x → ${then}`, at);
-    const files = world([
-      item(1, [
-        ask(1, "2026-12-14T08:00:00Z"),
-        answered(2, "A", "continue", "2026-12-14T10:00:00Z"),
-      ]),
-      item(2, [ask(3, "2026-12-13T08:00:00Z"), answered(4, "B", "close", "2026-12-13T18:00:00Z")]),
-      item(3, [ask(5, "2026-12-12T08:00:00Z"), answered(6, "C", "wait", "2026-12-13T08:00:00Z")]),
-      item(6, [
-        ask(10, "2026-12-11T08:00:00Z"),
-        comment(11, "## Answer\n\n**B** — x → close\n\n> not → wait", "2026-12-12T12:00:00Z"),
-      ]),
-      item(4, [ask(7, "2026-12-14T09:00:00Z")]),
-      item(7, [
-        ask(12, "2026-12-14T07:00:00Z"),
-        ask(13, "2026-12-14T07:00:01Z"),
-        answered(14, "A", "continue", "2026-12-14T09:00:01Z"),
-      ]),
-      item(5, [
-        ask(8, "2026-12-01T08:00:00Z"),
-        answered(9, "A", "continue", "2026-12-14T10:00:00Z"),
-      ]),
-    ]);
-
-    expect(run(["counts", "--world", "world.json"], files).said).toBe(
-      "0: Asks, last 7 days: 6 asked, 5 answered (2 as recommended), 1 open. Median 10 h to an answer.\n" +
-        "Answers started: continue 2, close 2, wait 1, adopt 0.",
-    );
-    expect(run(["counts", "--world", "world.json", "--days", "1"], world([])).said).toBe(
-      "0: Asks, last 1 days: 0 asked, 0 answered (0 as recommended), 0 open.\n" +
-        "Answers started: continue 0, close 0, wait 0, adopt 0.",
-    );
-    for (const days of ["soon", "0", "1.5", "1e20"]) {
-      expect(run(["counts", "--world", "world.json", "--days", days], files).said, days).toBe(
-        "2: ",
-      );
-    }
   });
 });

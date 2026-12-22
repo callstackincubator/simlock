@@ -1,4 +1,4 @@
-import type { EventBus, EventMap } from "../bus/index.js";
+import type { DeviceDeletedInitiator, EventBus, EventMap } from "../bus/index.js";
 import type { Clock } from "../ports/clock/index.js";
 import { type AbsentReason, type DeviceRecord } from "../driver-api/index.js";
 import { type LeaseGrant, type LeaseRecord } from "../core/domain/index.js";
@@ -35,7 +35,7 @@ export interface LeaseLifecycleRegistry {
   ): Promise<ReleasedLease>;
   endLeaseAndMarkDeviceMissing(
     leaseId: string,
-    initiator: string,
+    initiator: DeviceDeletedInitiator,
     announceLeaseEnd: (ended: ReleasedLease) => void,
   ): Promise<ReleasedLease>;
   endLeaseAndMarkDeviceAbsent(

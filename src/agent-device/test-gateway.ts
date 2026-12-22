@@ -40,8 +40,6 @@ export const principals = { one: "tok_one", two: "tok_two" } as const;
 export const notAvailable = "agent-device is not available on this simlock: ";
 export const noWorker = "no worker connected to this gateway can serve agent-device";
 export const holderCannot = "the worker holding this lease cannot serve agent-device";
-export const missingMessage =
-  "No worker connected to this gateway can serve agent-device for this request";
 export const tooOld = "refused: this agent-device is too old to use through a gateway; update it";
 // why: shorter than the gateway's 10 s call timeout, so the read can finish once the fake clock moves past it.
 export const slowCatalogMs = 8_000;

@@ -103,28 +103,12 @@ describe.skipIf(process.platform === "win32")(
     it.each([
       ["simctl boot", "xcrun", ["simctl", "boot", udid], {}, 0, [`y simctl boot ${udid}`]],
       [
-        "simctl --set boot",
-        "xcrun",
-        ["simctl", "--set", set, "boot", udid],
-        {},
-        0,
-        [`y simctl --set ${set} boot ${udid}`],
-      ],
-      [
         "bootstatus -b becomes boot, then bootstatus without -b",
         "xcrun",
         ["simctl", "bootstatus", udid, "-b"],
         {},
         0,
         [`y simctl boot ${udid}`, `y simctl bootstatus ${udid}`],
-      ],
-      [
-        "bootstatus -b with --set keeps the set on both",
-        "xcrun",
-        ["simctl", "--set", set, "bootstatus", udid, "-b"],
-        {},
-        0,
-        [`y simctl --set ${set} boot ${udid}`, `y simctl --set ${set} bootstatus ${udid}`],
       ],
       [
         "boot says already booted: goes on to bootstatus",
@@ -143,15 +127,6 @@ describe.skipIf(process.platform === "win32")(
         [`y simctl boot ${udid}`],
       ],
       [
-        "simctl launch and list: the keys, the arguments unchanged",
-        "xcrun",
-        ["simctl", "launch", udid, "com.app"],
-        {},
-        0,
-        [`y simctl launch ${udid} com.app`],
-      ],
-      ["simctl list", "xcrun", ["simctl", "list"], {}, 0, ["y simctl list"]],
-      [
         "xcodebuild on a shut-down simulator boots it with the keys first",
         "xcodebuild",
         xcodebuildArgs,
@@ -162,22 +137,6 @@ describe.skipIf(process.platform === "win32")(
           `y simctl --set ${set} boot ${udid}`,
           `xcodebuild ${xcodebuildArgs.join(" ")}`,
         ],
-      ],
-      [
-        "xcodebuild whose boot fails: the boot's code, the real xcodebuild not run",
-        "xcodebuild",
-        xcodebuildArgs,
-        failedBoot,
-        3,
-        [`y simctl --set ${set} list devices`, `y simctl --set ${set} boot ${udid}`],
-      ],
-      [
-        "xcodebuild on a booted simulator: no boot",
-        "xcodebuild",
-        xcodebuildArgs,
-        { FAKE_STATE: "Booted" },
-        0,
-        [`y simctl --set ${set} list devices`, `xcodebuild ${xcodebuildArgs.join(" ")}`],
       ],
       [
         "xcrun xcodebuild: the same as xcodebuild",

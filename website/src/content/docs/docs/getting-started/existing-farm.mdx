@@ -72,7 +72,7 @@ An agent token reaches the whole worker, not only one device. A command run on a
    simlock release <lease-id>
    ```
 
-   `simlock adb` and `simlock simctl` run on the worker that holds the lease, on the lease that `SIMLOCK_AGENT_ID` took. Leave the device out; Simlock fills it in. Without `SIMLOCK_AGENT_ID`, each command is its own requester: `simlock lease` prints a notice, and later commands need `--lease <id>`.
+   `simlock adb` and `simlock simctl` run on the worker that holds the lease, on the lease that `SIMLOCK_AGENT_ID` took. For common commands like `simctl install` and `adb shell getprop`, leave the device out. See [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url) for commands that need an explicit UDID. Without `SIMLOCK_AGENT_ID`, each command is its own requester: `simlock lease` prints a notice, and later commands need `--lease <id>`.
 
 </Steps>
 

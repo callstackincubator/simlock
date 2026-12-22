@@ -146,7 +146,7 @@ async function reconnectAnswersDecideTheEnd(): Promise<void> {
     [
       "PROTOCOL_VERSION_UNSUPPORTED",
       () => undefined,
-      { "lease.renew": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "too old") },
+      { "lease.renew": () => fault("PROTOCOL_VERSION_UNSUPPORTED", "too old.") },
     ],
   ];
   for (const [name, refuse, answers] of refusals) {
@@ -159,6 +159,7 @@ async function reconnectAnswersDecideTheEnd(): Promise<void> {
     const line = errorLine(held.stderr());
     expect(line.code).toBe(name);
     expect(line.message, name).toContain("lease lse_env is still yours until");
+    expect(line.message, name).not.toContain(".;");
     held.clock.advance(120_000);
     await settle();
     expect(held.attempts, name).toHaveLength(2);

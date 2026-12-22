@@ -1,7 +1,7 @@
 # Agent rules: toolchain
 
 For permitted test commands see [Tests agents run](../../../.agents/skills/write-tests/SKILL.md#tests-agents-run).
-A task's skeleton: `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
+For existing table designs only, generate the task skeleton with `node .agents/scripts/spec-body.mjs task-skeleton <feature> <T<n>|issue>`.
 
 ## Code search
 
@@ -25,16 +25,16 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
   rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
-  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  and the shapes of testing rules 5 and 11 in `.agents/test-shapes/`, on the
   whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
   `<kind>/<n>` that is not `<type>(<scope>): <what> (#<n>)`, and on
   `bug/<n>-repro` one that is not `test: reproduce #<n> — <claim>`.
 - **Push hook:** CI's Fallow command on the whole tree, the
-  `*.repo.test.ts` files, the protocol and docs-surface checks, then the
-  e2e typecheck. A test that reads the repository's files instead of
-  importing code is named `*.repo.test.ts` and runs in about a second:
+  `*.repo.test.ts` files, the protocol and docs-surface checks and the
+  e2e typecheck, side by side; lefthook prints how long each took. A test that reads the repository's files instead of
+  importing code is named `*.repo.test.ts`:
   `pnpm test:changed` selects it only when the branch edits the test
   itself, so the hook runs every one, except on `bug/<n>-repro` and
   `wip/<n>-repro`, where a triage's reproduction fails by design; CI runs
@@ -86,7 +86,7 @@ test titles, the module surfaces, the pins and the mutants. `--base <sha>
 Otherwise not part of delivery. The weekly `harden-tests` routine runs `pnpm mutate
 <base> --max-lines 1500` on `main` for the source lines changed since
 `<base>`, newest files first up to that many lines, kills the survivors that
-change behaviour a caller or user can see, and opens one tests-only PR. The
+would hurt a user, with at most five new tests, and opens one tests-only PR. The
 script first runs only the test files that import a changed file, or reach
 it through their own module's `index.ts`, or that the branch changed; a
 mutant those leave alive gets a second run with every related test file.
@@ -331,7 +331,8 @@ require the adapter. Use the `copilot` profile for GitHub Copilot.
 ## Antigravity
 
 An Antigravity session (the `agy` CLI, the IDE, a T3 Code thread) works
-in this repository. Nothing routes work to one yet.
+in this repository. Use the `antigravity` profile (alias `gemini`): Antigravity and Pi
+models, in the order of `.agents/model-routing.json`'s families.
 
 - **Instructions.** Antigravity reads the root `AGENTS.md` and finds the
   skills through `.agents/skills`. It reads a skill's `name` and
@@ -414,8 +415,9 @@ in this repository. Nothing routes work to one yet.
   Between files vitest restores spies and module mocks, and
   `src/test-support/shared-worker.ts` puts back fake timers, stubbed
   globals and environment variables. State a helper module keeps outlives
-  the file; a helper registers no hook when it loads
-  (`src/unit-lane.test.ts`).
+  the file; a helper registers no hook when it loads.
+  `src/test-support/quick-waits.ts` makes `vi.waitFor` look again after
+  5 ms, not 50.
 
 ## Review measurement
 

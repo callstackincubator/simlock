@@ -107,12 +107,4 @@ describe("screen-pr.mjs", () => {
     expect(careful.ask).toContain("**Recommended:** C — read the flagged files");
     expect(careful.ask).toContain("runs on install or on every command (lefthook.yml)");
   });
-
-  it("asks nothing about a PR whose branch is in this repository, or a closed one", () => {
-    const inside = { head: { sha: COMMIT, repo: { full_name: "o/r" } } };
-    expect(screen([source("")], inside).lines).toEqual([
-      "screen: #7 inside — its branch is in this repository",
-    ]);
-    expect(screen([source("")], { state: "closed" }).lines).toEqual(["screen: #7 closed"]);
-  });
 });

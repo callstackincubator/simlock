@@ -270,7 +270,7 @@ function strictAreaCheck(prompt) {
   if (/\bstage=replay\b/.test(prompt)) return;
   const profile = /^Routing: (\S+)/m.exec(prompt)?.[1] ?? defaultProfile();
   const target = resolveRole(profile, "code-reviewer");
-  if (model === target.model || model === target.localModel) return;
+  if (target.candidates.some((c) => model === c.model || model === c.localModel)) return;
   const hit = [...inputsPatch(prompt).matchAll(/^diff --git a\/(\S+) b\/(\S+)/gm)]
     .flatMap((m) => [m[1], m[2]])
     .find((p) => STRICT_AREAS.some((re) => re.test(p)));

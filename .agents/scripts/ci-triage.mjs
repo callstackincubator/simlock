@@ -84,7 +84,7 @@ for (const line of stale) console.log(line);
 const mine =
   pull === null
     ? failures(["--branch", branch]).filter((r) => pushes.some((p) => String(p.id) === r.id))
-    : failures([pr]);
+    : failures(["--branch", pull.head.ref]);
 if (mine.length === 0) {
   console.log("none");
   process.exit(stale.length > 0 ? 3 : 0);

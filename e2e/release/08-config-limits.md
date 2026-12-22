@@ -11,7 +11,8 @@ Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config/config.te
    `$SL events --since 5m`; `$SL status`; `$SL doctor`. Lease the same kind again.
 3. `config set warmPool.enabled false` and `android.bootTimeoutMs 1000`, restart. Lease Android.
    `pgrep -fl emulator`.
-4. Restore both timeouts. `config set devices.deletedRetentionMs 30000`, restart. Lease and release
+4. Restore both timeouts. `config set lease.requestRetentionMs 30000`, then
+   `config set devices.deletedRetentionMs 30000` (it may not be lower), restart. Lease and release
    iOS; `$SL status --json`; leave the worker idle and poll `status --json` for 90 s.
 
 ## Must see
@@ -25,4 +26,4 @@ Fast tests (do not widen): `src/daemon/main.test.ts`, `src/core/config/config.te
 
 - `No value for <key>` for a documented key, `INTERNAL` or another reason for a timeout, a leftover seed or emulator, or a deleted record that stays.
 
-Restore every key and restart.
+Restore every key, `devices.deletedRetentionMs` before `lease.requestRetentionMs`, and restart.
