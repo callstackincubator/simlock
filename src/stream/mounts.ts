@@ -5,6 +5,7 @@ import {
   relayedDeviceTargetOf,
   relayedLeaseTargetOf,
   streamTargetOf,
+  type StreamEnds,
   type StreamServiceOptions,
 } from "./service.js";
 
@@ -33,6 +34,7 @@ export interface StreamIdentity {
   readonly principal: string;
   readonly role: ModuleIdentity["role"];
   readonly expiresAt?: number | undefined;
+  readonly onRevoked?: StreamEnds["onRevoked"];
 }
 
 export interface StreamRelayTarget {
@@ -59,7 +61,7 @@ export function createStreamLeaseHandler(options: StreamServiceOptions): StreamL
         ...(lease.workerId === undefined ? {} : { workerId: lease.workerId }),
         ...(lease.workerLeaseId === undefined ? {} : { workerLeaseId: lease.workerLeaseId }),
       },
-      identity.expiresAt,
+      identity,
     );
 }
 
@@ -74,7 +76,7 @@ export function createStreamMount(options: StreamServiceOptions): StreamMount {
           role: toStreamRole(identity.role),
         },
         streamTargetOf(new URL(request.url).pathname),
-        identity.expiresAt,
+        identity,
       ),
   };
 }

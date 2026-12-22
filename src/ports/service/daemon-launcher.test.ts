@@ -347,6 +347,11 @@ describe("launcherFor's fallback to spawning", () => {
         notices: [`Service ${name} is not loaded; started the daemon without it.`],
       },
       {
+        label: "a service that starts at boot, by its own name",
+        state: { state: "not-loaded", path: plist, name: `${name}.u501`, atBoot: true },
+        notices: [`Service ${name}.u501 is not loaded; started the daemon without it.`],
+      },
+      {
         label: "broken, one path gone",
         state: { state: "broken", path: plist, missing: ["/old/node"] },
         notices: [
@@ -358,6 +363,19 @@ describe("launcherFor's fallback to spawning", () => {
         state: { state: "broken", path: plist, missing: ["/old/node", "/old/main.js"] },
         notices: [
           `Service ${name} is broken (/old/node, /old/main.js are gone); started the daemon without it. Run simlock daemon install again.`,
+        ],
+      },
+      {
+        label: "a broken service that starts at boot, which can run no daemon to collide with",
+        state: {
+          state: "broken",
+          path: plist,
+          name: `${name}.u501`,
+          missing: ["/old/node"],
+          atBoot: true,
+        },
+        notices: [
+          `Service ${name}.u501 is broken (/old/node is gone); started the daemon without it. Run simlock daemon install again.`,
         ],
       },
       {
