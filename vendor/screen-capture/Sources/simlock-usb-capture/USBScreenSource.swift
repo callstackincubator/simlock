@@ -70,14 +70,18 @@ final class USBScreenSource: NSObject, ScreenSource, @unchecked Sendable {
             ticker?.cancel()
             ticker = nil
             lastPicture = nil
-            startLock?.release()
             for observer in observers { NotificationCenter.default.removeObserver(observer) }
             observers = []
-            defer { session = nil }
             return session
         }
         // Off the queue: `stopRunning` waits for the delegate callback in flight, which runs on it.
         running?.stopRunning()
+        // After it: until this session has stopped, another capture that starts would run beside it. The
+        // session stays set until then, so a second `stop` waits for it too.
+        queue.sync {
+            startLock?.release()
+            session = nil
+        }
     }
 
     // MARK: - The steps
