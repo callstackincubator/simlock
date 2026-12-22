@@ -93,7 +93,7 @@ describe("the production audit check (scripts/audit-check.mjs)", () => {
     expect(result.output).toContain("needs an id, a reason and a review date");
   });
 
-  it("is a step of the static job that runs on every pull request", () => {
+  it("is an unconditional step of the static job, and the workflow has a pull_request trigger", () => {
     const ci = readFileSync(join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").replaceAll(
       "\r\n",
       "\n",
