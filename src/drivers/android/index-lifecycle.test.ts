@@ -728,6 +728,46 @@ describe("AndroidDriver console ports across a restart", () => {
     }).toEqual({ provisioned: "simlock_two", stopped: "simlock_one" });
   });
 
+  it("writes a ready emulator's erasable mark through to the guest's disk, so it still matches the durable one when the guest restarts and loses its cached writes (#2686)", async () => {
+    const filesystem = await androidFilesystem();
+    const inner = new EmulatorHost(filesystem).runner();
+    const markPath = "/data/local/tmp/simlock-mark.json";
+    // why: a guest keeps a written file in memory until a sync, and a restart with no clean shutdown keeps only what is on its disk.
+    const guest: { cached: string; disk: string } = { cached: "", disk: "" };
+    const runner: ProcessRunner = {
+      ...inner,
+      run: async (command, args, options) => {
+        const script = args[2] === "shell" ? args.slice(3).join(" ") : "";
+        const written = new RegExp(`^echo '([^']*)' > ${markPath}`).exec(script)?.[1];
+        if (written !== undefined) guest.cached = written;
+        if (/\bf?sync\b/.test(script)) guest.disk = guest.cached;
+        const result = await inner.run(command, args, options);
+        return script.includes(`head -c 4096 ${markPath}`)
+          ? { ...result, stdout: `${result.stdout}${guest.cached}` }
+          : result;
+      },
+    };
+    const driver = await createDriver(filesystem, runner, { ids: ["one"] });
+    const spec = await driver.resolveSpec({ model: "Pixel 5", platform: "android" });
+    await driver.makeReady(await driver.provision(spec));
+    const observed = async () =>
+      (await driver.listManaged()).devices.map(({ mark, runState }) => ({ mark, runState }));
+    const whenReady = await observed();
+    const token = whenReady[0]?.mark?.durable;
+    const intact = [
+      {
+        mark: { durable: token, erasable: token, erasableReadable: true },
+        runState: "running",
+      },
+    ];
+    expect(token).toEqual(expect.any(String));
+    expect(whenReady).toEqual(intact);
+
+    guest.cached = guest.disk;
+
+    expect(await observed()).toEqual(intact);
+  });
+
   it("confirms a ready emulator it holds no process for by announcing it to adb again, within 20 s, and starts no emulator, whether adb then lists it or never does (#2112)", async () => {
     for (const { adbListsAfterAnnouncement } of [
       { adbListsAfterAnnouncement: true },
