@@ -20,6 +20,7 @@ import {
   startTimeoutMessage,
   type DaemonExit,
   type DaemonLauncher,
+  type DaemonRole,
   type LaunchedDaemon,
 } from "../ports/service/index.js";
 import type { WebSocketClientConnector } from "../ports/websocket/index.js";
@@ -36,6 +37,7 @@ export interface ConnectToRunningDaemonOptions {
 export interface ConnectWithAutoLaunchOptions extends ConnectToRunningDaemonOptions {
   readonly clock: Clock;
   readonly launcher: DaemonLauncher;
+  readonly role: DaemonRole;
   readonly retryIntervalMs?: number;
   readonly startupTimeoutMs?: number;
 }
@@ -82,7 +84,7 @@ export async function connectWithAutoLaunch(
 }
 
 async function connectAfterExit(
-  options: ConnectToRunningDaemonOptions,
+  options: ConnectWithAutoLaunchOptions,
   launched: LaunchedDaemon,
   exit: DaemonExit,
 ): Promise<SimlockClient> {
@@ -92,7 +94,12 @@ async function connectAfterExit(
   } catch (error: unknown) {
     if (!isUnavailable(error)) throw error;
   }
-  throw new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
+  throw new SimlockError(
+    "DAEMON_STARTUP_FAILED",
+    "transport",
+    startErrorFrom(exit, output, options.role),
+    {},
+  );
 }
 
 async function connectStartingDaemon(

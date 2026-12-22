@@ -131,7 +131,7 @@ Give `simlockDevices` a `setup` function. The provider runs it once for each dev
 | `log(line)` | Writes a line to the runner's log. |
 | `exec(args, { stdin })` | Runs `simctl` (iOS) or `adb` (Android) on this device and resolves with `{ stdout, stderr }`. `stdin` is optional. |
 
-`exec` takes the arguments after the tool and leaves the device out: Simlock fills it in, and a command that names another device is refused. It rejects when the command exits with a non-zero code.
+`exec` takes the arguments after the tool. Simlock fills in the device for common commands such as `simctl install` and refuses commands that target another device. See [Run commands](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url) for subcommands that require a UDID. It rejects when the command exits with a non-zero code.
 
 On iOS, set the language and turn on reduced motion:
 

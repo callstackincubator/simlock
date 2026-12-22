@@ -1,4 +1,5 @@
 import { RuntimeMissingError, type Platform } from "../../driver-api/index.js";
+import { withStop } from "../../shared/error-message/index.js";
 
 /**
  * why: errors only core's own parts throw (the component installer, baselines, the seed settler);
@@ -107,7 +108,9 @@ export class BaselineSaveFailedError extends Error {
     readonly leaseId: string,
     readonly reason: string,
   ) {
-    super(`baseline ${baselineName} was not saved: ${reason}. Lease ${leaseId} has ended.`);
+    super(
+      `baseline ${baselineName} was not saved: ${withStop(reason)} Lease ${leaseId} has ended.`,
+    );
     this.name = "BaselineSaveFailedError";
   }
 }

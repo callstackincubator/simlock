@@ -52,7 +52,7 @@ Global flags work anywhere on the command line.
 | --- | --- | --- |
 | `--url <url>` | Run against a remote worker or gateway (`https://`, or loopback `http://`). | `SIMLOCK_URL` |
 | `--token <secret>` | Bearer or admin token for authentication. | `SIMLOCK_TOKEN` or local admin token |
-| `--gateway` | Target this machine's gateway daemon (`~/.simlock/gateway`). | Auto-detected |
+| `--gateway` | Target this machine's gateway daemon (`~/.simlock/gateway`). With no gateway running, `daemon stop`, `restart` and `status` print `Gateway not running` and exit 0. | Auto-detected |
 | `--local` | Target this machine's worker daemon (`~/.simlock`), overriding `SIMLOCK_URL`. | Auto-detected |
 | `--allow-insecure-http` | Allow non-loopback `http://` farm URLs (sends token unencrypted). | `SIMLOCK_ALLOW_INSECURE_HTTP=1` |
 | `--help`, `-h` | Show command usage and exit 0. | — |
@@ -129,8 +129,10 @@ simlock simctl [--lease <lease-id>] [--stdin] <simctl-args...>
 ```
 
 - `--lease` and `--stdin` apply in gateway/remote mode and must appear before `<simctl-args...>`.
-- Exits with `simctl`'s own exit code.
-- Simlock refuses `create`, `erase`, `delete`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `--set`, `--profiles`, and (through a gateway) targeting another device such as `booted`, with `USAGE` (exit 2).
+- Commands that run return `simctl`'s exit code.
+- Simlock refuses `create`, `erase`, `delete`, `upgrade`, `shutdown all`, `shutdown booted`, `reboot booted`, `runtime delete`, `diagnose --all-logs`, and options before the subcommand, with `USAGE` (exit 2).
+- `logverbose` requires a UDID and `diagnose` requires `--udid=<UDID>`. Omitting either selector also returns `USAGE` (exit 2).
+- Through a gateway, Simlock refuses commands that target another device, including a simulator name after `shutdown`, `pbsync` or `diagnose --udid=`, and `pair`, `unpair`, `pair_activate` and `personalization`. Supply the lease's UDID when a device command requires it. See [Run commands through a gateway](/simlock/docs/using-devices/run-commands#run-commands-through-a-gateway-or-a-farm-url).
 
 ## simlock adb
 

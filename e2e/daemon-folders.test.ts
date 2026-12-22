@@ -71,13 +71,11 @@ function daemonMode(result: { readonly json: unknown }): unknown {
 }
 
 describe("daemon folders (ADR 0034)", () => {
-  it("with no gateway present, every --gateway command but daemon start and config set exits 2 with GATEWAY_NOT_PRESENT and starts nothing, and --help prints usage", async () => {
+  it("with no gateway present, every --gateway command but the exempt ones exits 2 with GATEWAY_NOT_PRESENT and starts nothing, and --help prints usage", async () => {
     const env = await withDaemon({ mode: "auto" });
 
     for (const argv of [
       ["status"],
-      ["daemon", "status"],
-      ["daemon", "stop"],
       ["daemon", "logs"],
       ["events", "--since", "1h"],
       ["config", "get"],

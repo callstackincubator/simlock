@@ -113,10 +113,13 @@ async function daemonStatus(context: CommandContext, json: boolean): Promise<num
   }
   write(
     status === undefined
-      ? "Daemon stopped\n"
+      ? `${stoppedLine(environment)}\n`
       : `${formatStatus(status, environment.clock.now())}\n`,
   );
-  if (service !== undefined) write(`${serviceLine(service)}\n`);
+  if (service !== undefined) {
+    const { daemonCommand } = await import("../../ports/service/index.js");
+    write(`${serviceLine(service, daemonCommand(environment.daemonHome.role, "install"))}\n`);
+  }
   return 0;
 }
 
@@ -131,6 +134,14 @@ async function startDaemon(context: CommandContext): Promise<StatusGetOutput> {
   } finally {
     await client.close();
   }
+}
+
+function stoppedLine(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon stopped";
+}
+
+function notRunning(environment: CommandContext["environment"]): string {
+  return environment.daemonHome.role === "gateway" ? "Gateway not running" : "Daemon not running";
 }
 
 function runningLines(status: StatusGetOutput): string {
@@ -227,7 +238,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     const stopped = await stopRunningDaemon(environment, token);
     const status = stopped ? "stopping" : "not-running";
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
-    else environment.stdout.write(stopped ? "Daemon stopping\n" : "Daemon not running\n");
+    else environment.stdout.write(stopped ? "Daemon stopping\n" : `${notRunning(environment)}\n`);
     return 0;
   }
   if (command === "restart") {
@@ -238,7 +249,7 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
     if (values.json) writeResult((value) => environment.stdout.write(value), { status });
     else
       environment.stdout.write(
-        answer === undefined ? "Daemon not running\n" : "Daemon restarting\n",
+        answer === undefined ? `${notRunning(environment)}\n` : "Daemon restarting\n",
       );
     return 0;
   }
