@@ -287,7 +287,7 @@ export async function composeWorker(
           processTable: new NodeProcessTable({ platform: process.platform, processRunner }),
           registry,
           simlockHome: dataDirectory,
-          iosConfig: driverConfig(config, iosDriverConfig),
+          iosConfig: { ...driverConfig(config, iosDriverConfig) },
           slimByDefault: deviceModeWiring(config).slimByDefault,
           androidConfig: { ...driverConfig(config, androidDriverConfig) },
           tcpProbe,

@@ -375,6 +375,13 @@ class PlatformDriver<Services> implements Driver {
     );
   }
 
+  /** why: the refusal it words names no backend, so the default one answers, which every worker loads. */
+  async oldestRuntime(model: string): Promise<string | undefined> {
+    const id = this.#defaultId;
+    if (id === undefined) return undefined;
+    return this.#guarded(id, async () => this.#loadedBackend(id)?.virtual?.oldestRuntime?.(model));
+  }
+
   async provision(spec: VirtualSpec, options?: Parameters<Driver["provision"]>[1]) {
     const maker = this.#makerOf(spec.backend);
     const id = spec.backend ?? this.#defaultId!;

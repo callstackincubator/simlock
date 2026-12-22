@@ -162,7 +162,7 @@ whether they decode.
 
 ## The simulator jail
 
-The same script builds `src/drivers/ios/jail/` (Swift, ours, no upstream) into
+The same script builds `src/drivers/ios/backends/simctl/jail/` (Swift, ours, no upstream) into
 `dist/jail/`: `libsimlock-jail.dylib` for the iOS Simulator and `simlock-jail`
 for the Mac, with `profile.sb` copied beside them. Each binary is compiled by
 `swiftc` once per CPU (arm64 and x86_64) and joined by `lipo`; one that did not
@@ -171,7 +171,7 @@ beside both. The release job fails when `dist/jail/` lacks one of the three or t
 tarball does. The iOS driver uses them on a worker with `ios.sandbox.enabled` (ADR 0103):
 it compiles a profile per simulator and boots with the jail's keys.
 
-All of it rests on private Apple interfaces (`src/drivers/ios/jail/private.h`,
+All of it rests on private Apple interfaces (`src/drivers/ios/backends/simctl/jail/private.h`,
 the profile language, the `SIMCTL_CHILD_` environment of `simctl boot`), so a
 new macOS, Xcode or iOS runtime needs a check by hand:
 

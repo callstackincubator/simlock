@@ -6,7 +6,7 @@ import {
   IosSourceTable,
   type SourceFile,
   type SourceRecord,
-} from "./source-data.js";
+} from "./backends/simctl/index.js";
 
 export async function memorySourceDatabase(): Promise<SqliteDatabase> {
   const database = await new NodeSqliteOpener().open(":memory:", { readOnly: false });
@@ -166,4 +166,4 @@ export {
   belowDownloadFloor,
   IOS_DOWNLOAD_FLOOR_VERSION,
   IosDownloadFloorError,
-} from "./runtime-versions.js";
+} from "./backends/simctl/index.js";

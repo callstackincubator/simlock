@@ -179,7 +179,7 @@ export function absentBackendTagFindings(
   );
 }
 
-// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
+// why: the iOS driver refuses every install below this (IOS_DOWNLOAD_FLOOR in drivers/ios/backends/simctl/runtime-versions.ts), which core may not import; the gateway copies it too (fleet-download-policy.ts).
 const IOS_DOWNLOAD_FLOOR = "16.0";
 
 const FLOOR_NOTE = `, and iOS ${IOS_DOWNLOAD_FLOOR} is the oldest runtime Simlock can install`;

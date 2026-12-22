@@ -43,7 +43,7 @@
       "inputs": [
         "vendor/**",
         "!vendor/screen-capture/.build/**",
-        "src/drivers/ios/jail/**",
+        "src/drivers/ios/backends/simctl/jail/**",
         "scripts/build-capture.mjs"
       ],
       "outputs": ["dist/vendor/**", "dist/bin/**", "dist/jail/**"],

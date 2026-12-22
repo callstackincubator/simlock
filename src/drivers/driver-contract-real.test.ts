@@ -1,3 +1,4 @@
+import { iosDriverOver } from "./ios/testing.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { arch, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import { SystemClock } from "../ports/clock/index.js";
 import { requireNightlyReservation } from "../test-support/nightly-reservation.js";
 import { androidSourceDataOwner, hostAbiFor } from "./android/index.js";
 import { androidDriverOver } from "./android/testing.js";
-import { IosSimctlDriver, iosSourceDataOwner } from "./ios/index.js";
+import { iosSourceDataOwner } from "./ios/index.js";
 import { avdConfigWritten, RecordingProcessRunner } from "./recording-process-runner.js";
 
 /**
@@ -74,7 +75,7 @@ async function realDriver(
     pid: process.pid,
   };
   if (platform === "ios") {
-    return IosSimctlDriver.create({ ...common, driverConfig: {} });
+    return iosDriverOver({ ...common, driverConfig: {} });
   }
   return androidDriverOver({
     ...common,

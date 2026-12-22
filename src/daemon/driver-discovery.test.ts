@@ -1,3 +1,4 @@
+import { iosDriverOver } from "../drivers/ios/testing.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -22,7 +23,7 @@ import {
   type BackendModule,
   type Driver,
 } from "../driver-api/index.js";
-import { IosSimctlDriver, iosDriverConfig } from "../drivers/ios/index.js";
+import { simctlDriverConfig } from "../drivers/ios/backends/simctl/definition.js";
 import { EventBus } from "../bus/index.js";
 import { loadTestRegistry } from "../core/testing.js";
 import { CryptoIdGenerator, type IdGenerator } from "../ports/ids/index.js";
@@ -335,7 +336,7 @@ describe("discoverDrivers", () => {
     const sink = new MemoryLogSink();
     const { drivers, rejections } = await discoverIos({
       iosConfig: {
-        ...iosDriverConfig.defaults,
+        ...simctlDriverConfig.defaults,
         sandbox: { enabled: true, reversePorts: [8081] },
       },
       processRunner: new ScriptedProcessRunner([
@@ -379,7 +380,7 @@ describe("discoverDrivers", () => {
       return filesystem;
     };
     const headlessFalse = {
-      ...iosDriverConfig.defaults,
+      ...simctlDriverConfig.defaults,
       simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
     };
     const leftover = async () => {
@@ -598,7 +599,7 @@ describe("discoverDrivers", () => {
             code: 0,
             stderr: "",
             stdout: readFileSync(
-              new URL("../drivers/ios/fixtures/simctl-list.json", import.meta.url),
+              new URL("../drivers/ios/backends/simctl/fixtures/simctl-list.json", import.meta.url),
               "utf8",
             ),
           },
@@ -642,8 +643,8 @@ describe("discoverDrivers", () => {
         filesystem,
         processRunner,
         iosConfig: {
-          ...iosDriverConfig.defaults,
-          sandbox: { ...iosDriverConfig.defaults.sandbox, ...sandbox },
+          ...simctlDriverConfig.defaults,
+          sandbox: { ...simctlDriverConfig.defaults.sandbox, ...sandbox },
         },
       });
 
@@ -811,8 +812,8 @@ describe("discoverDrivers", () => {
       }),
       filesystem,
       iosConfig: {
-        ...iosDriverConfig.defaults,
-        simulator: { ...iosDriverConfig.defaults.simulator, headless: false },
+        ...simctlDriverConfig.defaults,
+        simulator: { ...simctlDriverConfig.defaults.simulator, headless: false },
       },
       processRunner,
     });
@@ -860,7 +861,7 @@ describe("discoverDrivers", () => {
           new MemoryFilesystem(),
           {
             iosConfig: {
-              ...iosDriverConfig.defaults,
+              ...simctlDriverConfig.defaults,
               simulator: { audio: true, createTimeoutMs: 30_000, headless: false },
             },
           },
@@ -1594,7 +1595,7 @@ describe("discoverDrivers on a host with an Android SDK", () => {
       const { drivers } = await discoverIos({
         clock,
         filesystem,
-        iosConfig: { ...iosDriverConfig.defaults, full: { bootTimeoutMs: 400_000 } },
+        iosConfig: { ...simctlDriverConfig.defaults, full: { bootTimeoutMs: 400_000 } },
         processRunner: runner,
       });
       const driver = drivers.find((candidate) => candidate.platform === "ios");
@@ -2011,7 +2012,7 @@ async function foreignOwnedRoot(): Promise<MemoryFilesystem> {
 
 async function refusedRoot(filesystem: MemoryFilesystem): Promise<OwnedRootError> {
   try {
-    await IosSimctlDriver.create({
+    await iosDriverOver({
       clock: new FakeClock(),
       database: await memorySourceDatabase(),
       driverConfig: {},
@@ -2217,7 +2218,7 @@ describe("slim diagnostic bridging", () => {
     eventBus.subscribeAll((envelope) => seen.push(envelope));
     const bridge = emitSlimDiagnostic(eventBus, registry);
 
-    // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosSimctlDriver.listManaged`).
+    // why: the iOS driver's device id is the simulator's UDID, the same value as its address (`IosTestDriver.listManaged`).
     bridge({
       address: "22CC76C9-90EC-480F-B94F-B1522949F549",
       categories: ["siri", "spotlight"],

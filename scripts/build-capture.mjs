@@ -5,7 +5,7 @@
 // program of vendor/screen-capture/ is built with its own `swift build --product` and copied to
 // dist/bin/ — one failing does not skip the other, and the daemon reports the streams it lost.
 // Anywhere else the Swift build is skipped with a note, and the daemon reports iOS streams as
-// unavailable. On the same Mac the simulator jail of src/drivers/ios/jail/ is built too: its
+// unavailable. On the same Mac the simulator jail of src/drivers/ios/backends/simctl/jail/ is built too: its
 // library for the iOS Simulator and its `simlock-jail` program for the Mac, into dist/jail/ beside
 // the profile the program compiles.
 // Each artifact ships with its upstream's NOTICE.md and LICENSES/ in dist/vendor/<dir>/, because the
@@ -108,7 +108,7 @@ function buildIosCapture() {
   if (copied.length > 0) copyNotices("screen-capture");
 }
 
-const JAIL_SOURCES = join(root, "src/drivers/ios/jail");
+const JAIL_SOURCES = join(root, "src/drivers/ios/backends/simctl/jail");
 const JAIL_CPUS = ["arm64", "x86_64"];
 // why: iOS 16 is the oldest runtime the iOS driver leases, and macOS 14 the oldest Mac the capture
 // programs run on.

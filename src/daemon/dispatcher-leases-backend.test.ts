@@ -12,7 +12,7 @@ import {
   listInvocation,
   memorySourceDatabase,
 } from "../drivers/ios/testing.js";
-import { iosBackendModules, iosShared, type IosServices } from "../drivers/ios/index.js";
+import { iosBackendModules, type IosServices } from "../drivers/ios/index.js";
 import { createPlatformDriver } from "../drivers/platform/index.js";
 import { testBackendModule } from "../drivers/platform/testing.js";
 import { BackendRejectedError, type BackendModule } from "../driver-api/index.js";
@@ -85,8 +85,8 @@ async function updatedIosWorker(
     modules: options.modules ?? iosBackendModules,
     platform: "ios",
     recorded: [],
-    services: { driver: simctl },
-    shared: iosShared(simctl),
+    services: simctl.services,
+    shared: simctl.shared,
   });
   const android = new FakeDriver({
     availableOsVersions: ["36"],

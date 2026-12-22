@@ -945,7 +945,6 @@ export class FakeDriver implements Driver {
     return this.#leaseEnvironment;
   }
 
-  // fallow-ignore-next-line unused-class-member -- the daemon reads it through the `Driver` interface (`worker-composition.ts`).
   agentDeviceEnvironment(): Readonly<Record<string, string>> {
     return this.#agentDeviceEnvironment;
   }

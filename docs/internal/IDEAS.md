@@ -27,8 +27,8 @@ the queue. v1 rule is one lease per agent.
 
 ## Parse Apple's downloadables index for exact runtime versions (iOS)
 
-The bounded-default download path (`IosSimctlDriver#resolveDefaultRuntime`,
-`src/drivers/ios/index.ts`) can only ask `xcodebuild -downloadPlatform iOS
+The bounded-default download path (`SimulatorCatalog`,
+`src/drivers/ios/backends/simctl/catalog.ts`) can only ask `xcodebuild -downloadPlatform iOS
 -buildVersion <major>` when no `--os` was given and the model's pairing range
 has an upper bound — the bare major version, not an exact patch release,
 because the exact downloadable versions for the installed Xcode aren't known

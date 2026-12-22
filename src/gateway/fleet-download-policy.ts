@@ -139,7 +139,7 @@ export function installVersion(
     : undefined;
 }
 
-// why: the worker's iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/runtime-versions.ts, which this
+// why: the worker's iOS driver refuses every install below 16.0 (IOS_DOWNLOAD_FLOOR in drivers/ios/backends/simctl/runtime-versions.ts, which this
 // copies: the gateway may not import a driver), so a command or an install attempt for such a version can only fail.
 function belowIosDownloadFloor(platform: Platform, version: string): boolean {
   return platform === "ios" && allows("<16.0", version);
