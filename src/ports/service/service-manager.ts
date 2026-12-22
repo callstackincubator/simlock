@@ -558,7 +558,11 @@ export class LaunchdServiceManager implements ServiceManager {
     options?: ServiceInstallOptions,
   ): Promise<void> {
     if (change === "install" && options?.atBoot !== undefined) {
-      if (await this.isInstalledAsIs(definition, options.atBoot)) return;
+      if (await this.isInstalledAsIs(definition, options.atBoot)) {
+        // why: this service stays loaded, so a command that starts it as soon as its daemon has stopped must already find the new Node in `service.json`.
+        await this.writeLauncher(definition);
+        return;
+      }
       await this.authorize();
       return;
     }
@@ -582,12 +586,13 @@ export class LaunchdServiceManager implements ServiceManager {
       await this.installAtBoot(definition, options.atBoot);
       return this.atBoot(definition);
     }
-    // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
-    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
     const { filesystem } = this.options;
     const program = await this.programFor(definition);
+    // why: the files come first, because a full disk must leave the service that is there.
     await ensureLog(filesystem, definition.logPath);
     await this.writeLauncher(definition);
+    // why: ADR 0134 §3: one service per role and home, so the LaunchDaemon goes before the agent comes.
+    if (await this.isAtBoot(definition)) await this.removeAtBoot(definition);
     await this.unload(this.domain(), definition.name);
     if (!(await this.hasLauncher(definition))) await this.removeLauncher(definition);
     await filesystem.mkdirp(dirname(definition.path));
@@ -597,7 +602,10 @@ export class LaunchdServiceManager implements ServiceManager {
     try {
       loaded = await this.launchctl(bootstrapArgs);
     } finally {
-      if (loaded?.code !== 0) await filesystem.rm(definition.path);
+      if (loaded?.code !== 0) {
+        await filesystem.rm(definition.path);
+        await this.removeUnusedLauncher(definition, this.domain(), definition.name);
+      }
     }
     if (loaded.code !== 0) failure("launchctl", bootstrapArgs, loaded);
     return { name: definition.name, path: definition.path };
@@ -693,7 +701,6 @@ export class LaunchdServiceManager implements ServiceManager {
   ): Promise<void> {
     const { filesystem } = this.options;
     if (await this.isInstalledAsIs(definition, account)) {
-      await this.writeLauncher(definition);
       await this.removeAgent(definition);
       return;
     }
@@ -717,7 +724,10 @@ export class LaunchdServiceManager implements ServiceManager {
       loaded = await this.sudo(bootstrapArgs);
     } finally {
       // why: a load that failed or hung leaves no file behind, which would start a worker at the next boot.
-      if (loaded?.code !== 0) await this.sudo([rm, "-f", boot.path]);
+      if (loaded?.code !== 0) {
+        await this.sudo([rm, "-f", boot.path]);
+        await this.removeUnusedLauncher(definition, SYSTEM_DOMAIN, boot.name);
+      }
     }
     if (loaded.code !== 0) failure("sudo", ["-n", ...bootstrapArgs], loaded);
   }
@@ -747,6 +757,19 @@ export class LaunchdServiceManager implements ServiceManager {
     if (!(await this.options.filesystem.exists(folder))) return;
     await this.register(["-u", app]);
     await this.options.filesystem.rm(folder);
+  }
+
+  /** why: a load that failed leaves no service, and `daemon uninstall` then has nothing to remove. A load that hung may still have loaded the job, whose launcher needs the folder. The load's own error is the one to report. */
+  private async removeUnusedLauncher(
+    definition: ServiceDefinition,
+    domain: string,
+    name: string,
+  ): Promise<void> {
+    try {
+      if (!(await this.loaded(domain, name))) await this.removeLauncher(definition);
+    } catch {
+      return;
+    }
   }
 
   /** why: ADR 0138 §8: an update brings its own launcher, compared with the package of the `main.js` the service runs, so a command of another checkout replaces nothing. The copy that is there still starts that daemon, so a failure waits for the next start. */

@@ -364,6 +364,55 @@ describe.skipIf(process.platform === "win32")(
       expect(host.launchd.startedNodes).toEqual([oldNode, newNode, oldNode]);
     });
 
+    it("a boot service that a command starts in the middle of a Node upgrade starts on the new Node", async () => {
+      const host = await mac();
+      await daemonInstall(host, definitionFor(oldNode), true);
+      const definition = definitionFor(newNode);
+      const options = { atBoot: account };
+
+      await host.manager.prepare(definition, "install", options);
+      await host.launchd.stopJob(`system/${bootName}`);
+      await host.manager.start(definition);
+      await host.manager.install(definition, options);
+
+      expect(host.launchd.startedNodes).toEqual([oldNode, newNode]);
+    });
+
+    it("a disk that is full while the launcher is written leaves the service of the other kind as it was", async () => {
+      for (const atBoot of [true, false]) {
+        const host = await mac();
+        const definition = definitionFor();
+        const plistPath = atBoot ? bootPath : definition.path;
+        await daemonInstall(host, definition, atBoot);
+        const plist = await host.filesystem.readFile(plistPath);
+        const write = host.filesystem.writeFileAtomic.bind(host.filesystem);
+        host.filesystem.writeFileAtomic = async (path, ...rest) => {
+          if (path === `${folder}/service.json`) throw new Error("ENOSPC: no space left on device");
+          await write(path, ...rest);
+        };
+
+        await expect(daemonInstall(host, definitionFor(newNode), !atBoot)).rejects.toThrow(
+          "ENOSPC",
+        );
+
+        expect(await host.filesystem.readFile(plistPath)).toBe(plist);
+        expect(await host.manager.state(definition)).toMatchObject({ state: "installed" });
+        expect(await host.manager.nodeVersion(definition)).toBe("26.13.0");
+      }
+    });
+
+    it("an install that launchd refuses to load leaves neither a plist nor the launcher's folder", async () => {
+      for (const atBoot of [false, true]) {
+        const host = await mac();
+        host.launchd.refusesLoads = true;
+
+        await expect(daemonInstall(host, definitionFor(), atBoot)).rejects.toThrow("bootstrap");
+
+        expect(await host.manager.state(definitionFor())).toEqual({ state: "not-installed" });
+        expect(await host.filesystem.exists(folder)).toBe(false);
+      }
+    });
+
     it("an install whose old job launchd will not let go is SERVICE_FAILED and keeps the plist", async () => {
       const host = await mac();
       const definition = definitionFor();

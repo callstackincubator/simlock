@@ -9,6 +9,7 @@ import type {
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
 import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
+import { gonePaths } from "../shared/error-message/index.js";
 import { escapeControl as esc } from "./escape.js";
 import type { OutdatedNode } from "./service-node.js";
 import { formatWaitingRequests } from "./waiting-requests.js";
@@ -237,8 +238,7 @@ export function serviceLine(service: ServiceReport, installCommand: string): str
   const node = service.nodeVersion === undefined ? "" : `, Node ${esc(service.nodeVersion)}`;
   const who = `(${service.manager}${kind}, ${service.name}${node})`;
   if (service.state === "broken") {
-    const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${installCommand}`;
+    return `Service: broken ${who}: ${gonePaths(service.missing)}; run ${installCommand}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;

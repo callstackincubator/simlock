@@ -1046,7 +1046,12 @@ describe("LaunchdServiceManager at boot (#2733)", () => {
       await expect(install).rejects.toThrow(
         `sudo -n /bin/launchctl bootstrap system ${bootPath} ${message}`,
       );
-      expect(runner.calls.at(-1)?.args).toEqual(["-n", "/bin/rm", "-f", bootPath]);
+      expect(runner.calls.filter((call) => call.command === "sudo").at(-1)?.args).toEqual([
+        "-n",
+        "/bin/rm",
+        "-f",
+        bootPath,
+      ]);
     },
   );
 

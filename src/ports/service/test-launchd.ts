@@ -16,7 +16,7 @@ export function parsePlist(xml: string): PlistValue {
   const text = (): string => {
     const value = tokens[index]?.[4] ?? "";
     index += 1;
-    return value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    return value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
   };
   const list = (): PlistValue[] => {
     const items: PlistValue[] = [];
@@ -96,6 +96,7 @@ export class FakeLaunchd implements ProcessRunner {
   readonly nodeVersions = new Map<string, string>();
   /** why: how many looks a stopped job still runs for before it is gone. */
   stopTakes = 0;
+  refusesLoads = false;
   readonly #jobs = new Map<string, Job>();
   #nextPid = 100;
 
@@ -185,7 +186,7 @@ export class FakeLaunchd implements ProcessRunner {
   async #bootstrap(domain: string, plist: string, refused: boolean): Promise<ProcessResult> {
     const { Label } = parsePlist(await this.filesystem.readFile(plist)) as { Label: string };
     const name = `${domain}/${Label}`;
-    if (refused || this.#jobs.has(name)) {
+    if (refused || this.refusesLoads || this.#jobs.has(name)) {
       return answer(5, "", "Bootstrap failed: 5: Input/output error");
     }
     const job = { plist, socket: undefined, pid: undefined, ending: undefined, bootedOut: false };

@@ -133,7 +133,7 @@ describe.skipIf(process.platform === "win32")("a daemon started by a service lau
 });
 
 // why: launchd is the one part this cannot have, so the test starts `simlock-daemon` again as launchd would.
-describe.skipIf(process.platform !== "darwin")(
+describe.skipIf(process.platform !== "darwin" || !existsSync(APP))(
   "the real daemon under the built simlock-daemon",
   () => {
     // why: each role is another daemon with a data directory of its own, so no row can use the other's.
