@@ -55,5 +55,4 @@ Output:
 - Every renderer and text-printing command passes remote text through `escapeControl` (`escape.ts`).
 - `ledgerCsv` (`csv.ts`) puts a `'` before a leading `=`, `+`, `-` or `@`.
 - `setup`: a missing platform never changes the exit code, and a check that cannot run is `not checked`.
-- `daemon status` and `doctor` warn when the macOS service runs an older Node than the command (`service-node.ts`, #2788): only the same major and numerically older, never from the daemon, so a stopped worker gets it too; a Node that cannot be read is no warning.
 - Nothing printed names a file path in this repo (documentation rule 3).

@@ -482,7 +482,7 @@ export function buildCliEnvironment(
             user: service.user,
             checkConfig,
             home: service.home,
-            ...(service.nodeVersion === undefined ? {} : { nodeVersion: service.nodeVersion }),
+            nodeVersion: service.nodeVersion,
             windowSettings: async () => {
               const { loadConfig } = await import("../core/config/index.js");
               const config = await loadConfig({

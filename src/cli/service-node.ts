@@ -20,7 +20,7 @@ function majorOf(version: string): string {
 }
 
 /** why: a service on another major is a deliberate pin, so only a numerically older Node of the same major warns. */
-export function compareNodes(service: string, command: string): OutdatedNode | undefined {
+function compareNodes(service: string, command: string): OutdatedNode | undefined {
   if (majorOf(service) !== majorOf(command)) return undefined;
   return isNewerVersion(command, service) ? { service, command } : undefined;
 }

@@ -70,7 +70,7 @@ export interface CliServiceAccess {
   /** why: ADR 0134 §6: the settings that show devices in a window; that needs the screen, so `install --at-boot` refuses them. */
   readonly windowSettings: () => Promise<readonly string[]>;
   /** why: #2788: the Node this command runs; absent, `process.versions.node`. */
-  readonly nodeVersion?: string;
+  readonly nodeVersion?: string | undefined;
 }
 
 /** why: set by the router when a command runs against a farm (`--url` or `SIMLOCK_URL`); `token` is `--token` else `SIMLOCK_TOKEN`, and may be missing. */
