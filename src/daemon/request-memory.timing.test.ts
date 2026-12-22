@@ -31,7 +31,7 @@ import { startDaemon, type StartDaemonOptions } from "./main.js";
 import type { DaemonServer } from "./server.js";
 
 const RUNS = 60;
-// why: every request carries this much text of its own, so keeping one request costs more than the limit, and what a healthy one leaves for a while (a timer, a record) stays under it.
+// why: every HTTP request, an upgrade to a socket included, carries this much text of its own, so keeping one request costs more than the limit, and what a healthy one leaves for a while (a timer, a record) stays under it.
 const PADDING = "p".repeat(6_000);
 const LIMIT = 10_240;
 
@@ -44,6 +44,12 @@ const admin: DispatchSession = {
 
 let numbers = 1_000;
 const nextNumber = (): number => (numbers += 1);
+
+const padding = (): Record<string, string> => ({
+  // why: two, since a relayed header holds at most 8,192 characters.
+  "x-padding-1": `${PADDING}${String(nextNumber())}`,
+  "x-padding-2": `${PADDING}${String(nextNumber())}`,
+});
 
 /** why: a runner of its own per command, since the scripted one keeps every call it was given. */
 class EchoRunner extends NoProcessRunner {
@@ -78,7 +84,13 @@ const briefly = {
 };
 
 interface Host {
-  readonly call: (method: string, path: string, body?: unknown, status?: number) => Promise<string>;
+  readonly call: (
+    method: string,
+    path: string,
+    body?: unknown,
+    status?: number,
+    headers?: Readonly<Record<string, string>>,
+  ) => Promise<string>;
   readonly daemon: DaemonServer;
   /** why: the agent-device calls and the lease cycles run as an agent; every other call as an operator. */
   readonly asAgent: Host["call"];
@@ -96,20 +108,21 @@ async function hostOf(daemon: DaemonServer, port: number): Promise<Host> {
       ...init,
       headers: {
         authorization: `Bearer ${token}`,
-        // why: two, since a relayed header holds at most 8,192 characters.
-        "x-padding-1": `${PADDING}${String(nextNumber())}`,
-        "x-padding-2": `${PADDING}${String(nextNumber())}`,
+        ...padding(),
         ...init.headers,
       },
       method,
     });
   const callAs =
     (token: string): Host["call"] =>
-    async (method, path, body, status = 200) => {
+    async (method, path, body, status = 200, headers = {}) => {
       const raw = body instanceof Uint8Array;
       const response = await send(token, method, path, {
         ...(body === undefined ? {} : { body: raw ? new Uint8Array(body) : JSON.stringify(body) }),
-        headers: { "content-type": raw ? "application/octet-stream" : "application/json" },
+        headers: {
+          "content-type": raw ? "application/octet-stream" : "application/json",
+          ...headers,
+        },
       });
       const text = await response.text();
       // why: a stream answers 200 before its work fails, and then says so in an event.
@@ -133,7 +146,7 @@ async function hostOf(daemon: DaemonServer, port: number): Promise<Host> {
     socket: (path) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://127.0.0.1:${String(port)}${path}`, {
-          headers: { authorization: `Bearer ${operator}` },
+          headers: { ...padding(), authorization: `Bearer ${operator}` },
         });
         socket.once("open", () => socket.close());
         socket.once("close", () => resolve());
@@ -147,6 +160,7 @@ async function startHosts() {
   onTestFinished(() => rm(root, { force: true, recursive: true }));
   const agentDevice = new FakeAgentDevice();
   agentDevice.listDevices([]);
+  agentDevice.serveArtifact({ contentLength: "size", size: PADDING.length });
   const appFiles = new FakeAppFiles(new NodeFilesystem());
   appFiles.serve("com.acme.app", "Documents/a.txt", tarOf([{ content: "A", name: "a.txt" }]));
   const start = (name: string, options: StartDaemonOptions) =>
@@ -235,7 +249,9 @@ async function startHosts() {
   return {
     /** why: the fake keeps every call it was sent; what it keeps is no leak of the daemon's. */
     forgetCalls: () => {
+      agentDevice.preflightHeaders.splice(0);
       agentDevice.requests.splice(0);
+      agentDevice.uploads.splice(0);
       agentDevice.releaseReplies.splice(0);
       appFiles.writes.splice(0);
     },
@@ -278,12 +294,23 @@ function agentDeviceOn({ asAgent }: Host) {
     runId: "run-1",
     ttlMs: 600_000,
   });
+  const naming = (run: number) => ({ "x-agent-device-lease-id": lease(run).leaseId });
   return {
     allocate: (run: number) => rpc("lease.allocate", lease(run)),
     command: (command: string, run: number) =>
       rpc("command", { command, meta: { leaseId: lease(run).leaseId } }),
+    get: (path: string, run: number) =>
+      asAgent("GET", `/v1/agent-device${path}`, undefined, 200, naming(run)),
     heartbeat: (run: number) => rpc("lease.heartbeat", lease(run)),
     release: (run: number) => rpc("lease.release", lease(run)),
+    /** why: the ticket's URL is on simlock's own origin, so the upload passes through it as well. */
+    upload: async (run: number) => {
+      const { upload } = JSON.parse(
+        await asAgent("POST", "/v1/agent-device/upload/preflight", {}, 200, naming(run)),
+      ) as { upload: { url: string } };
+      const { pathname } = new URL(upload.url);
+      await asAgent("PUT", pathname, new Uint8Array(PADDING.length), 200, naming(run));
+    },
   };
 }
 
@@ -348,6 +375,7 @@ function routeUses(
     await worker.call("DELETE", "/v1/baselines/checkout");
   };
   const ends = "ends or replaces the daemon it is sent to";
+  const replaces = "ends and replaces the worker it names";
   return {
     "DELETE /v1/baselines/{name}": baseline,
     "DELETE /v1/components/{platform}/{version}": component,
@@ -404,7 +432,7 @@ function routeUses(
     "POST /v1/restart": ends,
     "POST /v1/update": ends,
     "POST /v1/workers/{id}/drain": drain,
-    "POST /v1/workers/{id}/update": ends,
+    "POST /v1/workers/{id}/update": replaces,
     "PUT /v1/devices/{id}/tags": phone,
     "PUT /v1/leases/{id}/files/{name}": file,
     "PUT /v1/leases/{id}/files/{name}/folder": folder,
@@ -420,9 +448,12 @@ async function otherUses({
   const uses: Record<string, Use> = {
     "a call for a lease that is not there": () =>
       gateway.call("GET", "/v1/leases/lse_none", undefined, 404),
-    "a session on the daemon's socket": async () => {
-      const client = await connectSimlock({ endpoint: socketPath });
-      await client.close();
+    // why: a frame on this socket has no headers to pad and a kept connection is about 4 KB, so four of them make one use.
+    "four sessions on the daemon's socket": async () => {
+      for (let session = 0; session < 4; session += 1) {
+        const client = await connectSimlock({ endpoint: socketPath });
+        await client.close();
+      }
     },
   };
   for (const [name, host] of Object.entries({ gateway, "standalone worker": worker })) {
@@ -432,6 +463,9 @@ async function otherUses({
     for (const command of ["open", "snapshot", "devices"]) {
       uses[`agent-device ${command}, ${name}`] = () => agentDevice.command(command, held);
     }
+    uses[`agent-device health, ${name}`] = () => agentDevice.get("/health", held);
+    uses[`agent-device artifact, ${name}`] = () => agentDevice.get("/artifacts/a1", held);
+    uses[`agent-device upload, ${name}`] = () => agentDevice.upload(held);
     uses[`agent-device heartbeat, ${name}`] = () => agentDevice.heartbeat(held);
     uses[`agent-device lease, ${name}`] = async () => {
       const run = nextNumber();
@@ -473,7 +507,7 @@ async function keptPerUse(use: () => Promise<unknown>, runs: number, forgetCalls
   return grown.sort((a, b) => a - b)[1] ?? 0;
 }
 
-it("a gateway, its worker and a standalone worker keep under 10 KB of a call that has ended: each declared route no line here excuses, agent-device's calls, and a worker that joins and leaves", async () => {
+it("a gateway, its worker and a standalone worker keep under 10 KB of a call that has ended: each declared route no line here excuses, a session on the daemon's socket, agent-device's commands, leases, health, uploads and artifacts, and a worker that joins and leaves", async () => {
   const hosts = await startHosts();
   const routes = routeUses(hosts, await leaseOn(hosts.gateway.call));
   const declared = [
