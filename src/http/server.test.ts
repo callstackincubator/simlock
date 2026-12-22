@@ -263,80 +263,104 @@ describe("HttpGateway", () => {
     }
   });
 
-  it("an upload refused after its first bytes were read is answered, then its connection is cut while the client still sends, even when the adapter's half-close never becomes a close", async () => {
-    const refuseAfterFirstChunk = async (request: Request) => {
-      await request.body?.getReader().read();
-      return new Response("refused", { status: 503 });
-    };
-    const { clock, gateway, port } = await started(
-      await emptyRoot(),
-      undefined,
-      refuseAfterFirstChunk,
-    );
-    // why: on the macOS gateway in issue 1810 the adapter's `destroySoon()` sent the FIN and the close never followed; this holds the socket in that state.
-    const halfCloseOnly = vi.spyOn(Socket.prototype, "destroySoon").mockImplementation(function (
-      this: Socket,
-    ) {
-      this.end();
-    });
-    const client = connect({ allowHalfOpen: true, host: "127.0.0.1", port });
-    const sending = setInterval(() => client.write(Buffer.alloc(64 * 1024)), 5);
-    try {
-      let received = "";
-      client.on("data", (chunk: Buffer) => (received += chunk.toString()));
-      client.on("error", () => undefined);
-      const cut = new Promise<boolean>((resolve) => client.once("close", () => resolve(true)));
-      client.write(
-        "PUT /v1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: 1099511627776\r\n\r\n",
+  it.each(["close", "keep-alive"])(
+    "an upload (connection: %s) refused after its first bytes were read is answered, then its connection is cut while the client still sends, even when the adapter's half-close never becomes a close",
+    async (connection) => {
+      const refuseAfterFirstChunk = async (request: Request) => {
+        await request.body?.getReader().read();
+        return new Response("refused", { status: 503 });
+      };
+      const { clock, gateway, port } = await started(
+        await emptyRoot(),
+        undefined,
+        refuseAfterFirstChunk,
       );
-      await vi.waitFor(() => expect(clock.pendingTimerCount).toBe(1));
+      // why: on the macOS gateway in issue 1810 the adapter's `destroySoon()` sent the FIN and the close never followed; this holds the socket in that state.
+      const halfCloseOnly = vi.spyOn(Socket.prototype, "destroySoon").mockImplementation(function (
+        this: Socket,
+      ) {
+        this.end();
+      });
+      const client = connect({ allowHalfOpen: true, host: "127.0.0.1", port });
+      const sending = setInterval(() => client.write(Buffer.alloc(64 * 1024)), 5);
+      try {
+        let received = "";
+        client.on("data", (chunk: Buffer) => (received += chunk.toString()));
+        client.on("error", () => undefined);
+        const cut = new Promise<boolean>((resolve) => client.once("close", () => resolve(true)));
+        client.write(
+          `PUT /v1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: ${connection}\r\nContent-Length: 1099511627776\r\n\r\n`,
+        );
+        await vi.waitFor(() => expect(clock.pendingTimerCount).toBe(1));
 
-      clock.advance(PAST_THE_LINGER_MS);
-      const wasCut = await cut;
+        clock.advance(PAST_THE_LINGER_MS);
+        const wasCut = await cut;
 
-      expect(received).toMatch(/^HTTP\/1\.1 503 Service Unavailable\r\n[\s\S]*\r\nrefused/);
-      expect(wasCut).toBe(true);
-    } finally {
-      clearInterval(sending);
-      halfCloseOnly.mockRestore();
-      client.destroy();
-      await gateway.stop();
-    }
-  });
+        expect(received).toMatch(/^HTTP\/1\.1 503 Service Unavailable\r\n[\s\S]*\r\nrefused/);
+        expect(wasCut).toBe(true);
+      } finally {
+        clearInterval(sending);
+        halfCloseOnly.mockRestore();
+        client.destroy();
+        await gateway.stop();
+      }
+    },
+  );
 
-  it("a client that finishes an upload answered early gets its next request answered on the same connection, since the rest of the upload is read and dropped", async () => {
-    const answerAfterFirstChunk = async (request: Request) => {
-      if (request.method === "GET") return new Response("next");
-      await request.body?.getReader().read();
-      return new Response("resume", { status: 308 });
-    };
-    const { gateway, port } = await started(await emptyRoot(), undefined, answerAfterFirstChunk);
-    const client = connect({ host: "127.0.0.1", port });
-    try {
-      let received = "";
-      client.on("data", (chunk: Buffer) => (received += chunk.toString()));
-      client.on("error", () => undefined);
-      const closed = new Promise<string>((resolve) =>
-        client.once("close", () => resolve("the connection was cut")),
-      );
-      const half = Buffer.alloc(4 * 1024 * 1024);
-      client.write(
-        `PUT /v1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${String(half.length * 2)}\r\n\r\n`,
-      );
-      client.write(half);
-      await vi.waitFor(() => expect(received).toContain("resume"));
+  // why: 160 MiB is well over what the node adapter reads of an unread body before it closes the socket (64 MiB), and more than the kernel's buffers hold.
+  it.each([
+    { answer: 300 * 1024, connection: "keep-alive", status: 413 },
+    { answer: 300 * 1024, connection: "close", status: 413 },
+    { answer: 0, connection: "keep-alive", status: 308 },
+    { answer: 0, connection: "close", status: 308 },
+  ])(
+    "a client that reads its early $status only after sending the other 160 MiB of a $connection upload gets all of it, no request text in the upload is run, and a kept connection answers the next request",
+    async ({ answer, connection, status }) => {
+      const asked: string[] = [];
+      let markAnswered!: () => void;
+      const answered = new Promise<void>((resolve) => (markAnswered = resolve));
+      const { gateway, port } = await started(await emptyRoot(), undefined, async (request) => {
+        asked.push(`${request.method} ${new URL(request.url).pathname}`);
+        if (request.method === "GET") return new Response("next");
+        await request.body?.getReader().read();
+        setImmediate(markAnswered);
+        return new Response("a".repeat(answer), { status });
+      });
+      const client = connect({ host: "127.0.0.1", port });
+      try {
+        const errors: string[] = [];
+        client.on("error", (error: Error) => errors.push(error.message));
+        const smuggled = "GET /smuggled HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        const piece = Buffer.alloc(16 * 1024 * 1024, smuggled);
+        client.write(
+          `PUT /v1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: ${connection}\r\nContent-Length: ${String(piece.length * 10)}\r\n\r\n`,
+        );
+        client.write(piece.subarray(0, 1024));
+        await answered;
+        client.write(piece.subarray(1024));
+        for (let sent = 1; sent < 9; sent += 1) client.write(piece);
+        await new Promise<void>((resolve) => {
+          client.once("close", () => resolve());
+          client.write(piece, () => resolve());
+        });
 
-      client.write(half);
-      client.write("GET /v1/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-      const answered = vi.waitFor(() => expect(received).toContain("next"), 5_000);
-      const outcome = await Promise.race([answered.then(() => "answered"), closed]);
+        let received = "";
+        client.on("data", (chunk: Buffer) => (received += chunk.toString()));
+        const kept = connection === "keep-alive";
+        if (kept) client.write("GET /v1/healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        const ended = new Promise<void>((resolve) => client.once("close", () => resolve()));
+        await (kept ? vi.waitFor(() => expect(received).toContain("next"), 5_000) : ended);
 
-      expect(outcome).toBe("answered");
-    } finally {
-      client.destroy();
-      await gateway.stop();
-    }
-  });
+        expect(errors).toEqual([]);
+        expect(received).toMatch(new RegExp(`^HTTP/1\\.1 ${String(status)} `));
+        expect(received.match(/a{100,}/g)?.join("").length ?? 0).toBeGreaterThanOrEqual(answer);
+        expect(asked).toEqual(kept ? ["PUT /v1/upload", "GET /v1/healthz"] : ["PUT /v1/upload"]);
+      } finally {
+        client.destroy();
+        await gateway.stop();
+      }
+    },
+  );
 
   it("a request whose whole body arrived keeps its connection open for the next request, though the app never read the body", async () => {
     const { clock, gateway, port } = await started(await emptyRoot());
