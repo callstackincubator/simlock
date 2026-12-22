@@ -11,13 +11,14 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const SOURCES = join(import.meta.dirname, "launcher");
 // why: `xcode-select -p` answers without the install dialog that `xcrun` opens on a Mac with no tools.
@@ -50,7 +51,7 @@ process.on("SIGTERM", () => stop("SIGTERM"));
 process.on("SIGUSR2", () => stopping && mode !== "hung" && process.exit(7));
 new net.Socket({ fd: pipe, readable: true, writable: false }).on("end", () => stop("pipe")).resume();
 setInterval(() => {}, 1000);
-process.stderr.write("on stderr\\n");
+try { fs.writeSync(2, "on stderr\\n"); } catch {}
 say("ready", JSON.stringify({ argument: process.argv[2], path: process.env.PATH, home: process.env.SIMLOCK_HOME, leaked }));
 `;
 
@@ -106,6 +107,10 @@ class Launcher {
     return new Promise((resolve) => this.#waiting.push(resolve));
   }
 
+  unread(): readonly string[] {
+    return this.#lines;
+  }
+
   async ready(): Promise<number> {
     const line = await this.next();
     expect(line).toMatch(/^node \d+ ready /);
@@ -118,7 +123,11 @@ interface Service {
   readonly file: string;
   readonly recordFile: string;
   write(changes?: Record<string, unknown>, mode?: "quick" | "slow" | "hung"): void;
-  start(extra?: { readonly args?: readonly string[]; readonly descriptor?: number }): Launcher;
+  start(extra?: {
+    readonly args?: readonly string[];
+    readonly descriptor?: number;
+    readonly stderr?: number;
+  }): Launcher;
 }
 
 function service(): Service {
@@ -146,11 +155,11 @@ function service(): Service {
       rmSync(file, { force: true });
       writeFileSync(file, JSON.stringify(contents), { mode: 0o600 });
     },
-    start({ args = [], descriptor } = {}) {
+    start({ args = [], descriptor, stderr } = {}) {
       const program = join(folder, "Simlock.app", "Contents", "MacOS", "simlock-daemon");
       const inherited = descriptor === undefined ? [] : [descriptor];
       return new Launcher(
-        spawn(program, args, { stdio: ["ignore", "pipe", "pipe", ...inherited] }),
+        spawn(program, args, { stdio: ["ignore", "pipe", stderr ?? "pipe", ...inherited] }),
       );
     },
   };
@@ -243,7 +252,9 @@ describe.skipIf(process.platform !== "darwin" || !hasSwift)(
         const launcher = worker.start();
         const line = await launcher.next();
         expect(line, name).toContain(said);
-        expect(line, name).toContain("Run `simlock daemon install`");
+        expect(line, name).toContain(
+          "Run `simlock daemon install` (`simlock --gateway daemon install` for a gateway)",
+        );
         expect(await launcher.exited, name).toBe(1);
       }
       const withArgument = worker.start({ args: ["--help"] });
@@ -284,6 +295,55 @@ describe.skipIf(process.platform !== "darwin" || !hasSwift)(
       const secondNode = await second.ready();
       expect(secondNode).not.toBe(firstNode);
       expect(nodesOf(worker)).toEqual([secondNode]);
+    });
+
+    it("still kills a hung Node, its own and a killed launcher's, when nothing can be written to its log", async () => {
+      const worker = service();
+      const log = join(worker.folder, "log");
+      writeFileSync(log, "");
+      const unwritable = openSync(log, "r");
+      onTestFinished(() => closeSync(unwritable));
+      worker.write({ stopLimitMs: 50 }, "hung");
+      const first = worker.start({ stderr: unwritable });
+      const firstNode = await first.ready();
+      first.child.kill("SIGKILL");
+      await first.exited;
+
+      const second = worker.start({ stderr: unwritable });
+      expect(await first.next()).toBe(`node ${String(firstNode)} asked pipe`);
+      const secondNode = await second.ready();
+      expect(secondNode).not.toBe(firstNode);
+      expect(nodesOf(worker)).toEqual([secondNode]);
+      second.child.kill("SIGTERM");
+      expect(await second.exited).toBe(137);
+      expect(nodesOf(worker)).toEqual([]);
+    });
+
+    it("passes only the first SIGTERM on, so asking twice does not end a Node that is stopping", async () => {
+      const worker = service();
+      worker.write({}, "slow");
+      const launcher = worker.start();
+      const node = await launcher.ready();
+      launcher.child.kill("SIGTERM");
+      expect(await launcher.next()).toBe(`node ${String(node)} asked SIGTERM`);
+      launcher.child.kill("SIGTERM");
+      // why: launcher and Node each handle one signal at a time, so a SIGTERM passed on would print before Node ends.
+      await vi.waitFor(() => expect(ps("pending", launcher.pid)).toMatch(/^0+$/));
+      process.kill(node, "SIGUSR2");
+      expect(await launcher.exited).toBe(7);
+      expect(launcher.unread()).toEqual([]);
+    });
+
+    it("refuses a symbolic link in place of its pid file and leaves the link's target as it was", async () => {
+      const worker = service();
+      worker.write();
+      const target = join(worker.folder, "target");
+      writeFileSync(target, "kept");
+      symlinkSync(target, worker.recordFile);
+      const launcher = worker.start();
+      expect(await launcher.next()).toContain(`cannot open ${worker.recordFile}`);
+      expect(await launcher.exited).toBe(1);
+      expect(readFileSync(target, "utf8")).toBe("kept");
     });
 
     it("leaves alone a process that was given the pid of an earlier Node", async () => {
