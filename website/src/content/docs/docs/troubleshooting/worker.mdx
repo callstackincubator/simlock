@@ -54,7 +54,7 @@ Service broken: com.callstack.simlock.worker (launchd) names missing /Users/dana
 | `warm-pool-target-unreachable` | A warm pool target can never be filled: its runtime is not installed, its model is unknown, `<platform>.virtualDevices` is `false`, its mode is not in `ios.modes` (`mode-unavailable`), or it asks for more than capacity allows. | Nothing. Fix or remove the target. See [Make leases start faster](/simlock/docs/worker/warm-pool#when-it-fails). |
 | `tag-names-absent-backend` | A tag in `tags`, `android.virtualTags` or `ios.virtualTags` is the id of a backend this worker does not run (`avd`, `redroid` or `simctl`), so it never matches a device and a lease that names it is refused. It names the key and the tag. | Nothing. List an Android backend in `android.virtualDevices`, turn on `ios.virtualDevices` for `simctl`, or remove the tag. |
 | `driver-unavailable` | A platform's driver was refused at start, so the platform is off. It carries a `reason` and a `detail` that says what to run, and prints as `Unavailable [<platform>] <reason>: <detail>` on stderr. | Nothing. See [iOS or Android stays off](#ios-or-android-stays-off). |
-| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
+| `driver-advisory` | A platform tool reported something worth knowing that is not a fault. The code is in the message: [`default-image-tag-not-installed`](#default-image-tag-not-installed), [`host-gpu-not-usable`](#host-gpu-not-usable), [`usb-capture-camera`](#an-iphone-over-usb-needs-the-camera-permission), or `adb-protocol-mismatch`, where the running adb is another version than the SDK's and every physical Android phone shows as not present (see [No Android phone is seen](/simlock/docs/worker/enrol-phones#no-android-phone-is-seen)). | Nothing. |
 | `module-unavailable` | An optional feature that is on cannot run on this machine. The remedy says why. | Nothing. |
 | `module-advisory` | An optional feature works and tells you something worth acting on. It prints as `Warning [<module>] <message> <remedy>`, for example [`fseventsd` using too much memory](#fseventsd-uses-too-much-memory). | Nothing. |
 ## The daemon will not start
@@ -309,6 +309,14 @@ sudo rm /Library/LaunchDaemons/local.fseventsd-restart.plist
 **Cause.** Under `drivers.ios.deviceSet: default`, the daemon could not write DeviceHub's preferences. On some Macs cfprefsd refuses every write to `com.apple.dt.Devices`, for example `defaults write com.apple.dt.Devices probe -bool false` fails. Leases still work, but the Mac clipboard may sync with the simulator.
 
 **Fix.** Use `drivers.ios.deviceSet: simlock`, which needs no DeviceHub preferences, or make the domain writable and boot again. The warning goes away after a boot that turns the sync off, and a daemon restart forgets it until the next failure.
+
+## An iPhone over USB needs the Camera permission
+
+**Symptom.** `simlock doctor` prints `Warning [ios] usb-capture-camera`, and watching the iPhone it names fails with a message about the Camera permission.
+
+**Cause.** An iPhone below iOS 27, or any iPhone on a worker without Xcode 27, streams over its cable. macOS treats that screen as a camera, and nobody has allowed it on this Mac. A Simlock update that changes the capture program can also need a new answer.
+
+**Fix.** On the worker's Mac, logged in to its desktop, run `simlock device allow-camera` and select **Allow**. If it says the permission is off, turn on `simlock-usb-capture` in **System Settings > Privacy & Security > Camera**.
 
 ## The event history is not written
 

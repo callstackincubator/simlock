@@ -12,7 +12,15 @@
 // package publishes dist/ and Apache-2.0 §4(a) asks that whoever gets a binary gets its license too.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,7 +64,7 @@ function builtProductPath(args, product) {
 
 // why: one product per call, so a build that fails on one program is not what skips the other;
 // the caller decides what the pair of outcomes means.
-function buildAndCopySwiftProduct(product, what, packagePath, scratch, archs) {
+function buildAndCopySwiftProduct([product, what, archs, identifier], packagePath, scratch) {
   const args = [
     "build",
     "-c",
@@ -83,7 +91,23 @@ function buildAndCopySwiftProduct(product, what, packagePath, scratch, archs) {
   mkdirSync(dirname(target), { recursive: true });
   copyFileSync(built, target);
   chmodSync(target, 0o755);
-  return true;
+  return identifier === undefined || signWhole(target, identifier);
+}
+
+// why: the linker signs the arm64 slice only. macOS records a permission against the whole file's
+// signature, so with an unsigned slice the person's answer is forgotten by the next run. A program
+// that cannot be signed is taken out again, since it would ask for ever. Signed ad hoc, macOS knows
+// the program by a hash and asks again whenever it changes; SIMLOCK_CODESIGN_IDENTITY names a
+// certificate, and then macOS knows it by that and the identifier. The timestamp keeps the signature
+// good after the certificate expires.
+function signWhole(target, identifier) {
+  const certificate = process.env.SIMLOCK_CODESIGN_IDENTITY;
+  const signer = certificate ? ["--sign", certificate, "--timestamp"] : ["--sign", "-"];
+  const args = ["--force", ...signer, "--identifier", identifier, target];
+  if (spawnSync("codesign", args, { stdio: "inherit" }).status === 0) return true;
+  rmSync(target);
+  console.warn(`build-capture: could not sign ${basename(target)}; it will be unavailable`);
+  return false;
 }
 
 function buildIosCapture() {
@@ -97,13 +121,20 @@ function buildIosCapture() {
   // simulator program never needs, so one failing must not take the other's streams with it. The
   // simulator program runs on the worker's own CPU, and an Intel Mac or an x86_64 macOS VM is a
   // worker too, so it ships universal; the device program needs Xcode 27, which runs on Apple
-  // silicon only, so it builds for the host alone.
+  // silicon only, so it builds for the host alone. The USB program links public frameworks only and is
+  // for the Macs the device program cannot serve, Intel ones among them, so it ships universal.
   const products = [
     ["simlock-screen-capture", "iOS screen streams", ["arm64", "x86_64"]],
-    ["simlock-device-capture", "physical iPhone streams", []],
+    ["simlock-device-capture", "physical iPhone streams through CoreDevice", []],
+    [
+      "simlock-usb-capture",
+      "physical iPhone streams over USB",
+      ["arm64", "x86_64"],
+      "dev.simlock.usb-capture",
+    ],
   ];
-  const copied = products.filter(([product, what, archs]) =>
-    buildAndCopySwiftProduct(product, what, packagePath, scratch, archs),
+  const copied = products.filter((product) =>
+    buildAndCopySwiftProduct(product, packagePath, scratch),
   );
   if (copied.length > 0) copyNotices("screen-capture");
 }

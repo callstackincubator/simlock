@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { DriverAdvisory } from "../../driver-api/index.js";
 import { type EnsureOwnedRootOptions, OwnedRootError } from "../device-root/index.js";
 import type { ProcessOutcome } from "./command-run.js";
 import { type ScreenCapture } from "../../driver-api/io/screen/index.js";
@@ -25,6 +26,8 @@ import { defaultIosDeviceRoot, type IosSection } from "./definition.js";
 import { simctlConfigOf } from "./backends/simctl/definition.js";
 import { headlessNeedsDefaultSet } from "./device-set-leftovers.js";
 import { createIosDeviceInput } from "./input/index.js";
+import { type AttachedPhone, cameraAdvisories } from "./camera-advisory.js";
+import type { PhoneFacts } from "./phone-screen.js";
 import { createIosScreenCapture } from "./screen-capture.js";
 
 export interface IosDriverOptions {
@@ -77,6 +80,7 @@ export interface IosDriverOptions {
   readonly screenCapture?: {
     readonly command: string;
     readonly deviceCommand?: string;
+    readonly usbCommand?: string;
     readonly launcher: BytePipeLauncher;
     readonly baseEnvironment: NodeJS.ProcessEnv;
     readonly onLog?: (line: string) => void;
@@ -117,8 +121,12 @@ export interface IosServices extends Pick<
   readonly rootOptions: EnsureOwnedRootOptions | undefined;
   readonly input: DeviceInputFactory | undefined;
   readonly screenCapture: ScreenCapture | undefined;
-  /** why: called by the `open` of the backend that serves iPhones: the screen program refuses an old one, and only that backend can read its iOS version. */
-  readonly readPhoneVersions: (read: (udid: string) => Promise<string | undefined>) => void;
+  /** why: called by the `open` of the backend that serves iPhones: an iPhone's name and iOS version pick what streams its screen (ADR 0136), and only that backend can read them. */
+  readonly readPhoneFacts: (read: (udid: string) => Promise<PhoneFacts>) => void;
+  /** why: the Camera warning of the iPhones the given reader lists, over the screen programs, which are the platform's. */
+  readonly cameraAdvisories: (
+    attachedPhones: () => Promise<readonly AttachedPhone[]>,
+  ) => Promise<readonly DriverAdvisory[]>;
   /** why: one `xcrun` command on one deadline. */
   readonly xcrun: (argv: readonly string[], timeoutMs: number) => Promise<ProcessOutcome>;
 }
@@ -197,20 +205,37 @@ export function createScreenCaptureFor(
   options: IosDriverOptions,
   deviceRoot: string,
   ownsDeviceSet: boolean,
-  deviceOsVersion: (udid: string) => Promise<string | undefined>,
+  phoneFacts: (udid: string) => Promise<PhoneFacts>,
 ): ScreenCapture | undefined {
   const capture = options.screenCapture;
   if (capture === undefined) return undefined;
-  const { deviceCommand } = capture;
+  const { deviceCommand, usbCommand } = capture;
   return createIosScreenCapture({
     baseEnvironment: capture.baseEnvironment,
     clock: options.clock,
     command: capture.command,
     ...(deviceCommand === undefined ? {} : { deviceCommand }),
-    deviceOsVersion,
+    phoneFacts,
+    ...(usbCommand === undefined ? {} : { usbCommand }),
     ...(ownsDeviceSet ? { deviceSet: deviceRoot } : {}),
     filesystem: options.filesystem,
     launcher: capture.launcher,
     ...(capture.onLog === undefined ? {} : { onLog: capture.onLog }),
+  });
+}
+
+export async function cameraAdvisoriesFor(
+  options: IosDriverOptions,
+  attachedPhones: () => Promise<readonly AttachedPhone[]>,
+): Promise<readonly DriverAdvisory[]> {
+  const { deviceCommand, usbCommand } = options.screenCapture ?? {};
+  return cameraAdvisories({
+    attachedPhones,
+    clock: options.clock,
+    ...(deviceCommand === undefined ? {} : { deviceCommand }),
+    environment: options.screenCapture?.baseEnvironment ?? {},
+    filesystem: options.filesystem,
+    processRunner: options.processRunner,
+    ...(usbCommand === undefined ? {} : { usbCommand }),
   });
 }
