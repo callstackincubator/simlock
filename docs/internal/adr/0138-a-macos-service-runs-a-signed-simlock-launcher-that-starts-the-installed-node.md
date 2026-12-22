@@ -8,8 +8,8 @@
 - **Supersedes:** [ADR 0112](0112-a-macos-service-runs-node-through-usr-bin-env.md)
   once implemented.
 - **Narrows:** [ADR 0041](0041-the-daemon-can-run-under-the-users-service-manager.md)
-  §3 (the service file holds the Node path and the variables), on macOS
-  only.
+  §3 (the service file holds the Node path and the variables) and §9 (the
+  broken check reads the paths from the service file), on macOS only.
 - **Depends on:** the signing step of [#2763](https://github.com/callstackincubator/simlock/pull/2763).
 
 ## Context
@@ -68,7 +68,10 @@ flowchart LR
    of the Node that ran `simlock daemon install`, the absolute `main.js`
    path and the variables ADR 0041 §3 saves. It belongs to the user, mode
    0600. Running install again replaces it, and that is how a service moves
-   to another Node; there is no other command.
+   to another Node; there is no other command. The broken check of ADR 0041
+   §9 reads the Node and `main.js` paths from this file, and counts a
+   missing or unreadable one, or a missing app, as broken. A service still on
+   the plist of ADR 0112 is checked as before.
 3. **Node runs as the launcher's child.** The launcher passes SIGTERM on,
    waits for Node, and exits with Node's code, or non-zero when a signal
    ended it. launchd alone restarts (ADR 0041 §4); the launcher never

@@ -6,8 +6,9 @@
 - **Issue:** [#2733](https://github.com/callstackincubator/simlock/issues/2733)
 - **Narrows:** [ADR 0041](0041-the-daemon-can-run-under-the-users-service-manager.md)
   §1 (a LaunchAgent in `gui/<uid>`), §2 (the service's name, at boot only),
-  §6 (a start goes through the service), §8 (start at login, not at boot)
-  and its rejected alternative "A system LaunchDaemon", on macOS only.
+  §6 (a start goes through the service), §7 (install always writes the
+  service file), §8 (start at login, not at boot) and its rejected
+  alternative "A system LaunchDaemon", on macOS only.
 - **Depends on:** [ADR 0138](0138-a-macos-service-runs-a-signed-simlock-launcher-that-starts-the-installed-node.md),
   the program the LaunchDaemon runs.
 
@@ -99,8 +100,9 @@ flowchart LR
    or delete the plist, `launchctl bootstrap`, `bootout`) run through
    `sudo`, which asks for the password on the terminal before anything is
    stopped or changed; a refusal leaves the daemon and its service as they
-   were. Run as root, install is a usage error: the service would name
-   root's home and environment, not the worker's.
+   were. A `sudo` that keeps no approval counts as a refusal, because the
+   later steps could not ask again. Run as root, install is a usage error:
+   the service would name root's home and environment, not the worker's.
 3. **One service per role and home, and install keeps its kind.**
    `--at-boot` removes the role's LaunchAgent and `--at-login` its
    LaunchDaemon: two services for one worker would start two daemons that
@@ -116,9 +118,11 @@ flowchart LR
 5. **The state is reported as for the agent.** `daemon status` prints
    `Service: installed (launchd at boot, <name>)`, and the broken check of
    ADR 0041 §9 covers the LaunchDaemon.
-6. **A window needs the screen.** With `ios.simulator.headless: false`,
-   `install --at-boot` is a usage error that names the setting, and a
-   worker's `doctor` reports a finding when both are set.
+6. **A window needs the screen.** With `ios.simulator.headless: false` or
+   `android.emulator.headless: false`, `install --at-boot` is a usage error
+   that names the setting, and a worker's `doctor` reports a finding when
+   the setting is changed later. Whether a windowed emulator starts without
+   a screen was not measured; its window could show nowhere either way.
 
 7. **An install that cannot load changes nothing.** With nobody logged in
    at the screen there is no `gui/<uid>` domain, so a login service cannot
@@ -144,7 +148,8 @@ The shapes, messages and tests belong to the feature (#2733).
   and drew an app's screen.
 - Not measured: a macOS older than 26.4, the ways past FileVault, an
   Android lease, and what needs the login keychain, such as signing for a
-  physical iPhone. The feature's completion conditions hold the first three.
+  physical iPhone. The feature's completion conditions hold the
+  Android lease, and #2789 the ways past FileVault.
 
 ## Alternatives considered
 
