@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 
-import { RequestCancelledError, RequesterAlreadyLeasedError } from "../leasing/errors/index.js";
+import { RequesterAlreadyLeasedError } from "../leasing/errors/index.js";
 import { DispatchError } from "../dispatch/index.js";
 import {
   CODES_WITH_DECLARED_DETAILS,
@@ -42,11 +42,10 @@ export type HttpStatus =
  * validation, not-found on gateway-owned resources like lease requests). Thrown core errors
  * are mapped separately by `mapError` -- this class is for facts only the HTTP layer knows.
  *
- * `UNKNOWN_LEASE_REQUEST`, `REQUEST_NOT_CANCELLABLE`, and
- * `REQUEST_CANCELLED` (below) are gateway-local codes with no row in the contract's closed
- * `SimlockErrorCode` union (`src/contract/errors/errors.ts`) -- ADR §7's "a code the client does not
- * know wraps as `UNKNOWN_DAEMON_ERROR`" applies here: a typed client built against the contract
- * cannot narrow on any of these three today, only on the raw string inside
+ * `UNKNOWN_LEASE_REQUEST` and `REQUEST_NOT_CANCELLABLE` are gateway-local codes with no row in the
+ * contract's closed `SimlockErrorCode` union (`src/contract/errors/errors.ts`) -- ADR §7's "a code
+ * the client does not know wraps as `UNKNOWN_DAEMON_ERROR`" applies here: a typed client built
+ * against the contract cannot narrow on either today, only on the raw string inside
  * `UNKNOWN_DAEMON_ERROR`'s `details`. See the known gaps in https://github.com/callstackincubator/simlock/blob/main/src/http/AGENTS.md.
  */
 export class HttpApiError extends Error {
@@ -77,8 +76,7 @@ export function badRequest(message: string): HttpApiError {
  * has no handler for). Reusing it here for a different resource at a different status (404)
  * meant a client branching on `error.code` alone could not tell "no such request id" from "no
  * such operation" -- ADR §7 makes codes contract, not message text (S8). `UNKNOWN_LEASE_REQUEST`
- * is outside the contract's closed union like `REQUEST_NOT_CANCELLABLE`/
- * `REQUEST_CANCELLED` below; see the known gaps in https://github.com/callstackincubator/simlock/blob/main/src/http/AGENTS.md. */
+ * is outside the contract's closed union like `REQUEST_NOT_CANCELLABLE`; see the known gaps in https://github.com/callstackincubator/simlock/blob/main/src/http/AGENTS.md. */
 export function unknownRequest(id: string): HttpApiError {
   return new HttpApiError(404, "UNKNOWN_LEASE_REQUEST", `Unknown lease request: ${id}`);
 }
@@ -141,13 +139,6 @@ export function mapError(error: unknown, classifyError: ErrorClassifier): Mapped
       message: error.message,
       ...(error.extra === undefined ? {} : { extra: error.extra }),
     };
-  }
-  // why: Never sent over the wire (see `src/leasing/wait-queue.ts`) and has no `ERROR_TABLE` row of its own --
-  // the tracker consumes it internally and turns it into a terminal request state, so this is
-  // purely defensive: map it rather than falling through to a generic `INTERNAL` if that
-  // invariant is ever wrong.
-  if (error instanceof RequestCancelledError) {
-    return { status: 500, code: "REQUEST_CANCELLED", message: error.message };
   }
   const code = classifyError(error) ?? "INTERNAL";
   const recognized = code !== "INTERNAL" || error instanceof DispatchError;

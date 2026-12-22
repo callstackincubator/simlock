@@ -783,6 +783,7 @@ describe("simlock worker update", () => {
       readonly stdout?: string;
       readonly stderr?: string;
       readonly polls?: number;
+      readonly gatewayHere?: true;
     }[] = [
       {
         name: "follows to running",
@@ -861,6 +862,21 @@ describe("simlock worker update", () => {
         stderr: "worker.update is a gateway operation",
         polls: 0,
       },
+      {
+        name: "worker daemon whose refusal ends with a stop, a gateway here",
+        argv: ["worker", "update", "3f81a2c4"],
+        answer: new SimlockError(
+          "UNSUPPORTED_IN_WORKER_MODE",
+          "domain",
+          "worker.update is a gateway operation.",
+          { operation: "worker.update" },
+        ),
+        code: 2,
+        stderr:
+          "worker.update is a gateway operation. A gateway also runs on this machine: run the command again with --gateway.",
+        polls: 0,
+        gatewayHere: true,
+      },
     ];
     for (const spec of cases) {
       const output = outputCapture();
@@ -870,6 +886,9 @@ describe("simlock worker update", () => {
       let polls = 0;
       const environment = output.environmentWith({
         clock,
+        ...(spec.gatewayHere === true
+          ? { daemonHome: { role: "worker", dataDirectory: "/simlock", gatewayPresent: true } }
+          : {}),
         connectAdmin: async () =>
           fakeClient({
             listWorkers: async () => {

@@ -5,7 +5,7 @@
 //
 //   checkAfterFixes(state)        the check a fix run is followed by, `{ round, trigger }`, or
 //                                 `{ park: <why> }` when the cap leaves none
-//   kindOf(state, round, trigger) the prompt lines that mark a check unlike the others
+//   reviewScope(state, env, round, trigger) the pinned range and kind of the next review
 //   laterChecks(state)            how many checks the cap has counted
 const CAP = 2;
 const HIGH_RISK = 2;
@@ -48,10 +48,33 @@ export function checkAfterFixes(state) {
 
 // why: what makes this check unlike the others, for the reviewer: the close-out it makes alone,
 // the external findings it answers, or the last check a lens gets on this PR.
-export function kindOf(state, round, trigger) {
+function kindOf(state, round, trigger) {
   if (trigger === CLOSE_OUT) return ["close-out: true"];
   if (trigger === EXTERNAL) return ["external: true"];
   const counted = round === "2" || (round === "fix-check" && trigger === "review");
   const last = counted && laterChecks(state) - state.capFrom + 1 >= allowed(state);
   return last ? ["last: true"] : [];
 }
+
+// why: retargeting a stack can expose unreviewed code without changing the head.
+// Only reuse prior coverage on a matching candidate.
+export function reviewScope(state, { shas }, round, trigger) {
+  const moved = changedBase(round, state.checkedBase, shas.base);
+  if (moved && state.quality?.workers)
+    return [
+      "scope: full — changed base; use fresh inputs without previous and all round-one lenses",
+    ];
+  const lines = kindOf(state, round, trigger);
+  if (round !== "1" && state.commit) lines.unshift(`previous: ${state.commit}`);
+  if (moved) lines.push(`previous-base: ${state.checkedBase}`);
+  if (
+    state.done === "review" &&
+    state.partial?.commit &&
+    shas.head.startsWith(state.partial.commit)
+  )
+    lines.push(`missing: ${state.partial.missing}`);
+  return lines;
+}
+
+const changedBase = (round, previous, base) =>
+  round !== "1" && previous !== null && previous !== base;

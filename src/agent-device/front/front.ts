@@ -33,6 +33,7 @@ import { withoutWorkerPaths } from "./worker-paths.js";
 import { heartbeat } from "./heartbeat.js";
 import type { LinkStatus } from "./host-link.js";
 import { releaseEndedLeases } from "./ended.js";
+import { answerLostLease, sentWithoutHeartbeat } from "./lost-lease.js";
 import { answerBoot, checkBootLease, isBootCall } from "./boot.js";
 import { answerOrientation, isOrientationCall } from "./orientation.js";
 import { release } from "./release.js";
@@ -201,7 +202,7 @@ async function routeCall(
   if (context.idleEnded?.has(simlockIdOf(context, leaseId)) === true) {
     return frontReply(leaseEndedIdle(), read);
   }
-  return runCommand(context, request, identity, read, leaseId);
+  return runCommand(context, request, identity, read, { leaseId, leaseMaxTtlMs });
 }
 
 async function runCommand(
@@ -209,7 +210,10 @@ async function runCommand(
   request: Request,
   identity: Identity,
   read: RpcRequest,
-  leaseId: string,
+  {
+    leaseId,
+    leaseMaxTtlMs,
+  }: { readonly leaseId: string; readonly leaseMaxTtlMs: number | undefined },
 ): Promise<Response> {
   const endRenewals = context.renewals.begin(
     context,
@@ -219,23 +223,41 @@ async function runCommand(
   );
   const endUse = context.leaseUse?.hold(simlockIdOf(context, leaseId)) ?? (() => undefined);
   const end = (): void => {
+    // why: fetch's finalizer registry holds the caller's signal for as long as its Request lives, and this listener's closure holds that Request; left on, the two keep each other for the life of the process.
+    request.signal.removeEventListener("abort", end);
     endRenewals();
     endUse();
   };
   request.signal.addEventListener("abort", end, { once: true });
-  let response: Response;
   try {
-    response = await forwardCommand(context, carry(request, read.text), identity, read, leaseId);
+    const response = await forwardCommand(
+      context,
+      carry(request, read.text),
+      identity,
+      read,
+      leaseId,
+    );
+    if (isUnreachableAnswer(response)) {
+      end();
+      return response;
+    }
+    const lost = sentWithoutHeartbeat(read)
+      ? await answerLostLease(context, identity, {
+          call: read,
+          leaseId,
+          leaseMaxTtlMs,
+          request,
+          resend: () => forwardCommand(context, carry(request, read.text), identity, read, leaseId),
+          response,
+        })
+      : undefined;
+    if (lost !== undefined) return untilBodyEnds(lost, end);
+    releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);
+    return untilBodyEnds(response, end);
   } catch (error) {
     end();
     throw error;
   }
-  if (isUnreachableAnswer(response)) {
-    end();
-    return response;
-  }
-  releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);
-  return untilBodyEnds(response, end);
 }
 
 // why: a command counts as running until its body has gone out, since the stream is what the CLI waits on.

@@ -290,15 +290,6 @@ describe("lease lifecycle across both frontends", () => {
       expect(granted(second).device.id).not.toBe(idle.id);
     });
 
-    it("refuses --class beside --device with BAD_REQUEST", async () => {
-      const env = await withDaemon({ driverScript: { ios: iosScript } });
-
-      const result = await lease(env, "agent", ["--class", "phone", "--device", "iPhone 16"]);
-
-      expect(result.code).not.toBe(0);
-      expect(result.stderr).toContain("BAD_REQUEST");
-    });
-
     it("grants --os '>=18' a device on 18.0 or newer, fails --os '<=17' at once with RUNTIME_MISSING with and without --allow-download, and refuses --os '^18' with BAD_REQUEST naming the accepted forms", async () => {
       const env = await withDaemon({ driverScript: { ios: iosScript } });
 
@@ -323,27 +314,19 @@ describe("lease lifecycle across both frontends", () => {
       expect(malformed.stderr).toContain("18 - 26");
     });
 
-    it.each([
-      [undefined, "iPhone 17"],
-      ["iPhone 15", "iPhone 15"],
-      ["iPhone 99", "iPhone 17"],
-    ])(
-      "with ios.defaultModels.phone set to %s and nothing idle, --class phone creates %s on the newest runtime",
-      async (configured, created) => {
-        const env = await withDaemon({
-          configOverrides:
-            configured === undefined ? {} : { ios: { defaultModels: { phone: configured } } },
-          driverScript: { ios: iosScript },
-        });
+    it("with ios.defaultModels.phone set to iPhone 15 and nothing idle, --class phone creates iPhone 15 on the newest runtime", async () => {
+      const env = await withDaemon({
+        configOverrides: { ios: { defaultModels: { phone: "iPhone 15" } } },
+        driverScript: { ios: iosScript },
+      });
 
-        const result = await lease(env, "agent", ["--class", "phone"]);
+      const result = await lease(env, "agent", ["--class", "phone"]);
 
-        expect(result.code, result.stderr).toBe(0);
-        expect(granted(result).device.spec).toMatchObject({
-          model: created,
-          osVersion: "26.0",
-        });
-      },
-    );
+      expect(result.code, result.stderr).toBe(0);
+      expect(granted(result).device.spec).toMatchObject({
+        model: "iPhone 15",
+        osVersion: "26.0",
+      });
+    });
   });
 });

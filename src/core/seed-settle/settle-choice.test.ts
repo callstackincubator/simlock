@@ -131,7 +131,7 @@ describe("seed settler: which seed it settles and when", () => {
     await released.settler.advance(minute);
     const gone = await released.boot();
     await released.settler.advance(minute);
-    await released.registry.markDeviceMissing(gone, "test");
+    await released.registry.markDeviceMissing(gone, "lease-engine");
     await flush();
     await released.settler.advance(minute - 1_000);
     expectSettled(released.settler, [], "deleted 59 s ago");
@@ -144,7 +144,7 @@ describe("seed settler: which seed it settles and when", () => {
 
     const present = await rig("before-start");
     await present.settler.advance(minute);
-    await present.registry.markDeviceMissing(await present.boot(), "test");
+    await present.registry.markDeviceMissing(await present.boot(), "lease-engine");
     await flush();
     await present.settler.advance(minute);
     expectSettled(

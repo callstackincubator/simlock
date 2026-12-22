@@ -1,0 +1,1 @@
+Resolve the supplied question under delivery rules 3 and 14. Verify the affected contract and current facts, list options, user-visible effects, reversibility and uncertainty. Return recommend with a specific conservative choice, its basis and the test to pin it. Return blocked on contradiction or when no option meets the promise. The parent records any decision.

@@ -99,6 +99,8 @@ export interface EventHistoryOptions {
   readonly beforeRebuild?: (isStopped: () => boolean) => Promise<void>;
   /** why: a unit test needs several batches without writing a thousand events; production leaves it out and keeps 1,000. */
   readonly rebuildBatch?: number;
+  /** why: a unit test that holds the lock waits this long; production leaves it out and waits 5 s. */
+  readonly busyTimeoutMs?: number;
 }
 
 interface RunningProjection {
@@ -384,12 +386,12 @@ class EventHistory implements EventHistoryHandle {
   }
 
   async #tryOpen(): Promise<{ database?: SqliteDatabase; damage?: string }> {
-    const { logger, sqlite } = this.#options;
+    const { busyTimeoutMs = BUSY_TIMEOUT_MS, logger, sqlite } = this.#options;
     let database: SqliteDatabase | undefined;
     try {
       database = await sqlite.open(this.#path, { readOnly: false });
       if (this.#stopped) return { database };
-      configureDatabase(database);
+      configureDatabase(database, busyTimeoutMs);
       if (!passesQuickCheck(database)) {
         closeQuietly(database);
         return { damage: "quick_check did not answer ok" };
@@ -407,7 +409,7 @@ class EventHistory implements EventHistoryHandle {
         logger.error("The history is locked by another process; events are not written", {
           error: describe(error),
           path: this.#path,
-          waitedMs: BUSY_TIMEOUT_MS,
+          waitedMs: busyTimeoutMs,
         });
         return {};
       }

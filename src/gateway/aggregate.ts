@@ -13,6 +13,7 @@ import {
   type Platform,
 } from "../contract/index.js";
 import { OPERATIONS } from "../contract/operations/index.js";
+import { mergeTagOnlyRuntimes } from "../shared/tag-only/index.js";
 import type { FleetLeaseIndex } from "./lease-index.js";
 import type { WorkerView } from "./worker-registry.js";
 
@@ -209,6 +210,8 @@ interface CatalogBucket {
   readonly models: Map<string, string[]>;
   readonly runtimes: Map<string, string[]>;
   readonly modelRuntimes: Map<string, Set<string>>;
+  /** why: every connected worker's entry, for the tag-only rule, which reads them together (ADR 0118). */
+  readonly entries: PlatformCatalog[];
   readonly modelAliases: Map<string, Map<string, string>>;
   readonly modelClasses: Map<string, DeviceClass>;
   readonly modelDetails: Map<string, ModelDetail>;
@@ -217,6 +220,8 @@ interface CatalogBucket {
   images: Map<string, CatalogImage> | undefined;
   readonly customModels: Set<string>;
   readonly slimCategories: Set<string>;
+  /** why: each virtual device tag a connected worker reports, with the workers that report it. */
+  readonly virtualTags: Map<string, string[]>;
   /** why: ADR 0082 §4: the modes the workers that list `modes` serve; `anyServesBoth` is set by the first worker with no field, and then the merged entry has none. */
   readonly modes: Set<"slim" | "full">;
   anyServesBoth: boolean;
@@ -254,6 +259,7 @@ function addCatalogEntry(
 ): void {
   const bucket = byPlatform.get(entry.platform) ?? emptyBucket();
   byPlatform.set(entry.platform, bucket);
+  bucket.entries.push(entry);
   addNames(bucket, entry, workerId);
   addModelClasses(bucket.modelClasses, entry);
   addModelDetails(bucket.modelDetails, entry);
@@ -272,6 +278,7 @@ function addCatalogEntry(
 function addNames(bucket: CatalogBucket, entry: PlatformCatalog, workerId: string): void {
   for (const model of entry.models) annotate(bucket.models, model, workerId);
   for (const runtime of entry.runtimes) annotate(bucket.runtimes, runtime, workerId);
+  for (const tag of entry.virtualTags ?? []) annotate(bucket.virtualTags, tag, workerId);
   for (const model of entry.models) addPairings(bucket.modelRuntimes, entry, model);
   for (const model of entry.models) addAliases(bucket.modelAliases, entry, model);
 }
@@ -281,6 +288,7 @@ function emptyBucket(): CatalogBucket {
     classDefaults: [],
     customModels: new Set<string>(),
     defaults: new Set<string | undefined>(),
+    entries: [],
     imageTagDefaults: new Set<string | undefined>(),
     images: undefined,
     modelAliases: new Map<string, Map<string, string>>(),
@@ -294,6 +302,7 @@ function emptyBucket(): CatalogBucket {
     modes: new Set<"slim" | "full">(),
     phonesOnly: true,
     slimCategories: new Set<string>(),
+    virtualTags: new Map<string, string[]>(),
   };
 }
 
@@ -461,9 +470,37 @@ function renderPlatform(platform: Platform, bucket: CatalogBucket): PlatformCata
     runtimes,
     runtimeWorkers: Object.fromEntries(bucket.runtimes),
     ...slimFields(bucket),
+    ...tagOnlyFields(bucket),
+    ...virtualTagFields(bucket),
     ...(bucket.phonesOnly ? { virtualDevices: false as const } : {}),
     ...(agreedDefault === undefined ? {} : { defaultRuntime: agreedDefault }),
     ...(agreedImageTag === undefined ? {} : { defaultImageTag: agreedImageTag }),
+  };
+}
+
+/** why: the levels no worker offers to a lease naming no image tag, so `simlock catalog` marks them through a gateway as on a worker. */
+function tagOnlyFields(bucket: CatalogBucket) {
+  const models = Object.entries(mergeTagOnlyRuntimes(bucket.entries) ?? {})
+    .map(([model, levels]) => [model, [...levels].sort()] as const)
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .slice(0, CATALOG_LIST_LIMITS.aliasedModels);
+  if (models.length === 0) return {};
+  return {
+    tagOnlyRuntimes: Object.fromEntries(
+      models.map(([model, levels]) => [model, levels.slice(0, CATALOG_LIST_LIMITS.images)]),
+    ),
+  };
+}
+
+/** why: the tags any connected worker's virtual devices carry, each with its workers, so a merged catalog names a backend a lease can ask for through `--requires`. */
+function virtualTagFields(bucket: CatalogBucket) {
+  if (bucket.virtualTags.size === 0) return {};
+  const tags = [...bucket.virtualTags]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .slice(0, CATALOG_LIST_LIMITS.virtualTags);
+  return {
+    virtualTags: tags.map(([tag]) => tag),
+    virtualTagWorkers: Object.fromEntries(tags),
   };
 }
 

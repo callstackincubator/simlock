@@ -16,7 +16,6 @@ export {
   DeviceBusyError,
   DeviceNotEnrollableError,
   NoDriverError,
-  PhysicalInspectionError,
   UnknownEnrolledDeviceError,
   UnknownPassthroughToolError,
   VirtualDeviceTagsError,

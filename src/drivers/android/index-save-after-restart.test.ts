@@ -5,6 +5,7 @@ import type { ProcessRunner } from "../../ports/process/index.js";
 import type { ProcessEntry } from "../../ports/supervision/index.js";
 import { advanceUntil } from "../../test-support/advance-until.js";
 import { promiseState } from "../../test-support/promise-state.js";
+import { recorded } from "../test-recordings.js";
 import { avdDirectory, createDriver, ok, RecordingRunner } from "./testing.js";
 import { seedWorld } from "./test-seed-world.js";
 
@@ -80,6 +81,27 @@ describe("AndroidDriver saveSource after a restart", () => {
 
     world.table.set(lasting);
     await advanceUntil(world.clock, saving, { stepMs: 1_000, withinMs: 5_000 });
+    await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
+    expect(world.copies()).toEqual([world.expectedCopy]);
+  });
+
+  it("saves a device whose `reboot -p` ends adb with exit 255 and nothing printed, as on API 26", async () => {
+    const world = await restartedWorld((runner) => ({
+      ...runner,
+      run: async (command, args, options) => {
+        const result = await runner.run(command, args, options);
+        return args.join(" ").endsWith("shell reboot -p") ? recorded("adb", args) : result;
+      },
+    }));
+
+    const saving = world.save();
+    await advanceUntil(world.clock, () => world.clock.now() >= 10_000, {
+      stepMs: 1_000,
+      withinMs: 10_000,
+    });
+    world.table.set(lasting);
+    await advanceUntil(world.clock, saving, { stepMs: 1_000, withinMs: 5_000 });
+
     await expect(saving).resolves.toMatchObject({ sourceId: "baseline_saved" });
     expect(world.copies()).toEqual([world.expectedCopy]);
   });

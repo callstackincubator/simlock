@@ -20,7 +20,7 @@ export function transcripts(dir) {
 }
 
 // why: transcripts run to hundreds of megabytes; the tag is in the first user record, near the top.
-export function tagOf(file) {
+export function firstPrompt(file) {
   const fd = openSync(file, "r");
   const head = Buffer.alloc(256 * 1024);
   const read = readSync(fd, head, 0, head.length, 0);
@@ -28,14 +28,18 @@ export function tagOf(file) {
   for (const line of head.subarray(0, read).toString("utf8").split("\n")) {
     const rec = parsed(line);
     if (rec?.type !== "user") continue;
-    const first = promptOf(rec).split("\n")[0].trim();
-    if (!first.startsWith("ledger:")) return null;
-    const tag = { pr: "-", issue: "-", stage: "-", round: "-", role: "-", lens: "-" };
-    for (const [, key, value] of first.matchAll(/(\w+)=(\S+)/g))
-      if (key in tag) tag[key] = value.replace(/^#/, "");
-    return tag;
+    return promptOf(rec);
   }
-  return null;
+  return "";
+}
+
+export function tagOf(file) {
+  const first = firstPrompt(file).split("\n")[0].trim();
+  if (!first.startsWith("ledger:")) return null;
+  const tag = { pr: "-", issue: "-", stage: "-", round: "-", role: "-", lens: "-" };
+  for (const [, key, value] of first.matchAll(/(\w+)=(\S+)/g))
+    if (key in tag) tag[key] = value.replace(/^#/, "");
+  return tag;
 }
 
 export function taggedRuns(root = projectsRoot()) {
@@ -94,9 +98,14 @@ function userTexts(rec) {
 
 export function promptOf(rec) {
   const content = rec.message?.content;
-  if (typeof content === "string") return content;
-  return Array.isArray(content) ? (content.find((b) => b.type === "text")?.text ?? "") : "";
+  if (typeof content === "string") return asSent(content);
+  if (!Array.isArray(content)) return "";
+  return asSent(content.find((b) => b.type === "text")?.text ?? "");
 }
+
+// why: T3 puts a line that names the sending thread above the text one agent sends another, and an
+// assignment is told by its own first line.
+export const asSent = (text) => text.replace(/^\[T3 Code: [^\n]*\]\n+/, "");
 
 export function parsed(line) {
   if (line === "") return null;

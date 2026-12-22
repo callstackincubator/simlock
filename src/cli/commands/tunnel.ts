@@ -12,6 +12,7 @@ import { type ProcessHandle, ProcessSpawnError } from "../../ports/process/index
 import { type TcpListener, type TcpStream } from "../../ports/tcp/index.js";
 import { type WebSocketClient, WebSocketRefusedError } from "../../ports/websocket/index.js";
 import type { TimerHandle } from "../../ports/clock/index.js";
+import { withoutFinalStop } from "../../shared/error-message/index.js";
 import { commandArgs, UsageError } from "../args.js";
 import { escapeControl } from "../escape.js";
 import { selectOnlyLease } from "../remote-lease.js";
@@ -406,7 +407,9 @@ function callerAdb(environment: CliEnvironment) {
   let running: ProcessHandle | undefined;
   let leaving = false;
   const warn = (what: string): void => {
-    environment.stderr.write(`warning: emulator adb: ${what}; run: adb connect ${target}\n`);
+    environment.stderr.write(
+      `warning: emulator adb: ${withoutFinalStop(what)}; run: adb connect ${target}\n`,
+    );
   };
   const start = (args: readonly string[]): ProcessHandle | undefined => {
     const runner = environment.processRunner;

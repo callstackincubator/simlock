@@ -85,7 +85,7 @@ describe.skipIf(process.platform !== "darwin")(
   { tags: ["slow", "ios"] },
   () => {
     it(
-      "catalog agrees with simctl, a cold lease boots a real Booted simulator inside Simlock's own device set with matching provenance, release deletes it from the set, and nuke empties the set",
+      "[journey:ios-lease] catalog agrees with simctl, a cold lease boots a real Booted simulator inside Simlock's own device set with matching provenance, release deletes it from the set, and nuke empties the set",
       { timeout: 300_000 },
       async () => {
         await sweepStaleDeviceSets();

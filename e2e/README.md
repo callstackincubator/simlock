@@ -11,12 +11,18 @@ recovery. Anything provable in-process belongs in a unit test instead.
 
 ## Lanes
 
-| Lane         | Command                      | What it uses                                                                                                  | Where it runs                                                               |
-| ------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| fast         | `pnpm run test:e2e`          | scriptable fake driver, no SDKs                                                                               | `pnpm run test`, CI                                                         |
-| slow         | `pnpm run test:e2e:slow`     | real `simctl` / `adb` / emulators                                                                             | manual, pre-release                                                         |
-| release      | the `release-e2e` skill      | the packed tarball, real devices; briefs in `e2e/release/`                                                    | by hand, before a release                                                   |
-| fleet window | `pnpm run test:fleet-window` | this branch's gateway and a worker built from the oldest recorded release (`e2e/fleet-window/`), fake drivers | the `fleet-window` CI job; `FLEET_WINDOW_REF=<ref>` runs it against any ref |
+| Lane         | Command                       | What it uses                                                                                                  | Where it runs                                                               |
+| ------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| fast         | `pnpm run test:e2e`           | scriptable fake driver, no SDKs                                                                               | `pnpm run test`, CI                                                         |
+| slow         | `scripts/slow-e2e.sh <files>` | real `simctl` / `adb` / emulators                                                                             | manual, pre-release                                                         |
+| release      | the `release-e2e` skill       | the packed tarball, real devices; briefs in `e2e/release/`                                                    | by hand, before a release                                                   |
+| fleet window | `pnpm run test:fleet-window`  | this branch's gateway and a worker built from the oldest recorded release (`e2e/fleet-window/`), fake drivers | the `fleet-window` CI job; `FLEET_WINDOW_REF=<ref>` runs it against any ref |
+
+The slow lane, release scenarios, device probes and nightly driver contract
+share a [machine reservation](../docs/internal/agent-rules/toolchain.md#slow-lane).
+The script prints the log path and a private cancellation token.
+Check `scripts/slow-e2e.sh status` for the owner. Exit 75 means busy.
+Use the script for real devices, including the phone lanes.
 
 The slow lane runs with vitest's `default` reporter: under an agent vitest's minimal reporter drops
 the console output of a passing test, and a slow flow's step and `device.ready` lines are what its log is
@@ -26,7 +32,7 @@ The slow flows are tagged `slow` plus `ios`/`android`, so the fast lane excludes
 them with `--tags-filter='!slow'`. Each also gates itself at runtime on platform and SDK
 availability: with `describe.skipIf`, or, in `slow-warm-pool.test.ts` and
 `slow-ios-slim.test.ts`, with `context.skip(reason)` inside each test. Filter further with, for
-example, `pnpm exec vitest run --project e2e --tags-filter='ios && !android'`.
+example, `scripts/slow-e2e.sh e2e/slow-ios-smoke.test.ts -t 'boots'`.
 
 The fast lane runs four files at once: each flow has its own `SIMLOCK_HOME`, so
 nothing on disk or on a socket is shared. The slow lane runs one file at a time

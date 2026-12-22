@@ -394,10 +394,20 @@ export class FleetForwarding {
   }
 }
 
-// why: a transport failure of the uplink is the worker being unreachable, not the client's own connection-loss code; any other refusal is relayed byte for byte.
+// why: a transport failure of the uplink is the worker being unreachable, not the client's own connection-loss code; a `RUNTIME_MISSING` install command is rewritten to the form a gateway accepts, naming the worker; any other refusal is relayed byte for byte.
 export function classifyRelayedError(error: AnySimlockError, workerId: string): DispatchError {
   if (isUplinkLost(error)) {
     return new DispatchError("WORKER_UNREACHABLE", error.message, { workerId });
+  }
+  if (error.code === "RUNTIME_MISSING") {
+    return new DispatchError(
+      error.code,
+      error.message.replace(
+        /simlock component install (\S+) (\S+)/,
+        `simlock --gateway component install $1 $2 --worker ${workerId}`,
+      ),
+      error.details,
+    );
   }
   return new DispatchError(error.code, error.message, error.details);
 }
