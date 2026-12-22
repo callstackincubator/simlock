@@ -15,7 +15,7 @@ import {
   refuseOwnSetLeftovers,
   refuseXcodeSetLeftovers,
 } from "./device-set-leftovers.js";
-import { IOS_PASSTHROUGH_TOOLS } from "./passthrough-refusals.js";
+import { assertIosTool, IOS_PASSTHROUGH_TOOLS } from "./passthrough-refusals.js";
 import {
   configuredDeviceRoot,
   configuredDeviceSet,
@@ -157,8 +157,9 @@ async function servicesOver(
   const shared: PlatformDriverShared = {
     defaultModels: IOS_DEFAULT_MODELS,
     deviceRoot,
-    // why: only a command that names no device comes here; a device's goes to its backend.
+    // why: a command that names no device comes here, or one of another platform's lease, which is refused; a device of ours goes to its backend.
     passthrough: async (tool, _device, args, context) => {
+      assertIosTool(tool, context);
       if (tool === "devicectl") {
         throw new PassthroughRefusedError(
           tool,

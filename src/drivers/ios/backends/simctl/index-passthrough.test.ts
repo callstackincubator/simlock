@@ -122,7 +122,8 @@ describe("iOS simulators", () => {
       ).rejects.toMatchObject({ message, tool: "simctl" });
     }
     await expect(
-      driver.passthrough("simctl", simulator, ["install", "/b/App.app"], {
+      // why: the device of an Android lease names its own backend, which the iOS driver has none of.
+      driver.passthrough("simctl", { ...simulator, backend: "avd" }, ["install", "/b/App.app"], {
         hasTerminal: false,
         platform: "android",
       }),

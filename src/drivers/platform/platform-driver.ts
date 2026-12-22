@@ -880,7 +880,9 @@ class PlatformDriver<Services> implements Driver {
     args: readonly string[],
     context?: PassthroughContext,
   ) {
-    const owner = device === undefined ? this.#shared : this.#ownerOf(device);
+    // why: a tool picks the driver, so a lease of the other platform reaches this one; its device's backend is none of ours, and the platform refuses it by name.
+    const foreign = context?.platform !== undefined && context.platform !== this.#platform;
+    const owner = device === undefined || foreign ? this.#shared : this.#ownerOf(device);
     if (owner.passthrough === undefined) {
       throw new PassthroughRefusedError(
         tool,
