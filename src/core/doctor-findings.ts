@@ -295,6 +295,19 @@ export function unreachableTarget(
         },
       ];
     }
+    // why: an Android target with no level can still be met by one that names a level to install, which the last branch says.
+    if (target.unmeetable !== undefined && (platform === "ios" || osVersion !== undefined)) {
+      return [
+        {
+          kind: "warm-pool-target-unreachable",
+          message: target.unmeetable,
+          platform,
+          reason: short,
+          remedy: "change or remove the target in warmPool.targets",
+          target: named,
+        },
+      ];
+    }
     if (platform === "ios" && osVersion !== undefined && belowIosDownloadFloor(osVersion)) {
       return [
         {

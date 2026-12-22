@@ -39,7 +39,14 @@ export type TargetRefusal =
 /** why: What the request resolver answers for a request that is not going to be granted a lease. */
 export type TargetResolution =
   | { readonly spec: VirtualSpec }
-  | { readonly refusal: TargetRefusal; readonly message: string };
+  | {
+      readonly refusal: TargetRefusal;
+      readonly message: string;
+      readonly withoutDownload?: WithoutDownload;
+    };
+
+/** why: set when no download supplies the missing runtime: `by-hand` when the platform's own tools can still install it, `none` when only another target can be met. */
+export type WithoutDownload = "by-hand" | "none";
 
 /** why: The mode a spec plans: `"slim"` when it says so, `"full"` otherwise. */
 export function specMode(spec: DeviceSpec): DeviceMode {

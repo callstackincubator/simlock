@@ -29,6 +29,7 @@ describe("Doctor: warm pool targets", () => {
       osVersion?: string;
       platform?: "ios" | "android";
       short?: "runtime-missing" | "unknown-model" | "ram-budget";
+      unmeetable?: string;
     }[],
   ) => ({
     enabled: true,
@@ -465,6 +466,47 @@ describe("Doctor: warm pool targets", () => {
         remedy:
           "run simlock component list --platform ios to see the versions, then simlock component install ios <version> for one inside >=27",
         target: "iPhone 17 / >=27 / full",
+      },
+    ]);
+  });
+
+  it("gives the driver's own reason for an Android level no install supplies, and tells a target with no level to name one", async () => {
+    const found = await findings({
+      figures: figuresOf([
+        {
+          model: "Pixel 9",
+          osVersion: "99",
+          platform: "android",
+          short: "runtime-missing",
+          unmeetable: "Android 99 has no system image to install",
+        },
+        {
+          model: "Pixel 8",
+          platform: "android",
+          short: "runtime-missing",
+          unmeetable: "No installed Android system image fits Pixel 8",
+        },
+      ]),
+      refusals: {
+        android: new RuntimeMissingError("android", "default", { downloadable: false }),
+      },
+    });
+
+    expect(
+      found.map((finding) =>
+        finding.kind === "warm-pool-target-unreachable"
+          ? { message: finding.message, remedy: finding.remedy }
+          : finding,
+      ),
+    ).toEqual([
+      {
+        message: "Android 99 has no system image to install",
+        remedy: "change or remove the target in warmPool.targets",
+      },
+      {
+        message: "Android runtime is not installed",
+        remedy:
+          "give the target an osVersion in warmPool.targets, or remove the target from warmPool.targets",
       },
     ]);
   });

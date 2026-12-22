@@ -749,6 +749,8 @@ function runtimeMissingFor(platform: Platform, osVersion: string): string {
 export class RuntimeMissingError extends Error {
   readonly downloadable: boolean;
   readonly component?: string;
+  /** why: a runtime no download supplies may still be one the platform's own tools install, so advice can tell that from a request nothing meets. */
+  readonly installableByHand: boolean = false;
 
   constructor(
     readonly platform: Platform,

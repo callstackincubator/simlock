@@ -367,7 +367,7 @@ describe("createLeasing warm targets", () => {
     expect(harness.registry.snapshot.devices).toEqual([]);
   });
 
-  it("doctor names a component install only for a warm target a download could meet, and gives the driver's refusal and no install for an iOS version outside its model's range or a model whose newest runtime is below iOS 16.0", async () => {
+  it("doctor names a component install only for a warm target a download could meet, and gives the driver's refusal and no install for an iOS version outside its model's range or a model whose newest runtime is below iOS 16.0, and Xcode for a version below 16.0 the model does run", async () => {
     // why: the iOS driver's verdicts for two models of the recorded Xcode 27.2 catalog (`xcrun@27.2-27B52.json`): iPhone 8 pairs with iOS 11.0 to 16.9, iPhone 7 with iOS 15 at the newest.
     const iPhone8 = {
       identifier: "com.apple.CoreSimulator.SimDeviceType.iPhone-8",
@@ -380,6 +380,7 @@ describe("createLeasing warm targets", () => {
     const refusals: Readonly<Record<string, () => Error>> = {
       "iPhone 7": () => new IosDownloadFloorError("15"),
       "iPhone 8": () => new IosVersionOutOfRangeError("iPhone 8", "17.0", iPhone8),
+      "iPhone 13": () => new IosDownloadFloorError("15.5"),
     };
     class IosVerdicts extends FakeDriver {
       override async resolveSpec(request: ExactDeviceRequest): Promise<VirtualSpec> {
@@ -392,7 +393,7 @@ describe("createLeasing warm targets", () => {
       driver: new IosVerdicts({
         availableOsVersions: ["26.5"],
         clock: new FakeClock(1_000),
-        knownModels: ["iPhone 7", "iPhone 8", "iPhone 16"],
+        knownModels: ["iPhone 7", "iPhone 8", "iPhone 13", "iPhone 16"],
         platform: "ios",
       }),
       limits: roomy,
@@ -402,6 +403,7 @@ describe("createLeasing warm targets", () => {
           { count: 1, model: "iPhone 8", osVersion: "17.0", platform: "ios" },
           { count: 1, model: "iPhone 7", platform: "ios" },
           { count: 1, model: "iPhone 16", osVersion: "27.0", platform: "ios" },
+          { count: 1, model: "iPhone 13", osVersion: "15.5", platform: "ios" },
         ],
       },
     });
@@ -437,6 +439,15 @@ describe("createLeasing warm targets", () => {
         reason: "runtime-missing",
         remedy: "run simlock component install ios 27.0",
         target: "iPhone 16 / 27.0 / full",
+      },
+      {
+        kind: "warm-pool-target-unreachable",
+        message:
+          "iOS 15.5 is not installed, and iOS 16.0 is the oldest runtime Simlock can install",
+        platform: "ios",
+        reason: "runtime-missing",
+        remedy: "install iOS 15.5 from Xcode, or remove the target from warmPool.targets",
+        target: "iPhone 13 / 15.5 / full",
       },
     ]);
   });

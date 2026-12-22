@@ -22,6 +22,7 @@ export {
   specMode,
   type TargetRefusal,
   type TargetResolution,
+  type WithoutDownload,
   transition,
   transitionEnteredAt,
   type WaitingDemand,
