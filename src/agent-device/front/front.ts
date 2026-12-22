@@ -229,30 +229,35 @@ async function runCommand(
     endUse();
   };
   request.signal.addEventListener("abort", end, { once: true });
-  let response: Response;
   try {
-    response = await forwardCommand(context, carry(request, read.text), identity, read, leaseId);
+    const response = await forwardCommand(
+      context,
+      carry(request, read.text),
+      identity,
+      read,
+      leaseId,
+    );
+    if (isUnreachableAnswer(response)) {
+      end();
+      return response;
+    }
+    const lost = sentWithoutHeartbeat(read)
+      ? await answerLostLease(context, identity, {
+          call: read,
+          leaseId,
+          leaseMaxTtlMs,
+          request,
+          resend: () => forwardCommand(context, carry(request, read.text), identity, read, leaseId),
+          response,
+        })
+      : undefined;
+    if (lost !== undefined) return untilBodyEnds(lost, end);
+    releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);
+    return untilBodyEnds(response, end);
   } catch (error) {
     end();
     throw error;
   }
-  if (isUnreachableAnswer(response)) {
-    end();
-    return response;
-  }
-  const lost = sentWithoutHeartbeat(read)
-    ? await answerLostLease(context, identity, {
-        call: read,
-        leaseId,
-        leaseMaxTtlMs,
-        request,
-        resend: () => forwardCommand(context, carry(request, read.text), identity, read, leaseId),
-        response,
-      })
-    : undefined;
-  if (lost !== undefined) return untilBodyEnds(lost, end);
-  releaseEndedLeases(context, identity, response, closesSession(read) ? leaseId : undefined);
-  return untilBodyEnds(response, end);
 }
 
 // why: a command counts as running until its body has gone out, since the stream is what the CLI waits on.
