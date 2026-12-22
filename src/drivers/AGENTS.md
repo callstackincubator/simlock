@@ -8,7 +8,7 @@ Flows: [device selection](../../docs/internal/flows/device-selection.md), [Andro
 What core may assume of a driver (`driver-api/driver.ts` `Driver`):
 
 - `resolveSpec` never downloads: it throws `RuntimeMissingError` with `component` when a download could fix it.
-- Core calls `reclaim` for a physical device only. A virtual device is destroyed when its lease ends, and both drivers throw on its `reclaim`.
+- `reclaim` is for physical devices only: a virtual one is destroyed when its lease ends.
 - A source (ADR 0061) is never leased; a seed is copied into every virtual device.
 - Only core's `ComponentInstaller` installs or removes a component.
 
@@ -20,7 +20,7 @@ What both drivers keep:
 - A driver's `DeviceDataTable` is built without a driver instance, so a device loads where its driver is refused; `productionDeviceDataTables` (`daemon/driver-discovery.ts`) passes both tables on every host.
 - A driver imports only `driver-api`, ports, `shared`, `platform/` and its own `device-root/` child, plus the type `DriverConfigEntry` from core's index in each driver's definition file: never the bus, the contract, leasing, the gateway or the daemon. `src/structure.repo.test.ts` holds the core half.
 - **Facts reach the bus through callbacks.** `daemon/driver-discovery.ts` bridges a driver's constructor callbacks to an event or to the logger.
-- **Prerequisites** (`iosPrerequisites`, `androidPrerequisites`) are no `Driver` method: they are built even when the driver did not start, and only `doctor` runs them.
+- **Prerequisites** (`iosPrerequisites`, `androidPrerequisites`) are no `Driver` method: only `doctor` runs them, also when the driver did not start.
 - **Passthrough.** The driver owns the scoping flags and the refused verbs (`PassthroughRefusedError`). With a device (`device.exec`) it also fills in or checks the device operand and refuses a command naming another, through `other-device-refusal.ts` (ADR 0047). `hasTerminal: false` means `device.exec`: refuse what needs a tty.
 
 ## Known gaps
