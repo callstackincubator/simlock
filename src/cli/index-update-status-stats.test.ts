@@ -330,7 +330,7 @@ describe("simlock update and simlock status", () => {
           onPoll: (_index, interrupt) => interrupt(),
         },
         code: 0,
-        stdout: `${header}${wait}Stopped following. The update goes on; run simlock --gateway status to see it.\n`,
+        stdout: `${header}Waiting for 2 leases to end. Ctrl-C stops following; simlock --gateway update --force stops waiting.\nStopped following. The update goes on; run simlock --gateway status to see it.\n`,
       },
       {
         name: "Ctrl-C while the daemon restarts stops following",

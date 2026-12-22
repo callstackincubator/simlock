@@ -21,7 +21,6 @@ import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
-import { daemonCommand } from "./daemon-command.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
 import { readPipedStdin } from "./stdio.js";
@@ -161,6 +160,7 @@ class AutoLaunchAdminConnector {
       if (health === "starting") {
         if (this.clock.now() >= giveUpAt) {
           await client.close().catch(() => undefined);
+          const { daemonCommand } = await import("../ports/service/index.js");
           throw new SimlockError(
             "DAEMON_STARTUP_FAILED",
             "transport",
@@ -197,7 +197,12 @@ class AutoLaunchAdminConnector {
     ]);
     const output = await launched.readOutput().catch(() => "");
     const { startErrorFrom } = await import("../ports/service/index.js");
-    return new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
+    return new SimlockError(
+      "DAEMON_STARTUP_FAILED",
+      "transport",
+      startErrorFrom(exit, output, this.role),
+      {},
+    );
   }
 
   private async connectAfterExit(
@@ -213,7 +218,12 @@ class AutoLaunchAdminConnector {
     }
     const { SimlockError } = await import("../contract/errors/index.js");
     const { startErrorFrom } = await import("../ports/service/index.js");
-    throw new SimlockError("DAEMON_STARTUP_FAILED", "transport", startErrorFrom(exit, output), {});
+    throw new SimlockError(
+      "DAEMON_STARTUP_FAILED",
+      "transport",
+      startErrorFrom(exit, output, this.role),
+      {},
+    );
   }
 
   private async finishConnection(

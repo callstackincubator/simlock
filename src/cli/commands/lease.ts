@@ -405,7 +405,7 @@ async function runLease(argv: readonly string[], context: CommandContext): Promi
       );
     }
     const result = { ...grant, role: client.role };
-    if (values["export-env"] === true) writeExportEnv(environment, result);
+    if (values["export-env"] === true) writeExportEnv(context, result);
     else writeResult((value) => environment.stdout.write(value), result);
     // why: the hint is a courtesy that may wait up to 2 s for the catalog; the grant is already out.
     const writeHint = async (): Promise<void> => {
@@ -578,13 +578,14 @@ async function runHandover(
  * the case that actually produces this.
  */
 function writeExportEnv(
-  environment: CommandContext["environment"],
+  context: CommandContext,
   result: LeaseGrant & { readonly role: Role },
 ): void {
+  const { environment } = context;
   environment.stdout.write(exportEnvLines(result.environment));
   if (Object.keys(result.environment).length > 0) return;
   environment.stderr.write(
-    `simlock: lease ${result.lease.id} carries no environment, so there is nothing to export and the device may be unreachable from a bare simctl or adb. Release it with \`simlock release ${result.lease.id}\`.\n`,
+    `simlock: lease ${result.lease.id} carries no environment, so there is nothing to export and the device may be unreachable from a bare simctl or adb. Release it with \`${followUp(context, `release ${result.lease.id}`)}\`.\n`,
   );
 }
 

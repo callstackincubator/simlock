@@ -19,6 +19,7 @@ describe("MCP: auto-launch's startup deadline (#663)", () => {
     let done = false;
     let connected = false;
     const connecting = connectWithAutoLaunch({
+      role: "worker",
       clock,
       ipc: new MemoryIpcTransport(),
       launcher,
@@ -111,6 +112,7 @@ describe("MCP: auto-launch's daemon that exits while starting (#760)", () => {
       });
       const result = await Promise.race([
         connectWithAutoLaunch({
+          role: "worker",
           clock,
           ipc,
           launcher,
@@ -150,6 +152,7 @@ describe("MCP: auto-launch's daemon that exits while starting (#760)", () => {
       }),
     };
     const result = await connectWithAutoLaunch({
+      role: "worker",
       clock,
       ipc: new MemoryIpcTransport(),
       launcher,
@@ -228,6 +231,7 @@ describe("MCP: a socket closed before hello (#790)", () => {
       );
       let connects = 0;
       const result = await connectWithAutoLaunch({
+        role: "worker",
         clock: new FakeClock(0),
         ipc: {
           connect: async (endpoint) => {

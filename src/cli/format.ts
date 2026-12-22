@@ -8,8 +8,7 @@ import type {
   WorkerView,
 } from "../admin/index.js";
 import type { BaselineEntry } from "../contract/index.js";
-import type { DaemonHome, ServiceManagerName, ServiceState } from "../ports/service/index.js";
-import { daemonCommand } from "./daemon-command.js";
+import type { ServiceManagerName, ServiceState } from "../ports/service/index.js";
 import { escapeControl as esc } from "./escape.js";
 import { formatWaitingRequests } from "./waiting-requests.js";
 
@@ -227,12 +226,12 @@ export type ServiceReport = ServiceState & {
   readonly name: string;
 };
 
-export function serviceLine(service: ServiceReport, role: DaemonHome["role"]): string {
+export function serviceLine(service: ServiceReport, installCommand: string): string {
   if (service.state === "not-installed") return "Service: not installed";
   const who = `(${service.manager}, ${service.name})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
-    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${daemonCommand(role, "install")}`;
+    return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${installCommand}`;
   }
   if (service.state === "installed") return `Service: installed ${who}`;
   return `Service: not loaded ${who}: commands start the daemon without it`;

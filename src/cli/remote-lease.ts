@@ -4,14 +4,13 @@ import { UsageError } from "./errors.js";
 import { followUp } from "./follow-up.js";
 import type { CommandContext } from "./tree.js";
 
-// why: a caller on another machine has no requester id to filter by, so with no `environment` the errors name the token and `--lease`, and an operator token must name its lease while a viewer token cannot act on one.
+// why: a caller on another machine has no requester id to filter by, so with no `context` the errors name the token and `--lease`, and an operator token must name its lease while a viewer token cannot act on one.
 export function selectOnlyLease(
   leases: readonly { readonly id: string; readonly requesterId: string }[],
   role: Role,
   context?: CommandContext,
 ): string {
-  const environment = context?.environment;
-  if (context === undefined || environment === undefined) {
+  if (context === undefined) {
     if (role === "admin") {
       throw new UsageError("An operator token must name its lease: pass --lease <id>");
     }
@@ -30,6 +29,7 @@ export function selectOnlyLease(
     }
     return (leases[0] as { readonly id: string }).id;
   }
+  const { environment } = context;
   // why: through a farm one token can be shared by several agents, so a default lease is the requester's own whatever the role (ADR 0081); on this machine an agent's principal is its requester already.
   const own =
     readsEveryLease(role) || environment.remote !== undefined

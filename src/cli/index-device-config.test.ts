@@ -1213,9 +1213,9 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     };
 
     for (const [stall, flags, command] of [
-      ["connecting", [], "simlock config get"],
-      ["calling", [], "simlock config get"],
-      ["calling", ["--gateway"], "simlock --gateway config get"],
+      ["connecting", [], "simlock config get log.level"],
+      ["calling", [], "simlock config get log.level"],
+      ["calling", ["--gateway"], "simlock --gateway config get log.level"],
     ] as const) {
       const result = await stalled(stall, flags);
       expect(result.endedEarly, stall).toBe(false);

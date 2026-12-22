@@ -124,8 +124,8 @@ async function run(argv: readonly string[], context: CommandContext): Promise<nu
   throw new UsageError(`Unknown config command: ${String(command)}`);
 }
 
-function lostMessages(context: CommandContext): { timeout: string; closed: string } {
-  const mayStillBeMade = `The change may still be made: read it with ${followUp(context, "config get")}, or run the command again.`;
+function lostMessages(context: CommandContext, key: string): { timeout: string; closed: string } {
+  const mayStillBeMade = `The change may still be made: read it with ${followUp(context, `config get ${key}`)}, or run the command again.`;
   return {
     timeout: `The daemon did not answer in 30 s. ${mayStillBeMade}`,
     closed: `The daemon closed the connection. ${mayStillBeMade}`,
@@ -139,7 +139,7 @@ async function setThroughDaemon(
   value: unknown,
 ): Promise<{ readonly live: boolean; readonly removed: readonly string[] } | undefined> {
   try {
-    return await callRunningDaemon(context, lostMessages(context), async (client) => {
+    return await callRunningDaemon(context, lostMessages(context, key), async (client) => {
       const { removed, rows } = await client.setSettings({ set: { [key]: value }, unset: [] });
       const { isLiveChange } = await import("../../core/config/index.js");
       return { live: isLiveChange([key], rows), removed };

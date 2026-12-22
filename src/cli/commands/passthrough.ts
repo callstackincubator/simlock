@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import type { SimlockAdminClient } from "../../admin/index.js";
 import { asUsageIfRefused, UsageError } from "../errors.js";
+import { followUp } from "../follow-up.js";
 import { resolveRemoteLeaseId } from "../remote-lease.js";
 import { connectDaemonClient } from "../connect.js";
 import type { CommandContext } from "../tree.js";
@@ -88,7 +89,7 @@ async function runRemotePassthrough(
         },
       },
     );
-    await hintAtLocalPath(args, exitCode, environment);
+    await hintAtLocalPath(args, exitCode, context, leaseFlag);
     return exitCode;
   } catch (error: unknown) {
     throw await asUsageIfRefused(error);
@@ -99,8 +100,10 @@ async function runRemotePassthrough(
 async function hintAtLocalPath(
   args: readonly string[],
   exitCode: number,
-  environment: CommandContext["environment"],
+  context: CommandContext,
+  leaseFlag: string | undefined,
 ): Promise<void> {
+  const { environment } = context;
   if (exitCode === 0 || environment.remote === undefined) return;
   for (const argument of args) {
     const exists = await environment.filesystem
@@ -108,7 +111,9 @@ async function hintAtLocalPath(
       .then(() => true)
       .catch(() => false);
     if (!exists) continue;
-    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`simlock files put ${argument}\` and name it by its file name`;
+    const lease = leaseFlag === undefined ? "" : ` --lease ${leaseFlag}`;
+    const upload = followUp(context, `files put ${argument}${lease}`);
+    const notice = `${argument} is on this machine, but the command ran on the worker; upload it with \`${upload}\` and name it by its file name`;
     environment.stderr.write(`${JSON.stringify({ notice })}\n`);
     return;
   }
