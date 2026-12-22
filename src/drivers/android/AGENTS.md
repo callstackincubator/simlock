@@ -51,7 +51,7 @@ Profiles and components:
 
 - Profile sources are read in order: the library, the SDK (`avdmanager list device`), the user's devices.xml. The first case-insensitive name match wins and classes the model; a devices.xml name the library shadows is advisory `device-profile-hidden`.
 - The sdkmanager catalog is never read. Catalog `legacy` is the SDK device definition's `deprecated` flag, read from the cmdline-tools jar; else none.
-- Existing devices are not re-checked for fit. A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
+- A licence refusal runs `sdkmanager --licenses` only under `downloads.acceptAndroidLicenses`, else `AndroidLicenseNotAcceptedError`; download permission never implies consent.
 
 Tunnels (`device-tcp.ts`):
 
@@ -64,4 +64,4 @@ Tunnels (`device-tcp.ts`):
 
 - **A server with no record is `occupied`.** Find it with `lsof` (Windows: `Get-NetTCPConnection -LocalPort <port>`; the message names `lsof` only), or move `drivers.android.adbServerPort`.
 - **A physical command can restart a 5037 server of another protocol (ADR 0022 §5).** adb's client restarts one started between the gate and the command. Run every adb on the host from one platform-tools.
-- **Port checks are partial.** A port handed out but not yet booted reads free to another instance.
+- **Port checks are partial.** Another instance reads a port not yet booted as free.
