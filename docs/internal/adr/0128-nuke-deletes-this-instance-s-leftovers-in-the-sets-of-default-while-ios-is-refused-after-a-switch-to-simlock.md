@@ -5,8 +5,9 @@
 - **Issue:** [#2527](https://github.com/callstackincubator/simlock/issues/2527)
 - **Narrows:** [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md)
   §3 (the steps after a switch to `simlock`, and "that driver reaches neither
-  Xcode's set nor the sources set of `default`"). Keeps [ADR
-  0001](0001-simlock-owned-device-roots.md) §6 and ADR 0048 §2: a device in
+  Xcode's set nor the sources set of `default`"), and the paragraph of [ADR
+  0001](0001-simlock-owned-device-roots.md) §6 that limits nuke over a refused iOS
+  driver to Simlock's own set. Keeps the rest of §6 and ADR 0048 §2: a device in
   Xcode's set is Simlock's only when its durable mark names this instance.
 
 ## Context
@@ -42,6 +43,11 @@ alone, and deleted nothing (#2527).
 - The proof for a destroy under Xcode's set is the durable mark, read again by
   `revalidateRoot(device)` immediately before it; a set with no owned root has no
   root to prove, and a simulator whose mark does not name this instance is skipped.
+- A recorded source is deleted only after the sources root is proven to exist and be
+  ours, and the source's row names that set.
+- Nuke marks the live registry record of a simulator it deleted as deleted.
+- A throwaway with no mark stays in Xcode's set, and so does the row that names it: a
+  later start under `default` deletes both.
 
 ## Alternatives
 

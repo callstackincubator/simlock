@@ -706,6 +706,11 @@ describe("discoverDrivers", () => {
 
       await cleanup.destroySource(idOf(seed));
       await cleanup.destroySource(idOf(baselineUdid));
+      // why: a nuke stopped between the source's row and the baseline's asks for the same source again.
+      await cleanup.destroySource(idOf(baselineUdid));
+      const rowless = "00000000-0000-0000-0000-0000000000ac";
+      await filesystem.mkdirp(join(sourcesSet, rowless));
+      await expect(cleanup.destroySource(rowless)).rejects.toThrow("keeps no source");
       expect(simulatorActions()).toEqual([
         ...interruptedActions,
         ["simctl", "--set", sourcesSet, "shutdown", seed],

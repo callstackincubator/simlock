@@ -467,7 +467,10 @@ export class Seeds {
     const row = this.#sources.findRow(sourceId);
     if (row === undefined) {
       // why: safety rule 1 (ADR 0061 §1): a UDID no row names is deleted only when it is a simulator folder of the sources set.
-      if (this.#cleanupOnly || !(await this.#isOrphanSource(sourceId))) {
+      const orphan = await this.#isOrphanSource(sourceId);
+      // why: a nuke stopped after this row went but before the baseline's did asks again; with no row and no folder there is nothing left to delete, and an error would keep the baseline for good.
+      if (this.#cleanupOnly && !orphan) return;
+      if (this.#cleanupOnly || !orphan) {
         throw new DriverCrashError(`iOS keeps no source ${sourceId}`);
       }
       await this.#deleteSeedInTurn(sourceId);
@@ -861,6 +864,8 @@ export class Seeds {
    */
   async cleanupInterruptedSources(): Promise<void> {
     for (const row of this.#sources.makingRowsNotMadeBy(this.#maker())) {
+      // why: an active driver cannot reach a set given up, and the row may be all that names an unmarked throwaway there, so it stays for the driver of that set.
+      if (!this.#cleanupOnly && row.setPath !== this.#sourcesSet) continue;
       await this.#removeLeftover(row);
     }
   }
@@ -877,11 +882,6 @@ export class Seeds {
 
   async #deleteRecordedSource(row: SourceRow): Promise<void> {
     if (row.setPath !== this.#sourcesSet) {
-      if (!this.#cleanupOnly) {
-        // why: an active driver cannot reach the set given up, so it asks simctl nothing about this row; kept, the row would warn at every start.
-        this.#sources.deleteRow(row.sourceId);
-        return;
-      }
       throw new DriverCrashError(`Source ${row.sourceId} belongs to a different sources set`);
     }
     if (row.udid !== undefined) {

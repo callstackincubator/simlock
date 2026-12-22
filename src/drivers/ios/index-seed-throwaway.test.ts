@@ -441,7 +441,7 @@ describe("IosSimctlDriver seed throwaway", () => {
     }
   });
 
-  it("an interrupted make recorded in another sources set loses its row on the first source read, with no simctl call and no warning", async () => {
+  it("an interrupted make recorded in another sources set keeps its row on the first source read, with no simctl call and no warning", async () => {
     for (const world of worlds) {
       const database = plantSource(await memorySourceDatabase(), {
         deviceTypeId: driverData.deviceTypeId,
@@ -474,7 +474,7 @@ describe("IosSimctlDriver seed throwaway", () => {
       expect(
         database.prepare("SELECT COUNT(*) AS n FROM ios_source_data").get(),
         world.label,
-      ).toEqual({ n: 0 });
+      ).toEqual({ n: 1 });
     }
   });
 

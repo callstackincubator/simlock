@@ -2,7 +2,7 @@
 
 - **Status:** Accepted. Root membership as the only proof of ownership, and the
   Android driver's one adb server, are narrowed by [ADR
-  0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md) for physical devices. Per-home isolation as a user feature is superseded by [ADR 0034](0034-one-worker-per-user-and-the-folder-says-what-a-daemon-is.md): one worker per user. §1's layout is narrowed by [ADR 0036](0036-daemon-state-is-a-sqlite-database-whose-tables-each-owner-keeps.md) (`state.json` becomes `state.db`). §1 (every driver owns a root), §2, §3, §5, §6 and §7 are narrowed by [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) for iOS simulators under `drivers.ios.deviceSet: "default"`. The Consequences line on two instances needing distinct `adbServerPort` values is narrowed by [ADR 0059](0059-a-worker-with-real-drivers-holds-a-per-user-lock.md). §4's "cannot see" line is narrowed by [ADR 0064](0064-a-tunnel-reaches-an-ios-simulators-ports-and-an-emulators-adb-port.md) for a holder's own adb through a tunnel. §2's root membership, and §5 and §6's listing, orphans and reality, are narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) for Redroid containers: ownership is the `simlock.instance` label. "Not a security boundary" is narrowed by [ADR 0103](0103-a-worker-may-sandbox-each-ios-simulator-it-leases.md) for the iOS simulators of a sandboxed worker.
+  0022](0022-a-physical-device-is-a-second-device-type-the-core-knows.md) for physical devices. Per-home isolation as a user feature is superseded by [ADR 0034](0034-one-worker-per-user-and-the-folder-says-what-a-daemon-is.md): one worker per user. §1's layout is narrowed by [ADR 0036](0036-daemon-state-is-a-sqlite-database-whose-tables-each-owner-keeps.md) (`state.json` becomes `state.db`). §1 (every driver owns a root), §2, §3, §5, §6 and §7 are narrowed by [ADR 0048](0048-an-ios-worker-may-keep-its-simulators-in-xcodes-device-set.md) for iOS simulators under `drivers.ios.deviceSet: "default"`. The Consequences line on two instances needing distinct `adbServerPort` values is narrowed by [ADR 0059](0059-a-worker-with-real-drivers-holds-a-per-user-lock.md). §4's "cannot see" line is narrowed by [ADR 0064](0064-a-tunnel-reaches-an-ios-simulators-ports-and-an-emulators-adb-port.md) for a holder's own adb through a tunnel. §2's root membership, and §5 and §6's listing, orphans and reality, are narrowed by [ADR 0102](0102-an-android-worker-may-run-several-device-backends-and-redroid-is-one.md) for Redroid containers: ownership is the `simlock.instance` label. "Not a security boundary" is narrowed by [ADR 0103](0103-a-worker-may-sandbox-each-ios-simulator-it-leases.md) for the iOS simulators of a sandboxed worker. §6's paragraph on `nuke --delete-devices` over a refused iOS driver's set is narrowed by [ADR 0128](0128-nuke-deletes-this-instance-s-leftovers-in-the-sets-of-default-while-ios-is-refused-after-a-switch-to-simlock.md) after a switch to `simlock`.
 - **Date:** 2026-09-02
 - **Issue:** [#73](https://github.com/callstackincubator/simlock/issues/73),
   part of [#70](https://github.com/callstackincubator/simlock/issues/70)
@@ -328,13 +328,7 @@ the provision-then-register window, an automatic reaper firing mid-provision
 would delete a device being provisioned for a live request. Explicit opt-in
 keeps marker validation off every unattended destruction path.
 
-An operator can run `simlock nuke --delete-devices` when iOS refuses its
-device-set configuration (#2118, [ADR 0128](0128-nuke-deletes-this-instance-s-leftovers-in-the-sets-of-default-while-ios-is-refused-after-a-switch-to-simlock.md)).
-The cleanup driver checks the owned root or, in Xcode's set, the current
-durable instance mark before destroying a simulator. It proves the existing
-sources root and the source row's set before deleting a recorded source.
-Nuke marks a matching live iOS registry record deleted after the simulator
-is gone. This exception is available only through the explicit command.
+One more explicit command may destroy inside a validly-marked root without a registry record (#2118): `simlock nuke --delete-devices` over the Simlock set of an iOS driver that refused to start. The registry holds no record of those devices either, because the driver that would own them is down. It re-proves the root (`revalidateRoot`) before each destroy and stays an explicit, operator-run command, never reachable from the reaper, a cleanup rule, an idle tier or `doctor --fix`.
 
 `--purge-orphans` is its own flag rather than part of `--fix`, so anyone
 already running `doctor --fix` unattended does not acquire a destructive
