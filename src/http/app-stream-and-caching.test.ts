@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { streamDescriptor as streamModule } from "../stream/definition.js";
 import { createStreamMount } from "../stream/testing.js";
 import { agentAuth, buildHarness, operatorAuth, readSseFrames } from "./test-app.js";
+import { makeLease } from "./test-fakes.js";
 import { eventPayload } from "../test-support/events.js";
 
 // why: the stream index exports only the definition, so a registry reads no module code; the real mount is reached through `testing.ts` to prove the listed route against the real handler.
@@ -143,5 +144,54 @@ describe("Cache-Control on a JSON answer under /v1", () => {
       error: "no-store",
       healthz: "no-store",
     });
+  });
+});
+
+describe("the browser headers of an answer under /v1", () => {
+  it("nosniff and a sandbox CSP are on a JSON answer, its 304, an error, an event stream, a mount's answer and a lease file's, and a mount's own values stay", async () => {
+    const own = {
+      "Content-Security-Policy": "default-src 'self'",
+      "X-Content-Type-Options": "own",
+    };
+    const { app, dispatcher, registry } = buildHarness({
+      leaseFiles: () => ({ handle: () => Promise.resolve(new Response("relayed")) }),
+      mounts: [
+        { prefix: "plain-mount", handle: () => new Response("<p>hi</p>") },
+        { prefix: "own-mount", handle: () => new Response("ok", { headers: own }) },
+      ] as never,
+    });
+    registry.leases = [makeLease({ id: "lse_1", ownerId: "tok_agent" })];
+    dispatcher.handlers["token.list"] = () => ({ tokens: [{ id: "tok_1" }] });
+    dispatcher.handlers["events.subscribe"] = (_input, session) => ({
+      subscribed: true,
+      subscriptionId: session.manageEventSubscription(true),
+    });
+    const read = async (path: string, headers: Record<string, string> = {}) =>
+      app.request(path, { headers: { ...operatorAuth, ...headers } });
+    const seen = (response: Response) => [
+      response.status,
+      response.headers.get("x-content-type-options"),
+      response.headers.get("content-security-policy"),
+    ];
+    const locked = (status: number) => [
+      status,
+      "nosniff",
+      "default-src 'none'; frame-ancestors 'none'; sandbox",
+    ];
+
+    const json = await read("/v1/tokens");
+    const unchanged = await read("/v1/tokens", { "If-None-Match": json.headers.get("etag") ?? "" });
+    const stream = await read("/v1/events/stream");
+
+    expect(seen(json)).toEqual(locked(200));
+    expect(seen(unchanged)).toEqual(locked(304));
+    expect(seen(stream)).toEqual(locked(200));
+    await stream.body?.cancel();
+    expect(seen(await read("/v1/leases/lse_none"))).toEqual(locked(404));
+    expect(seen(await read("/v1/none"))).toEqual(locked(404));
+    expect(seen(await app.request("/v1/tokens"))).toEqual(locked(401));
+    expect(seen(await read("/v1/plain-mount/x"))).toEqual(locked(200));
+    expect(seen(await read("/v1/leases/lse_1/files/a.txt"))).toEqual(locked(200));
+    expect(seen(await read("/v1/own-mount"))).toEqual([200, "own", "default-src 'self'"]);
   });
 });

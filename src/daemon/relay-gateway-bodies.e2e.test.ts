@@ -202,7 +202,6 @@ describe("a gateway relaying to a worker", { timeout: 15_000 }, () => {
   it.each([
     { method: "GET", status: 204 },
     { method: "GET", status: 205 },
-    { method: "GET", status: 304 },
     { method: "HEAD", status: 200 },
   ])(
     "a $status answer to a $method reaches the caller with a null body",

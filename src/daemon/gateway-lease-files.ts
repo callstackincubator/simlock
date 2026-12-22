@@ -1,7 +1,7 @@
 import type { Identity } from "../auth/index.js";
 import { withCallersLeaseId } from "./callers-lease-id.js";
 import { DispatchError } from "../dispatch/index.js";
-import { MAX_FILE_BYTES } from "../lease-files/index.js";
+import { attachmentOf, MAX_FILE_BYTES } from "../lease-files/index.js";
 import type { HttpLeaseFiles } from "../http/app.js";
 
 // why: only `main.ts` imports the gateway, so the relay is typed by the shape of the call it takes.
@@ -42,7 +42,11 @@ export function createGatewayLeaseFiles(options: GatewayLeaseFilesOptions): Http
             ? { upload: { name, silenceMs: options.silenceMs ?? UPLOAD_SILENCE_MS } }
             : {}),
         });
-        return withContentLength(await withCallersLeaseId(relayed, workerLeaseId, lease.id));
+        const answer = withContentLength(
+          await withCallersLeaseId(relayed, workerLeaseId, lease.id),
+        );
+        const download = request.method === "GET" || request.method === "HEAD";
+        return download && name !== undefined && answer.ok ? asDownload(answer, name) : answer;
       });
     },
   };
@@ -95,5 +99,12 @@ function withContentLength(answer: Response): Response {
   if (length === null || !/^\d{1,16}$/.test(length)) return answer;
   const headers = new Headers(answer.headers);
   headers.set("content-length", length);
+  return new Response(answer.body, { headers, status: answer.status });
+}
+
+// why: the relay passes on no worker's `Content-Disposition` here, so the gateway names the file itself, from the name the caller asked for.
+function asDownload(answer: Response, name: string): Response {
+  const headers = new Headers(answer.headers);
+  headers.set("content-disposition", attachmentOf(name));
   return new Response(answer.body, { headers, status: answer.status });
 }
