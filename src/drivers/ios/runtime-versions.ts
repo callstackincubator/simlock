@@ -10,7 +10,7 @@ export const LATEST_COMPONENT = "latest";
 
 // why: `xcodebuild -downloadPlatform iOS -buildVersion` only reaches back to iOS 16.0 (Xcode
 // 16.1+); older runtimes must be installed through Xcode itself. The gateway copies this floor in
-// `belowIosDownloadFloor` (gateway/fleet-download-policy.ts); the seed handler imports it below.
+// `belowIosDownloadFloor` (gateway/fleet-download-policy.ts); the worker composition hands it to the seed handler.
 const IOS_DOWNLOAD_FLOOR: readonly [number, number, number] = [16, 0, 0];
 
 export const IOS_DOWNLOAD_FLOOR_VERSION = `${IOS_DOWNLOAD_FLOOR[0]}.${IOS_DOWNLOAD_FLOOR[1]}`;

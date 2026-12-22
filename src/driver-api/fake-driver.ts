@@ -128,8 +128,6 @@ export interface FakeDriverOptions {
   /** why: what a fake answers to `saveRefusal`, so a test names a device whose save its driver refuses; absent: none is refused. */
   readonly saveRefusal?: (device: VirtualDriverDevice) => string | undefined;
   readonly knownModels?: readonly string[];
-  /** why: the oldest runtime each model's own range reaches, as an iOS driver reports it; a model not listed has none. */
-  readonly modelOldestRuntimes?: Readonly<Record<string, string>>;
   readonly modelRuntimes?: Readonly<Record<string, readonly string[]>>;
   /** why: the levels the fake's catalog lists as tag-only per model (ADR 0118), which its resolve and a lease's level pick leave out for a request naming no tag. */
   readonly tagOnlyRuntimes?: Readonly<Record<string, readonly string[]>>;
@@ -231,7 +229,6 @@ export class FakeDriver implements Driver {
   readonly #takesImageTags: boolean;
   readonly #slimCategories: ReadonlySet<string> | undefined;
   readonly #slimTurnsOff: boolean;
-  readonly #modelOldestRuntimes: Readonly<Record<string, string>>;
   readonly #saveRefusal: ((device: VirtualDriverDevice) => string | undefined) | undefined;
   readonly #fullCleanReclaimEstimateMs: number | undefined;
   readonly #failures = new Map<string, Error>();
@@ -291,7 +288,6 @@ export class FakeDriver implements Driver {
     this.#backendFakes = backendFakesOf(options);
     this.#slimmableOsVersions = new Set(options.slimmableOsVersions ?? []);
     this.#slimTurnsOff = options.slimTurnsOff === true;
-    this.#modelOldestRuntimes = options.modelOldestRuntimes ?? {};
     this.#saveRefusal = options.saveRefusal;
     this.#slimCategories = setOf(options.slimCategories);
     this.#fullCleanReclaimEstimateMs = options.fullCleanReclaimEstimateMs;
@@ -335,10 +331,6 @@ export class FakeDriver implements Driver {
     return async (device, label) => {
       await this.#beforeCall("nameForLease", device, label);
     };
-  }
-
-  oldestRuntime(model: string): Promise<string | undefined> {
-    return Promise.resolve(this.#modelOldestRuntimes[model]);
   }
 
   slimTurnsOff(_needs: readonly string[]): boolean {

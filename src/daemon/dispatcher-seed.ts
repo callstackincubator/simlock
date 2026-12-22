@@ -1,5 +1,4 @@
 import { RuntimeMissingError, type VirtualSpec } from "../driver-api/index.js";
-import { IOS_DOWNLOAD_FLOOR_VERSION } from "../drivers/ios/index.js";
 import { SeedSettleFailedError } from "../core/errors/index.js";
 import { type SeedSettler } from "../core/index.js";
 import { compareVersions, parseOsConstraint } from "../contract/grammar/index.js";
@@ -15,6 +14,8 @@ export interface SeedMaking {
     readonly osVersion?: string;
     readonly imageTag?: string;
   }): Promise<VirtualSpec>;
+  /** why: the oldest iOS version `component install` supplies, which the iOS driver holds (`drivers/ios/runtime-versions.ts`) and the worker composition hands in. */
+  readonly iosDownloadFloor: string;
   /** why: the oldest runtime the model's own range reaches, for a refusal of a range below the download floor; absent or `undefined` when the driver does not know. */
   oldestRuntime?(platform: "ios" | "android", model: string): Promise<string | undefined>;
 }
@@ -38,6 +39,7 @@ export class SeedHandlers {
           error,
           input,
           this.options.config.downloads.policy === "never",
+          seeds.iosDownloadFloor,
           error.platform === "ios" ? await seeds.oldestRuntime?.("ios", input.model) : undefined,
         );
       });
@@ -81,12 +83,13 @@ export function runtimeMissing(
   error: RuntimeMissingError,
   request: { readonly model: string; readonly osVersion?: string | undefined },
   downloadsDisabled: boolean,
+  iosDownloadFloor: string,
   oldestRuntime: string | undefined,
 ): DispatchError {
-  const asked = askedVersion(request.osVersion, oldestRuntime);
+  const asked = askedVersion(request.osVersion, iosDownloadFloor, oldestRuntime);
   return new DispatchError(
     "RUNTIME_MISSING",
-    refusalMessage(error, asked, request, downloadsDisabled),
+    refusalMessage(error, asked, request, downloadsDisabled, iosDownloadFloor),
     {
       downloadable: error.downloadable,
       osVersion: error.osVersion,
@@ -102,6 +105,7 @@ type AskedVersion =
 
 function askedVersion(
   osVersion: string | undefined,
+  iosDownloadFloor: string,
   oldestRuntime: string | undefined,
 ): AskedVersion {
   if (osVersion === undefined) return { kind: "none" };
@@ -115,7 +119,7 @@ function askedVersion(
         belowFloor: constraint.bounds.some(
           (bound) =>
             bound.before !== undefined &&
-            compareVersions(bound.before.join("."), IOS_DOWNLOAD_FLOOR_VERSION) <= 0 &&
+            compareVersions(bound.before.join("."), iosDownloadFloor) <= 0 &&
             // why: Xcode can fix the range only when a runtime the model itself pairs with lies under it; iPhone 14 starts at 16.0 and iPhone 17 at 26.0.
             oldestRuntime !== undefined &&
             compareVersions(oldestRuntime, bound.before.join(".")) < 0,
@@ -128,9 +132,10 @@ function refusalMessage(
   asked: AskedVersion,
   request: { readonly model: string; readonly osVersion?: string | undefined },
   downloadsDisabled: boolean,
+  iosDownloadFloor: string,
 ): string {
   if (error.platform === "ios" && asked.kind === "range" && asked.belowFloor) {
-    return `${error.message}: iOS ${IOS_DOWNLOAD_FLOOR_VERSION} is the oldest runtime Simlock can install; install one from Xcode`;
+    return `${error.message}: iOS ${iosDownloadFloor} is the oldest runtime Simlock can install; install one from Xcode`;
   }
   const fix = installFix(error, asked, request);
   if (fix === undefined) {

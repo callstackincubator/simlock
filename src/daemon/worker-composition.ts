@@ -42,7 +42,7 @@ import { createLeasing, type LeaseUse } from "../leasing/index.js";
 import { type SqliteDatabase } from "../ports/storage/index.js";
 import { type StateDatabase } from "../state/index.js";
 import { androidDriverConfig, redroidDriverConfig } from "../drivers/android/index.js";
-import { iosDriverConfig } from "../drivers/ios/index.js";
+import { IOS_DOWNLOAD_FLOOR_VERSION, iosDriverConfig } from "../drivers/ios/index.js";
 import { type Auth } from "../auth/index.js";
 import { createHttpApp } from "../http/app.js";
 import { appFilesRefusal } from "./app-files-refusal.js";
@@ -706,6 +706,7 @@ export async function composeWorker(
     baselines: core.baselines,
     seeds: {
       resolveSeedSpec: (request) => leasing.resolveSeedSpec(request),
+      iosDownloadFloor: IOS_DOWNLOAD_FLOOR_VERSION,
       oldestRuntime: (platform, model) =>
         drivers.find((driver) => driver.platform === platform)?.oldestRuntime?.(model) ??
         Promise.resolve(undefined),

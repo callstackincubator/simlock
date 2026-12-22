@@ -23,9 +23,8 @@ function androidDefault(message: string): RuntimeMissingError {
 }
 /** why: iPhone 8 is a model whose own range starts well below 16.0, so a range under 16.0 is one Xcode can fill. */
 const OLD_MODEL = {
-  availableOsVersions: ["18.5"],
-  knownModels: ["iPhone 8"],
-  modelOldestRuntimes: { "iPhone 8": "11.0" },
+  driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 8"] },
+  oldestRuntimes: { "iPhone 8": "11.0" },
 };
 type Built = Awaited<ReturnType<typeof buildDispatcher>>;
 
@@ -546,7 +545,7 @@ describe("Dispatcher: seed.make", () => {
         "an iOS range whose every version is below 16.0 that the model's own range reaches, sending the user to Xcode and naming no component install, which refuses every such version",
       message:
         "Runtime missing for ios <16: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
-      options: { driverOptions: OLD_MODEL },
+      options: OLD_MODEL,
     },
     {
       code: "RUNTIME_MISSING",
@@ -555,11 +554,8 @@ describe("Dispatcher: seed.make", () => {
         "an iOS range below 16.0 for iPhone 14, whose own range starts at 16.0, in the lease's own words because Xcode has no runtime it pairs with",
       message: "Runtime missing for ios <16",
       options: {
-        driverOptions: {
-          availableOsVersions: ["18.5"],
-          knownModels: ["iPhone 14"],
-          modelOldestRuntimes: { "iPhone 14": "16.0" },
-        },
+        driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 14"] },
+        oldestRuntimes: { "iPhone 14": "16.0" },
       },
     },
     {
@@ -569,11 +565,8 @@ describe("Dispatcher: seed.make", () => {
         "an iOS range below 16.0 for iPhone 17, whose own range starts at 26.0, in the lease's own words because Xcode has no runtime it pairs with",
       message: "Runtime missing for ios <16",
       options: {
-        driverOptions: {
-          availableOsVersions: ["18.5"],
-          knownModels: ["iPhone 17"],
-          modelOldestRuntimes: { "iPhone 17": "26.0" },
-        },
+        driverOptions: { availableOsVersions: ["18.5"], knownModels: ["iPhone 17"] },
+        oldestRuntimes: { "iPhone 17": "26.0" },
       },
     },
     {
@@ -582,7 +575,7 @@ describe("Dispatcher: seed.make", () => {
       label: "an iOS range wholly inside 15.x, sending the user to Xcode",
       message:
         "Runtime missing for ios >=15.0 <15.6: iOS 16.0 is the oldest runtime Simlock can install; install one from Xcode",
-      options: { driverOptions: OLD_MODEL },
+      options: OLD_MODEL,
     },
     {
       code: "RUNTIME_MISSING",
