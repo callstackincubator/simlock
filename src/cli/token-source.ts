@@ -48,7 +48,9 @@ export async function tokenOf(
     );
   }
   const line = await announcingWait(environment, "stdin", () =>
-    environment.stdinLine.read(MAX_BYTES + 1),
+    environment.stdinLine.read(MAX_BYTES + 1).catch((error: unknown) => {
+      throw new UsageError(`${named} cannot read the token from stdin: ${reason(error)}`);
+    }),
   );
   return tokenIn(line, "The first line of stdin");
 }

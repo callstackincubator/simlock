@@ -53,9 +53,9 @@ async function readByte(into: Buffer, offset: number): Promise<number> {
 }
 
 export class FakeStdinLine implements StdinLine {
-  /** why: `undefined` is a stdin nobody writes to and nobody closes. */
+  /** why: `undefined` is a stdin nobody writes to and nobody closes; an error is what a read fails with. */
   constructor(
-    readonly contents: string | undefined,
+    readonly contents: string | Error | undefined,
     readonly terminal = false,
   ) {}
 
@@ -65,6 +65,7 @@ export class FakeStdinLine implements StdinLine {
 
   async read(maxBytes: number): Promise<Uint8Array> {
     if (this.contents === undefined) return new Promise(() => undefined);
+    if (this.contents instanceof Error) throw this.contents;
     const [line = ""] = this.contents.split("\n", 1);
     return Buffer.from(line, "utf8").subarray(0, maxBytes);
   }

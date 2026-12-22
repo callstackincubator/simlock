@@ -127,6 +127,9 @@ describe("CLI: a token from a file or from stdin", () => {
     expect(await accepted.run(["status", "--json", "--token-file", "token"])).toBe(0);
 
     const file = (contents: string): Setup => ({ files: { "/work/project/token": contents } });
+    const failing = (code: string): Setup => ({
+      stdin: new FakeStdinLine(Object.assign(new Error(`${code}: ${SECRET}`), { code })),
+    });
     const stdin = (contents: string, terminal = false): Setup => ({
       stdin: new FakeStdinLine(contents, terminal),
     });
@@ -146,6 +149,9 @@ describe("CLI: a token from a file or from stdin", () => {
       [["--token", "-"], stdin(""), "is empty"],
       [["--token", "-"], stdin(`\n${SECRET}`), "is empty"],
       [["--token", "-"], stdin(SECRET.padEnd(4097, "x")), "is over 4 KiB"],
+      [["--token", "-"], failing("EISDIR"), "from stdin: it is a directory"],
+      [["--token", "-"], failing("EIO"), "from stdin: EIO"],
+      [["--token-file", "/dev/stdin"], failing("EISDIR"), "from stdin: it is a directory"],
       [["--token", "-"], stdin(SECRET, true), "stdin is a terminal"],
       [["--token-file", "/dev/stdin"], stdin(SECRET, true), "stdin is a terminal"],
     ];
@@ -206,13 +212,16 @@ describe("CLI: a token from a file or from stdin", () => {
       });
     }
 
-    const waiting = await session({ stdin: new FakeStdinLine(undefined) });
+    const silent = new FakeStdinLine(undefined);
+    const read = vi.spyOn(silent, "read");
+    const waiting = await session({ stdin: silent });
     void waiting.run(["status", "--token", "-"]);
-    await vi.waitFor(() => {
-      waiting.clock.advance(5000);
-      expect(JSON.parse(waiting.output.stderr)).toEqual({
-        notice: "waiting for the token from stdin",
-      });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    waiting.clock.advance(4999);
+    expect(waiting.output.stderr).toBe("");
+    waiting.clock.advance(1);
+    expect(JSON.parse(waiting.output.stderr)).toEqual({
+      notice: "waiting for the token from stdin",
     });
 
     const help = await session({ stdin: new FakeStdinLine(undefined) });
