@@ -121,7 +121,7 @@ export interface DispatcherOptions {
   readonly awaitReady: () => Promise<void>;
   readonly instanceId: string;
   readonly version: string;
-  readonly eventBus?: Pick<EventBus, "subscribe">;
+  readonly eventBus: Pick<EventBus, "emit" | "subscribe">;
   readonly update?: UpdateCoordinator;
   // why: ADR 0099 §2; optional so a test that reads no settings builds none, and `settings.get` then answers `INTERNAL`.
   readonly settings?: Settings;

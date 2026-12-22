@@ -642,6 +642,7 @@ async function startGatewayDaemon(options: GatewayDaemonOptions): Promise<Daemon
     config,
     coordinator: fleetCoordinator,
     directory: gatewayService,
+    eventBus,
     eventHistory,
     health: () => daemon.health,
     version: options.version,

@@ -1,6 +1,6 @@
 # Dispatch
 
-Does: the transport-facing dispatch kernel (`runDispatch`, `DispatchError`, the handover-scope check, the owner-routed facts) that the daemon, HTTP and the gateway share, so none of them imports the daemon.
+Does: the transport-facing dispatch kernel (`runDispatch`, `DispatchError`, the handover-scope check, the owner-routed facts, the credential events) that the daemon, HTTP and the gateway share, so none of them imports the daemon.
 Flows: [daemon](../daemon/AGENTS.md), [device.exec](../../docs/internal/flows/device-exec.md).
 
 ## Rules

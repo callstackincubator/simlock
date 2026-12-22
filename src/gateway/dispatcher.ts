@@ -38,6 +38,7 @@ import type { z } from "zod";
 
 import { createUsageReader, type UsageReader } from "../core/usage/index.js";
 import { redactConfig } from "../core/config/index.js";
+import type { EventBus } from "../bus/index.js";
 import type { EventHistoryHandle } from "../history/index.js";
 import { consoleUrlField } from "../contract/grammar/index.js";
 import { inboxItems } from "../contract/inbox/index.js";
@@ -46,6 +47,7 @@ import { EVENTS_PAGE_DEFAULT } from "../contract/events-page/index.js";
 import { readsEveryLease, requestedDevice, withoutQuarantineMessages } from "../contract/index.js";
 import { OPERATIONS, type OperationName } from "../contract/operations/index.js";
 import {
+  CredentialEvents,
   DispatchError,
   identityGet,
   principalAsRequester,
@@ -133,6 +135,7 @@ export interface GatewayDispatcherOptions {
   readonly testDestination?: (destination: string) => Promise<AlertTestOutcome>;
   readonly directory: WorkerDirectory;
   readonly tokens?: TokenOperations;
+  readonly eventBus: Pick<EventBus, "emit">;
   readonly handovers?: HandoverOperations;
   readonly liveLeases?: LiveLeases;
   readonly closeUplinksForToken?: (tokenId: string) => Promise<void>;
@@ -229,8 +232,10 @@ export class GatewayDispatcher {
   readonly #dispatchLogger: Logger;
   readonly #handlers: Record<Exclude<OperationName, "daemon.stop">, ErasedHandler>;
   readonly #usage: UsageReader;
+  readonly #credentialEvents: CredentialEvents;
 
   constructor(private readonly options: GatewayDispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "gateway");
     this.#logger = options.logger ?? new NoopLogger();
     this.#usage = createUsageReader({
       fleet: { requesterPrefix: options.leaseIndex.requesterPrefix },
@@ -473,24 +478,25 @@ export class GatewayDispatcher {
     return { subscribed: false };
   };
 
-  #tokenCreate: Handler<"token.create"> = async (input) => {
+  #tokenCreate: Handler<"token.create"> = async (input, session) => {
     const { record, secret } = await this.#requireTokens().create(
       input.role,
       input.label,
       input.expiresInMs,
     );
+    this.#credentialEvents.tokenCreated(record, session);
     return { secret, token: record };
   };
 
   #tokenList: Handler<"token.list"> = async () => ({ tokens: await this.#requireTokens().list() });
 
-  #tokenRevoke: Handler<"token.revoke"> = async (input) => {
+  #tokenRevoke: Handler<"token.revoke"> = async (input, session) => {
     const revoked = await this.#requireTokens().revoke(input.id);
-    if (revoked) {
-      this.options.closeConnectionsForToken?.(input.id);
-      await this.options.closeUplinksForToken?.(input.id);
-    }
-    return { revoked };
+    if (revoked === undefined) return { revoked: false };
+    this.#credentialEvents.tokenRevoked(revoked, session);
+    this.options.closeConnectionsForToken?.(input.id);
+    await this.options.closeUplinksForToken?.(input.id);
+    return { revoked: true };
   };
 
   // why: the rules read what `worker.list`, `lease.list`, `list.get` and `token.list` serve an admin, so
@@ -835,7 +841,7 @@ export class GatewayDispatcher {
   };
 
   // why: the gateway's handover credentials are its own (ADR 0098 §5); the worker never sees one.
-  #leaseHandover: Handler<"lease.handover"> = async (input) => {
+  #leaseHandover: Handler<"lease.handover"> = async (input, session) => {
     const entry = this.options.leaseIndex.resolve(input.leaseId);
     if (entry === undefined) {
       throw new DispatchError("UNKNOWN_LEASE", `Unknown lease: ${input.leaseId}`, {
@@ -850,6 +856,7 @@ export class GatewayDispatcher {
       grantedAt: entry.grantedAt,
       ownerId: entry.ownerId,
     });
+    this.#credentialEvents.handoverCreated(record, session);
     return {
       secret,
       handover: { id: record.id, leaseId: record.leaseId, createdAt: record.createdAt },

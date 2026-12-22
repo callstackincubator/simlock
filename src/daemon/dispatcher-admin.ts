@@ -1,5 +1,5 @@
 import type { TokenOperations } from "../auth/index.js";
-import { DispatchError } from "../dispatch/index.js";
+import { CredentialEvents, DispatchError } from "../dispatch/index.js";
 import type { DispatcherOptions, Handler } from "./dispatcher-options.js";
 
 export class DoctorUnavailableError extends Error {
@@ -17,7 +17,11 @@ export class NukeUnavailableError extends Error {
 }
 
 export class AdminHandlers {
-  constructor(private readonly options: DispatcherOptions) {}
+  readonly #credentialEvents: CredentialEvents;
+
+  constructor(private readonly options: DispatcherOptions) {
+    this.#credentialEvents = new CredentialEvents(options.eventBus, "daemon");
+  }
 
   readonly daemonUpdate: Handler<"daemon.update"> = async (input) => {
     const update = this.options.update;
@@ -80,12 +84,13 @@ export class AdminHandlers {
     });
   };
 
-  readonly tokenCreate: Handler<"token.create"> = async (input) => {
+  readonly tokenCreate: Handler<"token.create"> = async (input, session) => {
     const { record, secret } = await requireTokens(this.options).create(
       input.role,
       input.label,
       input.expiresInMs,
     );
+    this.#credentialEvents.tokenCreated(record, session);
     return { secret, token: record };
   };
 
@@ -93,10 +98,12 @@ export class AdminHandlers {
     tokens: await requireTokens(this.options).list(),
   });
 
-  readonly tokenRevoke: Handler<"token.revoke"> = async (input) => {
+  readonly tokenRevoke: Handler<"token.revoke"> = async (input, session) => {
     const revoked = await requireTokens(this.options).revoke(input.id);
-    if (revoked) this.options.closeConnectionsForToken?.(input.id);
-    return { revoked };
+    if (revoked === undefined) return { revoked: false };
+    this.#credentialEvents.tokenRevoked(revoked, session);
+    this.options.closeConnectionsForToken?.(input.id);
+    return { revoked: true };
   };
 }
 

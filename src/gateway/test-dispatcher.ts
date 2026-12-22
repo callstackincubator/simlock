@@ -71,7 +71,7 @@ class FakeTokens implements TokenOperations {
 
   async revoke(id: string) {
     this.revoked.push(id);
-    return id === "tok_1";
+    return (await this.list()).find((record) => record.id === id);
   }
 }
 
@@ -250,6 +250,7 @@ export function harness(
     config: options.http === undefined ? gatewayConfig : { ...gatewayConfig, http: options.http },
     coordinator,
     directory,
+    eventBus,
     eventHistory: options.eventHistory ?? ringEventHistory(eventBus),
     ...(options.historyPath === undefined ? {} : { historyPath: options.historyPath }),
     health: () => options.health ?? "running",
