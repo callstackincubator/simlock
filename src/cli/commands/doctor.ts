@@ -4,7 +4,7 @@ import type { DoctorReport } from "../../admin/index.js";
 import { connectDaemonClient } from "../connect.js";
 import { escapeControl as esc } from "../escape.js";
 import { commandArgs, UsageError, writeResult } from "../args.js";
-import { nameOf, nodeWarningLine, outdatedNode } from "../service-node.js";
+import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
 import type { CommandContext } from "../tree.js";
 import { withoutFinalStop, withStop } from "../../shared/error-message/index.js";
 
@@ -62,7 +62,7 @@ async function writeOutdatedNode(environment: CommandContext["environment"]): Pr
     const definition = await service.definition();
     const state = await service.manager.state(definition);
     if (state.state === "not-installed") return;
-    const outdated = await outdatedNode(service, definition);
+    const outdated = (await serviceNode(service, definition))?.outdated;
     if (outdated === undefined) return;
     const { daemonCommand } = await import("../../ports/service/index.js");
     const install = daemonCommand(environment.daemonHome.role, "install");

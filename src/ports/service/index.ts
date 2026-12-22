@@ -21,6 +21,7 @@ export {
 } from "./daemon-launcher.js";
 export { daemonCommand } from "./daemon-command.js";
 export { startErrorFrom } from "./start-error.js";
+export { onLauncherGone } from "./launcher-pipe.js";
 export { launcherFor } from "./service-launcher.js";
 export {
   FakeServiceManager,

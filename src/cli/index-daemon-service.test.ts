@@ -964,6 +964,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
             runner: new ScriptedProcessRunner(options.script),
             filesystem,
             uid: 501,
+            clock: new FakeClock(0),
           });
     const ipc = new MemoryIpcTransport();
     const ports: CliEnvironmentPorts = {
@@ -1024,6 +1025,10 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       match: { command: "launchctl", args: ["bootout", `gui/501/${name}`] },
       result: done(113),
     };
+    const gone = {
+      match: { command: "launchctl", args: ["print", `gui/501/${name}`] },
+      result: done(113),
+    };
     const screen = { match: { command: "launchctl", args: ["print", "gui/501"] }, result: done(0) };
     const bootstrap = { command: "launchctl", args: ["bootstrap", "gui/501", plist] };
     // why: the plist is there and the script has no `plutil`: install replaces a file without reading it.
@@ -1033,6 +1038,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
       script: [
         screen,
         bootout,
+        gone,
         {
           match: bootstrap,
           result: done(5, "Bootstrap failed: 5: Input/output error\nsecond line"),
@@ -1048,7 +1054,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
 
     const stuckLoad = await run({
       argv: ["daemon", "install"],
-      script: [screen, bootout, { match: bootstrap, result: done(null) }],
+      script: [screen, bootout, gone, { match: bootstrap, result: done(null) }],
     });
     expect(stuckLoad.exitCode).toBe(1);
     expect(errorOf(stuckLoad.stderr)).toEqual({
@@ -1069,6 +1075,7 @@ describe("CLI: a service manager call fails, or the platform has none (#830)", (
             stderr: "",
           },
         },
+        { match: { command: "launchctl", args: ["print", `gui/501/${name}`] }, result: done(0) },
         { match: { command: "launchctl", args: ["print", `gui/501/${name}`] }, result: done(0) },
         {
           match: { command: "launchctl", args: ["kickstart", `gui/501/${name}`] },

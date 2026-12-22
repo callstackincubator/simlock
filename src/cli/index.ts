@@ -199,6 +199,7 @@ async function buildDefaultEnvironment(flag: DaemonFlag): Promise<CliEnvironment
     runner: new NodeProcessRunner(),
     filesystem,
     uid: process.getuid?.() ?? 0,
+    clock: new SystemClock(),
   });
   return buildCliEnvironment(
     {

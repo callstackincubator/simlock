@@ -225,6 +225,8 @@ export function consoleLines(daemon: StatusGetOutput["daemon"]): string[] {
 export type ServiceReport = ServiceState & {
   readonly manager: ServiceManagerName;
   readonly name: string;
+  /** why: ADR 0138 §9: absent for a service whose Node cannot be read, and on Linux and Windows. */
+  readonly nodeVersion?: string;
   /** why: #2788: present only when the service runs an older Node of the command's major. */
   readonly outdatedNode?: OutdatedNode;
 };
@@ -232,7 +234,8 @@ export type ServiceReport = ServiceState & {
 export function serviceLine(service: ServiceReport, installCommand: string): string {
   if (service.state === "not-installed") return "Service: not installed";
   const kind = "atBoot" in service && service.atBoot === true ? " at boot" : "";
-  const who = `(${service.manager}${kind}, ${service.name})`;
+  const node = service.nodeVersion === undefined ? "" : `, Node ${esc(service.nodeVersion)}`;
+  const who = `(${service.manager}${kind}, ${service.name}${node})`;
   if (service.state === "broken") {
     const verb = service.missing.length === 1 ? "is" : "are";
     return `Service: broken ${who}: ${service.missing.join(", ")} ${verb} gone; run ${installCommand}`;

@@ -5,7 +5,7 @@ import { callRunningDaemon } from "../daemon-call.js";
 import { stopRunningDaemon } from "../daemon-service.js";
 import { commandArgs, isHelp, subcommand, writeResult } from "../args.js";
 import { consoleLines, formatStatus, serviceLine, type ServiceReport } from "../format.js";
-import { nameOf, nodeWarningLine, outdatedNode } from "../service-node.js";
+import { nameOf, nodeWarningLine, serviceNode } from "../service-node.js";
 import type { StatusGetOutput } from "../../admin/index.js";
 import type {
   AtBootAccount,
@@ -99,13 +99,13 @@ async function serviceReport(
   if (service?.manager === undefined) return undefined;
   const definition = await service.definition();
   const state = await service.manager.state(definition);
-  const outdated =
-    state.state === "not-installed" ? undefined : await outdatedNode(service, definition);
+  const node = state.state === "not-installed" ? undefined : await serviceNode(service, definition);
   return {
     ...state,
     manager: service.manager.manager,
     name: nameOf(state, definition),
-    ...(outdated === undefined ? {} : { outdatedNode: outdated }),
+    ...(node === undefined ? {} : { nodeVersion: node.version }),
+    ...(node?.outdated === undefined ? {} : { outdatedNode: node.outdated }),
   };
 }
 

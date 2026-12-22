@@ -95,7 +95,7 @@ It starts after a reboot, before anyone logs in.
 ```
 
 - Run it as the user the worker runs as, not with `sudo`. When it has something to change, it asks for your `sudo` password first. The daemon still runs as you.
-- Starting, stopping, restarting and updating the daemon need no password. Switching the kind of service, `simlock daemon uninstall`, and an install that changes the service, such as one after a Node upgrade, do.
+- Starting, stopping, restarting and updating the daemon need no password, and neither does `simlock daemon install` after a Node upgrade. Switching the kind of service and `simlock daemon uninstall` do.
 - It replaces the login service. `simlock daemon install --at-login` switches back.
 - Devices have no window. With `ios.simulator.headless` or `android.emulator.headless` set to `false`, `--at-boot` is refused.
 
@@ -103,11 +103,15 @@ It starts after a reboot, before anyone logs in.
 With FileVault on, nothing on the Mac starts until someone unlocks the disk, so after a power cut the worker stays down. Before a planned reboot, run `sudo fdesetup authrestart`: the next boot needs no unlock. On Apple silicon with macOS 26 or later and Remote Login on, you can also unlock the disk by connecting over SSH with your password.
 </Aside>
 
-System Settings > General > Login Items lists the service as `env`, because the service runs Node through `/usr/bin/env`. After you upgrade Node, run `simlock daemon install` again: macOS keeps the same item and shows no new "Background Items Added" alert.
+#### Node and the service
 
-A service installed by an older version runs at launchd's throttled priority, so leases start slower than from a terminal. Run `simlock daemon install` again to switch it to the interactive priority: an installed service keeps its old plist until you do.
+The service runs a small program, `simlock-daemon`, which starts the Node that ran `simlock daemon install`. Activity Monitor shows `simlock-daemon` with `node` under it, and System Settings > General > Login Items lists a login service under Simlock. If you force-quit `simlock-daemon`, its Node stops, macOS starts both again, and leases are kept.
 
-If the Node the service names is gone, the service cannot start, and `daemon.log` gets an `env: … No such file or directory` line every 10 seconds until you run `simlock daemon install`.
+After you upgrade Node, run `simlock daemon install` again. The service moves to the new Node and still starts when it did before, at login or at boot. A Simlock update keeps the Node.
+
+If that Node is gone, the service cannot start. `daemon.log` gets a line that starts with `simlock-daemon: cannot start Node at` every 10 seconds, until you run `simlock daemon install`.
+
+A service installed by an older version keeps working, but Login Items lists it as `env` or `node`. Run `simlock daemon install` once to move it to `simlock-daemon`. macOS then shows one "Background Items Added" alert, and a service that starts at boot asks for your `sudo` password that one time.
 
 </TabItem>
 <TabItem label="Linux">
@@ -181,7 +185,7 @@ On every system:
 - `simlock daemon stop` still stops the daemon. The service leaves it stopped until the next command starts it.
 - With a `SIMLOCK_HOME` other than the default folder, the service name gets a short suffix, such as `com.callstack.simlock.worker.3f9c2a`.
 
-**Check:** the last line of `simlock daemon status` reads `Service: installed (launchd, com.callstack.simlock.worker)` (`systemd` or `task-scheduler` on the other systems). A service that starts at boot reads `Service: installed (launchd at boot, com.callstack.simlock.worker.u501)`, with your user id at the end.
+**Check:** the last line of `simlock daemon status` reads `Service: installed (launchd, com.callstack.simlock.worker, Node 26.15.1)` on macOS, with the Node the service runs. On the other systems it reads `Service: installed (systemd, com.callstack.simlock.worker)` or `task-scheduler`. A service that starts at boot reads `Service: installed (launchd at boot, com.callstack.simlock.worker.u501, Node 26.15.1)`, with your user id in the name.
 
 To remove the service and stop the daemon:
 
@@ -205,10 +209,10 @@ It never starts the daemon. It prints `Daemon stopped` (`Gateway not running` fo
 | Line | Meaning | Fix |
 | --- | --- | --- |
 | `Service: not installed` | You have not run `simlock daemon install`. | Install it if you want the daemon at login or, on macOS, at boot. |
-| `Service: installed (launchd, com.callstack.simlock.worker)` | The service is set up and works. | Nothing. |
-| `Service: installed (launchd at boot, com.callstack.simlock.worker.u501)` | The service starts at boot, before anyone logs in. | Nothing. |
+| `Service: installed (launchd, com.callstack.simlock.worker, Node 26.15.1)` | The service is set up and works. macOS only: the version is that of the Node the service runs. | Nothing. |
+| `Service: installed (launchd at boot, com.callstack.simlock.worker.u501, Node 26.15.1)` | The service starts at boot, before anyone logs in. | Nothing. |
 | `Service: not loaded (...): commands start the daemon without it` | Nobody is logged in at the screen, there is no Linux user session, or the Windows task is disabled. For a macOS service that starts at boot, macOS has not loaded it. | Log in at the screen, or turn on linger on Linux. For a service that starts at boot, run `simlock daemon install` again. |
-| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. | Run the command it names. |
+| `Service: broken (...): <path> is gone; run simlock daemon install` | The Node or Simlock the service starts has moved, for example after an nvm or Homebrew upgrade. On macOS also: a file in `~/.simlock/service` is gone or damaged. | Run the command it names. |
 
 On macOS a second line follows when the service runs an older Node than the command you typed, with the same major version, for example 26.13.0 against 26.15.1:
 
@@ -238,7 +242,7 @@ Add `--json` for a machine-readable answer. With no daemon running:
 {"status":"stopped","service":{"state":"not-installed","manager":"launchd","name":"com.callstack.simlock.worker"}}
 ```
 
-A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows. It gains `"outdatedNode":{"service":"26.13.0","command":"26.15.1"}` exactly when the line above shows.
+A running daemon answers its status in place of `"status":"stopped"`. The `service` object is there on macOS, Linux and Windows. On macOS it has `"nodeVersion":"26.13.0"` when the Node of an installed service can be read. It gains `"outdatedNode":{"service":"26.13.0","command":"26.15.1"}` exactly when the line above shows.
 
 When a daemon answers but refuses the connection, `daemon status` prints `Daemon handshake refused: <CODE>: <message>` and exits 1, with no `Service:` line. With `--json` it prints `{"status":"handshake-refused","error":{"code":"<CODE>","message":"<message>"}}`.
 
@@ -267,6 +271,7 @@ $env:SIMLOCK_HOME = "D:\simlock"
 | `state.db` | Devices, leases, enrolled phones, what the warm pool learned, and HTTP tokens. |
 | `history.db` | The event history and usage figures behind `simlock events` and `simlock stats`. |
 | `daemon.log`, `daemon.log.1` | The daemon's log, and one older file. |
+| `service` | macOS, with the service installed: the `simlock-daemon` program and `service.json`, which names the Node it starts. `simlock daemon install` writes both. |
 | `daemon.sock` | The socket the CLI and agents connect to. Windows has no file: the daemon listens on a named pipe. |
 | `admin.token` | The secret the CLI uses to connect as an admin. |
 | `devices/ios`, `devices/android` | The simulators and emulators Simlock made. These take the most space. |
@@ -384,7 +389,7 @@ A release that renames a setting makes the new daemon rewrite `config.json` once
 
 </Steps>
 
-**Check:** `simlock doctor` prints no `Missing` line, and `simlock status` shows the new version. Leases on running devices survive the upgrade. If the daemon runs as a service, run `simlock daemon install` again when the Node or Simlock path changed, and once after upgrading from a version that installed it at launchd's throttled priority (macOS).
+**Check:** `simlock doctor` prints no `Missing` line, and `simlock status` shows the new version. Leases on running devices survive the upgrade. If the daemon runs as a service, run `simlock daemon install` again when the Node or Simlock path changed, and on macOS once after upgrading from a version whose service Login Items lists as `env` or `node`.
 
 ### From a version that used `state.json`
 
@@ -437,7 +442,7 @@ On a gateway, remove the files the message names in `~/.simlock/gateway`, then m
 | --- | --- | --- | --- |
 | `DAEMON_STARTUP_FAILED` | 1 | The daemon did not come up. The message says why. | See [The daemon will not start](/simlock/docs/troubleshooting/worker#the-daemon-will-not-start). |
 | `USAGE` | 2 | `config.json` has a wrong value. The CLI checks it before it starts the daemon, and the message names the key. | Fix the key. See [Change a setting](/simlock/docs/worker/change-a-setting#when-a-value-is-refused). |
-| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. Or the old daemon did not stop within 300 seconds. The message says which. | Fix what the message names and run the command again. A failed load removes the service file. |
+| `SERVICE_FAILED` | 1 | A system command the service needs, such as `launchctl`, `systemctl` or `schtasks`, failed or took longer than 10 seconds. `sudo` got no valid password within 120 seconds. Nobody is logged in at the screen, so a login service cannot start. The old daemon did not stop within 300 seconds. Or, on macOS, the service's process still runs and answers nothing for 20 seconds. The message says which. | Fix what the message names and run the command again. A failed load removes the service file. |
 | `DAEMON_STOPPING` | 1 | The daemon is shutting down. | Wait a moment and run the command again. |
 
 Flags: [CLI reference](/simlock/docs/reference/cli#simlock-daemon), [`simlock update`](/simlock/docs/reference/cli#simlock-update).
