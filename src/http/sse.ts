@@ -1,7 +1,9 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 
+import type { Identity } from "../auth/index.js";
 import { setTimerAt, type Clock } from "../ports/clock/index.js";
+import type { TokenConnections } from "./token-connections.js";
 
 /** why: ~15s per the issue spec, so idle tunnels don't close the stream. */
 const KEEPALIVE_MS = 15_000;
@@ -30,8 +32,16 @@ export interface SseSource {
  * why: Bridges an `SseSource` to a hono SSE response. Keepalive comments and the source's own
  * lifetime both go through the injected `Clock` -- no `stream.sleep` (real `setTimeout` under
  * the hood) and no bare timers. Client abort unsubscribes the source and cancels the timer.
+ * The stream also ends when the token that opened it is revoked.
  */
-export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: number): Response {
+export function pipeSse(
+  c: Context,
+  deps: { readonly clock: Clock; readonly tokenConnections: TokenConnections },
+  source: SseSource,
+  endsAt?: number,
+): Response {
+  const { clock, tokenConnections } = deps;
+  const identity = c.get("identity") as Identity;
   return streamSSE(c, async (stream) => {
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => {
@@ -83,11 +93,19 @@ export function pipeSse(c: Context, clock: Clock, source: SseSource, endsAt?: nu
 
     const cancelEnd = endsAt === undefined ? undefined : setTimerAt(clock, endsAt, finish);
 
+    let revoked = false;
+    const untrack = tokenConnections.track(identity, () => {
+      revoked = true;
+      finish();
+    });
+
     const unsubscribe = source.subscribe(send, finish);
     await done;
     clock.cancel(keepaliveTimer);
     cancelEnd?.();
-    await writeChain;
+    untrack();
+    // why: a client that stopped reading never lets the queued writes finish, and a revoked token is owed none of them.
+    if (!revoked) await writeChain;
     unsubscribe();
   });
 }

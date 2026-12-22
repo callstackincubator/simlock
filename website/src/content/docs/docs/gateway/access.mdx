@@ -62,7 +62,7 @@ The list shows ids, roles and labels, never secrets. A worker token a worker has
 ## Revoke a token
 
 <Aside type="caution">
-A revoked token stops working on its next request. Its open sessions close at once, with WebSocket close code `4003` and the reason `token revoked`.
+A revoked token stops working on its next request. Its open sessions and its input and tunnel sockets close at once, with WebSocket close code `4003` and the reason `token revoked`. Its event, screen and command output streams end at once.
 </Aside>
 
 ```sh

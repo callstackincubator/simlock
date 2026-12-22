@@ -95,7 +95,7 @@ export class AdminHandlers {
 
   readonly tokenRevoke: Handler<"token.revoke"> = async (input) => {
     const revoked = await requireTokens(this.options).revoke(input.id);
-    if (revoked) this.options.closeSessionsForToken?.(input.id);
+    if (revoked) this.options.closeConnectionsForToken?.(input.id);
     return { revoked };
   };
 }
