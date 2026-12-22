@@ -1,3 +1,5 @@
+import { queryObjects } from "node:v8";
+
 import { describe, expect, it, vi } from "vitest";
 import {
   runningDaemons,
@@ -150,6 +152,22 @@ describe("the agent-device front, through a gateway", { timeout: 60_000 }, () =>
       "refused by simlock: No worker in the fleet can currently serve this request",
     );
     expect(await fleetLeases(rig)).toEqual([]);
+  });
+
+  it("a command on a lease leaves no request in the gateway's memory once it has answered", async () => {
+    const rig = await setUp();
+    await grantedOnGateway(rig, 1);
+    const run = async (): Promise<unknown> =>
+      (await envelopeOf(await command(rig, "snapshot", 1))).result;
+    expect(await run()).toMatchObject({ ok: true });
+    // why: counts after a full collection, so a request is in it only when something still holds it.
+    const held = (): number => queryObjects(Request, { format: "count" });
+    const before = held();
+
+    for (let sent = 0; sent < 20; sent += 1) expect(await run()).toMatchObject({ ok: true });
+
+    // why: the last calls' sockets may still be closing, so a few requests are allowed; a leak keeps one or more per command.
+    await expect.poll(() => held() - before).toBeLessThan(5);
   });
 
   it("a worker that disconnected does not count as capable", async () => {

@@ -223,6 +223,8 @@ async function runCommand(
   );
   const endUse = context.leaseUse?.hold(simlockIdOf(context, leaseId)) ?? (() => undefined);
   const end = (): void => {
+    // why: fetch's finalizer registry holds the caller's signal for as long as its Request lives, and this listener's closure holds that Request; left on, the two keep each other for the life of the process.
+    request.signal.removeEventListener("abort", end);
     endRenewals();
     endUse();
   };
