@@ -74,7 +74,31 @@ Restart the daemon after you save. The CLI checks the file before it starts the 
 | Invalid JSON | Fails with `Invalid JSON in config file`. |
 | A `mode` key | Refused. A daemon started with `--gateway` is a gateway; any other is a worker. Remove the key. |
 
-`simlock config set` saves the file readable by your user only, because it can hold secrets such as a gateway join token. A file you create yourself keeps the permissions you give it.
+`simlock config set` saves the file readable by your user only, because it can hold secrets such as a gateway join token. A file you create yourself keeps the permissions you give it until Simlock writes it. When the daemon writes the file in the rewrite after an update, described below, it leaves the file readable by your user only. A file it does not write keeps its permissions.
+
+### After an update renames a setting
+
+When a setting has a new name, the daemon reads the old name as the new one at every start. Once the daemon runs, it also rewrites `config.json` with the new names, so you have nothing to do. Before it writes, it copies the file as it was to `config.json.before-<version>` beside it, where `<version>` is the Simlock that runs. The copy is made once, readable only by your user, and Simlock never changes or deletes it. It holds any secret the file held, such as a gateway join token, so delete it when you no longer need it.
+
+`simlock daemon logs` says what the daemon did:
+
+```text
+config.json now has the new setting names. The old file is /Users/dana/.simlock/config.json.before-0.9.0
+```
+
+- **A link stays a link.** The file it points at is rewritten, and the copy is beside the link.
+- **A file Simlock may not write is left as it is.** This is a read-only mode, a lock or a deny rule, or a link to such a file. The log warns, and the old names are read as the new ones at every start. A change you ask for with `config set` still replaces it when the write succeeds.
+- **A write that fails leaves the file as it was.** The copy made just before stays. For the rewrite after a start the log says where it is.
+- **A start that fails, or stops, changes nothing.** The file is rewritten only once the daemon runs.
+
+To go back to an older version, stop the daemon, put the copy back, and install the older version:
+
+```sh
+simlock daemon stop
+cp ~/.simlock/config.json.before-0.9.0 ~/.simlock/config.json
+```
+
+An older version may not know a new name. Started on the rewritten file, it ignores that key and logs `Unknown config key`.
 
 ## See the values the daemon uses
 
@@ -124,7 +148,7 @@ curl -X PATCH -H "Authorization: Bearer $SIMLOCK_OPERATOR_TOKEN" -H "Content-Typ
   -d '{"idle.shutdownAfterMs": 1800000, "log.level": null}' http://127.0.0.1:4701/v1/settings
 ```
 
-The answer is the settings answer above, plus `removed`: retired keys the write dropped (`eventLog.rotateBytes`). The keys are checked together and written at once, or none is: a refusal is `400 BAD_REQUEST` and `config.json` stays as it was. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. Each change emits [`config.changed`](/simlock/docs/reference/events), which names the keys and never a value. The same call is `setSettings({ set, unset })` in the [Node client](/simlock/docs/reference/node-client).
+The answer is the settings answer above, plus `removed`: old setting names the write dropped from the file (for example `eventLog.rotateBytes`), up to ten. A write on a file that still has old names also carries them over to the new names and keeps the old file beside it as `config.json.before-<version>`; an old name itself cannot be set or cleared, and is refused as an unknown key. The keys are checked together and written at once, or none is: a refusal is `400 BAD_REQUEST` and `config.json` stays as it was. A key that names a program (`gateway.admission.command`, `capabilities.agent-device.command`) is refused with `403 FORBIDDEN` over HTTP, over a remote session and from a gateway: set it on the daemon's machine with `simlock config set`. Each change emits [`config.changed`](/simlock/docs/reference/events), which names the keys and never a value. The same call is `setSettings({ set, unset })` in the [Node client](/simlock/docs/reference/node-client).
 
 ## Go back to a default
 

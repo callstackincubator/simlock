@@ -1,5 +1,5 @@
 {
-  "reachPercent": 16.82,
+  "reachPercent": 17.04,
   "wideIndexes": {
     "src/contract": 87
   },
@@ -37,7 +37,6 @@
     "src/contract/protocol": ["src/contract", "src/contract/errors"],
     "src/contract/relay": ["src/contract", "src/contract/grammar", "src/contract/slim-features"],
     "src/core/capacity": ["src/shared/validation"],
-    "src/core/capacity/strategies/resource": ["src/core/capacity", "src/shared/validation"],
     "src/core/config": [
       "src/auth/config",
       "src/contract",

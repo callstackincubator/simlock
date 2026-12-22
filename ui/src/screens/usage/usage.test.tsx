@@ -93,11 +93,12 @@ describe("the Usage screen", () => {
     expect(text(shown(ready()))).not.toContain("Figures cover from");
   });
 
-  it("shows no declined, probes or failures.byEvent count", () => {
+  it("shows the declined and probes counts, and no failures.byEvent count", () => {
     const body = text(shown(ready()));
 
-    expect(body).toContain("Requests 214");
-    for (const hidden of ["777", "888", "999", "recovery-failed", "Declined", "Probes"]) {
+    expect(body).toContain("Declined 777");
+    expect(body).toContain("Probes 888");
+    for (const hidden of ["999", "recovery-failed"]) {
       expect(body, hidden).not.toContain(hidden);
     }
   });

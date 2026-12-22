@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryFilesystem } from "../../ports/filesystem/index.js";
-import { loadConfig } from "./index.js";
+import { loadConfig, loadConfigWithDefaults } from "./index.js";
 import { resourceOptions, configPath, gibibyte, createStats } from "./test-config.js";
 
 describe("loadConfig capacity strategies", () => {
@@ -69,7 +69,7 @@ describe("loadConfig capacity strategies", () => {
   });
 });
 
-describe("loadConfig legacy capacity keys", () => {
+describe("loadConfig old capacity names", () => {
   async function load(
     contents: unknown,
     options: {
@@ -108,7 +108,7 @@ describe("loadConfig legacy capacity keys", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("loads the slim sizes from capacity.config.ramBudget and from the legacy top-level ramBudget, absent by default", async () => {
+  it("loads the slim sizes from capacity.config.ramBudget and from the old top-level ramBudget, absent by default", async () => {
     const fromCapacity = await load({
       capacity: {
         strategy: "resource",
@@ -120,7 +120,7 @@ describe("loadConfig legacy capacity keys", () => {
         },
       },
     });
-    const fromLegacy = await load({ ramBudget: { iosSlimBytesPerDevice: 0.5 * gibibyte } });
+    const fromOldName = await load({ ramBudget: { iosSlimBytesPerDevice: 0.5 * gibibyte } });
     const byDefault = await load({});
 
     expect(resourceOptions(fromCapacity).ramBudget).toEqual({
@@ -129,7 +129,7 @@ describe("loadConfig legacy capacity keys", () => {
       iosBytesPerDevice: 1.5 * gibibyte,
       iosSlimBytesPerDevice: 0.75 * gibibyte,
     });
-    expect(resourceOptions(fromLegacy).ramBudget.iosSlimBytesPerDevice).toBe(0.5 * gibibyte);
+    expect(resourceOptions(fromOldName).ramBudget.iosSlimBytesPerDevice).toBe(0.5 * gibibyte);
     expect(resourceOptions(byDefault).ramBudget).not.toHaveProperty("iosSlimBytesPerDevice");
     expect(resourceOptions(byDefault).ramBudget).not.toHaveProperty("androidSlimBytesPerDevice");
   });
@@ -146,7 +146,7 @@ describe("loadConfig legacy capacity keys", () => {
     await expect(load({ ramBudget: { [key]: value } })).rejects.toThrow(`ramBudget.${key}`);
   });
 
-  it("prefers capacity.config over the legacy spelling within one layer", async () => {
+  it("prefers capacity.config over the old name within one layer", async () => {
     const config = await load({
       capacity: { strategy: "resource", config: { limits: { maxRunning: 9 } } },
       limits: { maxRunning: 2 },
@@ -164,7 +164,7 @@ describe("loadConfig legacy capacity keys", () => {
     expect(resourceOptions(config).limits.maxRunning).toBe(4);
   });
 
-  it("lets a legacy override win over a capacity.config file value", async () => {
+  it("lets an override under an old name win over a capacity.config file value", async () => {
     const config = await load(
       { capacity: { strategy: "resource", config: { limits: { maxRunning: 8 } } } },
       { overrides: { limits: { maxRunning: 4 } } },
@@ -173,14 +173,28 @@ describe("loadConfig legacy capacity keys", () => {
     expect(resourceOptions(config).limits.maxRunning).toBe(4);
   });
 
-  it("warns and ignores legacy keys when another strategy is selected", async () => {
-    const warn = vi.fn();
-    const config = await load(
-      { capacity: { strategy: "fixed", config: { maxRunning: 3 } }, limits: { maxRunning: 8 } },
-      { warn },
+  it("drops the old names, and says so in what it answers, when another strategy is selected", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/home/agent/.simlock");
+    await filesystem.writeFileAtomic(
+      configPath,
+      JSON.stringify({
+        capacity: { strategy: "fixed", config: { maxRunning: 3 } },
+        limits: { maxRunning: 8 },
+      }),
     );
+    const warn = vi.fn();
+    const loaded = await loadConfigWithDefaults({
+      configPath,
+      filesystem,
+      systemStats: createStats(),
+      warn,
+    });
 
-    expect(config.capacity).toEqual({ strategy: "fixed", config: { maxRunning: 3 } });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring limits"));
+    expect(loaded.config.capacity).toEqual({ strategy: "fixed", config: { maxRunning: 3 } });
+    expect(loaded.dropped).toEqual([
+      { key: "limits", reason: 'capacity.strategy is "fixed", which does not use it' },
+    ]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

@@ -1157,11 +1157,13 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     expect(lastLine(forbidden.stderr).error.code).toBe("FORBIDDEN");
 
     const removed = await run(["log.level", "debug"], "running", [row("log.level", "restart")], {
-      removed: ["eventLog.rotateBytes"],
+      removed: ["limits.maxRunning", "limits", "eventLog.rotateBytes"],
     });
-    expect(removed.stderr).toContain(
-      "Removed eventLog.rotateBytes from /simlock/config.json: it is no longer used.\n",
-    );
+    for (const key of ["limits.maxRunning", "limits", "eventLog.rotateBytes"]) {
+      expect(removed.stderr).toContain(
+        `Removed ${key} from /simlock/config.json: it is no longer used.\n`,
+      );
+    }
   });
 
   it("ends 30 s after the connect began when the daemon never answers, closing the connection before and after hello, and writes nothing", async () => {
@@ -1248,5 +1250,156 @@ describe("CLI: config set through a running daemon (ADR 0099 §1, B11)", () => {
     expect(await running).toBe(1);
     expect(silent.closed).toBe(true);
     expect(writes).toEqual([]);
+  });
+});
+
+describe("CLI: config set with no daemon and a config.json that has old setting names (ADR 0132)", () => {
+  const absent = {
+    connectExistingAdmin: async () => {
+      throw new IpcError("endpoint-not-found", "no daemon", undefined);
+    },
+  };
+  const setup = async (file: unknown) => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    // why: the backup is the file's own text, so the seed has spacing and a trailing newline a re-serialisation would change.
+    const text = `${JSON.stringify(file, null, "\t")}\n`;
+    await filesystem.writeFileAtomic("/simlock/config.json", text, { mode: 0o644 });
+    return { filesystem, text, output: outputCapture(realCliEnvironmentPorts(filesystem)) };
+  };
+
+  it("carries the old names over in the write, keeps the old file once, and says so on stderr", async () => {
+    const old = { limits: { maxRunning: 2 }, eventLog: { rotateBytes: 5 } };
+    const { filesystem, text, output } = await setup(old);
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(0);
+    expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual({
+      capacity: { config: { limits: { maxRunning: 2 } } },
+      eventLog: {},
+      log: { level: "debug" },
+    });
+    const backup = (await filesystem.readdir("/simlock")).find((name) =>
+      name.startsWith("config.json.before-"),
+    );
+    expect(await filesystem.readFile(`/simlock/${backup}`)).toBe(text);
+    expect(((await filesystem.stat(`/simlock/${backup}`)).mode ?? 0) & 0o777).toBe(0o600);
+    expect(output.stderr).toBe(
+      [
+        `limits is now capacity.config.limits in ${join("/simlock", "config.json")}.`,
+        `Removed eventLog.rotateBytes from ${join("/simlock", "config.json")}: it is no longer used.`,
+        `The old file is ${join("/simlock", String(backup))}.`,
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("makes a backup for a file whose only old name is dropped, and reports a backup that was already there as kept", async () => {
+    const { filesystem, output } = await setup({ eventLog: { rotateBytes: 5 } });
+    await filesystem.writeFileAtomic("/simlock/config.json.before-0.0.0", "mine");
+    const first = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+    const backup = (await filesystem.readdir("/simlock")).find(
+      (name) => name.startsWith("config.json.before-") && name !== "config.json.before-0.0.0",
+    );
+    expect(first).toBe(0);
+    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual({
+      eventLog: { rotateBytes: 5 },
+    });
+
+    await filesystem.writeFileAtomic(
+      "/simlock/config.json",
+      JSON.stringify({ eventLog: { rotateBytes: 6 } }),
+    );
+    const again = outputCapture(realCliEnvironmentPorts(filesystem));
+    const second = await runCli(
+      ["config", "set", "log.level", "info"],
+      again.environmentWith(absent),
+    );
+
+    expect(second).toBe(0);
+    expect(again.stderr).toContain(
+      `${join("/simlock", String(backup))} was already there and was kept.`,
+    );
+    expect(JSON.parse(await filesystem.readFile(`/simlock/${backup}`))).toEqual({
+      eventLog: { rotateBytes: 5 },
+    });
+  });
+
+  it("refuses to set an old name with exit 2 and writes nothing, even on an empty file", async () => {
+    for (const file of [{ limits: { maxRunning: 2 } }, {}]) {
+      const { filesystem, output } = await setup(file);
+
+      const exit = await runCli(
+        ["config", "set", "limits.maxRunning", "4"],
+        output.environmentWith(absent),
+      );
+
+      expect(exit).toBe(2);
+      expect(JSON.parse(output.stderr).error.message).toBe(
+        'Invalid config after setting limits.maxRunning: Unknown config key: "limits"',
+      );
+      expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+      expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual(file);
+    }
+  });
+
+  it("refuses a wrong value under an old name by the new name, with the old file and no backup left", async () => {
+    const { filesystem, output } = await setup({ limits: { maxRunning: 0 } });
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error.message).toContain(
+      'Invalid config value for "capacity.config.limits.maxRunning": expected a positive integer (config.json sets it as limits.maxRunning)',
+    );
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+    expect(JSON.parse(await filesystem.readFile("/simlock/config.json"))).toEqual({
+      limits: { maxRunning: 0 },
+    });
+  });
+
+  it("adds no old name to a refusal of the setting the command names", async () => {
+    const { filesystem, output } = await setup({ limits: { maxRunning: 2 } });
+
+    const exit = await runCli(
+      ["config", "set", "capacity.config.limits.maxRunning", "0"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(2);
+    expect(JSON.parse(output.stderr).error.message).toContain("capacity.config.limits.maxRunning");
+    expect(JSON.parse(output.stderr).error.message).not.toContain("config.json sets it as");
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
+  });
+
+  it("keeps a link and writes its target, with no backup when the file has only new names", async () => {
+    const filesystem = new MemoryFilesystem();
+    await filesystem.mkdirp("/simlock");
+    await filesystem.mkdirp("/kept");
+    await filesystem.writeFileAtomic("/kept/real.json", JSON.stringify({ log: { level: "info" } }));
+    filesystem.defineSymlink("/simlock/config.json", "/kept/real.json");
+    const output = outputCapture(realCliEnvironmentPorts(filesystem));
+
+    const exit = await runCli(
+      ["config", "set", "log.level", "debug"],
+      output.environmentWith(absent),
+    );
+
+    expect(exit).toBe(0);
+    expect((await filesystem.lstat("/simlock/config.json")).kind).toBe("symlink");
+    expect(JSON.parse(await filesystem.readFile("/kept/real.json"))).toEqual({
+      log: { level: "debug" },
+    });
+    expect(await filesystem.readdir("/simlock")).toEqual(["config.json"]);
   });
 });

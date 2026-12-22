@@ -25,7 +25,7 @@ on a project `pnpm typecheck` compiles as `pnpm typecheck`; keep its list and th
 - **Commit hook:** formats the staged files and stages the result, then
   lint, the comment lint (architecture rule 17), the test lint (testing
   rules 5, 6, 7 and 10 and always-in-scope 8, on the lines the commit adds;
-  and the four shapes of testing rule 5 in `.agents/test-shapes/`, on the
+  and the shapes of testing rules 5 and 11 in `.agents/test-shapes/`, on the
   whole of each staged test file and test helper, where CI reads every one) and
   typecheck. Errors show in its output. Its commit-msg step
   (`.agents/scripts/commit-msg-check.mjs`) refuses a subject on
