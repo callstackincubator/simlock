@@ -206,6 +206,8 @@ jobs:
             echo "::error::APPLE_DEVELOPER_ID_P12 holds no valid Developer ID Application certificate"
             exit 1
           fi
+          # why: a later step's log prints its environment, and this repository's logs are public.
+          echo "::add-mask::$identity"
           echo "SIMLOCK_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Build
         run: pnpm run build
