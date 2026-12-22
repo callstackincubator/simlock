@@ -174,8 +174,24 @@ const alertTo = (url: string) => ({
 const findingsOf = (json: unknown) => (json as { findings: DoctorFinding[] }).findings;
 
 /**
- * why: Runs every command one finding prints, as printed but for its placeholders, and waits for the
- * finding to end. A placeholder with several values runs its command once for each.
+ * why: `daemon restart` hands over to a detached process that starts the next daemon and then asks it
+ * how it is (`daemon.update`). A CLI command sent before that starts a daemon of its own, and the late
+ * one outlives the test, so this reads the log and sends nothing.
+ */
+async function restarted(env: TestEnv, logged: number): Promise<void> {
+  await waitFor(
+    async () => {
+      const since = (await readFile(env.logPath, "utf8")).slice(logged);
+      const started = since.lastIndexOf('"Daemon started"');
+      return started !== -1 && since.includes('"operation":"daemon.update"', started);
+    },
+    { label: "the restarted daemon answered the process that started it", timeout: 15_000 },
+  );
+}
+
+/**
+ * why: Runs every command one finding prints, as printed but for its placeholders, and checks that
+ * the finding has ended. A placeholder with several values runs its command once for each.
  */
 async function runRemedy(
   env: TestEnv,
@@ -200,14 +216,14 @@ async function runRemedy(
         placeholder === "" ? arg : arg.replace(placeholder, value),
       );
       expect(filled.join(" ")).not.toMatch(/<[a-z-]+>/);
+      const logged = (await readFile(env.logPath, "utf8")).length;
       const ran = await env.cli(filled);
       expect(ran.code, `${filled.join(" ")}: ${ran.stderr}`).toBe(0);
+      if (filled.join(" ") === "daemon restart") await restarted(env, logged);
     }
   }
-  await waitFor(
-    async () => findingsOf((await env.cli(["doctor"])).json).every((entry) => entry.kind !== kind),
-    { label: `${kind} is gone after its printed commands ran`, timeout: 15_000 },
-  );
+  const left = findingsOf((await env.cli(["doctor"])).json).map((entry) => entry.kind);
+  expect(left, `after the printed commands of ${kind}`).not.toContain(kind);
 }
 
 describe("gateway smoke", () => {
@@ -744,9 +760,9 @@ describe("gateway smoke", () => {
       });
       await runRemedy(worker, "", "uplink-unencrypted", { "<gateway-host>": ["gateway.invalid"] });
     };
-    // why: one after the other, so a failure leaves no command running that would start a daemon after the teardown.
-    await fixGateway();
-    await fixWorker();
+    // why: both are waited for even when one fails: a command still running after the teardown would start a daemon.
+    const halves = await Promise.allSettled([fixGateway(), fixWorker()]);
+    for (const half of halves) if (half.status === "rejected") throw half.reason;
 
     const fix = await gateway.cli(["doctor", "--fix"]);
     expect(fix.code).toBe(2);
