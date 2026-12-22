@@ -39,6 +39,7 @@ Run `simlock <command> --help` for full syntax and options, or `simlock --versio
 | [`simlock warm`](#simlock-warm) | Manage learned warm-pool entries | [Warm pool](/simlock/docs/worker/warm-pool) |
 | [`simlock component`](#simlock-component) | Install, list, and remove runtimes and images | [Runtimes and images](/simlock/docs/worker/runtimes-and-images) |
 | [`simlock baseline`](#simlock-baseline) | Save, list, and remove prepared device baselines | [Baselines](/simlock/docs/worker/save-a-prepared-device) |
+| [`simlock existing-ios`](#simlock-existing-ios) | Lease simulators you already have in Xcode | — |
 | [`simlock device`](#simlock-device) | Enrol, tag, list, or forget physical phones | [Enrol phones](/simlock/docs/worker/enrol-phones) |
 | [`simlock token`](#simlock-token) | Create, list, and revoke access tokens | [Access](/simlock/docs/gateway/access) |
 | [`simlock worker`](#simlock-worker) | List, drain, update, or remove gateway workers | [Maintain workers](/simlock/docs/gateway/maintain-workers) |
@@ -369,6 +370,42 @@ simlock baseline remove <name> [--yes] [--worker <id>]
 ```
 
 `save` stops the leased device, saves a copy, and ends the lease. On a gateway, `remove` requires `--worker <id>`.
+
+## simlock existing-ios
+
+On macOS, lease a user-owned simulator from Xcode's default device set. Register
+each permitted simulator by UDID. The lease is exclusive across invocations
+under the same macOS account and survives the CLI exiting. Use the returned UDID
+with `xcrun simctl` or NeoSimulator. These commands never run against a remote
+worker or gateway: with `SIMLOCK_URL` set, add `--local`.
+
+```sh
+udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+simlock existing-ios register "$udid"
+simlock existing-ios list
+
+lease=$(simlock existing-ios lease iPhone)
+xcrun simctl bootstatus "$(echo "$lease" | jq -r .udid)" -b
+simlock existing-ios release "$(echo "$lease" | jq -r .leaseId)"
+simlock existing-ios unregister "$udid"
+```
+
+Register, list, and lease return JSON with `udid`, `name`, and `leaseId`. `name`
+is the simulator's current name in Xcode. If Xcode does not list the simulator,
+`list` shows the name it had when you registered it.
+
+Lease takes the start of a name, not an exact name: with `iPhone 18` leased,
+`lease "iPhone 18"` can return a free `iPhone 18 Pro`. Without a name it takes
+any free simulator. It reports an error if none is free, and skips a simulator
+Simlock itself manages.
+
+Release the lease after all operations are done. Leases have no automatic
+expiry, so a crashed caller's lease remains held until you release it
+explicitly. Unregister refuses to remove a leased entry.
+
+Use the `existing-ios` commands to coordinate every user of this pool. The local
+registry is independent of the daemon. Release and unregister leave the
+simulator, its apps, and their data intact.
 
 ## simlock device
 

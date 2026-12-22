@@ -21,6 +21,7 @@ import type { IpcConnector } from "../ports/link/index.js";
 import type { ParentWatch } from "../ports/supervision/index.js";
 import type { ProcessRunner } from "../ports/process/index.js";
 import type { SystemStats } from "../ports/stats/index.js";
+import type { SqliteOpener } from "../ports/storage/index.js";
 
 export interface Signals {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -161,6 +162,8 @@ export interface CliEnvironment {
   readonly tcpListeners: TcpListenerFactory;
   /** why: `simlock tunnel emulator adb` runs the caller's own adb; absent, adb is not found. */
   readonly processRunner?: ProcessRunner | undefined;
+  /** why: `simlock existing-ios` keeps its registry in SQLite; the adapter loads on the first open. */
+  readonly sqlite?: SqliteOpener | undefined;
   /** why: the commands that may be the caller's adb, in the order they are tried: `adb` on the PATH, then each Android SDK folder's `platform-tools`. */
   readonly adbCandidates?: readonly string[] | undefined;
   /** why: `SIMLOCK_URL` and `SIMLOCK_TOKEN` name the farm every command reaches, and the credential it sends, when no `--url` or `--token` does. */
@@ -197,4 +200,5 @@ export interface CliEnvironmentPorts {
   readonly tcpStreams?: TcpStreamConnector;
   readonly tcpListeners?: TcpListenerFactory;
   readonly processRunner?: ProcessRunner;
+  readonly sqlite?: SqliteOpener;
 }

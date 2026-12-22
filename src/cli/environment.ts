@@ -15,6 +15,7 @@ import type { DaemonExit, DaemonLauncher, LaunchedDaemon } from "../ports/servic
 import type { Filesystem, TreeArchive } from "../ports/filesystem/index.js";
 import type { HttpStreamClient } from "../ports/http/index.js";
 import type { IpcConnector } from "../ports/link/index.js";
+import type { SqliteOpener } from "../ports/storage/index.js";
 import type { ParentWatch, ParentWatchHandle } from "../ports/supervision/index.js";
 import { UsageError } from "./usage-error.js";
 import { readLogFile } from "./log-file.js";
@@ -68,6 +69,15 @@ function httpStreamOf(supplied: HttpStreamClient | undefined): HttpStreamClient 
     }
   );
 }
+
+const lazySqlite: SqliteOpener = {
+  open: async (path, options) => {
+    const { filterSqliteExperimentalWarning, NodeSqliteOpener } =
+      await import("../ports/storage/index.js");
+    filterSqliteExperimentalWarning();
+    return new NodeSqliteOpener().open(path, options);
+  },
+};
 
 // why: a real stream takes the bytes as they are; a sink a test or a host supplied is a text sink, so the bytes go to it as text.
 function bytesSinkOf(
@@ -389,6 +399,7 @@ export function buildCliEnvironment(
   env: NodeJS.ProcessEnv = process.env,
 ): CliEnvironment {
   const { clock, daemonHome, filesystem, ipc, launcher, systemStats } = ports;
+  const sqlite = ports.sqlite ?? lazySqlite;
   const { dataDirectory } = daemonHome;
   const configPath = join(dataDirectory, "config.json");
   const logPath = join(dataDirectory, "daemon.log");
@@ -579,15 +590,9 @@ export function buildCliEnvironment(
     },
     readEventHistory: async (sinceTs) => {
       const { openHistoryReader } = await import("../history/index.js");
-      const { filterSqliteExperimentalWarning, NodeSqliteOpener } =
-        await import("../ports/storage/index.js");
-      filterSqliteExperimentalWarning();
-      return openHistoryReader({
-        dataDirectory,
-        filesystem,
-        sqlite: new NodeSqliteOpener(),
-      }).read({ sinceTs });
+      return openHistoryReader({ dataDirectory, filesystem, sqlite }).read({ sinceTs });
     },
+    sqlite,
     signals: ports.signals ?? process,
     stderr: ports.stderr ?? process.stderr,
     stdout: ports.stdout ?? process.stdout,
